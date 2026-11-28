@@ -44,6 +44,7 @@ ATTR_NAMES = [
     ("authorities", 0x01010018),
     ("exported", 0x01010010),
     ("scheme", 0x01010027),
+    ("launchMode", 0x0101001D),
 ]
 
 
@@ -191,9 +192,9 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
     body += end_elem(pool, "activity")
     # More <activity android:name="..." android:theme="@...">: activities is a list of
     # (class name, theme resource id or None) or (class name, theme, {...}) with any of
-    # "noHistory": bool, "exported": bool, and "view": scheme, which gives the Activity an
-    # <intent-filter> a browser can start it through: VIEW, DEFAULT, BROWSABLE and
-    # <data android:scheme="...">.
+    # "noHistory": bool, "exported": bool, "launchMode": 1 for singleTop, 2 for singleTask,
+    # and "view": scheme, which gives the Activity an <intent-filter> a browser can start it
+    # through: VIEW, DEFAULT, BROWSABLE and <data android:scheme="...">.
     for entry in (activities or []):
         name, theme = entry[0], entry[1]
         extra = entry[2] if len(entry) > 2 else {}
@@ -204,6 +205,8 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
             attrs.append(a("noHistory", ("bool", extra["noHistory"])))
         if "exported" in extra:
             attrs.append(a("exported", ("bool", extra["exported"])))
+        if "launchMode" in extra:
+            attrs.append(a("launchMode", ("int", extra["launchMode"])))
         body += start_elem(pool, "activity", attrs)
         if "view" in extra:
             body += start_elem(pool, "intent-filter", [])

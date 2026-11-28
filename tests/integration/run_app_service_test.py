@@ -122,6 +122,8 @@ CHECKS = [
     "SERVICE: network capabilities listed=true ordinary=true",
     "SERVICE: ordered broadcast sent first 1/one second 7/seven last 8/seven on main"
     " nobody 5/five plain=3",
+    "SERVICE: launch modes singleTask made=1 told=1/true singleTop made=1 told=1"
+    " all gone=true",
     "SERVICE: PASS",
     "SERVICE: keystore generators made keys=true",
 ]
@@ -212,7 +214,11 @@ def main():
                                             (f"{PACKAGE}.Main$Answered", None),
                                             (f"{PACKAGE}.Main$FromContext", None),
                                             (f"{PACKAGE}.Main$VideoScreen", None),
-                                            (f"{PACKAGE}.Main$VideoCover", None)],
+                                            (f"{PACKAGE}.Main$VideoCover", None),
+                                            (f"{PACKAGE}.Main$Once", None,
+                                             {"launchMode": 2}),
+                                            (f"{PACKAGE}.Main$OnTop", None,
+                                             {"launchMode": 1})],
                                 application=f"{PACKAGE}.Main$App"))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "app-service.apk")

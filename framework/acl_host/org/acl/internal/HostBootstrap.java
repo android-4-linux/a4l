@@ -2512,6 +2512,8 @@ public final class HostBootstrap {
                             if (theme != 0) m.put(normalizeClass(name, p), theme);
                             if (xml.getAttributeBooleanValue(NS, "noHistory", false))
                                 sNoHistory.add(normalizeClass(name, p));
+                            final int mode = xml.getAttributeIntValue(NS, "launchMode", 0);
+                            if (mode != 0) sLaunchMode.put(normalizeClass(name, p), mode);
                         }
                     }
                 }
@@ -2524,6 +2526,18 @@ public final class HostBootstrap {
         }
         final Integer own = sActivityTheme.get(activityClass);
         return own != null ? own : sManifestAppTheme;
+    }
+
+    // Activities declared with an android:launchMode other than standard, by class: 1 is
+    // singleTop, 2 singleTask, 3 singleInstance, 4 singleInstancePerTask. Filled by
+    // manifestThemeFor's manifest pass.
+    private static final java.util.Map<String, Integer> sLaunchMode =
+            new java.util.HashMap<String, Integer>();
+    /** The launchMode the manifest gives this Activity; 0, standard, where it gives none. */
+    static synchronized int launchModeOf(String activityClass) {
+        manifestThemeFor(activityClass);  // makes sure the manifest has been read
+        final Integer mode = sLaunchMode.get(activityClass);
+        return mode != null ? mode : 0;
     }
 
     // Activities declared android:noHistory="true"; filled by manifestThemeFor's manifest pass.
@@ -4784,12 +4798,22 @@ public final class HostBootstrap {
         if (cmp == null || sAppContext == null) return false;
         final String targetCls = cmp.getClassName();
         final int flags = intent.getFlags();
+        // The manifest's launchMode decides as the Intent's flags do. A singleTop Activity
+        // that is on top takes the Intent. A singleTask one, or one of the single-instance
+        // modes, is in the task once at most: the one that is there takes the Intent, and
+        // what is over it is finished. Read only from the flags, an app's main screen that
+        // is singleTask and starts itself again for each link it follows was made a second
+        // time over the first (Spotify 9), and the first stayed under it with its state.
+        final int mode = launchModeOf(targetCls);
+        final int reuse = flags
+                | (mode >= 1 ? android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP : 0)
+                | (mode >= 2 ? android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP : 0);
         android.app.Activity a = null;
         ActivityRecord prev = null;
         try {
             // FLAG_ACTIVITY_SINGLE_TOP: relaunching the current top delivers onNewIntent, no new instance.
             ActivityRecord top = sTask.peek();
-            if (top != null && (flags & android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0
+            if (top != null && (reuse & android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0
                     && targetCls.equals(top.activity.getClass().getName())) {
                 try { setField(android.app.Activity.class, top.activity, "mIntent", intent); } catch (Throwable ignored) {}
                 // Paused for it and resumed after, as Android gives onNewIntent to a resumed
@@ -4802,7 +4826,7 @@ public final class HostBootstrap {
                 return true;
             }
             // FLAG_ACTIVITY_CLEAR_TOP: an existing instance is brought forward, finishing everything above it.
-            if ((flags & android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0) {
+            if ((reuse & android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0) {
                 ActivityRecord existing = null;
                 for (ActivityRecord r : sTask) if (targetCls.equals(r.activity.getClass().getName())) { existing = r; break; }
                 if (existing != null) {

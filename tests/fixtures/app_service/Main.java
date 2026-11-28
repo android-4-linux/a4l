@@ -1025,6 +1025,7 @@ public class Main extends Activity {
             case 21: startUp(); break;
             case 22: network(); break;
             case 23: orderedBroadcast(); break;
+            case 24: launchModes(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1231,6 +1232,107 @@ public class Main extends Activity {
                 log(line);
                 expect(("ordered broadcast sent first 1/one second 7/seven last 8/seven on main"
                         + " nobody 5/five plain=3").equals(line), "ordered broadcast");
+                next();
+            }
+        }, 400);
+    }
+
+    static int sOnceCreated, sOnceNew, sOnceGone, sTopCreated, sTopNew, sTopGone;
+    static boolean sOnceGotExtra, sModesDone;
+
+    /**
+     * android:launchMode="singleTask". It starts OnTop over itself, and is started again
+     * from there: the task has it once, so it is the one that is there that gets the Intent,
+     * and OnTop is finished.
+     */
+    public static class Once extends Activity {
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            setContentView(new android.view.View(this));
+            if (++sOnceCreated > 1) {  // made a second time: the mode was not kept
+                sModesDone = true;
+                finish();
+                return;
+            }
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override public void run() { startActivity(new Intent(Once.this, OnTop.class)); }
+            }, 200);
+        }
+        @Override protected void onNewIntent(Intent i) {
+            super.onNewIntent(i);
+            sOnceNew++;
+            sOnceGotExtra = i.getBooleanExtra("again", false);
+            sModesDone = true;
+            finish();
+        }
+        @Override protected void onResume() {
+            super.onResume();
+            if (sModesDone) finish();
+        }
+        @Override protected void onDestroy() {
+            super.onDestroy();
+            sOnceGone++;
+        }
+    }
+
+    /**
+     * android:launchMode="singleTop". It starts itself, which gives the one on top the
+     * Intent and makes no second one, and then starts Once, which is under it.
+     */
+    public static class OnTop extends Activity {
+        private void startOnce() {
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override public void run() {
+                    startActivity(new Intent(OnTop.this, Once.class).putExtra("again", true));
+                }
+            }, 200);
+        }
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            setContentView(new android.view.View(this));
+            if (++sTopCreated > 1) {  // made a second time: go on as if told
+                startOnce();
+                return;
+            }
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override public void run() { startActivity(new Intent(OnTop.this, OnTop.class)); }
+            }, 200);
+        }
+        @Override protected void onNewIntent(Intent i) {
+            super.onNewIntent(i);
+            sTopNew++;
+            startOnce();
+        }
+        @Override protected void onResume() {
+            super.onResume();
+            if (sModesDone) finish();
+        }
+        @Override protected void onDestroy() {
+            super.onDestroy();
+            sTopGone++;
+        }
+    }
+
+    // 24. The launchMode an Activity is declared with in the manifest: a singleTop one that
+    //     is on top takes an Intent for it, and a singleTask one is in the task once. a4l
+    //     went by the Intent's flags alone and made each a second time.
+    void launchModes() {
+        startActivity(new Intent(this, Once.class));
+        final int[] waited = {0};
+        main.postDelayed(new Runnable() {
+            @Override public void run() {
+                final boolean back = sModesDone && sOnceGone == sOnceCreated
+                        && sTopGone == sTopCreated;
+                if (!back && ++waited[0] < 40) {
+                    main.postDelayed(this, 200);
+                    return;
+                }
+                final String line = "launch modes singleTask made=" + sOnceCreated + " told="
+                        + sOnceNew + "/" + sOnceGotExtra + " singleTop made=" + sTopCreated
+                        + " told=" + sTopNew + " all gone=" + back;
+                log(line);
+                expect(("launch modes singleTask made=1 told=1/true singleTop made=1 told=1"
+                        + " all gone=true").equals(line), "launch modes");
                 next();
             }
         }, 400);
