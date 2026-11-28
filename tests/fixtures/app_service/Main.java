@@ -1023,6 +1023,7 @@ public class Main extends Activity {
             case 19: overlayTouches(); break;
             case 20: popupPlaces(); break;
             case 21: startUp(); break;
+            case 22: network(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1114,6 +1115,48 @@ public class Main extends Activity {
                 next();
             }
         }, 500);
+    }
+
+    // 22. The network's capabilities as a list, which Android has had since 12, and the ones
+    //     every ordinary network has there. An app decides from them whether it is online:
+    //     Spotify 9 looks through the list in its network callback, and counts a network
+    //     without NOT_RESTRICTED as one it may not use.
+    void network() {
+        String line;
+        try {
+            final android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            Object found = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            if (found == null) {
+                // This machine has no network: one as a4l makes it for a connected,
+                // validated Wi-Fi network.
+                final java.lang.reflect.Method made = android.net.NetworkCapabilities.class
+                        .getDeclaredMethod("fromPacked", int.class);
+                made.setAccessible(true);
+                found = made.invoke(null, 0x1 | 0x2 | (1 << 3));
+            }
+            final android.net.NetworkCapabilities nc = (android.net.NetworkCapabilities) found;
+            // By name: the fixture is built against a4l's own classes, which did not have it.
+            final int[] list = (int[]) android.net.NetworkCapabilities.class
+                    .getMethod("getCapabilities").invoke(nc);
+            boolean agrees = true;
+            int had = 0;
+            for (int c = 0; c < 32; c++) if (nc.hasCapability(c)) had++;
+            for (int i = 0; i < list.length; i++) {
+                agrees &= nc.hasCapability(list[i]) && (i == 0 || list[i] > list[i - 1]);
+            }
+            agrees &= had == list.length && !nc.hasCapability(40) && !nc.hasCapability(-1);
+            // INTERNET, and with it NOT_RESTRICTED, TRUSTED, NOT_VPN, FOREGROUND,
+            // NOT_CONGESTED and NOT_SUSPENDED.
+            boolean ordinary = nc.hasCapability(12);
+            for (int c : new int[] {13, 14, 15, 19, 20, 21}) ordinary &= nc.hasCapability(c);
+            line = "network capabilities listed=" + agrees + " ordinary=" + ordinary;
+        } catch (Throwable t) {
+            line = "network capabilities " + t;
+        }
+        log(line);
+        expect("network capabilities listed=true ordinary=true".equals(line), "network");
+        next();
     }
 
     void popupPlaces() {
