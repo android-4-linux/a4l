@@ -14,8 +14,14 @@ public final class NetworkCapabilities {
     // Capabilities.
     public static final int NET_CAPABILITY_NOT_METERED = 11;
     public static final int NET_CAPABILITY_INTERNET = 12;
+    public static final int NET_CAPABILITY_NOT_RESTRICTED = 13;
+    public static final int NET_CAPABILITY_TRUSTED = 14;
+    public static final int NET_CAPABILITY_NOT_VPN = 15;
     public static final int NET_CAPABILITY_VALIDATED = 16;
     public static final int NET_CAPABILITY_NOT_ROAMING = 18;
+    public static final int NET_CAPABILITY_FOREGROUND = 19;
+    public static final int NET_CAPABILITY_NOT_CONGESTED = 20;
+    public static final int NET_CAPABILITY_NOT_SUSPENDED = 21;
 
     private final int transports;    // bitmask: (1 << TRANSPORT_*)
     private final int capabilities;  // bitmask: (1 << NET_CAPABILITY_*)
@@ -29,7 +35,17 @@ public final class NetworkCapabilities {
         return (transports & (1 << transportType)) != 0;
     }
     public boolean hasCapability(int capability) {
-        return (capabilities & (1 << capability)) != 0;
+        return capability >= 0 && capability < 32 && (capabilities & (1 << capability)) != 0;
+    }
+    // The capabilities as a list, lowest first, as from Android 12. Spotify 9 looks through
+    // it in its network callback; the method was missing, and the NoSuchMethodError came out
+    // of that callback.
+    public int[] getCapabilities() {
+        final int[] out = new int[Integer.bitCount(capabilities)];
+        for (int bit = 0, n = 0; bit < 32; bit++) {
+            if ((capabilities & (1 << bit)) != 0) out[n++] = bit;
+        }
+        return out;
     }
     // Link bandwidth estimates (Kbps). Apps read these for network-quality decisions -- Pandora's
     // PandoraApp.onCreate calls getLinkUpstreamBandwidthKbps(), and a missing method threw
@@ -60,6 +76,15 @@ public final class NetworkCapabilities {
         boolean metered = (st & 0x4) != 0;
         int t = (st >> 3) & 0x7;   // 0 none, 1 wifi, 2 ethernet, 3 cellular
         if (connected) caps |= (1 << NET_CAPABILITY_INTERNET);
+        // What every network has on Android unless it is a VPN or one kept for a few apps,
+        // and what the one in use has: the host's network is neither, and a4l runs one app,
+        // in the foreground. An app takes a network without NOT_RESTRICTED for one it may
+        // not use: Spotify 9 counts itself offline on it.
+        if (connected) {
+            caps |= (1 << NET_CAPABILITY_NOT_RESTRICTED) | (1 << NET_CAPABILITY_TRUSTED)
+                    | (1 << NET_CAPABILITY_NOT_VPN) | (1 << NET_CAPABILITY_FOREGROUND)
+                    | (1 << NET_CAPABILITY_NOT_CONGESTED) | (1 << NET_CAPABILITY_NOT_SUSPENDED);
+        }
         if (validated) caps |= (1 << NET_CAPABILITY_VALIDATED);
         if (!metered)  caps |= (1 << NET_CAPABILITY_NOT_METERED);
         if (t != 3)    caps |= (1 << NET_CAPABILITY_NOT_ROAMING);  // only cellular roams

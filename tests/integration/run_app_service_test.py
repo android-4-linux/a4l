@@ -119,6 +119,7 @@ CHECKS = [
     "SERVICE: popup at 300,200 dropdown at 300,250",
     "SERVICE: start-up window metrics=true session tokens=2/true router=1/true"
     " prefs applied, at on main",
+    "SERVICE: network capabilities listed=true ordinary=true",
     "SERVICE: PASS",
     "SERVICE: keystore generators made keys=true",
 ]
@@ -238,7 +239,11 @@ def main():
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         for c in CHECKS:
             if c not in out:
-                sys.stderr.write(f"FAIL: missing '{c}'\n{out[-8000:]}\n")
+                # What the fixture said, each case's line: the one that differs is in it,
+                # however far back in the log.
+                said = "\n".join(ln[ln.index("SERVICE: "):][:400] for ln in out.splitlines()
+                                 if "SERVICE: " in ln)
+                sys.stderr.write(f"FAIL: missing '{c}'\n{said}\n{out[-4000:]}\n")
                 return 1
         # The fixture ends with Process.killProcess(myPid()): the status is the one a
         # process killed by SIGKILL has, and nothing ran after the call.
