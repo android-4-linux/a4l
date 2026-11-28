@@ -1990,7 +1990,17 @@ public final class HostBootstrap {
         void deliverBroadcast(android.content.Intent intent) {
             if (intent == null || intent.getAction() == null) return;
             final String action = intent.getAction();
+            final java.util.List<android.content.BroadcastReceiver> targets = receiversFor(action);
+            android.util.Log.i("acl.broadcast", "deliver " + action + " -> " + targets.size()
+                    + " receiver(s)");
+            for (android.content.BroadcastReceiver r : targets) {
+                try { r.onReceive(this, intent); } catch (Throwable ignored) {}
+            }
+        }
+        // The receivers registered for an action, in the order they were registered.
+        private java.util.List<android.content.BroadcastReceiver> receiversFor(String action) {
             final java.util.List<android.content.BroadcastReceiver> targets = new java.util.ArrayList<>();
+            if (action == null) return targets;
             synchronized (receivers) {
                 for (Object[] e : receivers) {
                     if (((android.content.IntentFilter) e[1]).hasAction(action)) {
@@ -1998,9 +2008,73 @@ public final class HostBootstrap {
                     }
                 }
             }
-            android.util.Log.i("acl.broadcast", "deliver " + action + " -> " + targets.size() + " receiver(s)");
-            for (android.content.BroadcastReceiver r : targets) {
-                try { r.onReceive(this, intent); } catch (Throwable ignored) {}
+            return targets;
+        }
+
+        /**
+         * An ordered broadcast. The app's receivers for the action get it one at a time, each
+         * with the result the one before it left, and each may change the result or abort
+         * the broadcast. The sender's own receiver comes last, with the result as it then
+         * is, whether or not the broadcast was aborted. With no receiver for the action it
+         * gets back the result it sent, which is what an app that asks another app that is
+         * not installed gets on Android.
+         *
+         * <p>Delivered from the main loop after the send has returned, as on Android, and
+         * the sender's receiver on the Handler it named. A receiver that goes on with
+         * goAsync is not waited for: the result is read when its onReceive returns.
+         */
+        private void deliverOrdered(final android.content.Intent intent,
+                final android.content.BroadcastReceiver last, final android.os.Handler scheduler,
+                final int initialCode, final String initialData,
+                final android.os.Bundle initialExtras) {
+            if (intent == null) return;
+            mainHandler().post(() -> {
+                final java.util.List<android.content.BroadcastReceiver> targets =
+                        receiversFor(intent.getAction());
+                android.util.Log.i("acl.broadcast", "deliver ordered " + intent.getAction()
+                        + " -> " + targets.size() + " receiver(s)"
+                        + (last != null ? " and the sender's" : ""));
+                int code = initialCode;
+                String data = initialData;
+                android.os.Bundle extras = initialExtras;
+                for (android.content.BroadcastReceiver r : targets) {
+                    final android.content.BroadcastReceiver.PendingResult pr = orderedResult(
+                            code, data, extras, intent);
+                    receiveOrdered(r, pr, intent);
+                    code = pr.getResultCode();
+                    data = pr.getResultData();
+                    extras = pr.getResultExtras(false);
+                    if (pr.getAbortBroadcast()) break;
+                }
+                if (last == null) return;
+                final android.content.BroadcastReceiver.PendingResult pr =
+                        orderedResult(code, data, extras, intent);
+                if (scheduler != null && scheduler.getLooper() != android.os.Looper.myLooper()) {
+                    scheduler.post(() -> receiveOrdered(last, pr, intent));
+                } else {
+                    receiveOrdered(last, pr, intent);
+                }
+            });
+        }
+        private static android.content.BroadcastReceiver.PendingResult orderedResult(int code,
+                String data, android.os.Bundle extras, android.content.Intent intent) {
+            return new android.content.BroadcastReceiver.PendingResult(code, data, extras,
+                    android.content.BroadcastReceiver.PendingResult.TYPE_REGISTERED,
+                    true /*ordered*/, false /*sticky*/, null, 0, intent.getFlags());
+        }
+        private void receiveOrdered(android.content.BroadcastReceiver r,
+                android.content.BroadcastReceiver.PendingResult pr,
+                android.content.Intent intent) {
+            r.setPendingResult(pr);
+            try {
+                r.onReceive(this, intent);
+            } catch (Throwable t) {
+                android.util.Log.w("acl.broadcast", "a receiver of " + intent.getAction()
+                        + " threw: " + t);
+            } finally {
+                // Left in place for a receiver that took it with goAsync: it is that
+                // receiver's own by then.
+                if (r.getPendingResult() == pr) r.setPendingResult(null);
             }
         }
         @Override public android.content.Intent registerReceiver(
@@ -2030,6 +2104,102 @@ public final class HostBootstrap {
         }
         @Override public void sendBroadcast(android.content.Intent i) { deliverBroadcast(i); }
         @Override public void sendBroadcast(android.content.Intent i, String perm) { deliverBroadcast(i); }
+        // Every other way to send one. ContextWrapper hands each to its base, and this
+        // context has none: Google's Meet add-on SDK sends an ordered broadcast when it is
+        // started, and that was a NullPointerException on the main thread of Spotify 9. The
+        // receivers are the app's own, so the permission, the app op, the options and the
+        // user a broadcast names are not looked at. Nothing is kept of a sticky one.
+        @Override public void sendBroadcast(android.content.Intent i, String perm,
+                android.os.Bundle options) { deliverBroadcast(i); }
+        @Override public void sendBroadcast(android.content.Intent i, String perm, int appOp) {
+            deliverBroadcast(i);
+        }
+        @Override public void sendBroadcastMultiplePermissions(android.content.Intent i,
+                String[] perms) { deliverBroadcast(i); }
+        @Override public void sendBroadcastMultiplePermissions(android.content.Intent i,
+                String[] perms, String[] excludedPerms, String[] excludedPackages) {
+            deliverBroadcast(i);
+        }
+        @Override public void sendBroadcastMultiplePermissions(android.content.Intent i,
+                String[] perms, android.os.Bundle options) { deliverBroadcast(i); }
+        @Override public void sendBroadcastAsUserMultiplePermissions(android.content.Intent i,
+                android.os.UserHandle user, String[] perms) { deliverBroadcast(i); }
+        @Override public void sendBroadcastAsUser(android.content.Intent i,
+                android.os.UserHandle user) { deliverBroadcast(i); }
+        @Override public void sendBroadcastAsUser(android.content.Intent i,
+                android.os.UserHandle user, String perm) { deliverBroadcast(i); }
+        @Override public void sendBroadcastAsUser(android.content.Intent i,
+                android.os.UserHandle user, String perm, android.os.Bundle options) {
+            deliverBroadcast(i);
+        }
+        @Override public void sendBroadcastAsUser(android.content.Intent i,
+                android.os.UserHandle user, String perm, int appOp) { deliverBroadcast(i); }
+        @Override public void sendStickyBroadcast(android.content.Intent i) { deliverBroadcast(i); }
+        @Override public void sendStickyBroadcast(android.content.Intent i,
+                android.os.Bundle options) { deliverBroadcast(i); }
+        @Override public void sendStickyBroadcastAsUser(android.content.Intent i,
+                android.os.UserHandle user) { deliverBroadcast(i); }
+        @Override public void sendStickyBroadcastAsUser(android.content.Intent i,
+                android.os.UserHandle user, android.os.Bundle options) { deliverBroadcast(i); }
+        @Override public void removeStickyBroadcast(android.content.Intent i) {}
+        @Override public void removeStickyBroadcastAsUser(android.content.Intent i,
+                android.os.UserHandle user) {}
+        @Override public void sendOrderedBroadcast(android.content.Intent i, String perm) {
+            deliverOrdered(i, null, null, android.app.Activity.RESULT_OK, null, null);
+        }
+        @Override public void sendOrderedBroadcast(android.content.Intent i, String perm,
+                android.content.BroadcastReceiver last, android.os.Handler scheduler, int code,
+                String data, android.os.Bundle extras) {
+            deliverOrdered(i, last, scheduler, code, data, extras);
+        }
+        @Override public void sendOrderedBroadcast(android.content.Intent i, String perm,
+                android.os.Bundle options, android.content.BroadcastReceiver last,
+                android.os.Handler scheduler, int code, String data, android.os.Bundle extras) {
+            deliverOrdered(i, last, scheduler, code, data, extras);
+        }
+        @Override public void sendOrderedBroadcast(android.content.Intent i, String perm,
+                int appOp, android.content.BroadcastReceiver last, android.os.Handler scheduler,
+                int code, String data, android.os.Bundle extras) {
+            deliverOrdered(i, last, scheduler, code, data, extras);
+        }
+        @Override public void sendOrderedBroadcast(android.content.Intent i, String perm,
+                String appOp, android.content.BroadcastReceiver last,
+                android.os.Handler scheduler, int code, String data, android.os.Bundle extras) {
+            deliverOrdered(i, last, scheduler, code, data, extras);
+        }
+        @Override public void sendOrderedBroadcast(android.content.Intent i, int code,
+                String perm, String appOp, android.content.BroadcastReceiver last,
+                android.os.Handler scheduler, String data, android.os.Bundle extras,
+                android.os.Bundle options) {
+            deliverOrdered(i, last, scheduler, code, data, extras);
+        }
+        @Override public void sendOrderedBroadcastAsUser(android.content.Intent i,
+                android.os.UserHandle user, String perm, android.content.BroadcastReceiver last,
+                android.os.Handler scheduler, int code, String data, android.os.Bundle extras) {
+            deliverOrdered(i, last, scheduler, code, data, extras);
+        }
+        @Override public void sendOrderedBroadcastAsUser(android.content.Intent i,
+                android.os.UserHandle user, String perm, int appOp,
+                android.content.BroadcastReceiver last, android.os.Handler scheduler, int code,
+                String data, android.os.Bundle extras) {
+            deliverOrdered(i, last, scheduler, code, data, extras);
+        }
+        @Override public void sendOrderedBroadcastAsUser(android.content.Intent i,
+                android.os.UserHandle user, String perm, int appOp, android.os.Bundle options,
+                android.content.BroadcastReceiver last, android.os.Handler scheduler, int code,
+                String data, android.os.Bundle extras) {
+            deliverOrdered(i, last, scheduler, code, data, extras);
+        }
+        @Override public void sendStickyOrderedBroadcast(android.content.Intent i,
+                android.content.BroadcastReceiver last, android.os.Handler scheduler, int code,
+                String data, android.os.Bundle extras) {
+            deliverOrdered(i, last, scheduler, code, data, extras);
+        }
+        @Override public void sendStickyOrderedBroadcastAsUser(android.content.Intent i,
+                android.os.UserHandle user, android.content.BroadcastReceiver last,
+                android.os.Handler scheduler, int code, String data, android.os.Bundle extras) {
+            deliverOrdered(i, last, scheduler, code, data, extras);
+        }
 
         // Main-thread dispatch: ContextWrapper delegates these to the (null) base, so views that
         // post to the main thread (ListView/RecyclerView.getMainExecutor, etc.) NPE. Back them
