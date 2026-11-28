@@ -139,6 +139,40 @@ Java_com_acl_ndktest_Main_donorReuse(JNIEnv* env, jclass clazz) {
   (*env)->DeleteGlobalRef(env, g_reuse_class);
   return (jint)(long)ret;
 }
+// One native thread attaches to the VM, calls Main.callBack() and detaches, 400 times over,
+// as a library's own thread does that attaches for each call it makes into Java. ART
+// protects a page at the low end of an attached thread's stack and leaves it protected when
+// the thread detaches, so the thread has to be shown the same stack every time it attaches:
+// shown one that starts above the page from the time before, it loses a page an attach,
+// and with a 1 MiB stack ART turns it away as too small after about 250. Returns how many
+// times it attached, called and detached, as a negative number if the last call did not
+// return answer()'s 4250, or -10 or -11 for a step that failed before the thread ran.
+enum { kNdktestCycles = 400 };
+static JavaVM* g_cycle_vm;
+static jclass g_cycle_class;
+static volatile int g_cycle_done, g_cycle_last;
+static void* cycle_thread(void* unused) {
+  (void)unused;
+  for (int i = 0; i < kNdktestCycles; i++) {
+    JNIEnv* env = 0;
+    if ((*g_cycle_vm)->AttachCurrentThread(g_cycle_vm, (void**)&env, 0) != JNI_OK || !env) break;
+    jmethodID mid = (*env)->GetStaticMethodID(env, g_cycle_class, "callBack", "()I");
+    g_cycle_last = mid ? (*env)->CallStaticIntMethod(env, g_cycle_class, mid) : -3;
+    (*g_cycle_vm)->DetachCurrentThread(g_cycle_vm);
+    g_cycle_done = i + 1;
+  }
+  return 0;
+}
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_attachCycles(JNIEnv* env, jclass clazz) {
+  if ((*env)->GetJavaVM(env, &g_cycle_vm) != JNI_OK) return -10;
+  g_cycle_class = (jclass)(*env)->NewGlobalRef(env, clazz);
+  long t = 0;
+  const int failed = pthread_create(&t, 0, cycle_thread, 0) != 0 || pthread_join(t, 0) != 0;
+  (*env)->DeleteGlobalRef(env, g_cycle_class);
+  if (failed) return -11;
+  return g_cycle_last == 4250 ? g_cycle_done : -g_cycle_done;
+}
 // Installs a SIGSEGV handler of its own, as a crash reporter's native part does, and looks
 // again a moment later. a4l's handler has to be back: ART takes faults it recovers from (the
 // null checks in compiled code), and a reporter's handler in front of ART's treats the first
