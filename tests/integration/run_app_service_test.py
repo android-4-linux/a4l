@@ -120,6 +120,8 @@ CHECKS = [
     "SERVICE: start-up window metrics=true session tokens=2/true router=1/true"
     " prefs applied, at on main",
     "SERVICE: network capabilities listed=true ordinary=true",
+    "SERVICE: ordered broadcast sent first 1/one second 7/seven last 8/seven on main"
+    " nobody 5/five plain=3",
     "SERVICE: PASS",
     "SERVICE: keystore generators made keys=true",
 ]

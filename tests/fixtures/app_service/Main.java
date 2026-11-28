@@ -1024,6 +1024,7 @@ public class Main extends Activity {
             case 20: popupPlaces(); break;
             case 21: startUp(); break;
             case 22: network(); break;
+            case 23: orderedBroadcast(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1157,6 +1158,82 @@ public class Main extends Activity {
         log(line);
         expect("network capabilities listed=true ordinary=true".equals(line), "network");
         next();
+    }
+
+    // 23. An ordered broadcast, and the other ways to send one that a4l's context had
+    //     nothing behind: each was a NullPointerException in the sender. The app's own
+    //     receivers get an ordered one in turn, each with the result the one before left;
+    //     one may abort it; and the sender's receiver gets what is left, last, after the
+    //     send has returned. With no receiver at all it gets back what it sent.
+    void orderedBroadcast() {
+        final String action = getPackageName() + ".ORDERED";
+        final StringBuilder story = new StringBuilder();
+        final int[] plain = {0};
+        final android.content.BroadcastReceiver first = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                story.append("first ").append(getResultCode()).append('/')
+                        .append(getResultData()).append(' ');
+                setResult(7, "seven", null);
+            }
+        };
+        final android.content.BroadcastReceiver second = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                story.append("second ").append(getResultCode()).append('/')
+                        .append(getResultData()).append(' ');
+                setResultCode(8);
+                abortBroadcast();
+            }
+        };
+        final android.content.BroadcastReceiver third = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                story.append("third ");
+            }
+        };
+        final android.content.BroadcastReceiver counted = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                plain[0]++;
+            }
+        };
+        final android.content.IntentFilter filter = new android.content.IntentFilter(action);
+        registerReceiver(first, filter);
+        registerReceiver(second, filter);
+        registerReceiver(third, filter);
+        registerReceiver(counted, new android.content.IntentFilter(action + ".PLAIN"));
+        try {
+            sendOrderedBroadcast(new Intent(action), null, new android.content.BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent i) {
+                    story.append("last ").append(getResultCode()).append('/')
+                            .append(getResultData()).append(" on ")
+                            .append(Looper.myLooper() == Looper.getMainLooper() ? "main" : "other");
+                }
+            }, null, 1, "one", null);
+            story.append("sent ");
+            sendOrderedBroadcast(new Intent(action + ".NOBODY"), null,
+                    new android.content.BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent i) {
+                    story.append(" nobody ").append(getResultCode()).append('/')
+                            .append(getResultData());
+                }
+            }, null, 5, "five", null);
+            sendOrderedBroadcast(new Intent(action + ".PLAIN"), null);
+            sendBroadcastAsUser(new Intent(action + ".PLAIN"), android.os.Process.myUserHandle());
+            sendStickyBroadcast(new Intent(action + ".PLAIN"));
+        } catch (Throwable t) {
+            story.append(t);
+        }
+        main.postDelayed(new Runnable() {
+            @Override public void run() {
+                for (android.content.BroadcastReceiver r : new android.content.BroadcastReceiver[] {
+                        first, second, third, counted}) {
+                    unregisterReceiver(r);
+                }
+                final String line = "ordered broadcast " + story + " plain=" + plain[0];
+                log(line);
+                expect(("ordered broadcast sent first 1/one second 7/seven last 8/seven on main"
+                        + " nobody 5/five plain=3").equals(line), "ordered broadcast");
+                next();
+            }
+        }, 400);
     }
 
     void popupPlaces() {
