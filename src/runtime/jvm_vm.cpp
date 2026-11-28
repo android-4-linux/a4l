@@ -7908,6 +7908,19 @@ class ArtVm final : public JniVm {
                "android.view.Surface.nativeIsValid/nativeRelease/"
                "nativeSetFrameRate/"
                "nativeCreateFromSurfaceTexture bound");
+      // Surface.destroy() is what a SurfaceView calls on its Surface when it
+      // is taken out of its window, and release() follows it. Unbound, taking
+      // out a view with a SurfaceView under it threw UnsatisfiedLinkError from
+      // ViewGroup.removeView, and the rest of the removal did not happen
+      // (Spotify 9, leaving its home screen). There is nothing behind the
+      // Surface for it to free here, as for release. Registered alone, so a
+      // framework without it does not lose the four above.
+      const JNINativeMethod destroy = {
+          const_cast<char*>("nativeDestroy"), const_cast<char*>("(J)V"),
+          reinterpret_cast<void*>(+[](JNIEnv*, jclass, jlong) {})};
+      if (env->RegisterNatives(sf, &destroy, 1) != JNI_OK &&
+          env->ExceptionCheck() == JNI_TRUE)
+        env->ExceptionClear();
       env->DeleteLocalRef(sf);
     }
     if (env->ExceptionCheck() == JNI_TRUE)

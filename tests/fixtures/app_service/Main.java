@@ -1527,16 +1527,20 @@ public class Main extends Activity {
 
     static int sVideoCreated, sVideoDestroyed;
     static boolean sVideoDestroyedWhileCovered;
+    static String sVideoRemoved = "not tried";
 
     /**
      * A screen with a player's SurfaceView. It is covered by another Activity for a while,
      * then finishes: the view's surface goes each time the screen is no longer shown, as it
-     * does on Android, where that is what tells a player to stop drawing to it.
+     * does on Android, where that is what tells a player to stop drawing to it. Before it
+     * finishes it takes the view out of its window, as an app does with a player's view when
+     * it leaves the page the player is on: SurfaceView then destroys its Surface.
      */
     public static class VideoScreen extends Activity {
+        private android.view.SurfaceView view;
         @Override protected void onCreate(Bundle b) {
             super.onCreate(b);
-            final android.view.SurfaceView view = new android.view.SurfaceView(this);
+            view = new android.view.SurfaceView(this);
             view.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
                 @Override public void surfaceCreated(android.view.SurfaceHolder h) {
                     sVideoCreated++;
@@ -1562,6 +1566,14 @@ public class Main extends Activity {
             super.onRestart();
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override public void run() {
+                    final int before = sVideoDestroyed;
+                    try {
+                        ((android.view.ViewGroup) view.getParent()).removeView(view);
+                        sVideoRemoved = "true";
+                    } catch (Throwable t) {
+                        sVideoRemoved = t.toString();
+                    }
+                    sVideoDestroyed = before;  // counted to here; the removal is told apart
                     finish();
                     sMain.main.postDelayed(new Runnable() {
                         @Override public void run() { sMain.afterVideoSurface(); }
@@ -1591,7 +1603,8 @@ public class Main extends Activity {
 
     void afterVideoSurface() {
         log("video surface created=" + sVideoCreated + " destroyed=" + sVideoDestroyed
-                + " while covered=" + sVideoDestroyedWhileCovered);
+                + " while covered=" + sVideoDestroyedWhileCovered + " taken out="
+                + sVideoRemoved);
         next();
     }
 
