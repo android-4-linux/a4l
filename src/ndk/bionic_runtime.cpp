@@ -1016,12 +1016,36 @@ static unsigned hexv(char c) {
   return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10;
 }
 
+// Where a /proc/self/maps line's name starts: past the address range and the
+// four fields after it. An unnamed mapping's is the end of the line.
+const char* maps_line_name(const char* p) {
+  for (int field = 0; field < 5; ++field) {
+    while (*p != '\0' && *p != ' ')
+      ++p;
+    while (*p == ' ')
+      ++p;
+  }
+  return p;
+}
+
+// What ART closes at the low end of a stack it attaches a thread on: its
+// kStackOverflowProtectedSize.
+constexpr std::uintptr_t kArtProtectedBytes = 4096;
+
 // TLS-free (raw syscalls, no malloc/stdio): find the /proc/self/maps region
 // containing `sp` -- the calling thread's stack. Runs under bionic %fs at
 // pairing time, so it must touch no glibc TLS.
+//
+// *out_closed_below says whether the mapping directly under that region has no
+// access and carries the region's own name: a part of this stack that was
+// closed, which is what ART leaves of an earlier attach. The guard a bionic
+// stack is made with has no name where the stack has one, and is not counted.
+// On a kernel that names no mappings the two cannot be told apart, and either
+// counts.
 bool stack_region_for(std::uintptr_t sp,
                       std::uintptr_t* out_low,
-                      std::uintptr_t* out_high) {
+                      std::uintptr_t* out_high,
+                      bool* out_closed_below) {
   const long fd = syscall(SYS_openat, AT_FDCWD, "/proc/self/maps",
                           O_RDONLY | O_CLOEXEC, 0L);
   if (fd < 0)
@@ -1030,6 +1054,12 @@ bool stack_region_for(std::uintptr_t sp,
   char line[512];
   std::size_t ll = 0;
   bool found = false;
+  // The line before the one being read: where it ends, whether it has any
+  // access, and the start of its name.
+  constexpr std::size_t kName = 48;
+  std::uintptr_t prev_end = 0;
+  bool prev_closed = false;
+  char prev_name[kName] = {};
   for (;;) {
     const long n = syscall(SYS_read, fd, buf, sizeof buf);
     if (n <= 0)
@@ -1052,12 +1082,31 @@ bool stack_region_for(std::uintptr_t sp,
       ++p;
       while (is_hex(*p))
         b = b * 16 + hexv(*p++);
+      const bool closed =
+          p[0] == ' ' && p[1] == '-' && p[2] == '-' && p[3] == '-';
+      const char* name = maps_line_name(line);
       if (a <= sp && sp < b) {
         *out_low = a;
         *out_high = b;
+        bool same_name = true;
+        for (std::size_t k = 0; k < kName - 1; ++k) {
+          if (name[k] != prev_name[k]) {
+            same_name = false;
+            break;
+          }
+          if (name[k] == '\0')
+            break;
+        }
+        *out_closed_below = prev_end == a && prev_closed && same_name;
         found = true;
         break;
       }
+      prev_end = b;
+      prev_closed = closed;
+      std::size_t k = 0;
+      for (; k < kName - 1 && name[k] != '\0'; ++k)
+        prev_name[k] = name[k];
+      prev_name[k] = '\0';
     }
     if (found)
       break;
@@ -1083,9 +1132,22 @@ std::uintptr_t ensure_paired_glibc_fs() {
   const std::uintptr_t donor =
       g_attach_donor_pool[idx].load(std::memory_order_acquire);
   std::uintptr_t low = 0, high = 0;
+  bool closed_below = false;
   if (stack_region_for(
           reinterpret_cast<std::uintptr_t>(__builtin_frame_address(0)), &low,
-          &high)) {
+          &high, &closed_below)) {
+    // ART closes the lowest page of the stack it is told of, to catch a stack
+    // overflow, and leaves it closed when the thread detaches. The region the
+    // thread runs in then begins a page higher. Told of that region as it is,
+    // ART closed the next page up at the next attach: a thread that attaches
+    // for each call it makes into Java, as a library's callback thread does,
+    // lost a page of its stack every time, and after some 250 attaches on a
+    // 1 MiB stack ART refused it as too small or aborted on finding its stack
+    // pointer below the stack. The page closed last time is counted back in,
+    // so the thread is shown the same stack at every attach, as it is on
+    // Android, and ART closes the page it closed before.
+    if (closed_below && low >= kArtProtectedBytes)
+      low -= kArtProtectedBytes;
     g_borrower_stacks[idx].low = low;
     g_borrower_stacks[idx].size = high - low;
     g_borrower_stacks[idx].donor_fs.store(

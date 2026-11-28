@@ -945,6 +945,19 @@ if py3.found() and have_jni
         depends : [acl_exe, ndk_apk],
         timeout : 300,
       )
+      # One native thread attaches to the VM, calls into Java and detaches, 400 times, as a
+      # library's own thread does that attaches for each call it makes. ART leaves a page of
+      # the thread's stack protected after each detach, so the thread must be shown the same
+      # stack every time: shown one that began above that page, it lost a page an attach and
+      # was refused as too small after about 250. Same fixture, ACL_NDK_TEST_CYCLES=1.
+      test(
+        'run-apk-ndk-art-cycles',
+        py3,
+        args : [files('run_ndk_art_test.py'), acl_exe,
+                meson.project_source_root(), framework_android_jar, ndk_apk, '--cycles'],
+        depends : [acl_exe, ndk_apk],
+        timeout : 300,
+      )
       # Eight native threads call RegisterNatives at once, as libraries loaded together do,
       # and a4l's record of the registrations survives it. Same fixture, ACL_NDK_TEST_STORM=1.
       test(

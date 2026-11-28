@@ -42,6 +42,10 @@ public class Main extends Activity {
     // tools/build-ndk-repro.sh.
     public static native int donorReuse();
 
+    // Bound by name. One native thread attaches to the VM, calls callBack() and detaches,
+    // 400 times; see Java_com_acl_ndktest_Main_attachCycles in tools/build-ndk-repro.sh.
+    public static native int attachCycles();
+
     // Called by each of donorReuse()'s threads: a native call down from Java on that thread.
     public static int callBack() {
         return answer();
@@ -106,6 +110,13 @@ public class Main extends Activity {
         // has detached, and takes a native call from Java.
         if (System.getenv("ACL_NDK_TEST_DONOR") != null) {
             Log.i("acl", "DONOR: second attached thread got " + donorReuse());
+        }
+
+        // Opt-in (run_ndk_art_test.py --cycles): one native thread attaches and detaches
+        // over and over, as a library's callback thread does.
+        if (System.getenv("ACL_NDK_TEST_CYCLES") != null) {
+            Log.i("acl", "CYCLES: one native thread attached and detached " + attachCycles()
+                         + " times");
         }
 
         // Opt-in (run_ndk_art_test.py --storm): threads register natives all at once.

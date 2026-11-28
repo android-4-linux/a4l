@@ -73,6 +73,17 @@ HANDLER_CHECKS = [
 # dereference in Java is still a NullPointerException: on the main thread, on a thread that
 # has called a native, and on one that has not. On arm64 a4l took every such thread for one
 # ART does not own, and the process died of SIGSEGV.
+# --cycles: one native thread attaches to the VM, calls into Java and detaches, 400 times.
+# ART keeps a page of an attached thread's stack protected after the detach; shown a stack
+# that began above that page the next time, the thread lost a page an attach and ART refused
+# it as too small after about 250 of them.
+CYCLES_CHECKS = [
+    "CYCLES: one native thread attached and detached 400 times",
+]
+CYCLES_MUST_NOT = [
+    "too-small stack",
+]
+
 NULLCHECK_CHECKS = [
     "signal fs-shim installed",
     "NULLCHECK: main=caught after a native=caught plain=caught",
@@ -137,6 +148,9 @@ def main() -> int:
     donor = "--donor" in argv             # attach-after-detach mode; see DONOR_CHECKS
     if donor:
         argv.remove("--donor")
+    cycles = "--cycles" in argv           # attach and detach over and over; see CYCLES_CHECKS
+    if cycles:
+        argv.remove("--cycles")
     storm = "--storm" in argv             # concurrent RegisterNatives; see STORM_CHECKS
     if storm:
         argv.remove("--storm")
@@ -158,7 +172,8 @@ def main() -> int:
     if len(argv) != 4:
         sys.stderr.write(
             "usage: run_ndk_art_test.py <acl> <src_root> <android.jar> <ndk.apk> "
-            "[--worker|--donor|--storm|--handler|--nullcheck|--trace|--aaudio|--opensles]\n")
+            "[--worker|--donor|--cycles|--storm|--handler|--nullcheck|--trace|--aaudio|"
+            "--opensles]\n")
         return 2
     acl, src_root, android_jar, ndk_apk = argv
 
@@ -276,6 +291,8 @@ def main() -> int:
             env["ACL_NDK_TEST_WORKER"] = "1"  # the fixture also calls the native off-main-thread
         if donor:
             env["ACL_NDK_TEST_DONOR"] = "1"
+        if cycles:
+            env["ACL_NDK_TEST_CYCLES"] = "1"
         if aaudio:
             env["ACL_NDK_TEST_AAUDIO"] = "1"
             env["ACL_AUDIO"] = "null"  # no sound device needed, and none made to sound
@@ -355,6 +372,18 @@ def main() -> int:
             if c not in out:
                 sys.stderr.write(f"FAIL: missing '{c}'\n")
                 ok = False
+    elif cycles:
+        if p.returncode != 0:
+            sys.stderr.write(f"FAIL: attach and detach cycles: acl exit {p.returncode}\n")
+            ok = False
+        for c in CYCLES_CHECKS + CYCLES_MUST_NOT:
+            if (c in out) != (c in CYCLES_CHECKS):
+                sys.stderr.write(f"FAIL: '{c}' " + ("missing" if c in CYCLES_CHECKS
+                                                  else "present") + "\n")
+                ok = False
+        for ln in out.splitlines():
+            if "CYCLES: " in ln or "too-small stack" in ln:
+                sys.stdout.write(ln[-160:] + "\n")
     elif donor:
         if p.returncode != 0:
             sys.stderr.write(f"FAIL: attach after detach: acl exit {p.returncode}\n")
@@ -396,6 +425,9 @@ def main() -> int:
     elif nullcheck:
         sys.stdout.write("OK: a null dereference in Java was a NullPointerException on three "
                          "threads, with an app library loaded\n")
+    elif cycles:
+        sys.stdout.write("OK: one native thread attached to the VM, called into Java and "
+                         "detached 400 times\n")
     elif donor:
         sys.stdout.write("OK: a native thread that attached after another had detached took a "
                          "native call from Java on its own TCB\n")
