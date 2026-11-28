@@ -1027,6 +1027,7 @@ public class Main extends Activity {
             case 23: orderedBroadcast(); break;
             case 24: launchModes(); break;
             case 25: applicationContextView(); break;
+            case 26: notificationsOn(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1354,6 +1355,22 @@ public class Main extends Activity {
         }
         log(line);
         expect("application context views have ids=true".equals(line), "autofill ids");
+        next();
+    }
+
+    // 26. Whether the app's notifications are on. On Android that is the POST_NOTIFICATIONS
+    //     permission; an app that has the permission and is told they are off asks the user
+    //     to turn them on, to no end.
+    void notificationsOn() {
+        final NotificationManager nm =
+                (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        final boolean permitted = checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        final String line = "notifications permitted=" + permitted + " on="
+                + nm.areNotificationsEnabled() + " importance=" + nm.getImportance();
+        log(line);
+        expect("notifications permitted=true on=true importance=3".equals(line),
+                "notifications on");
         next();
     }
 

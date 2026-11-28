@@ -6475,8 +6475,14 @@ public final class HostBootstrap {
     // INotificationManager translated to the host notification daemon (svc/notify).
     // enqueue → NotifyBridge.post (host Notify), cancel → NotifyBridge.cancel. The app's
     // channels are kept, so it reads back what it created (an app checks a channel's
-    // importance before startForeground); nothing else is done with them. Everything else
-    // defaults.
+    // importance before startForeground); nothing else is done with them. Whether the app's
+    // notifications are on is answered as its POST_NOTIFICATIONS permission is. Everything
+    // else defaults.
+    private static boolean notificationsOn(String pkg) {
+        return HostPermissions.check("android.permission.POST_NOTIFICATIONS", pkg)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
     private static Object makeNotificationHandler(Class<?> iface) {
         final java.util.Map<String, android.app.NotificationChannel> channels =
                 java.util.Collections.synchronizedMap(
@@ -6519,6 +6525,19 @@ public final class HostBootstrap {
                         case "deleteNotificationChannel":           // (pkg, id)
                             channels.remove((String) a[1]);
                             return null;
+                        // NotificationManager.areNotificationsEnabled() and getImportance().
+                        // On Android the first is the POST_NOTIFICATIONS permission, which
+                        // a4l says the app has. Left to the default they said off and
+                        // blocked, against the permission: an app then asks the user to turn
+                        // notifications on, and nothing the user does turns them on
+                        // (Spotify 9's "Turn on notifications" screen, at each start).
+                        case "areNotificationsEnabled":            // (pkg)
+                        case "areNotificationsEnabledForPackage":  // (pkg, uid)
+                            return notificationsOn((String) a[0]);
+                        case "getPackageImportance":               // (pkg)
+                            return notificationsOn((String) a[0])
+                                    ? android.app.NotificationManager.IMPORTANCE_DEFAULT
+                                    : android.app.NotificationManager.IMPORTANCE_NONE;
                         case "getNotificationChannels": {
                             // A ParceledListSlice, never null: NotificationManager calls
                             // getList() on it.
