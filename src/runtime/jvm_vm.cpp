@@ -7921,6 +7921,21 @@ class ArtVm final : public JniVm {
       if (env->RegisterNatives(sf, &destroy, 1) != JNI_OK &&
           env->ExceptionCheck() == JNI_TRUE)
         env->ExceptionClear();
+      // Surface.forceScopedDisconnect() is what a SurfaceView calls after it
+      // has told its callbacks the surface is gone, so that a client that did
+      // not let go of it can connect to it again. Unbound, each time a
+      // SurfaceView with a Surface was hidden or covered the call threw
+      // UnsatisfiedLinkError out of its pre-draw listener or out of an
+      // Activity's onDestroy (Spotify 9, its now-playing screen). There is no
+      // producer connection on this side to cut: 0, no error.
+      const JNINativeMethod disconnect = {
+          const_cast<char*>("nativeForceScopedDisconnect"),
+          const_cast<char*>("(J)I"),
+          reinterpret_cast<void*>(
+              +[](JNIEnv*, jclass, jlong) -> jint { return 0; })};
+      if (env->RegisterNatives(sf, &disconnect, 1) != JNI_OK &&
+          env->ExceptionCheck() == JNI_TRUE)
+        env->ExceptionClear();
       env->DeleteLocalRef(sf);
     }
     if (env->ExceptionCheck() == JNI_TRUE)
@@ -7989,6 +8004,24 @@ class ArtVm final : public JniVm {
         log::i(kTag,
                "android.graphics.HardwareRenderer.nAddObserver/nRemoveObserver "
                "stubbed");
+      // PixelCopy.request(Surface or SurfaceView, Bitmap, ...) copies what a
+      // Surface shows into a Bitmap through nCopySurfaceInto, and hands its
+      // listener the result code. Unbound, the request threw
+      // UnsatisfiedLinkError in the caller: Spotify 9 asks for a video
+      // surface's picture while it binds a list row, and the list's layout
+      // ended there. a4l does not read a Surface's frame back yet, so the
+      // request is answered, with PixelCopy.ERROR_UNKNOWN (1): the listener is
+      // told no copy was made, and the Bitmap is left as it was. Registered
+      // alone, so a framework without it keeps the two above.
+      const JNINativeMethod copy = {
+          const_cast<char*>("nCopySurfaceInto"),
+          const_cast<char*>("(Landroid/view/Surface;IIIIJ)I"),
+          reinterpret_cast<void*>(+[](JNIEnv*, jclass, jobject, jint, jint,
+                                      jint, jint,
+                                      jlong) -> jint { return 1; })};
+      if (env->RegisterNatives(hr, &copy, 1) != JNI_OK &&
+          env->ExceptionCheck() == JNI_TRUE)
+        env->ExceptionClear();
       env->DeleteLocalRef(hr);
     }
     if (env->ExceptionCheck() == JNI_TRUE)
