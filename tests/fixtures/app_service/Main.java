@@ -1026,6 +1026,7 @@ public class Main extends Activity {
             case 22: network(); break;
             case 23: orderedBroadcast(); break;
             case 24: launchModes(); break;
+            case 25: applicationContextView(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1336,6 +1337,24 @@ public class Main extends Activity {
                 next();
             }
         }, 400);
+    }
+
+    // 25. A view made on the application's context, not an Activity's, has an autofill id
+    //     like any other. Compose asks for its view's in the view's constructor: with no
+    //     answer, content an app hosts on the application context was never made.
+    void applicationContextView() {
+        String line;
+        try {
+            final android.view.View a = new android.view.View(getApplicationContext());
+            final android.view.View b = new android.view.View(getApplicationContext());
+            line = "application context views have ids=" + (a.getAutofillId() != null
+                    && !a.getAutofillId().equals(b.getAutofillId()));
+        } catch (Throwable t) {
+            line = "application context views " + t;
+        }
+        log(line);
+        expect("application context views have ids=true".equals(line), "autofill ids");
+        next();
     }
 
     void popupPlaces() {

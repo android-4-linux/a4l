@@ -2201,6 +2201,21 @@ public final class HostBootstrap {
             deliverOrdered(i, last, scheduler, code, data, extras);
         }
 
+        // A view's autofill id comes from its context, and ContextWrapper asks the base for
+        // it. A view made on the application's context, which is this one under the
+        // Application, threw NullPointerException when it was asked for its id. Compose asks
+        // in its view's constructor, so Compose content hosted on the application context
+        // was never made (Spotify 9, three views of its home page). Numbered as Context
+        // numbers them for a view that is not an Activity's: from 0, below
+        // View.LAST_APP_AUTOFILL_ID.
+        private int lastAutofillId = android.view.View.NO_ID;
+        @Override public synchronized int getNextAutofillId() {
+            if (lastAutofillId == android.view.View.LAST_APP_AUTOFILL_ID - 1) {
+                lastAutofillId = android.view.View.NO_ID;
+            }
+            return ++lastAutofillId;
+        }
+
         // Main-thread dispatch: ContextWrapper delegates these to the (null) base, so views that
         // post to the main thread (ListView/RecyclerView.getMainExecutor, etc.) NPE. Back them
         // with the real main Looper.
