@@ -85,6 +85,14 @@ bool plan_launch(const Inputs& in,
 // (the listing's own) is not an error to posix_spawn.
 void spawn_close_from(posix_spawn_file_actions_t* fa, int first);
 
+// Set up `attr` for posix_spawn so that the child starts with no signal
+// blocked, as a program expects. a4l blocks SIGTERM and SIGINT in every
+// thread but one (log/shutdown.h), and a child would otherwise start with the
+// mask of the thread that made it. The caller destroys `attr`. False when it
+// could not be set up; `attr` is then destroyed, and the caller spawns
+// without it.
+bool spawn_unblocked(posix_spawnattr_t* attr);
+
 // Run `program` inside the sandbox of `plan` with `env` as its environment,
 // no standard streams and no system call filter, and wait for it. For a4l's
 // own helpers, which prepare something the app process then only reads; never

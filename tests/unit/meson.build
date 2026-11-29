@@ -134,6 +134,18 @@ if catch2_dep.found()
   # `depends` ensures the fixture is built before the test runs.
   test('unit', unit_tests, env : test_env, depends : fixture_deps)
 
+  # The list of devices a4l closes before the process exits is the process's own, and once
+  # it has begun closing it stays so: a sink opened after that is closed at once. Its test
+  # runs in a process of its own, so that no other unit test opens a device after it.
+  shutdown_test = executable(
+    'acl_shutdown_test',
+    files('shutdown_test.cpp'),
+    include_directories : [config_inc, core_inc],
+    link_with : module_libs,
+    dependencies : [catch2_dep, fmt_dep, jni_dep] + unit_test_deps,
+  )
+  test('shutdown', shutdown_test, env : test_env)
+
   # Isolated JVM integration test (one HotSpot VM per process). Built only when a
   # JDK (have_jni) and javac are available; otherwise it SKIPs at runtime.
   # Use the javac from the SAME java_home as the detected libjvm — a javac from a

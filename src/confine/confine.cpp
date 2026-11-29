@@ -114,7 +114,12 @@ int run_quiet(const std::vector<std::string>& args, std::string* out) {
   argv.push_back(nullptr);
   char* const envp[] = {nullptr};
   pid_t pid = 0;
-  const int rc = ::posix_spawn(&pid, argv[0], &fa, nullptr, argv.data(), envp);
+  posix_spawnattr_t sa;
+  const bool unblocked = spawn_unblocked(&sa);
+  const int rc = ::posix_spawn(&pid, argv[0], &fa, unblocked ? &sa : nullptr,
+                               argv.data(), envp);
+  if (unblocked)
+    posix_spawnattr_destroy(&sa);
   posix_spawn_file_actions_destroy(&fa);
   if (out != nullptr)
     ::close(pipefd[1]);
@@ -590,6 +595,19 @@ void spawn_close_from(posix_spawn_file_actions_t* fa, int first) {
 #endif
 }
 
+bool spawn_unblocked(posix_spawnattr_t* attr) {
+  if (posix_spawnattr_init(attr) != 0)
+    return false;
+  sigset_t none;
+  sigemptyset(&none);
+  if (posix_spawnattr_setsigmask(attr, &none) != 0 ||
+      posix_spawnattr_setflags(attr, POSIX_SPAWN_SETSIGMASK) != 0) {
+    posix_spawnattr_destroy(attr);
+    return false;
+  }
+  return true;
+}
+
 int run_in_sandbox(const Plan& plan,
                    const std::vector<std::string>& program,
                    const std::vector<std::string>& env,
@@ -611,8 +629,12 @@ int run_in_sandbox(const Plan& plan,
   posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
   spawn_close_from(&fa, 3);
   pid_t pid = 0;
-  const int rc =
-      ::posix_spawn(&pid, argv[0], &fa, nullptr, argv.data(), envp.data());
+  posix_spawnattr_t sa;
+  const bool unblocked = spawn_unblocked(&sa);
+  const int rc = ::posix_spawn(&pid, argv[0], &fa, unblocked ? &sa : nullptr,
+                               argv.data(), envp.data());
+  if (unblocked)
+    posix_spawnattr_destroy(&sa);
   posix_spawn_file_actions_destroy(&fa);
   if (rc != 0)
     return -1;

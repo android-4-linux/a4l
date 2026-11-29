@@ -26,11 +26,13 @@
 #include <vector>
 
 #include <alsa/asoundlib.h>
+#include <pthread.h>
 
 #include "audio/alsa_device.h"
 #include "audio/audio.h"
 #include "audio/audio_record.h"
 #include "log/log.h"
+#include "log/shutdown.h"
 
 namespace acl::audio {
 namespace {
@@ -63,26 +65,36 @@ class AlsaSource final : public Source {
   }
 
   void start() override {
-    const std::lock_guard<std::mutex> ctl(ctl_);
-    if (started_ || ring_.empty())
-      return;
     {
-      const std::lock_guard<std::mutex> lk(mu_);
-      head_ = size_ = 0;
-      running_ = true;
-    }
-    const bool silent = !connect();
-    silent_.store(silent, std::memory_order_release);
-    if (silent) {
-      log::w(kTag, "source=alsa: no capture device; recording silence");
-      fallback_->start();
-    } else {
+      const std::lock_guard<std::mutex> ctl(ctl_);
+      if (started_ || ring_.empty())
+        return;
+      {
+        const std::lock_guard<std::mutex> lk(mu_);
+        head_ = size_ = 0;
+        running_ = true;
+      }
+      const bool silent = !connect();
+      silent_.store(silent, std::memory_order_release);
+      started_ = true;
+      if (silent) {
+        log::w(kTag, "source=alsa: no capture device; recording silence");
+        fallback_->start();
+        return;
+      }
       thread_ = std::thread([this] { run(); });
     }
-    started_ = true;
+    // Closed by a4l before the process exits, not by the kernel after. Added
+    // with the lock let go: a process already closing stops this at once.
+    stop_token_ = shutdown::add(
+        +[](void* self) { static_cast<AlsaSource*>(self)->stop(); }, this);
   }
 
+  // Called by the owner and, when the process is ending, by the thread that
+  // ends it. Off the shutdown list first, which waits out a stop that thread
+  // has begun, and only then the lock.
   void stop() override {
+    shutdown::remove(stop_token_.exchange(0));
     const std::lock_guard<std::mutex> ctl(ctl_);
     if (!started_)
       return;
@@ -189,6 +201,9 @@ class AlsaSource final : public Source {
   }
 
   void run() {
+    // This thread waits in the driver: no signal may cut that short.
+    shutdown::keep_signals_out();
+    ::pthread_setname_np(::pthread_self(), "a4l-alsa-in");
     const auto ch = static_cast<std::size_t>(fmt_.channels);
     const std::size_t period = std::max<std::size_t>(
         1, static_cast<std::size_t>(fmt_.sample_rate) / 50);  // 20 ms
@@ -227,7 +242,9 @@ class AlsaSource final : public Source {
   std::unique_ptr<Source> fallback_;
   Format fmt_;
   std::mutex ctl_;  // start()/stop(), which open and close the device
-  std::mutex mu_;   // the ring and running_
+  std::atomic<std::uint64_t> stop_token_{
+      0};          // this source in the shutdown list
+  std::mutex mu_;  // the ring and running_
   std::condition_variable wake_;
   std::vector<std::int16_t> ring_;
   std::size_t head_ = 0;

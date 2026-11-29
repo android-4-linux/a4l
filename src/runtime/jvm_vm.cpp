@@ -75,6 +75,7 @@
 #include "gfx/surface_texture_gl.h"  // SurfaceTexture frames in the app's GL
 #endif
 #include "log/log.h"
+#include "log/shutdown.h"
 #include "ndk/bionic/acl_system_props.h"  // the properties, shared with libandroid
 #include "ndk/bionic_runtime.h"
 #include "ndk/native_bind.h"
@@ -7398,10 +7399,19 @@ class ArtVm final : public JniVm {
     }
 
     std::vector<JavaVMOption> options;
-    options.reserve(option_strings.size());
+    options.reserve(option_strings.size() + 1);
     for (std::string& s : option_strings) {
       options.push_back(JavaVMOption{s.data(), nullptr});
     }
+    // ART calls this from Runtime.exit and Runtime.halt, where it would go on
+    // to exit(): System.exit, and an app that ends itself with killProcess.
+    // The devices the process holds are closed first, and the process ends
+    // here without the VM being torn down, as at the end of a run.
+    static char exit_option[] = "exit";
+    options.push_back(
+        JavaVMOption{exit_option, reinterpret_cast<void*>(+[](jint status) {
+                       shutdown::exit_now(status);
+                     })});
 
     JavaVMInitArgs args{};
     args.version = JNI_VERSION_1_6;
