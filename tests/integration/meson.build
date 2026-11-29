@@ -831,6 +831,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The idle gate on the default present path: a still screen is drawn once, not at every
+    # frame, and a change after it still shows. Needs host ART; SKIPs otherwise, which
+    # includes CI.
+    test(
+      'idle-gate',
+      py3,
+      args : [files('run_idle_gate_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # What ACL_FRAME_STATS reports, and the two savings it measures: an immutable bitmap's
     # draws share its pixels (only a mutable one's are copied, and it still shows its latest
     # pixels), and Skia's compiled GPU programs are kept on disk for the next run, which

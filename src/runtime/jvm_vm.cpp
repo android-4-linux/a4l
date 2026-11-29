@@ -27,6 +27,7 @@
 #include <vector>
 
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <system_error>
@@ -3618,6 +3619,14 @@ static bool present_submit(PresentSession* s,
   ++s->frames;
   return true;
 }
+// A view of the window asked to be drawn again (View.invalidate reaching the
+// window's parent, org.acl.internal.WindowParent). Its new content is recorded
+// only when the frame is drawn, after the idle gate has looked, so the gate
+// takes this as a change too. Cleared by the gate that sees it.
+std::atomic<bool> g_view_invalidated{false};
+void JNICALL PresentDriver_nViewInvalidated(JNIEnv*, jclass) {
+  g_view_invalidated.store(true, std::memory_order_relaxed);
+}
 void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
   auto* s = reinterpret_cast<PresentSession*>(sp);
   if (s == nullptr || !s->presenter)
@@ -4005,9 +4014,32 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
       ~0ull;  // sentinel: first frame always differs -> draws
   static std::uint64_t stat_total = 0, stat_skipped = 0;
   static auto last_full_draw = std::chrono::steady_clock::now();
+  // A frame drawn: remember the scene generation it reflects (incl. this
+  // frame's re-records) and the time, so the idle gate can skip later unchanged
+  // frames until the next real change. Both present paths: the render thread's
+  // returns before the end of this function, and left out it never let the
+  // gate skip a frame, so a still screen was drawn at every vsync.
+  const auto note_drawn = [] {
+    gate_last_gen = scene_gen != nullptr ? scene_gen() : 0;
+    last_full_draw = std::chrono::steady_clock::now();
+  };
   const std::uint64_t gen_before = scene_gen != nullptr ? scene_gen() : 0;
+  // ACL_IDLE_GATE_CHECK: draw every frame, and tell the graphics library which
+  // ones the gate would have skipped. It compares what each of those rendered
+  // with the frame before and logs a difference: a change the gate missed.
+  // "no-views" leaves views' invalidates out of the decision, to see what
+  // they catch.
+  static const char* const gate_check_env = std::getenv("ACL_IDLE_GATE_CHECK");
+  static const bool gate_check = gate_check_env != nullptr;
+  static const bool gate_check_no_views =
+      gate_check && std::strcmp(gate_check_env, "no-views") == 0;
+  static auto gate_check_mark = reinterpret_cast<void (*)(int)>(
+      ::dlsym(RTLD_DEFAULT, "acl_graphics_gate_check_mark"));
+  const bool invalidated =
+      g_view_invalidated.exchange(false, std::memory_order_relaxed) &&
+      !gate_check_no_views;
   const bool scene_changed =
-      (scene_gen == nullptr) || (gen_before != gate_last_gen);
+      (scene_gen == nullptr) || (gen_before != gate_last_gen) || invalidated;
   // Safety backstop: draw at least ~5 Hz even when unchanged, bounding
   // staleness if some rare change source is not yet instrumented (worst case
   // ~200ms, not a permanent freeze).
@@ -4023,7 +4055,9 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
       log::i(kTag, "dirty-stats: {}/{} frames skippable ({}%)", stat_skipped,
              stat_total, stat_total ? stat_skipped * 100 / stat_total : 0);
   }
-  if (idle_gate && !scene_changed && !safety_redraw && fr_pulse == 0) {
+  const bool would_skip =
+      idle_gate && !scene_changed && !safety_redraw && fr_pulse == 0;
+  if (would_skip && !gate_check) {
     s->presenter->keepalive();  // nothing changed since the last drawn frame —
                                 // re-present, skip the draw
     return;
@@ -4158,6 +4192,8 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
                                 // one releases
     return;
   }
+  if (gate_check && gate_check_mark != nullptr)
+    gate_check_mark(would_skip ? 1 : 0);
   if (s->deferred) {
     // Snapshot the just-recorded picture and hand it to the RenderThread; it
     // renders into `bufidx` (gpu_begin clear + replay + flush/copy, incl. the
@@ -4174,13 +4210,16 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
       // can't arm the vsync loop from cold — bootstrap it.
       PresentDmabuf f0{};
       if (s->rthread->render_sync(s->w, s->h, bufidx, &f0) &&
-          present_submit(s, f0, bufidx))
+          present_submit(s, f0, bufidx)) {
         s->rt_bootstrapped = true;
-      else
+        note_drawn();
+      } else {
         s->presenter->keepalive();
+      }
       return;
     }
     s->rthread->post(s->w, s->h, bufidx);
+    note_drawn();  // the render thread draws it; presented at a later tick
     s->presenter->keepalive();  // the RT presents async — keep the vsync loop
                                 // ticking so a later
     return;  // idle tick picks up the completed frame and submits it
@@ -4224,11 +4263,7 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
   if (!present_submit(s, f, bufidx))
     s->presenter->keepalive();  // submit failed (buffer build) — keep the vsync
                                 // loop ticking
-  // Frame drawn: remember the scene generation it reflects (incl. this frame's
-  // re-records) and the time, so the idle gate can skip subsequent unchanged
-  // frames until the next real change.
-  gate_last_gen = scene_gen != nullptr ? scene_gen() : 0;
-  last_full_draw = std::chrono::steady_clock::now();
+  note_drawn();
 }
 void JNICALL PresentDriver_nClose(JNIEnv* env, jclass, jlong sp) {
   auto* s = reinterpret_cast<PresentSession*>(sp);
@@ -4627,6 +4662,8 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nTraverse)},
       {const_cast<char*>("nDrawCancelled"), const_cast<char*>("(J)Z"),
        reinterpret_cast<void*>(PresentDriver_nDrawCancelled)},
+      {const_cast<char*>("nViewInvalidated"), const_cast<char*>("()V"),
+       reinterpret_cast<void*>(PresentDriver_nViewInvalidated)},
       {const_cast<char*>("nMakeVideoSurface"), const_cast<char*>("(JII)J"),
        reinterpret_cast<void*>(PresentDriver_nMakeVideoSurface)},
       {const_cast<char*>("nSetVideoBounds"), const_cast<char*>("(JIIII)V"),
