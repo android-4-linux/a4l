@@ -1359,11 +1359,30 @@ extern "C" long acl_graphics_gpu_begin_frame(int w, int h) {
 //     size = ACL_GPU_DUMP_SEQ_N (default 30). Reconstruct the chronological
 //     order by mtime (newest N files = the last N presents). PPM is
 //     encoder-free.
+//   ACL_GPU_DUMP_ON=<file>   — with ACL_GPU_DUMP: dump only the frame
+//     presented once <file> exists, and remove it. One frame of a long run,
+//     picked when it matters.
+// A dump reads the frame back and writes it out, which takes longer than a
+// frame on a Pi 4: with ACL_GPU_DUMP alone, Spotify's presents were 83 ms
+// apart instead of 16.7. A run that dumps every frame says so once.
 static void maybe_dump_frame() {
   const char* path = std::getenv("ACL_GPU_DUMP");
   const char* seqdir = std::getenv("ACL_GPU_DUMP_SEQ");
-  const bool single = path != nullptr && *path != '\0';
+  bool single = path != nullptr && *path != '\0';
   const bool seq = seqdir != nullptr && *seqdir != '\0';
+  static const char* const on = std::getenv("ACL_GPU_DUMP_ON");
+  const bool on_demand = on != nullptr && *on != '\0';
+  // Whoever removes the file has the request, so a dump is taken once.
+  if (single && on_demand && ::unlink(on) != 0)
+    single = false;
+  static bool warned = false;  // the present thread is the only caller
+  if ((seq || (single && !on_demand)) && !warned) {
+    warned = true;
+    std::fprintf(stderr,
+                 "[acl.gpu] frame dump: every frame is read back and "
+                 "written, which slows presents (ACL_GPU_DUMP_ON dumps one "
+                 "frame on request)\n");
+  }
   if ((!single && !seq) || !g.opt)
     return;
   const int w = g.w, h = g.h;
