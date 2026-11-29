@@ -781,7 +781,7 @@ bool plan_launch(const Inputs& in,
   out.cache_dir = cache_home + "/a4l/" + in.package_dir;
   for (const std::string& d :
        {out.data_dir, out.cache_dir, out.cache_dir + "/android-data",
-        out.cache_dir + "/mesa"}) {
+        out.cache_dir + "/mesa", out.cache_dir + "/gpu"}) {
     if (!make_dirs_private(d, error))
       return false;
   }
@@ -801,9 +801,9 @@ bool plan_launch(const Inputs& in,
   }
 
   // The child's environment: an allowlist, then what the sandbox decides.
-  static constexpr std::array<std::string_view, 6> kSet = {
-      "XDG_DATA_HOME", "XDG_CACHE_HOME",        "ANDROID_DATA",
-      "TMPDIR",        "MESA_SHADER_CACHE_DIR", "XDG_RUNTIME_DIR"};
+  static constexpr std::array<std::string_view, 7> kSet = {
+      "XDG_DATA_HOME",         "XDG_CACHE_HOME",  "ANDROID_DATA",     "TMPDIR",
+      "MESA_SHADER_CACHE_DIR", "XDG_RUNTIME_DIR", "ACL_GPU_CACHE_DIR"};
   for (char** e = environment; e != nullptr && *e != nullptr; ++e) {
     const std::string_view v(*e);
     const std::size_t eq = v.find('=');
@@ -819,6 +819,9 @@ bool plan_launch(const Inputs& in,
   out.env.push_back("XDG_CACHE_HOME=" + cache_home);
   out.env.push_back("ANDROID_DATA=" + out.cache_dir + "/android-data");
   out.env.push_back("MESA_SHADER_CACHE_DIR=" + out.cache_dir + "/mesa");
+  // Skia's compiled GPU programs, kept as Mesa's shaders are, in the app's
+  // own cache: the shared $XDG_CACHE_HOME/a4l/gpu is not writable here.
+  out.env.push_back("ACL_GPU_CACHE_DIR=" + out.cache_dir + "/gpu");
   out.env.emplace_back("TMPDIR=/tmp");
   return true;
 }

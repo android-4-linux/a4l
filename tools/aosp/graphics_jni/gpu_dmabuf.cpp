@@ -22,6 +22,7 @@
 #include <vulkan/vulkan.hpp>
 VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 
+#include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -29,6 +30,7 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -36,6 +38,7 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
@@ -67,7 +70,266 @@ extern "C" struct AclDmabuf {
 
 namespace {
 
+// The GPU programs Skia compiles, kept on disk so that the next run loads them
+// instead of compiling them again, as hwui keeps them (ShaderCache). A first
+// use of an effect otherwise stalls the frame it is drawn in while Skia
+// compiles its program; on the Pi 4 a launch compiles 30 to 55.
+//
+// One file an entry, named by a hash of Skia's key, holding the key itself and
+// a hash of the data, so a hash collision or a damaged file is a miss. Files
+// are written whole to a temporary name and renamed, so a reader never sees
+// half of one. The directory is per GPU, device and driver version, under
+// $XDG_CACHE_HOME/a4l/gpu (ACL_GPU_CACHE_DIR to place it elsewhere,
+// ACL_GPU_CACHE=0 to keep nothing). Entries over 8 MB, and stores once the
+// directory holds 64 MB, are left out. Ganesh calls load and store on the
+// thread that owns the GrContext.
+class DiskShaderCache : public GrContextOptions::PersistentCache {
+ public:
+  // An empty `dir` keeps nothing, and only counts.
+  void open(std::string dir) {
+    dir_ = std::move(dir);
+    if (dir_.empty())
+      return;
+    if (DIR* d = ::opendir(dir_.c_str())) {
+      while (const dirent* e = ::readdir(d)) {
+        struct stat st{};
+        if (e->d_name[0] != '.' &&
+            ::fstatat(::dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISREG(st.st_mode))
+          bytes_on_disk_ += static_cast<std::uint64_t>(st.st_size);
+      }
+      ::closedir(d);
+    }
+  }
+
+  sk_sp<SkData> load(const SkData& key) override {
+    loads.fetch_add(1, std::memory_order_relaxed);
+    if (dir_.empty())
+      return nullptr;
+    const int fd =
+        ::open(path_of(key).c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0)
+      return nullptr;
+    sk_sp<SkData> out;
+    struct stat st{};
+    if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+        st.st_size > static_cast<off_t>(kHeader) &&
+        static_cast<std::uint64_t>(st.st_size) <=
+            kHeader + kMaxKey + kMaxEntry) {
+      std::vector<std::uint8_t> buf(static_cast<std::size_t>(st.st_size));
+      if (read_all(fd, buf.data(), buf.size())) {
+        std::uint32_t magic = 0, key_size = 0, data_size = 0;
+        std::uint64_t data_hash = 0;
+        std::memcpy(&magic, buf.data(), 4);
+        std::memcpy(&key_size, buf.data() + 4, 4);
+        std::memcpy(&data_size, buf.data() + 8, 4);
+        std::memcpy(&data_hash, buf.data() + 12, 8);
+        if (magic == kMagic && key_size == key.size() &&
+            kHeader + std::uint64_t{key_size} + data_size == buf.size() &&
+            std::memcmp(buf.data() + kHeader, key.data(), key_size) == 0 &&
+            fnv1a(buf.data() + kHeader + key_size, data_size) == data_hash) {
+          out =
+              SkData::MakeWithCopy(buf.data() + kHeader + key_size, data_size);
+          hits.fetch_add(1, std::memory_order_relaxed);
+        }
+      }
+    }
+    ::close(fd);
+    return out;
+  }
+
+  void store(const SkData& key, const SkData& data, const SkString&) override {
+    // A program Skia compiled, or the driver's pipeline cache handed over by
+    // storeVkPipelineCacheData (saving_pipelines), which is not a compile.
+    std::atomic<std::uint64_t>& count =
+        saving_pipelines ? pipeline_saves : stores;
+    count.fetch_add(1, std::memory_order_relaxed);
+    if (!saving_pipelines)
+      store_bytes.fetch_add(data.size(), std::memory_order_relaxed);
+    if (dir_.empty() || key.size() > kMaxKey || data.size() > kMaxEntry ||
+        bytes_on_disk_ + kHeader + key.size() + data.size() > kMaxTotal)
+      return;
+    const std::string path = path_of(key);
+    const std::string tmp = path + ".tmp" + std::to_string(::getpid());
+    const int fd =
+        ::open(tmp.c_str(),
+               O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0)
+      return;
+    const std::uint32_t sizes[3] = {kMagic,
+                                    static_cast<std::uint32_t>(key.size()),
+                                    static_cast<std::uint32_t>(data.size())};
+    const std::uint64_t data_hash = fnv1a(data.data(), data.size());
+    std::uint8_t head[kHeader];
+    std::memcpy(head, sizes, sizeof sizes);
+    std::memcpy(head + sizeof sizes, &data_hash, sizeof data_hash);
+    const bool ok = write_all(fd, head, kHeader) &&
+                    write_all(fd, key.data(), key.size()) &&
+                    write_all(fd, data.data(), data.size());
+    ::close(fd);
+    // What a replaced entry took is given back to the budget.
+    struct stat old{};
+    const bool had = ::stat(path.c_str(), &old) == 0 && S_ISREG(old.st_mode);
+    if (ok && ::rename(tmp.c_str(), path.c_str()) == 0) {
+      bytes_on_disk_ += kHeader + key.size() + data.size();
+      if (had && bytes_on_disk_ >= static_cast<std::uint64_t>(old.st_size))
+        bytes_on_disk_ -= static_cast<std::uint64_t>(old.st_size);
+    } else {
+      ::unlink(tmp.c_str());
+    }
+  }
+
+  std::atomic<std::uint64_t> loads{0}, hits{0}, stores{0}, store_bytes{0},
+      pipeline_saves{0};
+  // Set around storeVkPipelineCacheData, on the thread that ends frames.
+  bool saving_pipelines = false;
+
+ private:
+  static constexpr std::uint32_t kMagic = 0x53344134;  // "4A4S"
+  // Magic, key size and data size (32 bits each), then the data's FNV-1a.
+  static constexpr std::uint64_t kHeader = 20;
+  static constexpr std::uint64_t kMaxKey = 64 * 1024;
+  static constexpr std::uint64_t kMaxEntry = 8 * 1024 * 1024;
+  static constexpr std::uint64_t kMaxTotal = 64 * 1024 * 1024;
+
+  static std::uint64_t fnv1a(const void* p, std::size_t n) {
+    std::uint64_t h = 1469598103934665603ull;
+    const auto* b = static_cast<const std::uint8_t*>(p);
+    for (std::size_t i = 0; i < n; ++i)
+      h = (h ^ b[i]) * 1099511628211ull;
+    return h;
+  }
+  // The key's hash names the file; the key stored in it is what is checked.
+  std::string path_of(const SkData& key) const {
+    char name[24];
+    std::snprintf(
+        name, sizeof name, "/%016llx",
+        static_cast<unsigned long long>(fnv1a(key.data(), key.size())));
+    return dir_ + name;
+  }
+  static bool read_all(int fd, void* p, std::size_t n) {
+    auto* b = static_cast<std::uint8_t*>(p);
+    while (n > 0) {
+      const ssize_t r = ::read(fd, b, n);
+      if (r <= 0) {
+        if (r < 0 && errno == EINTR)
+          continue;
+        return false;
+      }
+      b += r;
+      n -= static_cast<std::size_t>(r);
+    }
+    return true;
+  }
+  static bool write_all(int fd, const void* p, std::size_t n) {
+    const auto* b = static_cast<const std::uint8_t*>(p);
+    while (n > 0) {
+      const ssize_t r = ::write(fd, b, n);
+      if (r <= 0) {
+        if (r < 0 && errno == EINTR)
+          continue;
+        return false;
+      }
+      b += r;
+      n -= static_cast<std::size_t>(r);
+    }
+    return true;
+  }
+
+  std::string dir_;
+  std::uint64_t bytes_on_disk_ = 0;
+};
+DiskShaderCache g_shader_cache;
+
+// Hands the driver's pipeline cache to Skia to store, as hwui does after
+// frames: when programs have been compiled since it last did, and at most
+// every 120 frames. The save itself is not counted as a compile, or each save
+// would call for the next. Called by the thread that ends frames.
+void maybe_store_pipeline_cache(GrDirectContext* gr) {
+  static std::uint64_t frames = 0, compiled_at = 0;
+  if (++frames % 120 != 0)
+    return;
+  const std::uint64_t compiled =
+      g_shader_cache.stores.load(std::memory_order_relaxed);
+  if (compiled == compiled_at)
+    return;
+  compiled_at = compiled;
+  g_shader_cache.saving_pipelines = true;
+  gr->storeVkPipelineCacheData();
+  g_shader_cache.saving_pipelines = false;
+}
+const bool g_frame_stats = std::getenv("ACL_FRAME_STATS") != nullptr;
+
+// ACL_FRAME_STATS: where a frame's end goes, averaged over 120 frames: the
+// replay of the recorded frame onto the GPU canvas (CPU), the flush and the
+// wait for the GPU to finish it, and the copy into the dma-buf with its wait.
+// Called on whichever thread ends frames (the RenderThread when deferred).
+void note_frame_end(std::chrono::steady_clock::duration replay,
+                    std::chrono::steady_clock::duration render,
+                    std::chrono::steady_clock::duration copy) {
+  static std::uint64_t n = 0;
+  static double replay_ms = 0, render_ms = 0, copy_ms = 0, worst_ms = 0;
+  const auto ms = [](std::chrono::steady_clock::duration d) {
+    return std::chrono::duration<double, std::milli>(d).count();
+  };
+  replay_ms += ms(replay);
+  render_ms += ms(render);
+  copy_ms += ms(copy);
+  worst_ms = std::max(worst_ms, ms(replay) + ms(render) + ms(copy));
+  if (++n % 120 != 0)
+    return;
+  std::fprintf(stderr,
+               "[acl.gfx] gpu-stats: 120 frames: replay %.2fms, flush+GPU "
+               "%.2fms, copy+wait %.2fms avg; worst frame end %.1fms\n",
+               replay_ms / 120, render_ms / 120, copy_ms / 120, worst_ms);
+  replay_ms = render_ms = copy_ms = worst_ms = 0;
+}
+
 #define VKD VULKAN_HPP_DEFAULT_DISPATCHER  // the one dispatcher everything uses
+
+// mkdir -p, each level this user's alone (0700). False if the last is not a
+// directory.
+bool make_dirs(const std::string& path) {
+  for (std::size_t i = 1; i <= path.size(); ++i) {
+    if (i == path.size() || path[i] == '/') {
+      const std::string part = path.substr(0, i);
+      if (::mkdir(part.c_str(), 0700) != 0 && errno != EEXIST)
+        return false;
+    }
+  }
+  struct stat st{};
+  return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// The cache directory for this GPU and driver, made if missing; empty when
+// the cache is off or no directory can be had.
+std::string shader_cache_dir(VkPhysicalDevice phys) {
+  const char* off = std::getenv("ACL_GPU_CACHE");
+  if (off != nullptr && std::strcmp(off, "0") == 0)
+    return {};
+  std::string base;
+  if (const char* d = std::getenv("ACL_GPU_CACHE_DIR"); d != nullptr && *d)
+    base = d;
+  else if (const char* x = std::getenv("XDG_CACHE_HOME"); x != nullptr && *x)
+    base = std::string(x) + "/a4l/gpu";
+  else if (const char* h = std::getenv("HOME"); h != nullptr && *h)
+    base = std::string(h) + "/.cache/a4l/gpu";
+  else
+    return {};
+  VkPhysicalDeviceProperties p{};
+  VKD.vkGetPhysicalDeviceProperties(phys, &p);
+  // The pipeline cache UUID changes with the driver build, the version with
+  // its release: either makes a new directory, and the old one is left.
+  char id[96];
+  int n = std::snprintf(id, sizeof id, "/v2-%04x-%04x-%08x-", p.vendorID,
+                        p.deviceID, p.driverVersion);
+  for (int i = 0;
+       i < VK_UUID_SIZE && n > 0 && n + 2 < static_cast<int>(sizeof id); ++i)
+    n += std::snprintf(id + n, sizeof id - static_cast<std::size_t>(n), "%02x",
+                       p.pipelineCacheUUID[i]);
+  const std::string dir = base + id;
+  return make_dirs(dir) ? dir : std::string();
+}
 
 // The present format. ARGB (not XRGB) so the compositor honors the alpha
 // channel: the video SurfaceView hole-punch clears its rect to transparent and
@@ -713,7 +975,13 @@ bool ensure_ready(int w, int h) {
   // conversion, with which it draws a decoder's frame as it is.
   bc.fDeviceFeatures2 = g.features2;
   bc.fGetProc = gp;
-  g.gr = GrDirectContext::MakeVulkan(bc);
+  GrContextOptions options;
+  const std::string cache_dir = shader_cache_dir(g.phys);
+  if (!cache_dir.empty() || g_frame_stats) {
+    g_shader_cache.open(cache_dir);
+    options.fPersistentCache = &g_shader_cache;
+  }
+  g.gr = GrDirectContext::MakeVulkan(bc, options);
   if (!g.gr) {
     std::fprintf(stderr, "acl-gpu: MakeVulkan fail\n");
     return false;
@@ -1203,14 +1471,22 @@ extern "C" bool acl_graphics_gpu_end_frame(int buffer_index, AclDmabuf* out) {
   Target& t = g.targets[buffer_index];
   if (!t.allocated && !make_target(t, g.w, g.h))
     return false;
+  using Clock = std::chrono::steady_clock;
+  const Clock::time_point t0 = Clock::now();
   acl_graphics_present_replay_onto(g.opt->getCanvas());
+  const Clock::time_point t1 = Clock::now();
   GrBackendSurfaceMutableState toSrc(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                      g.qfam);
   g.opt->flush(GrFlushInfo{}, &toSrc);
   g.gr->submit(/*syncCpu=*/true);
+  const Clock::time_point t2 = Clock::now();
   maybe_dump_frame();
+  const Clock::time_point t3 = Clock::now();
   if (!copy_to_dmabuf(t))
     return false;
+  if (g_frame_stats)
+    note_frame_end(t1 - t0, t2 - t1, Clock::now() - t3);
+  maybe_store_pipeline_cache(g.gr.get());
   *out = t.info;
   return out->fd >= 0;
 }
@@ -1656,4 +1932,20 @@ void acl_gpu_release_frame(GrDirectContext* ctx, const sk_sp<SkImage>& img) {
   ctx->setBackendTextureState(
       bt, GrBackendSurfaceMutableState(VK_IMAGE_LAYOUT_GENERAL,
                                        VK_QUEUE_FAMILY_EXTERNAL));
+}
+
+// The shader cache counts for the gfx-stats line (graphics_jni.cpp): loads
+// asked for and found, programs compiled (stored) and their bytes, and the
+// driver pipeline cache's saves.
+extern "C" void acl_gpu_shader_cache_stats(std::uint64_t* loads,
+                                           std::uint64_t* hits,
+                                           std::uint64_t* stores,
+                                           std::uint64_t* store_bytes,
+                                           std::uint64_t* pipeline_saves) {
+  *loads = g_shader_cache.loads.load(std::memory_order_relaxed);
+  *hits = g_shader_cache.hits.load(std::memory_order_relaxed);
+  *stores = g_shader_cache.stores.load(std::memory_order_relaxed);
+  *store_bytes = g_shader_cache.store_bytes.load(std::memory_order_relaxed);
+  *pipeline_saves =
+      g_shader_cache.pipeline_saves.load(std::memory_order_relaxed);
 }

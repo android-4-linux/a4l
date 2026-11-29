@@ -126,6 +126,36 @@ struct AclPaint {
   bool devKern = false;
 };
 
+// ACL_FRAME_STATS: the images bitmap draws make, and how many of them copy the
+// bitmap's pixels (Skia copies a bitmap that is not marked immutable). Reset
+// with each gfx-stats line.
+std::atomic<std::uint64_t> g_bitmap_images{0};
+std::atomic<std::uint64_t> g_bitmap_copies{0};
+std::atomic<std::uint64_t> g_bitmap_copy_bytes{0};
+
+// The image a bitmap draw records, counted.
+//
+// An immutable Bitmap (what BitmapFactory and ImageDecoder return, an
+// immutable copy, one after Bitmap.setImmutable) has its SkBitmap marked
+// immutable here, the first time it is drawn. Skia then shares its pixels
+// instead of copying them into each image, and every image of it carries the
+// pixels' ID, so the GPU texture made for the first is used by the rest across
+// re-records, as hwui shares an immutable bitmap. Pixels written after all
+// (Bitmap.copyPixelsFromBuffer does not check mutability, here as on Android)
+// get a new ID when written, so later draws upload them again. A mutable
+// bitmap is still copied into each image.
+sk_sp<SkImage> image_of(AclBitmap& b) {
+  if (b.immutable && !b.bitmap.isImmutable() && b.bitmap.getPixels() != nullptr)
+    b.bitmap.setImmutable();
+  g_bitmap_images.fetch_add(1, std::memory_order_relaxed);
+  if (!b.bitmap.isImmutable()) {
+    g_bitmap_copies.fetch_add(1, std::memory_order_relaxed);
+    g_bitmap_copy_bytes.fetch_add(b.bitmap.computeByteSize(),
+                                  std::memory_order_relaxed);
+  }
+  return SkImage::MakeFromBitmap(b.bitmap);
+}
+
 // The sampling a bitmap drawn with `ap` gets: linear when the paint has
 // FILTER_BITMAP_FLAG (Java's default paint does), nearest otherwise and with
 // no paint, as hwui samples.
@@ -1223,7 +1253,7 @@ void Bitmap_nativeSetHasAlpha(JNIEnv*,
 
 void Bitmap_nativeErase(JNIEnv*, jclass, jlong ptr, jint color) {
   auto* w = reinterpret_cast<AclBitmap*>(ptr);
-  if (w != nullptr)
+  if (w != nullptr && !w->immutable)  // Bitmap.eraseColor refuses as well
     w->bitmap.eraseColor(static_cast<SkColor>(color));
 }
 
@@ -2151,7 +2181,7 @@ void Canvas_nDrawBitmap(JNIEnv*,
   if (c == nullptr || b == nullptr)
     return;
   auto* ap = reinterpret_cast<AclPaint*>(paint);
-  if (sk_sp<SkImage> img = SkImage::MakeFromBitmap(b->bitmap))
+  if (sk_sp<SkImage> img = image_of(*b))
     c->drawImage(img.get(), left, top, bitmap_sampling(ap),
                  ap != nullptr ? &ap->paint : nullptr);
 }
@@ -2179,7 +2209,7 @@ void Canvas_nDrawBitmapRect(JNIEnv*,
   if (c == nullptr || b == nullptr)
     return;
   auto* ap = reinterpret_cast<AclPaint*>(paint);
-  if (sk_sp<SkImage> img = SkImage::MakeFromBitmap(b->bitmap))
+  if (sk_sp<SkImage> img = image_of(*b))
     c->drawImageRect(img.get(), SkRect::MakeLTRB(sl, st, sr, sb),
                      SkRect::MakeLTRB(dl, dt, dr, db), bitmap_sampling(ap),
                      ap != nullptr ? &ap->paint : nullptr,
@@ -2207,7 +2237,7 @@ void Canvas_nDrawBitmapMatrix(JNIEnv*,
     return;
   auto* ap = reinterpret_cast<AclPaint*>(paint);
   auto* mat = reinterpret_cast<SkMatrix*>(matrixHandle);
-  sk_sp<SkImage> img = SkImage::MakeFromBitmap(b->bitmap);
+  sk_sp<SkImage> img = image_of(*b);
   if (img == nullptr)
     return;
   SkAutoCanvasRestore acr(c, true);
@@ -3667,8 +3697,35 @@ extern "C" void acl_graphics_set_punch_hole(jlong node, int on) {
 // until its force_epoch reaches the current epoch, i.e. exactly once per frame;
 // see AclRenderNode::force_epoch.
 std::atomic<std::uint64_t> g_frame_epoch{1};
+extern "C" void acl_gpu_shader_cache_stats(std::uint64_t* loads,
+                                           std::uint64_t* hits,
+                                           std::uint64_t* stores,
+                                           std::uint64_t* store_bytes,
+                                           std::uint64_t* pipeline_saves);
 extern "C" void acl_graphics_frame_tick() {
-  g_frame_epoch.fetch_add(1, std::memory_order_relaxed);
+  const std::uint64_t frame =
+      g_frame_epoch.fetch_add(1, std::memory_order_relaxed) + 1;
+  // ACL_FRAME_STATS: every 120 frames, what bitmap draws copied and what the
+  // GPU compiled, beside the runtime's frame-stats and jank-stats lines.
+  static const bool stats = std::getenv("ACL_FRAME_STATS") != nullptr;
+  if (!stats || frame % 120 != 0)
+    return;
+  std::uint64_t loads = 0, hits = 0, stores = 0, store_bytes = 0, saves = 0;
+  acl_gpu_shader_cache_stats(&loads, &hits, &stores, &store_bytes, &saves);
+  const std::uint64_t images = g_bitmap_images.exchange(0);
+  const std::uint64_t copies = g_bitmap_copies.exchange(0);
+  const std::uint64_t bytes = g_bitmap_copy_bytes.exchange(0);
+  std::fprintf(stderr,
+               "[acl.gfx] gfx-stats: 120 frames: %llu bitmap images, %llu "
+               "copied (%.1f MB); since start %llu programs compiled "
+               "(%.1f KB), %llu of %llu cache loads found, pipeline cache "
+               "saved %llu times\n",
+               static_cast<unsigned long long>(images),
+               static_cast<unsigned long long>(copies), bytes / 1048576.0,
+               static_cast<unsigned long long>(stores), store_bytes / 1024.0,
+               static_cast<unsigned long long>(hits),
+               static_cast<unsigned long long>(loads),
+               static_cast<unsigned long long>(saves));
 }
 // Safety fallback: ACL_FORCE_ONESHOT=0 restores the old force_record behavior
 // (report invalid on EVERY visit). That is exponential (a node re-records once
@@ -7259,7 +7316,7 @@ void Canvas_nDrawNinePatch(JNIEnv*,
   lattice.fColors = nullptr;
   lattice.fBounds = nullptr;
   auto* ap = reinterpret_cast<AclPaint*>(paintHandle);
-  sk_sp<SkImage> img = SkImage::MakeFromBitmap(b->bitmap);
+  sk_sp<SkImage> img = image_of(*b);
   if (img == nullptr)
     return;
   // A nine-patch of another density than the canvas's is drawn scaled by
