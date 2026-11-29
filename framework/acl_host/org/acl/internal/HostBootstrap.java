@@ -5619,14 +5619,30 @@ public final class HostBootstrap {
             Class<?> wmgCls = Class.forName("android.view.WindowManagerGlobal");
             Object wmg = wmgCls.getMethod("getInstance").invoke(null);
             java.util.List<?> roots = (java.util.List<?>) getField(wmgCls, wmg, "mRoots");
-            if (roots != null) {
-                for (Object root : new java.util.ArrayList<>(roots)) {
-                    sSeenRoots.put(root, Boolean.TRUE);
-                    neuterViewRoot(root);
-                }
+            final java.util.List<Object> now =
+                    roots != null ? new java.util.ArrayList<>(roots) : new java.util.ArrayList<>();
+            // A window added or taken away changes the frame, though nothing in it has.
+            if (!sameRoots(now, sLastRoots)) {
+                sLastRoots = now;
+                PresentDriver.viewInvalidated();
+            }
+            for (Object root : now) {
+                sSeenRoots.put(root, Boolean.TRUE);
+                neuterViewRoot(root);
             }
         } catch (Throwable ignored) {}
         clearLeftBarriers();
+    }
+
+    // The added windows' ViewRootImpls at the last frame. Main thread.
+    private static java.util.List<Object> sLastRoots = new java.util.ArrayList<>();
+
+    private static boolean sameRoots(java.util.List<Object> a, java.util.List<Object> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            if (a.get(i) != b.get(i)) return false;
+        }
+        return true;
     }
 
     // Each window's ViewRootImpl a4l has cancelled traversals for, so that a barrier one left
@@ -5709,6 +5725,9 @@ public final class HostBootstrap {
         try {
             Class<?> vriCls = Class.forName("android.view.ViewRootImpl");
             if (!Boolean.TRUE.equals(getField(vriCls, vri, "mTraversalScheduled"))) return;  // nothing pending
+            // A view of the window asked to be drawn or laid out again: the frame is drawn,
+            // as a4l draws added windows itself.
+            PresentDriver.viewInvalidated();
             // Cancel the pending Choreographer traversal callback so performTraversals never runs.
             Object choreo = getField(vriCls, vri, "mChoreographer");
             Object traversalRunnable = getField(vriCls, vri, "mTraversalRunnable");

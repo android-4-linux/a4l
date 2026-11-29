@@ -22,9 +22,10 @@ import android.view.accessibility.AccessibilityEvent;
  * (onVisibilityAggregated). Spotify's watch feed starts a video only for a view that is
  * shown, and its video page stayed on its loading placeholder.
  *
- * a4l measures, lays out and draws the window itself every frame, so what a view asks of its
- * window (a layout, a redraw) needs nothing done here. What a view asks it, it answers as
- * ViewRootImpl does: the window's bounds, and the default directions.
+ * a4l measures and lays out the window itself every frame, so a layout a view asks for needs
+ * nothing done here. A redraw it asks for is passed on: a4l skips the frames in which nothing
+ * changed, and a view's new content is only recorded when the frame is drawn. What a view asks
+ * it, it answers as ViewRootImpl does: the window's bounds, and the default directions.
  */
 final class WindowParent implements ViewParent {
     private final View mDecor;
@@ -41,10 +42,18 @@ final class WindowParent implements ViewParent {
 
     @Override public void requestTransparentRegion(View child) {}
 
-    @Override public void invalidateChild(View child, Rect r) {}
+    @Override public void invalidateChild(View child, Rect r) {
+        PresentDriver.viewInvalidated();
+    }
 
     @Override public ViewParent invalidateChildInParent(int[] location, Rect r) {
+        PresentDriver.viewInvalidated();
         return null;
+    }
+
+    // Where a view's invalidate() ends up when the window draws with display lists.
+    @Override public void onDescendantInvalidated(View child, View target) {
+        PresentDriver.viewInvalidated();
     }
 
     @Override public ViewParent getParent() {

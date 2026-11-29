@@ -76,6 +76,7 @@ public final class PresentDriver {
     private static native long nMaybeDeliverVsync(long s);
     private static native void nTraverse(long s);         // beginFrame -> measure/layout/draw -> submit
     private static native boolean nDrawCancelled(long s); // the traversal stopped at a pre-draw listener
+    private static native void nViewInvalidated();         // a view asked to be drawn again
     private static native void nClose(long s);            // tear down presenter + release refs
 
     // Video HW-plane: create a MediaCodec-decodable producer Surface handle (ReaderCtx) for an app's
@@ -211,6 +212,14 @@ public final class PresentDriver {
     // present loop runs on the app's main looper, and InputMethodManager.showSoftInput is called on
     // that same thread, so nSetImeVisible reaches the presenter's text-input on the present thread.
     static volatile long sSession = 0L;
+
+    /**
+     * A view of the window asked to be drawn again (WindowParent): the next frame is drawn even
+     * though nothing it records has changed yet. Without a window open there is no frame.
+     */
+    static void viewInvalidated() {
+        if (sSession != 0L) nViewInvalidated();
+    }
 
     /** Show/hide the compositor's on-screen keyboard for the current window (no-op if none open). */
     public static void setImeVisible(boolean visible) {
