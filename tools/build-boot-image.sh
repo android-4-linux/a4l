@@ -100,7 +100,7 @@ ISA=x86_64
 IMGDIR="$OUT/$ISA"
 mkdir -p "$IMGDIR"
 printf 'building boot image for %d bootclasspath jars\n  -> %s\n' "${#BCP[@]}" "$IMGDIR/boot.art" >&2
-rm -f "$IMGDIR"/boot*.art "$IMGDIR"/boot*.oat "$IMGDIR"/boot*.vdex 2>/dev/null
+rm -f "$IMGDIR"/boot*.art "$IMGDIR"/boot*.oat "$IMGDIR"/boot*.vdex "$IMGDIR"/boot.bcp 2>/dev/null
 
 # The boot image is multi-image: dex2oat rejects --single-image for a primary boot image on host,
 # and names each component after its jar basename. All six framework modules build to a file called
@@ -130,6 +130,9 @@ if [ "$rc" -ne 0 ] || [ ! -f "$IMGDIR/boot.art" ]; then
   printf 'dex2oat failed (rc=%s); a4l runs imageless\n' "$rc" >&2
   exit 1
 fi
+# The bootclasspath it was built for, which dex2oat needs to compile an app against it
+# (run-apk.sh, ACL_AOT).
+printf '%s\n' "$BCP_JOINED" > "$IMGDIR/boot.bcp"
 printf 'boot image built:\n' >&2
 ls -la "$IMGDIR"/boot.art "$IMGDIR"/boot.oat 2>/dev/null >&2
 printf '\nrun-apk.sh uses it (ACL_ART_BOOT_IMAGE=%s)\n' "$OUT/boot.art" >&2

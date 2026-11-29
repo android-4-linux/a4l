@@ -100,8 +100,9 @@ def main():
             "[Desktop Entry]",
             "Type=Application",
             NAME,
-            'Exec="env" "ACL_ART_HOME=' + home + '" "ACL_RUN_TIMEOUT=0" "ACL_PRESENT_GPU=1" "'
-            + os.path.join(src_root, "tools/run-apk.sh") + '" ' + quoted_apk + ' "--present"',
+            'Exec="env" "ACL_ART_HOME=' + home + '" "ACL_RUN_TIMEOUT=0" "ACL_AOT=1" '
+            + '"ACL_PRESENT_GPU=1" "' + os.path.join(src_root, "tools/run-apk.sh") + '" '
+            + quoted_apk + ' "--present"',
             f"StartupWMClass={PACKAGE}",
             "Terminal=false",
             f"X-A4L-Package={PACKAGE}",

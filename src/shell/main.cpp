@@ -41,6 +41,7 @@
 #include "pkg/apk.h"
 #include "pkg/apk_stage.h"
 #include "pkg/apk_verify.h"
+#include "pkg/art_profile.h"
 #include "pkg/manifest.h"
 #include "runtime/vm.h"
 #include "wm/present.h"
@@ -53,7 +54,13 @@ namespace {
 constexpr std::string_view kTag = "acl";
 
 // Exit codes.
-enum : int { kOk = 0, kUsage = 1, kBackendUnavailable = 2, kRuntimeError = 3 };
+enum : int {
+  kOk = 0,
+  kUsage = 1,
+  kBackendUnavailable = 2,
+  kRuntimeError = 3,
+  kNoProfile = 4,  // a4l profile: the APK carries no baseline profile
+};
 
 void print_version() {
   std::printf("a4l %s\n", ACL_VERSION);
@@ -78,6 +85,14 @@ void print_usage() {
       "  verify <app.apk>     check the APK's v2/v3 signature and print its "
       "signer\n"
       "                       certificate digest; exit 0 only if it verifies\n"
+      "  profile <app.apk> <out.prof> [--location=<path>]\n"
+      "                       write the APK's baseline profile as the ART app "
+      "profile\n"
+      "                       dex2oat reads (speed-profile); --location is the "
+      "path\n"
+      "                       the app runs from, if not the APK's; exit 4 if "
+      "the APK\n"
+      "                       has no profile\n"
       "  tone [options]       play a test tone through the audio backend "
       "(manual\n"
       "                       audio check); streams to PipeWire, else silent "
@@ -297,6 +312,64 @@ bool admit_verified_copy(std::optional<acl::pkg::Apk>& apk,
   // until this process exits.
   apk = std::move(res.staged->apk);
   return true;
+}
+
+int cmd_profile(const std::vector<std::string>& args) {
+  std::string apk_path, out_path, location;
+  for (const std::string& a : args) {
+    std::string v;
+    if (match_opt(a, "--location", v)) {
+      location = v;
+    } else if (!a.empty() && a[0] == '-') {
+      std::fprintf(stderr, "profile: unknown option '%s'\n", a.c_str());
+      return kUsage;
+    } else if (apk_path.empty()) {
+      apk_path = a;
+    } else if (out_path.empty()) {
+      out_path = a;
+    } else {
+      std::fprintf(stderr, "profile: unexpected argument '%s'\n", a.c_str());
+      return kUsage;
+    }
+  }
+  if (apk_path.empty() || out_path.empty()) {
+    std::fprintf(stderr, "profile: expected <app.apk> <out.prof>\n");
+    return kUsage;
+  }
+  if (location.empty())
+    location = apk_path;
+  acl::pkg::ZipError zerr;
+  auto apk = acl::pkg::Apk::open(apk_path, zerr);
+  if (!apk.has_value()) {
+    std::fprintf(stderr, "profile: cannot open %s: %s\n", apk_path.c_str(),
+                 zerr.message.c_str());
+    return kRuntimeError;
+  }
+  std::string error;
+  auto prof = acl::pkg::art_profile_from_apk(*apk, location, error);
+  if (!prof.has_value()) {
+    if (error.empty()) {
+      std::fprintf(stderr, "profile: %s has no baseline profile\n",
+                   apk_path.c_str());
+      return kNoProfile;
+    }
+    std::fprintf(stderr, "profile: %s: %s\n", apk_path.c_str(), error.c_str());
+    return kRuntimeError;
+  }
+  std::ofstream out(out_path, std::ios::binary | std::ios::trunc);
+  out.write(reinterpret_cast<const char*>(prof->bytes.data()),
+            static_cast<std::streamsize>(prof->bytes.size()));
+  out.close();
+  if (!out) {
+    std::fprintf(stderr, "profile: cannot write %s\n", out_path.c_str());
+    std::remove(out_path.c_str());
+    return kRuntimeError;
+  }
+  std::fprintf(stderr,
+               "profile: %zu classes, %zu methods in %zu dex files "
+               "(%zu entries for other dex files left out)\n",
+               prof->classes, prof->methods, prof->dex_files, prof->skipped);
+  return kOk;
 }
 
 int cmd_verify(const std::vector<std::string>& args) {
@@ -1356,6 +1429,9 @@ int main(int argc, char** argv) {
   }
   if (cmd == "verify") {
     return cmd_verify({args.begin() + 1, args.end()});
+  }
+  if (cmd == "profile") {
+    return cmd_profile({args.begin() + 1, args.end()});
   }
   if (cmd == "tone") {
     return cmd_tone({args.begin() + 1, args.end()});

@@ -67,6 +67,29 @@ TEST_CASE("Apk inflates DEFLATE and copies STORED entries", "[pkg]") {
   CHECK(out.size() == dex2->uncomp_size);
 }
 
+TEST_CASE("Apk reads the head of an entry without the rest", "[pkg]") {
+  const std::string path = fixture_path();
+  if (path.empty())
+    SKIP("ACL_FIXTURE_APK not set");
+
+  ZipError err;
+  auto apk = Apk::open(path, err);
+  REQUIRE(apk.has_value());
+  for (const char* name : {"classes2.dex", "META-INF/MANIFEST.MF"}) {
+    const Apk::Entry* e = apk->find(name);
+    REQUIRE(e != nullptr);
+    std::vector<std::uint8_t> all, head;
+    REQUIRE(apk->read(*e, all, err));
+    REQUIRE(apk->read_head(*e, 16, head, err));
+    CHECK(head == std::vector<std::uint8_t>(all.begin(), all.begin() + 16));
+    // Asked for more than there is, it gives all of it.
+    REQUIRE(apk->read_head(*e, all.size() + 100, head, err));
+    CHECK(head == all);
+  }
+  CHECK(apk->find("classes2.dex")->method ==
+        8);  // the deflated case is covered
+}
+
 TEST_CASE("Apk enumerates distinct native ABIs, sorted", "[pkg]") {
   const std::string path = fixture_path();
   if (path.empty())

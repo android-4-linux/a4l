@@ -65,6 +65,12 @@ class Apk {
             std::vector<std::uint8_t>& out,
             ZipError& out_error) const;
 
+  // The first `n` bytes of `entry`, or all of it if shorter, inflating no
+  // more than that: a dex header without the dex file.
+  bool read_head(const Entry& entry,
+                 std::size_t n,
+                 std::vector<std::uint8_t>& out,
+                 ZipError& out_error) const;
   // Convenience: read a named entry, or nullopt if missing/failed.
   std::optional<std::vector<std::uint8_t>> read(std::string_view name,
                                                 ZipError& out_error) const;

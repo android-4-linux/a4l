@@ -6,7 +6,8 @@
 # binary-XML manifest parsing move to libandroidfw when it is vendored.
 module_libs += static_library(
   'acl_pkg',
-  files('pkg.cpp', 'apk.cpp', 'apk_stage.cpp', 'apk_verify.cpp', 'crypto_dl.cpp', 'manifest.cpp'),
+  files('pkg.cpp', 'apk.cpp', 'apk_stage.cpp', 'apk_verify.cpp', 'art_profile.cpp', 'crypto_dl.cpp',
+        'manifest.cpp'),
   include_directories : [config_inc, core_inc],
   # libcrypto's headers only. It is loaded at run time (crypto_dl.cpp), never linked: a NEEDED
   # entry would put OpenSSL ahead of the BoringSSL that host ART loads into the same process.
