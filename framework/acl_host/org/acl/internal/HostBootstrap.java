@@ -2488,6 +2488,27 @@ public final class HostBootstrap {
     // Fully-qualified class name -> the declaration. Written once by installContentProviders.
     static final java.util.Map<String, Declared> sDeclared =
             java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, Declared>());
+    // An <activity> or <activity-alias> the manifest declares, as PackageManager reports it.
+    // Not exported unless it says so, or, saying nothing, has an <intent-filter>.
+    static final class DeclaredActivity {
+        final String permission;
+        final boolean enabled;
+        final String target;  // an alias's targetActivity; null for an <activity>
+        final boolean exportedSaid;
+        volatile boolean exported;  // set again on an <intent-filter> while the scan runs
+        DeclaredActivity(String permission, boolean enabled, String target,
+                boolean exportedSaid, boolean exported) {
+            this.permission = permission;
+            this.enabled = enabled;
+            this.target = target;
+            this.exportedSaid = exportedSaid;
+            this.exported = exported;
+        }
+    }
+    // Fully-qualified name (an alias's own) -> the declaration. Written with sDeclared.
+    static final java.util.Map<String, DeclaredActivity> sActivities =
+            java.util.Collections.synchronizedMap(
+                    new java.util.LinkedHashMap<String, DeclaredActivity>());
     // The manifest's components are in sDeclared: one that is not there is not in the app.
     static volatile boolean sManifestRead;
 
@@ -2889,6 +2910,10 @@ public final class HostBootstrap {
         // launch itself is routed to the xdg Email portal. Everything else stays unresolved (null/empty),
         // matching StubPackageManager -- acl hosts no other external Activities.
         @Override public android.content.pm.ResolveInfo resolveActivity(android.content.Intent intent, int flags) {
+            final java.util.List<android.content.pm.ResolveInfo> own =
+                    queryOwnActivities(intent, flags);
+            if (!own.isEmpty()) return own.get(0);
+            if (intent != null && intent.getComponent() != null) return null;
             if (isEmailIntent(intent)) return emailResolveInfo();
             // A web link has a handler too, the host's: an app that asks before it opens one
             // (and does nothing when there is none) goes on to start it.
@@ -2896,6 +2921,9 @@ public final class HostBootstrap {
         }
         @Override public java.util.List<android.content.pm.ResolveInfo> queryIntentActivities(
                 android.content.Intent intent, int flags) {
+            final java.util.List<android.content.pm.ResolveInfo> own =
+                    queryOwnActivities(intent, flags);
+            if (!own.isEmpty() || (intent != null && intent.getComponent() != null)) return own;
             if (isWebLinkIntent(intent)) {
                 java.util.List<android.content.pm.ResolveInfo> l = new java.util.ArrayList<>(1);
                 l.add(webLinkResolveInfo());
@@ -2907,6 +2935,49 @@ public final class HostBootstrap {
                 return l;
             }
             return java.util.Collections.emptyList();
+        }
+        // The app's own activities answer an Intent that names one, or that an address in a
+        // scheme of the app's own sends to one (what startActivity launches), as an installed
+        // package's do. One the manifest does not have is not found. Meta's apps ask before they
+        // start one of their own and start nothing when nothing answers: WhatsApp opened no chat.
+        private java.util.List<android.content.pm.ResolveInfo> queryOwnActivities(
+                android.content.Intent intent, int flags) {
+            final java.util.List<android.content.pm.ResolveInfo> out = new java.util.ArrayList<>(1);
+            if (intent == null) return out;
+            final android.content.ComponentName cn = intent.getComponent();
+            String name = null;
+            if (cn != null) {
+                if (pkg.equals(cn.getPackageName())) name = cn.getClassName();
+            } else {
+                final android.content.ComponentName takes = ownActivityFor(intent, false);
+                if (takes != null) name = takes.getClassName();
+            }
+            if (name == null) return out;
+            final DeclaredActivity d = sActivities.get(name);
+            if (d == null && sManifestRead) return out;
+            if (d != null && !d.enabled
+                    && (flags & android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS) == 0) {
+                return out;
+            }
+            final android.content.pm.ResolveInfo ri = new android.content.pm.ResolveInfo();
+            ri.activityInfo = ownActivityInfo(name, d);
+            out.add(ri);
+            return out;
+        }
+        private android.content.pm.ActivityInfo ownActivityInfo(String name, DeclaredActivity d) {
+            final android.content.pm.ActivityInfo ai = new android.content.pm.ActivityInfo();
+            ai.packageName = pkg;
+            ai.name = name;
+            ai.applicationInfo = getApplicationInfo(pkg, 0);
+            if (d != null) {
+                ai.enabled = d.enabled;
+                ai.exported = d.exported;
+                ai.permission = d.permission;
+                ai.targetActivity = d.target;
+            }
+            ai.parentActivityName =
+                    parentActivityName(d != null && d.target != null ? d.target : name);
+            return ai;
         }
         // API 33 (Tiramisu) ResolveInfoFlags overloads: ACRA's EmailIntentSender calls these directly
         // on SDK>=33. StubPackageManager leaves them throwing UnsupportedOperationException (which
@@ -3320,6 +3391,11 @@ public final class HostBootstrap {
         // and similar reads don't NPE on a null result.
         @Override public android.content.pm.ActivityInfo getActivityInfo(
                 android.content.ComponentName component, int flags) {
+            // As the manifest declares it, where it does (exported, enabled, permission).
+            if (component != null && pkg.equals(component.getPackageName())) {
+                return ownActivityInfo(component.getClassName(),
+                        sActivities.get(component.getClassName()));
+            }
             android.content.pm.ActivityInfo ai = new android.content.pm.ActivityInfo();
             ai.packageName = component != null ? component.getPackageName() : pkg;
             ai.name = component != null ? component.getClassName() : null;
@@ -3625,6 +3701,7 @@ public final class HostBootstrap {
             String curSvc = null;
             android.os.Bundle curSvcMeta = null;
             Declared curDecl = null;
+            DeclaredActivity curAct = null;
             for (int ev = xml.getEventType();
                  ev != android.content.res.XmlResourceParser.END_DOCUMENT; ev = xml.next()) {
                 if (ev == android.content.res.XmlResourceParser.START_TAG) {
@@ -3669,6 +3746,22 @@ public final class HostBootstrap {
                             else if (name.indexOf('.') < 0) name = pkg + "." + name;
                             curDecl = declare(xml, NS, name, false);
                         }
+                    } else if ("activity".equals(tag) || "activity-alias".equals(tag)) {
+                        final String name = normalizeClass(xml.getAttributeValue(NS, "name"), pkg);
+                        if (name != null) {
+                            final String said = xml.getAttributeValue(NS, "exported");
+                            curAct = new DeclaredActivity(xml.getAttributeValue(NS, "permission"),
+                                    xml.getAttributeBooleanValue(NS, "enabled", true),
+                                    "activity-alias".equals(tag) ? normalizeClass(
+                                            xml.getAttributeValue(NS, "targetActivity"), pkg)
+                                            : null,
+                                    said != null,
+                                    xml.getAttributeBooleanValue(NS, "exported", false));
+                            sActivities.put(name, curAct);
+                        }
+                    } else if ("intent-filter".equals(tag) && curAct != null
+                            && !curAct.exportedSaid) {
+                        curAct.exported = true;
                     } else if ("action".equals(tag) && curDecl != null) {
                         String action = xml.getAttributeValue(NS, "name");
                         if (action != null) {
@@ -3693,6 +3786,8 @@ public final class HostBootstrap {
                         curDecl = null;
                     } else if ("receiver".equals(end)) {
                         curDecl = null;
+                    } else if ("activity".equals(end) || "activity-alias".equals(end)) {
+                        curAct = null;
                     }
                 }
             }
