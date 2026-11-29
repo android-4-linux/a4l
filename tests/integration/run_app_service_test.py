@@ -130,6 +130,7 @@ CHECKS = [
     "SERVICE: picture 10x10 canvas sized=true drawn=ffff0000/0 copy=ffff0000"
     " again=0/ff0000ff view=ff00ff00/0",
     "SERVICE: left barrier: a message posted after it ran=true",
+    "SERVICE: shown visible=true gone=false told=true top=the window",
     # a4l says it took a barrier away, and that no window it saw had posted it.
     "acl HostBootstrap: took away a sync barrier left on the main thread",
     "posted by no window a4l saw); 1 so far",
