@@ -6962,14 +6962,32 @@ jboolean NinePatch_isNinePatchChunk(JNIEnv* env, jclass, jbyteArray obj) {
   env->ReleaseByteArrayElements(obj, arr, JNI_ABORT);
   return was != -1 ? JNI_TRUE : JNI_FALSE;  // deserialized ⇒ a valid chunk
 }
+// validate: the copy is deserialized, as Android's is. Res_png_9patch::
+// deserialize works out where the divisions and colors are from the counts. A
+// chunk an app builds itself has those offsets 0 (WhatsApp's chat bubbles);
+// taken as written, the divisions came from the chunk's own header and the
+// bitmap was drawn stretched whole. A chunk shorter than its counts say is
+// zero-filled to that length, so nothing reads past the copy.
 jlong NinePatch_validateNinePatchChunk(JNIEnv* env, jclass, jbyteArray obj) {
-  const jsize sz = env->GetArrayLength(obj);
-  if (sz < static_cast<jsize>(sizeof(android::Res_png_9patch)))
+  const jsize sz = obj != nullptr ? env->GetArrayLength(obj) : 0;
+  if (sz < static_cast<jsize>(sizeof(android::Res_png_9patch))) {
+    if (jclass re = env->FindClass("java/lang/RuntimeException"))
+      env->ThrowNew(re, "Array too small for chunk.");
     return 0;
-  auto* storage = new int8_t[sz];
+  }
+  android::Res_png_9patch head;
+  env->GetByteArrayRegion(obj, 0, sizeof(head),
+                          reinterpret_cast<jbyte*>(&head));
+  const auto count = [](int8_t n) {
+    return static_cast<size_t>(std::max(0, int{n}));
+  };
+  const size_t counted =
+      sizeof(head) +
+      sizeof(int32_t) *
+          (count(head.numXDivs) + count(head.numYDivs) + count(head.numColors));
+  auto* storage = new int8_t[std::max(static_cast<size_t>(sz), counted)]();
   env->GetByteArrayRegion(obj, 0, sz, reinterpret_cast<jbyte*>(storage));
-  return reinterpret_cast<jlong>(
-      storage);  // Res_png_9patch* (getXDivs/getColors point within)
+  return reinterpret_cast<jlong>(android::Res_png_9patch::deserialize(storage));
 }
 void NinePatch_nativeFinalize(JNIEnv*, jclass, jlong chunk) {
   delete[] reinterpret_cast<int8_t*>(chunk);
@@ -6977,7 +6995,7 @@ void NinePatch_nativeFinalize(JNIEnv*, jclass, jlong chunk) {
 
 // Canvas.nDrawNinePatch: draw the nine-patch bitmap into `dst` with Skia's
 // lattice (the chunk's stretch divs). Fixed-color/transparent regions aren't
-// mapped (rare for widget backgrounds).
+// mapped: their pixels are drawn instead, which look the same.
 void Canvas_nDrawNinePatch(JNIEnv*,
                            jclass,
                            jlong canvas,
@@ -6988,8 +7006,8 @@ void Canvas_nDrawNinePatch(JNIEnv*,
                            jfloat right,
                            jfloat bottom,
                            jlong paintHandle,
-                           jint /*screenDensity*/,
-                           jint /*bitmapDensity*/) {
+                           jint screenDensity,
+                           jint bitmapDensity) {
   tick_draw();
   auto* c = canvas_sk(canvas);
   auto* b = reinterpret_cast<AclBitmap*>(bitmapHandle);
@@ -7001,8 +7019,8 @@ void Canvas_nDrawNinePatch(JNIEnv*,
   // NinePatchUtils::SetLatticeDivs (AOSP, Apache-2.0), inlined: the last div ==
   // size carries no extra info and Skia rejects it.
   SkCanvas::Lattice lattice{};
-  lattice.fXCount = chunk->numXDivs;
-  lattice.fYCount = chunk->numYDivs;
+  lattice.fXCount = std::max(0, int{chunk->numXDivs});
+  lattice.fYCount = std::max(0, int{chunk->numYDivs});
   lattice.fXDivs = chunk->getXDivs();
   lattice.fYDivs = chunk->getYDivs();
   if (lattice.fXCount > 0 && w == lattice.fXDivs[lattice.fXCount - 1])
@@ -7013,11 +7031,26 @@ void Canvas_nDrawNinePatch(JNIEnv*,
   lattice.fColors = nullptr;
   lattice.fBounds = nullptr;
   auto* ap = reinterpret_cast<AclPaint*>(paintHandle);
-  if (sk_sp<SkImage> img = SkImage::MakeFromBitmap(b->bitmap)) {
-    const SkRect dst = SkRect::MakeLTRB(left, top, right, bottom);
-    c->drawImageLattice(img.get(), lattice, dst, SkFilterMode::kNearest,
-                        ap != nullptr ? &ap->paint : nullptr);
+  sk_sp<SkImage> img = SkImage::MakeFromBitmap(b->bitmap);
+  if (img == nullptr)
+    return;
+  // A nine-patch of another density than the canvas's is drawn scaled by
+  // their ratio about its top left corner, as Android does. A canvas with no
+  // density (a view's) takes it as it is.
+  const bool scaled = screenDensity != bitmapDensity && screenDensity != 0 &&
+                      bitmapDensity != 0;
+  SkRect dst = SkRect::MakeLTRB(left, top, right, bottom);
+  SkAutoCanvasRestore keep(c, scaled);
+  if (scaled) {
+    const float s = static_cast<float>(screenDensity) / bitmapDensity;
+    c->translate(left, top);
+    c->scale(s, s);
+    dst = SkRect::MakeWH((right - left) / s, (bottom - top) / s);
   }
+  // Filtered whatever the paint says, as hwui draws nine-patches: a patch
+  // stretched unfiltered shows hard steps.
+  c->drawImageLattice(img.get(), lattice, dst, SkFilterMode::kLinear,
+                      ap != nullptr ? &ap->paint : nullptr);
 }
 
 // android.graphics.drawable.AnimatedVectorDrawable: acl re-owns the render

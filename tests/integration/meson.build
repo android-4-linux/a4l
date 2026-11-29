@@ -772,10 +772,6 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
-    # The same app on a scaled output (sway at 1.5 and 2): a4l reads the true scale, tells
-    # the app its density, keeps its view 1280 pixels wide when the window is sized in the
-    # compositor's units, and puts one of the app's pixels on each of the screen's. Needs
-    # host ART and sway; SKIPs otherwise, which includes CI.
     # A ViewPager2 page given its content when it is selected, as Spotify's video feed does:
     # the RecyclerView asks for a layout during its own first one, and a4l must not lose it.
     # Built against the AOSP tree's androidx prebuilts. Needs host ART; SKIPs otherwise, which
@@ -788,10 +784,26 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The same app on a scaled output (sway at 1.5 and 2): a4l reads the true scale, tells
+    # the app its density, keeps its view 1280 pixels wide when the window is sized in the
+    # compositor's units, and puts one of the app's pixels on each of the screen's. Needs
+    # host ART and sway; SKIPs otherwise, which includes CI.
     test(
       'hidpi-app',
       py3,
       args : [files('run_hidpi_app_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
+    # Nine-patches drawn as Android draws them: one an app builds itself, as WhatsApp builds
+    # its chat bubbles (a chunk with its offsets left 0), filtered where it stretches, on a
+    # canvas of another density, a chunk too short to be one, and a decoded .9.png. Needs
+    # host ART; SKIPs otherwise, which includes CI.
+    test(
+      'nine-patch',
+      py3,
+      args : [files('run_nine_patch_test.py'), acl_exe, framework_android_jar],
       depends : [acl_exe],
       timeout : 300,
       is_parallel : false,
