@@ -809,6 +809,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # Paint's flags given back as set, and a scaled bitmap filtered as FILTER_BITMAP_FLAG asks
+    # (Java's default paint has it): drawBitmap to a rect and through a Matrix, and a
+    # BitmapShader. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'paint-flags',
+      py3,
+      args : [files('run_paint_flags_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # An audio decoder in MediaCodec, end to end: a fixture app decodes AAC through MediaCodec
     # (dequeue calls and a Callback) into an AudioTrack, single-process and under --split.
     # Counting sink: no sound. Needs host ART and FFmpeg; SKIPs otherwise, which includes CI.
