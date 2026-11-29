@@ -4787,10 +4787,13 @@ class JniVm : public Vm {
     // metrics are real. A throwaway connection; a no-op when not presenting or
     // no compositor is reachable.
     if (config_.present) {
-      int dw = 0, dh = 0, dscale = 1;
+      int dw = 0, dh = 0, dscale = 120;
       if (wm::query_display(dw, dh, dscale)) {
         svc::window().set_display(dw, dh, dscale);
-        log::i(kTag, "display from wl_output: {}x{} scale {}", dw, dh, dscale);
+        // The window is drawn at the same scale the density says.
+        wm::set_display_scale(svc::window().scale_120());
+        log::i(kTag, "display from wl_output: {}x{} scale {:.2f} ({} dpi)", dw,
+               dh, dscale / 120.0, svc::window().density_dpi());
       }
     }
 

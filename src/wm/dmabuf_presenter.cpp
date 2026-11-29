@@ -27,6 +27,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>  // getenv/strtoul (ACL_WL_SHELL shell selection)
 #include <ctime>
@@ -894,7 +895,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     // candidate window anchors to; gnome-shell's OSK stays hidden without one.
     // Placeholder near the bottom-center until the focused editor's real caret
     // rect is plumbed through (TODO: from InputConnection/View).
-    ti_.SetCursorRectangle(w_ / 2 - 2, h_ * 3 / 4, 4, 48);
+    ti_.SetCursorRectangle(to_surface(w_ / 2 - 2), to_surface(h_ * 3 / 4),
+                           to_surface(4), to_surface(48));
     ti_.Commit();
   }
 
@@ -1084,9 +1086,13 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       return;
     wl::WlPtr<RegionH> region;
     region.Attach(rraw);
-    region.Get()->Add(0, 0, w_, h_);
-    if (hw > 0 && hh > 0)
-      region.Get()->Subtract(hx, hy, hw, hh);
+    region.Get()->Add(0, 0, to_surface(w_), to_surface(h_));
+    if (hw > 0 && hh > 0) {
+      // Surface units; the hole covers every unit the video shows in.
+      int sx = 0, sy = 0, sw = 0, sh = 0;
+      cover(hx, hy, hw, hh, &sx, &sy, &sw, &sh);
+      region.Get()->Subtract(sx, sy, sw, sh);
+    }
     surface_.Get()->SetOpaqueRegion(region.Get()->GetProxy());
     oq_hx_ = hx;
     oq_hy_ = hy;
@@ -1102,6 +1108,89 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
              w_, h_, hx, hy, hw, hh);
   }
 
+  // Buffer pixels to the surface's own units, and back. The surface's units
+  // are the compositor's: a window it makes 853 units wide at 150% is 1280
+  // pixels of the app's.
+  int to_surface(int px) const noexcept {
+    return scale_120_ == 120
+               ? px
+               : static_cast<int>(std::lround(px * 120.0 / scale_120_));
+  }
+  int to_buffer(int units) const noexcept {
+    return scale_120_ == 120
+               ? units
+               : static_cast<int>(std::lround(units * scale_120_ / 120.0));
+  }
+  // A point the compositor gives in the surface's units (the pointer, a
+  // finger), in the app's pixels: by the window's own ratio, so that the
+  // surface's far edge is the buffer's.
+  double input_x(double x) const noexcept {
+    return vp_w_ > 0 ? x * w_ / vp_w_ : x * scale_120_ / 120.0;
+  }
+  double input_y(double y) const noexcept {
+    return vp_h_ > 0 ? y * h_ / vp_h_ : y * scale_120_ / 120.0;
+  }
+  // An area in buffer pixels, as the whole units that cover it.
+  void cover(int x, int y, int w, int h, int* sx, int* sy, int* sw, int* sh)
+      const noexcept {
+    const double k = 120.0 / scale_120_;
+    *sx = static_cast<int>(std::floor(x * k));
+    *sy = static_cast<int>(std::floor(y * k));
+    *sw = static_cast<int>(std::ceil((x + w) * k)) - *sx;
+    *sh = static_cast<int>(std::ceil((y + h) * k)) - *sy;
+  }
+
+  // The window is drawn at the display's scale: a buffer of the surface's
+  // size times the scale, which a wp_viewport tells the compositor is the
+  // surface's size. Drawn one pixel a unit, an app at 150% had its buffer
+  // stretched by the compositor, and its interface, laid out for the density
+  // of the scale, came out half again too large on top. With no viewporter a
+  // scale cannot be said, and the window is drawn one pixel a unit.
+  void setup_scale() noexcept {
+    scale_120_ = display_scale();
+    if (scale_120_ == 120)
+      return;
+    if (viewporter_.Get() != nullptr) {
+      if (wl_proxy* raw =
+              wl::construct<vp::wp_viewport_traits,
+                            vp::wp_viewporter_traits::Op::GetViewport>(
+                  *viewporter_.Get(), surface_.Get()->GetProxy())) {
+        surface_viewport_.Attach(raw);
+        log::i(kTag, "dmabuf present: drawn at scale {:.2f}",
+               scale_120_ / 120.0);
+        return;
+      }
+    }
+    log::w(kTag,
+           "dmabuf present: no wp_viewporter; drawn at one pixel a unit, not "
+           "at scale {:.2f}",
+           scale_120_ / 120.0);
+    scale_120_ = 120;
+  }
+
+  // Damage the whole surface. In buffer pixels where the compositor has
+  // wl_surface.damage_buffer (version 4), which is what a scaled surface
+  // needs; in the surface's units before that.
+  void damage_all() noexcept {
+    if (comp_bound_ver_ >= 4)
+      surface_.Get()->DamageBuffer(0, 0, w_, h_);
+    else
+      surface_.Get()->Damage(0, 0, to_surface(w_), to_surface(h_));
+  }
+
+  // The surface's size from the buffer's. Takes effect with the next commit.
+  void fit_surface_scale() noexcept {
+    if (surface_viewport_.Get() == nullptr || w_ <= 0 || h_ <= 0)
+      return;
+    const int sw = std::max(to_surface(w_), 1);
+    const int sh = std::max(to_surface(h_), 1);
+    if (sw == vp_w_ && sh == vp_h_)
+      return;
+    surface_viewport_.Get()->SetDestination(sw, sh);
+    vp_w_ = sw;
+    vp_h_ = sh;
+  }
+
   // Say what the window is: the toplevel's own rectangle. Left unsaid, the
   // geometry is the bounding box of the surface and its subsurfaces, and the
   // video plane is one: a video laid out past the window's edge, or still at
@@ -1112,7 +1201,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     if (xdg_surface_.Get() == nullptr || w_ <= 0 || h_ <= 0 ||
         (w_ == geom_w_ && h_ == geom_h_))
       return;
-    xdg_surface_.Get()->SetWindowGeometry(0, 0, w_, h_);
+    xdg_surface_.Get()->SetWindowGeometry(0, 0, to_surface(w_), to_surface(h_));
     geom_w_ = w_;
     geom_h_ = h_;
   }
@@ -1232,8 +1321,10 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
                x, y, w, h, vx, vy, vw, vh, sx, sy, sw, sh, frame.width,
                frame.height);
     }
-    video_plane_.set_position(vx, vy);
-    video_plane_.set_source_dest(sx, sy, sw, sh, vw, vh);
+    // The plane is placed in the parent surface's units.
+    video_plane_.set_position(to_surface(vx), to_surface(vy));
+    video_plane_.set_source_dest(sx, sy, sw, sh, std::max(to_surface(vw), 1),
+                                 std::max(to_surface(vh), 1));
     // Over the app's surface or under it, as asked. Applied by the commit of
     // the toplevel below, as the position is.
     if (on_top != video_on_top_) {
@@ -1278,10 +1369,11 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
                     placed_buf_h_);
     if (!place.visible)
       return;
-    video_plane_.set_position(place.x, place.y);
+    video_plane_.set_position(to_surface(place.x), to_surface(place.y));
     video_plane_.set_source_dest(place.sx + placed_crop_x_,
                                  place.sy + placed_crop_y_, place.sw, place.sh,
-                                 place.w, place.h);
+                                 std::max(to_surface(place.w), 1),
+                                 std::max(to_surface(place.h), 1));
     if (video_on_top_)
       set_toplevel_opaque_hole(0, 0, 0, 0);
     else
@@ -1322,6 +1414,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     // by the frame.
     w_ = static_cast<int>(frame.width);
     h_ = static_cast<int>(frame.height);
+    fit_surface_scale();
     fit_window_geometry();
     // The toplevel is ARGB (for the video hole-punch). Mark it fully OPAQUE by
     // default so a normal app isn't accidentally alpha-blended (the compositor
@@ -1347,7 +1440,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
         surface_.Get()->GetProxy(),
         static_cast<std::uint32_t>(frame_index_));  // before commit
     surface_.Get()->Attach(slots_[s].handler.GetProxy(), 0, 0);
-    surface_.Get()->Damage(0, 0, w_, h_);
+    damage_all();
     surface_.Get()->Commit();
     last_slot_ = s;
     ++frame_index_;
@@ -1421,7 +1514,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     slots_[last_slot_].busy =
         true;  // compositor reads it again; released on the next real submit
     surface_.Get()->Attach(slots_[last_slot_].handler.GetProxy(), 0, 0);
-    surface_.Get()->Damage(0, 0, w_, h_);
+    damage_all();
     surface_.Get()->Commit();
     while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
     }
@@ -1441,15 +1534,19 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       return false;
     taken_w_ = asked_w_;
     taken_h_ = asked_h_;
-    w_ = asked_w_;
-    h_ = asked_h_;
+    // The compositor asks in its units; the app draws in pixels.
+    w_ = to_buffer(asked_w_);
+    h_ = to_buffer(asked_h_);
     refit_opaque_region();
     // GL mode (Mesa attaches the buffers; submit() is never called): the
-    // geometry goes with the size taken. Otherwise it goes by the frame.
-    if (frame_index_ == 0)
+    // geometry and the surface's size go with the size taken. Otherwise they
+    // go by the frame.
+    if (frame_index_ == 0) {
+      fit_surface_scale();
       fit_window_geometry();
-    *width = asked_w_;
-    *height = asked_h_;
+    }
+    *width = w_;
+    *height = h_;
     return true;
   }
   void* gl_display() noexcept override { return display_.Get(); }
@@ -1560,8 +1657,9 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
              shell_global_name());
       return false;
     }
-    if (wl_proxy* raw = registry_.Bind<wl_compositor_traits>(
-            comp_name_, std::min(comp_ver_, wl_compositor_traits::version)))
+    comp_bound_ver_ = std::min(comp_ver_, wl_compositor_traits::version);
+    if (wl_proxy* raw =
+            registry_.Bind<wl_compositor_traits>(comp_name_, comp_bound_ver_))
       comp_.Attach(raw);
     else
       return false;
@@ -1691,6 +1789,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
                                     wl_compositor_traits::Op::CreateSurface>(
                           *comp_.Get())))
       return false;
+    setup_scale();
+    fit_surface_scale();  // for GL mode, whose first buffer is Mesa's
     frame_.need = &need_frame_;
     frame_.count = &frame_callbacks_;
 
@@ -1941,10 +2041,11 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // wl_touch -> the same app input: the first finger is the pointer (see
   // TouchPointer). A touchscreen with no mouse has no wl_pointer at all.
   void OnTouchDown(const wl::TouchPoint& p) {
-    deliver(finger_.down(p.id, p.x, p.y, pointer_down_));
+    // Surface units to the app's pixels, as for the pointer.
+    deliver(finger_.down(p.id, input_x(p.x), input_y(p.y), pointer_down_));
   }
   void OnTouchMotion(const wl::TouchPoint& p) {
-    deliver(finger_.motion(p.id, p.x, p.y));
+    deliver(finger_.motion(p.id, input_x(p.x), input_y(p.y)));
   }
   void OnTouchUp(std::int32_t id) { deliver(finger_.up(id)); }
   void OnTouchCancel() { deliver(finger_.cancel()); }
@@ -2028,8 +2129,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
  private:
   void deliver(PointerInput::Action a) {
     if (input_ != nullptr && *input_)
-      (*input_)(
-          PointerInput{a, static_cast<float>(px_), static_cast<float>(py_)});
+      (*input_)(PointerInput{a, static_cast<float>(input_x(px_)),
+                             static_cast<float>(input_y(py_))});
   }
   void deliver(const std::optional<PointerInput>& p) {
     if (p && input_ != nullptr && *input_)
@@ -2131,7 +2232,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
           frame_._SetProxy(raw);
         busy_ = true;
         surface_.Get()->Attach(buffer_.GetProxy(), 0, 0);
-        surface_.Get()->Damage(0, 0, w_, h_);
+        damage_all();
         surface_.Get()->Commit();
         ++frame_index_;
       }
@@ -2195,7 +2296,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
             surface_.Get()->GetProxy(),
             static_cast<std::uint32_t>(frame_index_));  // before commit
         surface_.Get()->Attach(slots_[s].handler.GetProxy(), 0, 0);
-        surface_.Get()->Damage(0, 0, w_, h_);
+        damage_all();
         surface_.Get()->Commit();
         ++frame_index_;
       }
@@ -2430,7 +2531,15 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   TouchPointer finger_;  // the finger that is the pointer, if one is
   bool want_ime_ = false, ime_bound_ = false, ime_visible_ = false,
        ime_entered_ = false;
-  int w_ = 0, h_ = 0;
+  int w_ = 0, h_ = 0;  // in buffer pixels, the app's
+  // The scale the window is drawn at, in 120ths (display_scale()): buffer
+  // pixels for each unit of the surface's own coordinates. The compositor is
+  // told the surface's size through surface_viewport_. 120: one, and no
+  // viewport.
+  int scale_120_ = 120;
+  std::uint32_t comp_bound_ver_ = 0;  // wl_compositor, as bound
+  wl::WlPtr<ViewportH> surface_viewport_;
+  int vp_w_ = 0, vp_h_ = 0;  // the destination last set; 0: never
   bool busy_ = false;
   std::uint64_t last_present_ns_ = 0,
                 refresh_ns_ = 0;  // wp_presentation vsync clock

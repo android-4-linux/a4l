@@ -772,6 +772,18 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The same app on a scaled output (sway at 1.5 and 2): a4l reads the true scale, tells
+    # the app its density, keeps its view 1280 pixels wide when the window is sized in the
+    # compositor's units, and puts one of the app's pixels on each of the screen's. Needs
+    # host ART and sway; SKIPs otherwise, which includes CI.
+    test(
+      'hidpi-app',
+      py3,
+      args : [files('run_hidpi_app_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # An audio decoder in MediaCodec, end to end: a fixture app decodes AAC through MediaCodec
     # (dequeue calls and a Callback) into an AudioTrack, single-process and under --split.
     # Counting sink: no sound. Needs host ART and FFmpeg; SKIPs otherwise, which includes CI.

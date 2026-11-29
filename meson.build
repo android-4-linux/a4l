@@ -199,6 +199,7 @@ if have_wcs
   text_input_v3_xml = wl_proto_dir / 'unstable' / 'text-input' / 'text-input-unstable-v3.xml'
   fractional_scale_xml = wl_proto_dir / 'staging' / 'fractional-scale' / 'fractional-scale-v1.xml'
   viewporter_xml = wl_proto_dir / 'stable' / 'viewporter' / 'viewporter.xml'
+  xdg_output_xml = wl_proto_dir / 'unstable' / 'xdg-output' / 'xdg-output-unstable-v1.xml'
   message('wm/ Wayland presenter enabled: wcs at ' + wcs_origin)
 endif
 

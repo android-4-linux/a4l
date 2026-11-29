@@ -465,9 +465,12 @@ int run_split(const acl::pkg::Apk& apk,
   }
   self[self_len] = '\0';
 
-  int dw = 0, dh = 0, dscale = 1;
+  int dw = 0, dh = 0, dscale = 120;
   if (!acl::wm::query_display(dw, dh, dscale))
     dw = dh = 0;  // no compositor: the child runs headless
+  // This process's presenter draws the child's frames at the scale the
+  // child's density is set from (its display, below, carries it in 120ths).
+  acl::wm::set_display_scale(dscale);
 
   auto [broker_end, child_end] = acl::ipc::Channel::make_pair();
   if (!broker_end.valid()) {
@@ -706,7 +709,7 @@ bool adopt_split_child() {
     std::fprintf(stderr, "a4l: $ACL_SPLIT_FD '%s' is not a socket\n", e);
     return false;
   }
-  int w = 0, h = 0, scale = 1;
+  int w = 0, h = 0, scale = 120;  // WxH@scale, the scale in 120ths
   if (const char* d = std::getenv("ACL_SPLIT_DISPLAY"))
     std::sscanf(d, "%dx%d@%d", &w, &h, &scale);
   // Die with the broker. If it went away before the prctl took effect, the
