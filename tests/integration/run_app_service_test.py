@@ -129,6 +129,10 @@ CHECKS = [
     "SERVICE: notifications permitted=true on=true importance=3",
     "SERVICE: picture 10x10 canvas sized=true drawn=ffff0000/0 copy=ffff0000"
     " again=0/ff0000ff view=ff00ff00/0",
+    "SERVICE: left barrier: a message posted after it ran=true",
+    # a4l says it took a barrier away, and that no window it saw had posted it.
+    "acl HostBootstrap: took away a sync barrier left on the main thread",
+    "posted by no window a4l saw); 1 so far",
     "SERVICE: PASS",
     "SERVICE: keystore generators made keys=true",
 ]
