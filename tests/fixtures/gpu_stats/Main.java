@@ -5,9 +5,12 @@
 //
 // A view redrawn every frame, for the gpu-stats test: an immutable bitmap, which a4l used to
 // copy into a new image at every draw and now shares; a mutable one repainted every frame,
-// which must still show its latest pixels; and a gradient, a rounded rect and text, so Skia
+// which must still show its latest pixels; five mutable ones drawn unchanged, which a4l used
+// to copy at every draw and now copies once, each then changed once, near the end, by one of
+// the ways a Bitmap's pixels are written; and a gradient, a rounded rect and text, so Skia
 // compiles a few GPU programs for the shader cache to keep. It ends on known colors (the
-// immutable bitmap green, the mutable one blue), logs "GS: done", and exits.
+// immutable bitmap green, the mutable one blue, each of the five its own new color), logs
+// "GS: done", and exits.
 package com.acl.gpustats;
 
 import android.app.Activity;
@@ -22,16 +25,25 @@ import android.graphics.Shader;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
+import java.nio.ByteBuffer;
 
 public class Main extends Activity {
-    static final int FRAMES = 360, TAIL = 30;
+    static final int FRAMES = 360, TAIL = 30, CHANGE = 300, SIDE = 32;
     static final Rect STILL = new Rect(20, 20, 148, 148), MOVING = new Rect(200, 20, 328, 148);
+    // The five unchanged bitmaps start this color, and at frame CHANGE each is written its own
+    // color (the test looks for each), by: a Canvas kept on it, eraseColor, setPixels,
+    // setPixel, and copyPixelsFromBuffer.
+    static final int BEFORE = Color.rgb(16, 32, 48);
+    static final int[] AFTER = {Color.rgb(0, 255, 255), Color.rgb(0, 128, 255),
+            Color.rgb(128, 0, 255), Color.rgb(0, 64, 128), Color.rgb(64, 0, 128)};
 
     static class Board extends View {
         final Bitmap still;
         final Bitmap moving = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
         final Paint paint = new Paint();
         final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Bitmap[] steady = new Bitmap[AFTER.length];
+        Canvas steadyCanvas;
         int frame;
 
         Board(Context c) {
@@ -43,6 +55,36 @@ public class Main extends Activity {
                     Shader.TileMode.CLAMP));
             text.setColor(Color.BLACK);
             text.setTextSize(32);
+            for (int i = 0; i < steady.length; i++) {
+                steady[i] = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888);
+            }
+            steadyCanvas = new Canvas(steady[0]);
+            steadyCanvas.drawColor(BEFORE);
+            for (int i = 1; i < steady.length; i++) {
+                steady[i].eraseColor(BEFORE);
+            }
+        }
+
+        // Each unchanged bitmap written its new color, a different way each.
+        void change() {
+            steadyCanvas.drawColor(AFTER[0]);
+            steady[1].eraseColor(AFTER[1]);
+            int[] all = new int[SIDE * SIDE];
+            java.util.Arrays.fill(all, AFTER[2]);
+            steady[2].setPixels(all, 0, SIDE, 0, 0, SIDE, SIDE);
+            for (int y = 0; y < SIDE; y++) {
+                for (int x = 0; x < SIDE; x++) {
+                    steady[3].setPixel(x, y, AFTER[3]);
+                }
+            }
+            // An ARGB_8888 buffer holds each pixel as R, G, B, A bytes.
+            ByteBuffer buf = ByteBuffer.allocate(SIDE * SIDE * 4);
+            for (int i = 0; i < SIDE * SIDE; i++) {
+                buf.put((byte) Color.red(AFTER[4])).put((byte) Color.green(AFTER[4]))
+                        .put((byte) Color.blue(AFTER[4])).put((byte) 0xff);
+            }
+            buf.rewind();
+            steady[4].copyPixelsFromBuffer(buf);
         }
 
         @Override
@@ -54,6 +96,13 @@ public class Main extends Activity {
             moving.eraseColor(frame >= FRAMES ? Color.BLUE
                     : frame % 2 == 0 ? Color.RED : Color.MAGENTA);
             c.drawBitmap(moving, null, MOVING, null);
+            if (frame == CHANGE) {
+                change();
+            }
+            for (int i = 0; i < steady.length; i++) {
+                int x = 20 + i * 80;
+                c.drawBitmap(steady[i], null, new Rect(x, 180, x + 64, 244), null);
+            }
             if (++frame < FRAMES + TAIL) {
                 postInvalidateOnAnimation();
             } else if (frame == FRAMES + TAIL) {

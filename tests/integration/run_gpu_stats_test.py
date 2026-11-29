@@ -2,12 +2,16 @@
 # Provenance: original a4l test harness; tests/fixtures/gpu_stats/Main.java, and the PPM format
 # of a4l's own frame dump (ACL_GPU_DUMP). No GPL-3.0 sources.
 #
-# What ACL_FRAME_STATS reports, and the two savings it measures. The fixture redraws a view
-# every frame with an immutable bitmap, a mutable one repainted each frame, and a gradient,
-# a rounded rect and text. The test runs it with a fresh GPU program cache, again with that
-# cache, over a damaged cache, and with a cache directory that cannot be made, and checks:
-#   - only the mutable bitmap's draws copy pixels (an immutable bitmap's are shared);
-#   - the last frame shows the immutable bitmap green and the mutable one blue (its latest);
+# What ACL_FRAME_STATS reports, and the savings it measures. The fixture redraws a view every
+# frame with an immutable bitmap, a mutable one repainted each frame, five mutable ones drawn
+# unchanged until each is written once near the end, and a gradient, a rounded rect and text.
+# The test runs it with a fresh GPU program cache, again with that cache, over a damaged
+# cache, and with a cache directory that cannot be made, and checks:
+#   - only the draws of the bitmap repainted each frame copy pixels (an immutable bitmap's
+#     are shared, and an unchanged mutable one's copy is kept);
+#   - the last frame shows the immutable bitmap green, the repainted one blue (its latest),
+#     and each of the five in the color it was last written, whichever way it was written
+#     (a Canvas, eraseColor, setPixels, setPixel, copyPixelsFromBuffer);
 #   - the first run compiles programs and keeps them, and stops compiling and saving once
 #     its frames repeat; the second loads them and compiles fewer; a damaged cache, or none,
 #     costs a compile and nothing else.
@@ -27,6 +31,12 @@ import tempfile
 from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
+DRAWS = 7  # bitmap draws a frame
+# The five unchanged bitmaps' last colors, by the way each was written.
+WRITTEN = (("Canvas", (0, 255, 255)), ("eraseColor", (0, 128, 255)),
+           ("setPixels", (128, 0, 255)), ("setPixel", (0, 64, 128)),
+           ("copyPixelsFromBuffer", (64, 0, 128)))
+BEFORE = (16, 32, 48)
 STATS = re.compile(r"gfx-stats: 120 frames: (\d+) bitmap images, (\d+) copied \([\d.]+ MB\); "
                    r"since start (\d+) programs compiled \([\d.]+ KB\), (\d+) of (\d+) cache "
                    r"loads found, pipeline cache saved (\d+) times")
@@ -135,17 +145,24 @@ def main() -> int:
             sys.stderr.write(f"FAIL: too few gfx-stats lines: {run1} / {run2}\n")
             return 1
 
-        # Bitmaps, over a window of steady frames (not the first): two draws a frame, and
-        # only the mutable bitmap's copies its pixels.
+        # Bitmaps, over a window of steady frames (not the first, and before the five are
+        # written): of the draws a frame, only the repainted bitmap's copies its pixels.
         images, copied = run1[1][0], run1[1][1]
-        if images < 200 or copied > images // 2 + 4:
-            failed.append(f"{copied} of {images} bitmap draws copied pixels; only the mutable "
-                          f"bitmap's ({images // 2}) should")
+        if images < 100 * DRAWS or copied > images // DRAWS + 4:
+            failed.append(f"{copied} of {images} bitmap draws copied pixels; only the "
+                          f"repainted bitmap's ({images // DRAWS}) should")
         green = colored(dump, (0, 255, 0))
         blue = colored(dump, (0, 0, 255))
         if green < 100 * 100 or blue < 100 * 100:
             failed.append(f"the last frame shows {green} green and {blue} blue pixels; each "
                           f"bitmap is drawn 128x128")
+        stale = colored(dump, BEFORE)
+        for how, rgb in WRITTEN:
+            got = colored(dump, rgb)
+            if got < 60 * 60:
+                failed.append(f"the bitmap written with {how} shows {got} pixels of its new "
+                              f"color in the last frame; it is drawn 64x64 ({stale} pixels "
+                              f"show the color before)")
 
         # The GPU program cache.
         compiled1 = run1[-1][2]
@@ -183,7 +200,7 @@ def main() -> int:
         if failed:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n")
             return 1
-        sys.stdout.write(f"OK: {copied} of {images} bitmap draws copied (the mutable one's); "
+        sys.stdout.write(f"OK: {copied} of {images} bitmap draws copied (the repainted one's); "
                          f"programs compiled {compiled1} then {compiled2} with {found2} found "
                          f"in the cache\n")
         return 0
