@@ -6072,6 +6072,20 @@ public final class HostBootstrap {
           .append(" hscroll=").append(v.canScrollHorizontally(-1)).append(',').append(v.canScrollHorizontally(1))
           .append(" vscroll=").append(v.canScrollVertically(-1)).append(',').append(v.canScrollVertically(1))
           .append(" attached=").append(v.isAttachedToWindow());
+        // What makes a view drawn but not seen: its alpha (and the alpha a transition gives
+        // it), and a move or scale off its place. Only when not the default.
+        if (v.getAlpha() != 1f) sb.append(" alpha=").append(v.getAlpha());
+        if (v.getTransitionAlpha() != 1f) {
+            sb.append(" transitionAlpha=").append(v.getTransitionAlpha());
+        }
+        if (v.getTranslationX() != 0f || v.getTranslationY() != 0f) {
+            sb.append(" translation=").append(v.getTranslationX()).append(',')
+              .append(v.getTranslationY());
+        }
+        if (v.getScaleX() != 1f || v.getScaleY() != 1f) {
+            sb.append(" scale=").append(v.getScaleX()).append(',').append(v.getScaleY());
+        }
+        if (v.willNotDraw() && !(v instanceof android.view.ViewGroup)) sb.append(" willNotDraw");
         if (v.getId() != android.view.View.NO_ID) {
             try {
                 sb.append(" id=").append(v.getResources().getResourceEntryName(v.getId()));
@@ -6117,12 +6131,68 @@ public final class HostBootstrap {
                   .append(" childViews=").append(((android.view.ViewGroup) v).getChildCount())
                   .append(" curItem=").append(v.getClass().getMethod("getCurrentItem").invoke(v)).append(']');
             } catch (Throwable t) { sb.append(" [PAGER reflect-fail: ").append(t).append(']'); }
+            // ViewPager2: the page it has selected, and whether it is still scrolling to one
+            // (0 idle, 1 dragging, 2 settling). Its adapter is a RecyclerView one, with no getCount.
+            try {
+                sb.append(" [PAGER2 currentItem=")
+                  .append(v.getClass().getMethod("getCurrentItem").invoke(v))
+                  .append(" scrollState=")
+                  .append(v.getClass().getMethod("getScrollState").invoke(v)).append(']');
+            } catch (Throwable ignored) {}
+            if (v.getClass().getName().endsWith("ViewPager2")) dumpPagerFields(v);
         }
         System.out.println("acl viewtree: " + sb);
         if (v instanceof android.view.ViewGroup) {
             android.view.ViewGroup g = (android.view.ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) dumpViewTree(g.getChildAt(i), depth + 1);
         }
+    }
+
+    // DIAG (ACL_VIEWTREE_DIAG): what a ViewPager2 holds, one level down, by type, since an app's
+    // build may rename its fields: each object it refers to, and in each list it holds (its
+    // page callbacks), each element's class and fields. Primitive fields with their values,
+    // object fields as set or null.
+    private static void dumpPagerFields(Object pager) {
+        try {
+            for (java.lang.reflect.Field f : pager.getClass().getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                f.setAccessible(true);
+                final Object o = f.get(pager);
+                if (o == null || f.getType().isPrimitive()) continue;
+                System.out.println("acl viewtree:   pager field " + f.getName() + ": "
+                        + o.getClass().getName() + " " + describeFields(o));
+                for (java.lang.reflect.Field g : o.getClass().getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(g.getModifiers())) continue;
+                    g.setAccessible(true);
+                    final Object l = g.get(o);
+                    if (!(l instanceof java.util.List)) continue;
+                    for (Object e : new java.util.ArrayList<Object>((java.util.List<?>) l)) {
+                        System.out.println("acl viewtree:     list element " + (e == null ? "null"
+                                : e.getClass().getName() + " " + describeFields(e)));
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            System.out.println("acl viewtree:   pager fields: " + t);
+        }
+    }
+
+    private static String describeFields(Object o) {
+        final StringBuilder b = new StringBuilder("{");
+        for (Class<?> c = o.getClass(); c != null && c != Object.class
+                && !c.getName().startsWith("android."); c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                try {
+                    f.setAccessible(true);
+                    final Object v = f.get(o);
+                    b.append(' ').append(f.getName()).append('=');
+                    if (f.getType().isPrimitive()) b.append(v);
+                    else b.append(v == null ? "null" : v.getClass().getSimpleName());
+                } catch (Throwable ignored) {}
+            }
+        }
+        return b.append(" }").toString();
     }
 
     private static Object getField(Class<?> c, Object obj, String name) throws Exception {
