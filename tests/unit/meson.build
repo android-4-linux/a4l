@@ -24,6 +24,7 @@ unit_test_sources = files(
   'split_validate_test.cpp',
   'gl_hold_test.cpp',
   'vsync_cap_test.cpp',
+  'test_fling_test.cpp',
   'video_geometry_test.cpp',
   'audio_track_test.cpp',
   'tone_generator_test.cpp',

@@ -820,6 +820,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # a4l's test fling (ACL_TEST_FLING), which the scroll benchmarks drive an app with: each
+    # fling reaches the view once, a Down, four Moves and an Up, while a4l presents nothing new.
+    # Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'test-fling',
+      py3,
+      args : [files('run_test_fling_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # What ACL_FRAME_STATS reports, and the two savings it measures: an immutable bitmap's
     # draws share its pixels (only a mutable one's are copied, and it still shows its latest
     # pixels), and Skia's compiled GPU programs are kept on disk for the next run, which

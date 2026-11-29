@@ -89,6 +89,7 @@
 #include "runtime/media_codec_jni.h"  // media_jni loadLibrary -> MediaCodec natives (M5)
 #include "runtime/ndk_audio.h"
 #include "runtime/process_proc_jni.h"
+#include "runtime/test_fling.h"
 #include "runtime/tone_generator_jni.h"
 #include "runtime/vsync_cap.h"
 #include "svc/svc.h"
@@ -3730,51 +3731,30 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
     }
   }
   // DIAG: env-gated REPEATING fling (ACL_TEST_FLING="cx,cy,dy,gap[,start]") —
-  // sustains scrolling for jank measurement. Every `gap` frames from `start`
-  // (frame 120 by default; milliseconds under ACL_TEST_MS): Down at (cx,cy), 4
-  // fast Moves totalling dy (upward; a negative dy moves the finger down), Up —
-  // then let it decelerate before the next. A late start lets a tap open the
-  // screen to scroll first. Pair with ACL_FRAME_STATS on a scrolling list
-  // (ListView/RecyclerView) to sample present intervals under continuous
-  // scroll.
-  static float fl[3] = {-1.f, 0.f, 0.f};  // cx, cy, dy
-  static long fl_gap = 60;
+  // sustains scrolling for jank measurement: from `start` (frame 120 by
+  // default; milliseconds under ACL_TEST_MS), a fling every `gap` frames, each
+  // a Down, four fast Moves totalling dy, and an Up (runtime/test_fling.h). A
+  // late start lets a tap open the screen to scroll first. Pair with
+  // ACL_FRAME_STATS on a scrolling list to sample present intervals under
+  // continuous scroll.
+  static acl::runtime::TestFling fling;
   static bool fl_parsed = false;
-  constexpr long kFlingStart = 120, kFlingMoves = 4;
-  static long fl_start = kFlingStart;
-  static std::uint64_t fl_origin = 0;  // the frame the flings count from
-  static bool fl_begun = false;
   if (!fl_parsed) {
     fl_parsed = true;
-    if (const char* d = std::getenv("ACL_TEST_FLING")) {
-      float a = 0, b = 0, c = 0;
-      long g = 60, st = kFlingStart;
-      if (std::sscanf(d, "%f,%f,%f,%ld,%ld", &a, &b, &c, &g, &st) >= 3) {
-        fl[0] = a;
-        fl[1] = b;
-        fl[2] = c;
-        fl_gap = g > kFlingMoves + 2 ? g : 60;
-        fl_start = st >= 0 ? st : kFlingStart;
-      }
-    }
+    fling.parse(std::getenv("ACL_TEST_FLING"));
   }
-  if (fl[0] >= 0.f && !fl_begun && reached(fl_start)) {
-    fl_begun = true;
-    fl_origin = s->frames;
-  }
-  if (fl_begun) {
-    const long phase = static_cast<long>(s->frames - fl_origin) % fl_gap;
-    if (phase == 0) {
-      present_deliver_input(
-          s, wm::PointerInput{wm::PointerInput::Action::Down, fl[0], fl[1]});
-    } else if (phase <= kFlingMoves) {
-      const float y = fl[1] - fl[2] * (static_cast<float>(phase) /
-                                       static_cast<float>(kFlingMoves));
-      present_deliver_input(
-          s, wm::PointerInput{wm::PointerInput::Action::Move, fl[0], y});
-      if (phase == kFlingMoves)
-        present_deliver_input(s, wm::PointerInput{wm::PointerInput::Action::Up,
-                                                  fl[0], fl[1] - fl[2]});
+  if (fling.active()) {
+    acl::runtime::FlingEvent ev[2];
+    const int n = fling.step(
+        test_ms ? static_cast<long>(elapsed_ms) : static_cast<long>(s->frames),
+        test_ms, ev);
+    for (int i = 0; i < n; ++i) {
+      using K = acl::runtime::FlingEvent::Kind;
+      const auto action = ev[i].kind == K::Down ? wm::PointerInput::Action::Down
+                          : ev[i].kind == K::Up
+                              ? wm::PointerInput::Action::Up
+                              : wm::PointerInput::Action::Move;
+      present_deliver_input(s, wm::PointerInput{action, ev[i].x, ev[i].y});
     }
   }
   // DIAG: env-gated synthetic text (ACL_TEST_TYPE="text") — commit `text` to
