@@ -106,6 +106,11 @@ namespace {
 struct AclBitmap {
   SkBitmap bitmap;
   bool immutable = false;
+  // A mutable bitmap's last image (image_of): a copy of its pixels, and the
+  // pixels' generation ID when copied.
+  std::mutex image_mu;
+  sk_sp<SkImage> image;
+  std::uint32_t image_gen = 0;
 };
 
 // The Paint native handle. Android's Paint carries both draw state
@@ -127,8 +132,7 @@ struct AclPaint {
 };
 
 // ACL_FRAME_STATS: the images bitmap draws make, and how many of them copy the
-// bitmap's pixels (Skia copies a bitmap that is not marked immutable). Reset
-// with each gfx-stats line.
+// bitmap's pixels. Reset with each gfx-stats line.
 std::atomic<std::uint64_t> g_bitmap_images{0};
 std::atomic<std::uint64_t> g_bitmap_copies{0};
 std::atomic<std::uint64_t> g_bitmap_copy_bytes{0};
@@ -142,18 +146,47 @@ std::atomic<std::uint64_t> g_bitmap_copy_bytes{0};
 // pixels' ID, so the GPU texture made for the first is used by the rest across
 // re-records, as hwui shares an immutable bitmap. Pixels written after all
 // (Bitmap.copyPixelsFromBuffer does not check mutability, here as on Android)
-// get a new ID when written, so later draws upload them again. A mutable
-// bitmap is still copied into each image.
+// get a new ID when written, so later draws upload them again.
+//
+// A mutable bitmap is copied, as the app may write it while the render thread
+// draws the frame; hwui shares it, uploading it while the UI thread waits,
+// which a4l's render thread does not make the UI thread do. The copy is kept
+// and given to later draws until the pixels' generation ID changes, so that a
+// bitmap drawn unchanged frame after frame (an image loader's, decoded into a
+// mutable bitmap) is copied once, and its GPU texture made once, instead of at
+// every draw. Every write gives the pixels a new ID: Bitmap's setters and
+// eraseColor (Skia's writePixels and eraseColor), copyPixelsFromBuffer,
+// AndroidBitmap_unlockPixels (through setPixels), a Canvas drawing into the
+// bitmap (Skia's raster draws take the pixels through accessPixels, which
+// does it), and reconfigure (new pixels). The ID is read before the copy is
+// made, so a write while copying leaves the copy with an older ID and the next
+// draw copies again. A write from another thread in the middle of a draw into
+// the bitmap can still be copied half done and kept until the next write, as
+// hwui uploads it half done.
 sk_sp<SkImage> image_of(AclBitmap& b) {
   if (b.immutable && !b.bitmap.isImmutable() && b.bitmap.getPixels() != nullptr)
     b.bitmap.setImmutable();
   g_bitmap_images.fetch_add(1, std::memory_order_relaxed);
-  if (!b.bitmap.isImmutable()) {
-    g_bitmap_copies.fetch_add(1, std::memory_order_relaxed);
-    g_bitmap_copy_bytes.fetch_add(b.bitmap.computeByteSize(),
-                                  std::memory_order_relaxed);
-  }
-  return SkImage::MakeFromBitmap(b.bitmap);
+  if (b.bitmap.isImmutable() || b.bitmap.getPixels() == nullptr)
+    return SkImage::MakeFromBitmap(b.bitmap);
+  const std::uint32_t gen = b.bitmap.getGenerationID();
+  std::lock_guard<std::mutex> lock(b.image_mu);
+  if (b.image != nullptr && b.image_gen == gen &&
+      b.image->imageInfo() == b.bitmap.info())
+    return b.image;
+  g_bitmap_copies.fetch_add(1, std::memory_order_relaxed);
+  g_bitmap_copy_bytes.fetch_add(b.bitmap.computeByteSize(),
+                                std::memory_order_relaxed);
+  b.image = SkImage::MakeFromBitmap(b.bitmap);
+  b.image_gen = gen;
+  return b.image;
+}
+
+// Drops a bitmap's kept image (image_of), when its pixels are freed or
+// replaced.
+void drop_image(AclBitmap& b) {
+  std::lock_guard<std::mutex> lock(b.image_mu);
+  b.image.reset();
 }
 
 // The sampling a bitmap drawn with `ap` gets: linear when the paint has
@@ -1640,15 +1673,19 @@ jint Bitmap_nativeRowBytes(JNIEnv*, jclass, jlong ptr) {
   return w ? static_cast<jint>(w->bitmap.rowBytes()) : 0;
 }
 void Bitmap_nativeSetImmutable(JNIEnv*, jclass, jlong ptr) {
-  if (auto* w = reinterpret_cast<AclBitmap*>(ptr))
+  if (auto* w = reinterpret_cast<AclBitmap*>(ptr)) {
     w->immutable = true;
+    drop_image(*w);  // its draws share the pixels from now on
+  }
 }
 void Bitmap_nativeSetHasMipMap(JNIEnv*, jclass, jlong, jboolean) {}
 void Bitmap_nativeSetPremultiplied(JNIEnv*, jclass, jlong, jboolean) {}
 void Bitmap_nativeSetColorSpace(JNIEnv*, jclass, jlong, jlong) {}
 void Bitmap_nativeRecycle(JNIEnv*, jclass, jlong ptr) {
-  if (auto* w = reinterpret_cast<AclBitmap*>(ptr))
+  if (auto* w = reinterpret_cast<AclBitmap*>(ptr)) {
     w->bitmap.reset();
+    drop_image(*w);
+  }
 }
 void Bitmap_nativeReconfigure(JNIEnv*,
                               jclass,
@@ -1666,6 +1703,7 @@ void Bitmap_nativeReconfigure(JNIEnv*,
   else if (config == 3)
     ct = kRGB_565_SkColorType;
   b->bitmap.allocPixels(SkImageInfo::Make(w, h, ct, kPremul_SkAlphaType));
+  drop_image(*b);
 }
 
 // ── Canvas / BaseCanvas
