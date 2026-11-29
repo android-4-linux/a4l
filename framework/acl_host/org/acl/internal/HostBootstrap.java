@@ -3986,7 +3986,12 @@ public final class HostBootstrap {
                 if (!decor.isAttachedToWindow()) attachDecorToWindow(decor);
                 final boolean didLayout = decor.isLayoutRequested();
                 decor.measure(wspec, hspec);
-                decor.layout(0, 0, decor.getMeasuredWidth(), decor.getMeasuredHeight());
+                layoutBegins(decor);
+                try {
+                    decor.layout(0, 0, decor.getMeasuredWidth(), decor.getMeasuredHeight());
+                } finally {
+                    layoutEnds(decor);
+                }
                 if (!dispatchTreeObserver(decor, didLayout)) drawn.add(decor);
             } catch (Throwable t) {
                 if (sUnderlayFailures++ < 3) {
@@ -5738,6 +5743,105 @@ public final class HostBootstrap {
         return android.view.View.MeasureSpec.makeMeasureSpec(lpDim, android.view.View.MeasureSpec.EXACTLY);
     }
 
+    // ── A layout asked for during layout ────────────────────────────────────────────────────
+    // While Android's ViewRootImpl lays a window out it says it is in layout (View.isInLayout),
+    // and View.requestLayout() then records the view that asks (requestLayoutDuringLayout). a4l
+    // lays its windows out itself, and its ViewRootImpl never said so: a view that asked for a
+    // layout during the pass had its request cleared when the pass returned through it, and was
+    // laid out again only if something else asked. Android has many such things; a4l, which
+    // never dispatches window insets, few. Spotify's video page gives its first page content
+    // from ViewPager2's onPageSelected, which comes during RecyclerView's first layout, and
+    // tells the adapter: the RecyclerView's request was lost, and the page stayed a skeleton.
+    //
+    // So, around each layout of a window a4l attached itself: its ViewRootImpl says it is in
+    // layout, and afterwards each view that asked, still attached and not under a GONE view,
+    // asks again, for the next frame's pass. Android drops such a request when nothing else
+    // comes along; a4l asks once more, and a view that asks again during that pass is not
+    // asked for again (no layout every frame for a view that always asks).
+    private static java.lang.reflect.Field sInLayout, sLayoutRequesters;
+    private static java.lang.reflect.Method sViewRootOf;
+    private static final java.util.WeakHashMap<android.view.View, java.util.Set<android.view.View>>
+            sAskedAgain = new java.util.WeakHashMap<>();
+    private static int sLayoutRequestFailures;
+
+    // Looked up once: a window is laid out every frame.
+    private static Object hollowRootOf(android.view.View root) throws Exception {
+        if (sViewRootOf == null) {
+            sViewRootOf = android.view.View.class.getMethod("getViewRootImpl");
+        }
+        final Object vri = sViewRootOf.invoke(root);
+        if (vri == null) return null;
+        if (sInLayout == null) {
+            final Class<?> vriCls = Class.forName("android.view.ViewRootImpl");
+            final java.lang.reflect.Field requesters = vriCls.getDeclaredField("mLayoutRequesters");
+            requesters.setAccessible(true);
+            final java.lang.reflect.Field inLayout = vriCls.getDeclaredField("mInLayout");
+            inLayout.setAccessible(true);
+            sLayoutRequesters = requesters;
+            sInLayout = inLayout;
+        }
+        return vri;
+    }
+
+    /** Before a4l lays out the window `root` is the top of. Main thread. */
+    public static void layoutBegins(android.view.View root) {
+        if (root == null || !(root.getParent() instanceof WindowParent)) return;
+        try {
+            final Object vri = hollowRootOf(root);
+            if (vri == null) return;
+            if (sLayoutRequesters.get(vri) == null) {
+                sLayoutRequesters.set(vri, new java.util.ArrayList<android.view.View>());
+            }
+            sInLayout.setBoolean(vri, true);
+        } catch (Throwable t) {
+            if (sLayoutRequestFailures++ < 3)
+                System.err.println("acl HostBootstrap: layoutBegins: " + t);
+        }
+    }
+
+    /** After it. */
+    public static void layoutEnds(android.view.View root) {
+        if (root == null || !(root.getParent() instanceof WindowParent)) return;
+        final java.util.List<android.view.View> asked;
+        try {
+            final Object vri = hollowRootOf(root);
+            if (vri == null) return;
+            sInLayout.setBoolean(vri, false);
+            @SuppressWarnings("unchecked")
+            final java.util.List<android.view.View> list =
+                    (java.util.List<android.view.View>) sLayoutRequesters.get(vri);
+            if (list == null || list.isEmpty()) {
+                sAskedAgain.remove(root);
+                return;
+            }
+            asked = new java.util.ArrayList<>(list);
+            list.clear();
+        } catch (Throwable t) {
+            if (sLayoutRequestFailures++ < 3)
+                System.err.println("acl HostBootstrap: layoutEnds: " + t);
+            return;
+        }
+        final java.util.Set<android.view.View> before = sAskedAgain.get(root);
+        final java.util.Set<android.view.View> now =
+                java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+        for (android.view.View v : asked) {
+            if (v == null || !v.isAttachedToWindow() || underGone(v)) continue;
+            now.add(v);
+            if (before == null || !before.contains(v)) v.requestLayout();
+        }
+        sAskedAgain.put(root, now);
+    }
+
+    private static boolean underGone(android.view.View v) {
+        Object p = v;
+        while (p instanceof android.view.View) {
+            final android.view.View at = (android.view.View) p;
+            if (at.getVisibility() == android.view.View.GONE) return true;
+            p = at.getParent();
+        }
+        return false;
+    }
+
     public static void attachDecorToWindow(android.view.View decor) {
         if (decor == null) return;
         // Once only. A second attach makes a new AttachInfo and moves every view to it, and
@@ -6132,7 +6236,7 @@ public final class HostBootstrap {
                   .append(" curItem=").append(v.getClass().getMethod("getCurrentItem").invoke(v)).append(']');
             } catch (Throwable t) { sb.append(" [PAGER reflect-fail: ").append(t).append(']'); }
             // ViewPager2: the page it has selected, and whether it is still scrolling to one
-            // (0 idle, 1 dragging, 2 settling). Its adapter is a RecyclerView one, with no getCount.
+            // (0 idle, 1 dragging, 2 settling). Its adapter is a RecyclerView one: no getCount.
             try {
                 sb.append(" [PAGER2 currentItem=")
                   .append(v.getClass().getMethod("getCurrentItem").invoke(v))
