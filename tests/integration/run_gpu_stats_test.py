@@ -14,7 +14,9 @@
 #     (a Canvas, eraseColor, setPixels, setPixel, copyPixelsFromBuffer);
 #   - the first run compiles programs and keeps them, and stops compiling and saving once
 #     its frames repeat; the second loads them and compiles fewer; a damaged cache, or none,
-#     costs a compile and nothing else.
+#     costs a compile and nothing else;
+#   - ACL_GPU_DUMP alone says that it dumps every frame; with ACL_GPU_DUMP_ON it dumps one
+#     frame when the file it names exists, removes the file, and dumps nothing without it.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, and a render node. Exits 77
 # (skip) where any is missing.
@@ -118,12 +120,15 @@ def main() -> int:
                 return skip(display)
         cache = os.path.join(work, "gpu-cache")
 
-        def launch(tag, cache_dir):
+        def launch(tag, cache_dir, dump_on=None):
             dump = os.path.join(work, f"{tag}.ppm")
             env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", ACL_FRAME_STATS="1", ACL_GPU_CACHE_DIR=cache_dir,
                        ACL_GPU_DUMP=dump, XDG_CACHE_HOME=os.path.join(work, "cache"),
                        XDG_DATA_HOME=os.path.join(work, "data"))
+            env.pop("ACL_GPU_DUMP_ON", None)
+            if dump_on is not None:
+                env["ACL_GPU_DUMP_ON"] = dump_on
             p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk,
                                 "--verify=off", "--present"],
                                env=env, capture_output=True, text=True, timeout=180)
@@ -139,6 +144,9 @@ def main() -> int:
                 sys.stderr.write(f"FAIL: the {tag} run did not finish\n{out[-5000:]}\n")
                 return 1
             runs[tag] = (stats(out), dump)
+            if tag == "first" and "every frame is read back" not in out:
+                failed.append("ACL_GPU_DUMP without ACL_GPU_DUMP_ON did not say that it dumps "
+                              "every frame")
         run1, dump = runs["first"]
         run2, _ = runs["again"]
         if len(run1) < 2 or len(run2) < 1:
@@ -189,13 +197,28 @@ def main() -> int:
         blocked = os.path.join(work, "a-file")
         with open(blocked, "w") as fh:
             fh.write("x")
-        for tag, cache_dir in (("damaged", cache), ("no-dir", os.path.join(blocked, "gpu"))):
-            p, out, _ = launch(tag, cache_dir)
+        # The two runs also dump on request: one asked before it starts, one never asked.
+        asked = os.path.join(work, "dump-now")
+        with open(asked, "w") as fh:
+            fh.write("")
+        for tag, cache_dir, dump_on in (("damaged", cache, asked),
+                                        ("no-dir", os.path.join(blocked, "gpu"),
+                                         os.path.join(work, "never-asked"))):
+            p, out, dumped = launch(tag, cache_dir, dump_on)
             got = stats(out)
             if "GS: done" not in out or not got:
                 failed.append(f"{tag}: the run did not finish ({p.returncode})")
             elif got[-1][2] < 1 or got[-1][3] != 0:
                 failed.append(f"{tag}: compiled {got[-1][2]}, found {got[-1][3]} in the cache")
+            if "every frame is read back" in out:
+                failed.append(f"{tag}: said it dumps every frame with ACL_GPU_DUMP_ON set")
+            written = os.path.exists(dumped) and colored(dumped, (0, 0, 0)) >= 0
+            if dump_on == asked and (os.path.exists(asked) or not written):
+                failed.append(f"{tag}: asked for a frame, the request was "
+                              f"{'left' if os.path.exists(asked) else 'taken'} and a frame "
+                              f"{'dumped' if written else 'not dumped'}")
+            if dump_on != asked and os.path.exists(dumped):
+                failed.append(f"{tag}: dumped a frame nobody asked for")
 
         if failed:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n")
