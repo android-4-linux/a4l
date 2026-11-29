@@ -231,6 +231,7 @@ public final class PresentDriver {
      * Present {@code decor} on the current (main) thread. Blocks until the window closes.
      */
     public static void run(View decor, int w, int h, String title, String appId) {
+        SlowMain.install();
         final long s = nOpen(decor, w, h, title, appId);
         if (s == 0L) {
             android.util.Log.w("acl.present", "PresentDriver: nOpen failed (no compositor?)");
@@ -405,6 +406,7 @@ public final class PresentDriver {
      * Blocks in {@link Looper#loop()} until the compositor closes the toplevel.
      */
     public static void runGl(View decor, int w, int h, String title, String appId) {
+        SlowMain.install();
         final long s = nGlOpen(decor, w, h, title, appId);
         if (s == 0L) {
             android.util.Log.w("acl.present", "PresentDriver.runGl: nGlOpen failed (no compositor?)");
