@@ -6,8 +6,9 @@
 // once, at CHANGE_MS, then animates from ANIMATE_MS for a second the way a spinner does,
 // asking for the next frame from onDraw (postInvalidateOnAnimation) while drawing the same
 // color, and is still again after. a4l should skip the frames of the still screen, and draw
-// every frame the view asks for, though each looks the same. Logs "IG: animated draws=<n>"
-// and "IG: done" at END_MS, and exits.
+// every frame the view asks for, though each looks the same. Logs when its first still spell
+// starts and ends ("IG: still <from> <to>", UTC milliseconds of the day, the clock of
+// WAYLAND_DEBUG's timestamps), "IG: animated draws=<n>" and "IG: done" at END_MS, and exits.
 package com.acl.idlegate;
 
 import android.app.Activity;
@@ -19,7 +20,13 @@ import android.util.Log;
 import android.view.View;
 
 public class Main extends Activity {
-    static final long CHANGE_MS = 1500, ANIMATE_MS = 2000, ANIMATE_FOR_MS = 1000, END_MS = 3500;
+    static final long STILL_MS = 600, CHANGE_MS = 1500, ANIMATE_MS = 2000,
+            ANIMATE_FOR_MS = 1000, END_MS = 3500;
+    long stillFrom;
+
+    static long msOfDay() {
+        return System.currentTimeMillis() % 86_400_000L;
+    }
 
     static class Fill extends View {
         int color = Color.RED;
@@ -45,7 +52,9 @@ public class Main extends Activity {
         super.onCreate(b);
         final Fill v = new Fill(this);
         setContentView(v);
+        v.postDelayed(() -> stillFrom = msOfDay(), STILL_MS);
         v.postDelayed(() -> {
+            Log.i("acl", "IG: still " + stillFrom + " " + msOfDay());
             v.color = Color.BLUE;
             v.invalidate();
         }, CHANGE_MS);

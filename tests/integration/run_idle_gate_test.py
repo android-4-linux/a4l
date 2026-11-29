@@ -6,9 +6,11 @@
 # changed since the last frame drawn is not drawn again, and a view that asks for frames gets
 # them. The fixture shows one color, changes it once, animates for a second asking for each
 # frame from onDraw while drawing the same color, and is still again. With ACL_DIRTY_STATS a4l
-# reports how many of each 120 frames were skippable; most of a still screen's are. The
-# animation is drawn at about the display's rate, not at the gate's 5 Hz safety redraw. And
-# the change shows: the last frame a4l drew (ACL_GPU_DUMP) has the new color.
+# reports how many of each 120 frames were skippable; most of a still screen's are. A skipped
+# frame commits nothing to the compositor either: over the still spell, a4l's wl_surface
+# commits (WAYLAND_DEBUG) come at about the 5 Hz safety redraw, not at every frame. The
+# animation is drawn at about the display's rate. And the change shows: the last frame a4l
+# drew (ACL_GPU_DUMP) has the new color.
 #
 # Then the gate's check (ACL_IDLE_GATE_CHECK), which draws every frame and compares what each
 # one the gate would have skipped rendered with the frame before: none of this fixture's
@@ -34,6 +36,29 @@ SKIP = 77
 SKIPPABLE = re.compile(r"dirty-stats: (\d+)/(\d+) frames skippable")
 CHECKED = re.compile(r"gate-check: 120 frames: (\d+) would have been skipped, (\d+) of them "
                      r"changed")
+STILL = re.compile(r"IG: still (\d+) (\d+)")
+COMMIT = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\.(\d+)\].* -> wl_surface#\d+\.commit\(\)",
+                    re.MULTILINE)
+DAY_MS = 86_400_000
+
+
+def commits_per_second(out):
+    """wl_surface commits a second over the fixture's first still spell, or None."""
+    m = STILL.search(out)
+    if not m:
+        return None
+    start, end = int(m.group(1)), int(m.group(2))
+    span = (end - start) % DAY_MS
+    if span <= 0:
+        return None
+    n = 0
+    for h, mi, sec, frac in COMMIT.findall(out):
+        t = ((int(h) * 60 + int(mi)) * 60 + int(sec)) * 1000 + int(frac[:3].ljust(3, "0"))
+        if (t - start) % DAY_MS < span:
+            n += 1
+    return n * 1000.0 / span
+
+
 MISSED = re.compile(r"gate-check: frame \d+ changed but would have been skipped; recorded "
                     r"again: (.*)")
 
@@ -119,7 +144,7 @@ def main() -> int:
                                env=env, capture_output=True, text=True, timeout=180)
             return p, p.stdout + p.stderr
 
-        p, out = launch()
+        p, out = launch(WAYLAND_DEBUG="client")
         if p.returncode == SKIP:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         if "IG: done" not in out:
@@ -132,6 +157,10 @@ def main() -> int:
         if not windows or max(a for a, _ in windows) < 90:
             failed.append(f"skippable frames per window: {windows}; a still screen's are "
                           f"mostly skippable")
+        rate = commits_per_second(out)
+        if rate is None or rate > 12:
+            failed.append(f"{rate} commits a second while the screen was still; a skipped "
+                          f"frame commits nothing")
         m = re.search(r"IG: animated draws=(\d+)", out)
         draws = int(m.group(1)) if m else -1
         if draws < 40:
@@ -164,9 +193,9 @@ def main() -> int:
         if failed:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n")
             return 1
-        sys.stdout.write(f"OK: skippable {windows}; {draws} animated draws; the change "
-                         f"shows; checked {checked}; without views' invalidates "
-                         f"{len(missed)} missed\n")
+        sys.stdout.write(f"OK: skippable {windows}; {rate:.1f} commits/s while still; "
+                         f"{draws} animated draws; the change shows; checked {checked}; "
+                         f"without views' invalidates {len(missed)} missed\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

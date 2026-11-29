@@ -75,7 +75,7 @@ public final class PresentDriver {
     // to ask again when the rate cap held the vsync back (see clockVsync).
     private static native long nMaybeDeliverVsync(long s);
     private static native void nTraverse(long s);         // beginFrame -> measure/layout/draw -> submit
-    private static native boolean nDrawCancelled(long s); // the traversal stopped at a pre-draw listener
+    private static native boolean nCommittedNothing(long s); // the traversal committed no frame
     private static native void nViewInvalidated();         // a view asked to be drawn again
     private static native void nClose(long s);            // tear down presenter + release refs
 
@@ -264,10 +264,11 @@ public final class PresentDriver {
                 HostBootstrap.prepareWindows(top);
                 nTraverse(s);
                 postTraversal(choreo, postCallback, traversal[0]);
-                // A pre-draw listener cancelled the draw (a splash screen holding its first
-                // frame). Nothing was committed, so no compositor event will clock the next
-                // traversal: clock it here, at most once a refresh (the cap in clockVsync).
-                if (nDrawCancelled(s)) clockVsync(s, handler, vsyncRetry[0]);
+                // Nothing was committed: the idle gate found nothing changed, or a pre-draw
+                // listener cancelled the draw (a splash screen holding its first frame). No
+                // compositor event will clock the next traversal, so clock it here, at most
+                // once a refresh (the cap in clockVsync).
+                if (nCommittedNothing(s)) clockVsync(s, handler, vsyncRetry[0]);
             }
         };
 
