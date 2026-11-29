@@ -16,7 +16,9 @@
 //
 // The test drives it through a control file named by A4L_TEST_CONTROL, which holds a
 // sequence number and a command: close (finish Welcome), open (start it again, with the
-// window's dim on), cover (start Cover over Welcome), uncover (finish Cover).
+// window's dim on), cover (start Cover over Welcome), uncover (finish Cover), tint and
+// untint (Map's banner to cyan and back to red: a change to one view only, which Android
+// draws again without recording its parent again).
 package com.acl.translucent;
 
 import android.app.Activity;
@@ -38,6 +40,7 @@ public class Main extends Activity {
     static Map sMap;
     static Welcome sWelcome;
     static Cover sCover;
+    static View sBanner;
     static boolean sDim;
     static int sSeen;
 
@@ -85,6 +88,10 @@ public class Main extends Activity {
             sWelcome.startActivity(new Intent(sWelcome, Cover.class));
         } else if ("uncover".equals(parts[1]) && sCover != null) {
             sCover.finish();
+        } else if ("tint".equals(parts[1]) && sBanner != null) {
+            sBanner.setBackgroundColor(0xFF20C0C0);
+        } else if ("untint".equals(parts[1]) && sBanner != null) {
+            sBanner.setBackgroundColor(0xFFC02020);
         }
     }
 
@@ -99,6 +106,7 @@ public class Main extends Activity {
                     FrameLayout.LayoutParams.MATCH_PARENT));
             final View banner = new View(this);
             banner.setBackgroundColor(0xFFC02020);
+            sBanner = banner;
             root.addView(banner, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, BANNER_HEIGHT, Gravity.TOP));
             setContentView(root);

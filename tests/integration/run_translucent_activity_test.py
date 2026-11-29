@@ -15,7 +15,11 @@
 #
 #   1. Welcome over Map: Map shows through, paused and not stopped, and its GL view has a
 #      surface and draws.
-#   2. Welcome finished: Map is resumed without a restart, and keeps its surface.
+#   2. Welcome finished: Map is resumed without a restart, and keeps its surface. Its
+#      banner is then turned cyan and back to red, and the screen follows. That change is
+#      to the banner alone, which is drawn again without its parent's being recorded again;
+#      the frames a4l records whole after an Activity closes left each parent holding a
+#      frozen copy of its children, and the screen kept showing the red banner.
 #   3. Welcome again, with the window's dim on: Map shows through at half brightness.
 #   4. An opaque Activity over Welcome: both under it are stopped and the surface goes.
 #   5. That one finished: Welcome is resumed, and Map under it is started again, not
@@ -40,6 +44,7 @@ from run_video_plane_test import skip
 THEME_TRANSLUCENT_NO_TITLE_BAR = 0x01030010  # android.R.style.Theme_Translucent_NoTitleBar
 
 RED, GREEN, BLUE = (0xC0, 0x20, 0x20), (0x20, 0xC0, 0x20), (0x20, 0x20, 0xC0)
+CYAN = (0x20, 0xC0, 0xC0)
 LIGHT, CARD, COVER = (0xE0, 0xE0, 0xE0), (0xE0, 0xC0, 0x20), (0xC0, 0x20, 0xC0)
 
 
@@ -253,6 +258,15 @@ def main() -> int:
         if r:
             return r
 
+        for command, color in (("tint", CYAN), ("untint", RED)):
+            step = f"Map's banner {command}ed after Welcome finished"
+            fx.send(command)
+            if not fx.wait(f"TRANSLUCENT: command {command}", 1):
+                return fail(step, "the fixture did not take the command")
+            r = see(step, dict(MAP_ALONE, banner=(BANNER_AT, color)))
+            if r:
+                return r
+
         step = "Welcome again, dimmed"
         fx.send("open")
         if not fx.wait("TRANSLUCENT: welcome onResume", 2):
@@ -290,7 +304,8 @@ def main() -> int:
         if failed:
             return fail(step, failed[0])
         sys.stdout.write("OK: the Activity under a translucent one stayed on screen, paused, "
-                         "with its GL surface, through five steps\n")
+                         "with its GL surface, through five steps; its banner was redrawn "
+                         "twice after the one over it finished\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

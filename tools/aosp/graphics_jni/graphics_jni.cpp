@@ -165,6 +165,9 @@ struct DisplayItem {
                                     // (Child/Layer/Functor)
   bool z_ordered = false;  // Child recorded inside an enableZ region: sort by Z
                            // + cast shadow
+  // Child: a copy of the child made by freeze_subtree, not the live node. See
+  // NodeContent::frozen_children.
+  bool frozen = false;
   // The clip in force at the boundary, as its bounds in the node's own space
   // (Child/Layer/Functor). A ViewGroup that clips in drawChild or dispatchDraw
   // (clipToPadding, a sliding panel) does it with Canvas.clipRect before the
@@ -188,6 +191,14 @@ struct NodeContent {
   // A single-picture fallback (deferred present-root path, leaf nodes with no
   // boundaries).
   sk_sp<SkPicture> picture;
+  // Whether a child among the items is a frozen copy: the node was recorded
+  // while every node was re-recorded each frame (force_record). Such a node is
+  // out of date once that stops, and nIsValid says so. Android draws a view
+  // that changed again without recording its parent again, and a parent
+  // still holding its frozen copy kept drawing the view as it was: after a
+  // translucent Activity closed, or the window was resized (the frames a4l
+  // records whole), the screen stopped following any change below the top.
+  bool frozen_children = false;
 };
 // Guards only the pointer swap in AclRenderNode::content()/set_content().
 inline std::mutex& node_content_mutex() {
@@ -258,6 +269,8 @@ struct AclRenderNode : public SkRefCnt {
     auto next = std::make_shared<NodeContent>();
     next->items = std::move(items);
     next->picture = std::move(picture);
+    for (const DisplayItem& it : next->items)
+      next->frozen_children = next->frozen_children || it.frozen;
     std::shared_ptr<const NodeContent> old = std::move(next);
     {
       std::lock_guard<std::mutex> lk(node_content_mutex());
@@ -3665,6 +3678,10 @@ jboolean RenderNode_nIsValid(jlong node) {
   if (n->is_present_root)
     return JNI_TRUE;
   const std::shared_ptr<const NodeContent> content = n->content();
+  // Recorded under force_record, with frozen copies of its children: recorded
+  // again once, now with the live ones.
+  if (content->frozen_children)
+    return JNI_FALSE;
   return (!content->items.empty() || content->picture != nullptr) ? JNI_TRUE
                                                                   : JNI_FALSE;
 }
@@ -7415,10 +7432,12 @@ struct NodeRecorder {
     }();
     if (!no_freeze && child != nullptr &&
         g_force_record.load(std::memory_order_relaxed) &&
-        !child->is_present_root)
+        !child->is_present_root) {
       it.child = freeze_subtree(child);
-    else
+      it.frozen = true;
+    } else {
       it.child = sk_ref_sp(child);
+    }
     it.z_ordered = z_enabled;
     split(std::move(it));
   }

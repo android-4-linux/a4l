@@ -35,7 +35,8 @@ import tempfile
 import threading
 import time
 
-from run_view_resize_test import CORNER, FILL, first, near, screenshot, skip, start_sway
+from run_view_resize_test import (CORNER, FILL, REFILL, first, near, screenshot, skip,
+                                  start_sway)
 
 SKIP = 77
 # (sway's scale, a4l's scale as it logs it, dpi, the screen in dp, a4l's own arguments)
@@ -198,7 +199,8 @@ def one_scale(acl, src_root, apk, work, keep, display, ipc, sway_scale, said, dp
     inside, outside = at(1279 - 35, h - 1 - 35), at(1279 - 45, h - 1 - 45)
     if not near(inside, CORNER):
         return f"35 pixels in from the corner is {inside}, not the corner color", out
-    if not near(outside, FILL):
+    # The fixture fills its view with another color 0.8 s after a resize, if there is one.
+    if not near(outside, FILL) and not near(outside, REFILL):
         return (f"45 pixels in from the corner is {outside}, not the fill: the square is "
                 "larger than 40 pixels"), out
     return None, note + ", corner square 40 pixels on screen"
