@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "log/log.h"
+#include "log/shutdown.h"
 #include "media/h264_color.h"
 #include "parse/h265/nal.h"
 #include "parse/h265/sps.h"
@@ -131,6 +132,9 @@ struct DmaCodec::Impl {
     // presents.
     std::atomic<std::uint64_t> generation{0};
     std::uint32_t frames_out = 0;
+    // Set, under mu, when the process is ending: the decoder has been closed
+    // and is not made again.
+    bool closed = false;
   };
   struct Token {
     std::shared_ptr<Shared> shared;
@@ -169,11 +173,28 @@ struct DmaCodec::Impl {
   int rebuilds_without_frame = 0;
   bool announced = false;
 
+  // This decoder in the list of devices closed before the process exits.
+  std::uint64_t stop_token = 0;
+  // Closes the decoder's device on the calling thread, as ~DmaCodec does.
+  // Frames still in use keep their memory and find no decoder to return to.
+  static void close_for_exit(void* self) {
+    auto* shared = static_cast<Shared*>(self);
+    std::unique_ptr<v4l2wc::IDmaDecoder> dec;
+    {
+      std::lock_guard<std::mutex> lock(shared->mu);
+      shared->closed = true;
+      ++shared->generation;
+      dec = std::move(shared->dec);
+    }
+  }
+
   // Everything below runs with shared->mu held.
   bool rebuild() {
     ++shared->generation;
     shared->frames_out = 0;
     shared->dec.reset();
+    if (shared->closed)
+      return false;
     shared->dec = factory();
     return shared->dec != nullptr;
   }
@@ -256,6 +277,9 @@ struct DmaCodec::Impl {
 DmaCodec::DmaCodec() : d_(std::make_unique<Impl>()) {}
 
 DmaCodec::~DmaCodec() {
+  // Off the shutdown list first: that waits out a close the thread ending the
+  // process has begun, which uses the lock taken below.
+  shutdown::remove(d_->stop_token);
   // The decoder goes now, on this thread. Frames still in use keep their
   // memory through their own descriptors and find no decoder to return to.
   std::unique_ptr<v4l2wc::IDmaDecoder> dec;
@@ -275,12 +299,17 @@ std::unique_ptr<DmaCodec> DmaCodec::with_factory(Factory factory,
   d->factory = std::move(factory);
   if (csd != nullptr && csd_size > 0)
     d->csd.assign(csd, csd + csd_size);
-  std::lock_guard<std::mutex> lock(d->shared->mu);
-  if (!d->factory || !d->rebuild()) {
-    if (error)
-      *error = "no hardware decode engine";
-    return nullptr;
+  {
+    std::lock_guard<std::mutex> lock(d->shared->mu);
+    if (!d->factory || !d->rebuild()) {
+      if (error)
+        *error = "no hardware decode engine";
+      return nullptr;
+    }
   }
+  // Closed by a4l before the process exits, not by the kernel after. Added
+  // with the lock let go: a process already closing closes this at once.
+  d->stop_token = shutdown::add(&Impl::close_for_exit, d->shared.get());
   return codec;
 }
 

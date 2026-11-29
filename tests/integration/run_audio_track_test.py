@@ -15,6 +15,17 @@
 # Under --split it also asserts that the broker's sink got exactly what the app process sent,
 # with nothing dropped or refused.
 #
+# Between the two the fixture is run once more and stopped while track A plays, on ALSA's null
+# device (ACL_AUDIO=alsa, ACL_ALSA_DEVICE=null): SIGTERM a third of a second after the device
+# is open. Before the signal is sent, every thread of the process is looked at: only a4l's own
+# "a4l-stop" may take SIGTERM or SIGINT (it waits for them in sigwaitinfo, which leaves them
+# unblocked for as long as it waits), and the thread that writes to the device
+# ("a4l-alsa-out") must block every signal it can. A signal taken by a thread waiting in a
+# driver cuts the wait short, and a Raspberry Pi 4's bcm2835 audio driver did not play again
+# after a SIGTERM that did that. Then a4l must close the device itself and exit 0, well inside
+# the time it gives its devices to close. It used to exit on the spot and leave the close to
+# the kernel. Left out, with a note, where a4l was built without ALSA.
+#
 # The sink is the counting one (ACL_AUDIO unset), so the test makes no sound and needs no
 # audio daemon. Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, bubblewrap and a
 # Wayland compositor; it starts a headless Weston on its own socket unless
@@ -25,9 +36,11 @@ import glob
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 SKIP = 77
@@ -210,12 +223,115 @@ def main() -> int:
         if err:
             return fail(f"single process: {err}", out)
 
+        # 3b. Stopped while it plays.
+        def masks(pid):
+            """What was wrong with which threads may take SIGTERM, or None."""
+            term, intr = 1 << (signal.SIGTERM - 1), 1 << (signal.SIGINT - 1)
+            others = [signal.SIGUSR1, signal.SIGUSR2, signal.SIGALRM, signal.SIGCHLD,
+                      signal.SIGPIPE, signal.SIGHUP, signal.SIGQUIT]
+            takers, writers, leaky = [], 0, []
+            for t in os.listdir(f"/proc/{pid}/task"):
+                try:
+                    with open(f"/proc/{pid}/task/{t}/comm") as fh:
+                        name = fh.read().strip()
+                    with open(f"/proc/{pid}/task/{t}/status") as fh:
+                        st = fh.read()
+                except OSError:
+                    continue  # the thread has ended
+                m = re.search(r"^SigBlk:\s*([0-9a-f]+)", st, re.M)
+                blk = int(m.group(1), 16) if m else 0
+                if not blk & term or not blk & intr:
+                    takers.append(name)
+                if name == "a4l-alsa-out":
+                    writers += 1
+                    if not all(blk & (1 << (s - 1)) for s in [signal.SIGTERM, signal.SIGINT]
+                               + others):
+                        leaky.append(f"{t}: SigBlk {blk:x}")
+            if takers != ["a4l-stop"]:
+                return f"threads that take SIGTERM or SIGINT: {sorted(takers)}"
+            if writers == 0:
+                return "no a4l-alsa-out thread"
+            if leaky:
+                return f"a4l-alsa-out lets signals in: {leaky}"
+            return None
+
+        def stopped():
+            """(what was wrong or None, a note)."""
+            senv = dict(env, ACL_AUDIO="alsa", ACL_ALSA_DEVICE="null", ACL_RUN_TIMEOUT="0")
+            p = subprocess.Popen(runner + ["--present"], env=senv, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True, start_new_session=True)
+
+            def give_up():
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            guard = threading.Timer(120, give_up)
+            guard.start()
+            binary = os.path.realpath(acl)
+            lines, asked, wrong_masks = [], None, None
+            try:
+                for line in p.stdout:
+                    lines.append(line)
+                    if asked is not None or "sink=alsa open" not in line:
+                        continue
+                    # A third of a second in, so the stop finds samples on their way.
+                    time.sleep(0.3)
+                    # The a4l process itself: run-apk.sh is between it and this test.
+                    for d in os.listdir("/proc"):
+                        try:
+                            if (d.isdigit() and os.getsid(int(d)) == p.pid
+                                    and os.path.realpath(f"/proc/{d}/exe") == binary):
+                                wrong_masks = masks(int(d))
+                                os.kill(int(d), signal.SIGTERM)
+                                asked = time.monotonic()
+                        except OSError:
+                            pass
+                rc = p.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                give_up()
+                return "the run did not end", ""
+            finally:
+                guard.cancel()
+            out = "".join(lines)
+            if keep:
+                with open(os.path.join(keep, "run-stopped.log"), "w") as fh:
+                    fh.write(out)
+            if "sink=alsa open" not in out:
+                return None, "; not stopped while playing (a4l has no ALSA)"
+            took = time.monotonic() - asked if asked is not None else -1.0
+            closed = re.search(r"sink=alsa close: (\d+) frames written", out)
+            if asked is None:
+                why = "no a4l process was found to stop"
+            elif wrong_masks is not None:
+                why = wrong_masks
+            elif rc != 0:
+                why = f"exit {rc}"
+            elif closed is None:
+                why = "the device was not closed before the process ended"
+            elif not 0 < int(closed.group(1)) < A_FRAMES:
+                why = (f"the device closed after {closed.group(1)} frames: the stop did not "
+                       "come while track A played")
+            elif took > 2.5:
+                why = f"the stop took {took:.1f} s"
+            else:
+                return None, (f"; stopped while playing (only a4l-stop takes SIGTERM), "
+                              f"a4l closed the device after {closed.group(1)} frames and "
+                              f"exited in {took:.2f} s")
+            return why + "\n" + out[-4000:], ""
+
+        err, stop_note = stopped()
+        if err:
+            sys.stderr.write(f"FAIL: stopped while playing: {err}\n")
+            return 1
+
         # 4. Across the boundary.
         rc, out = launch(["--split", "--present"], "split")
         if "confinement is not available" in out or "cannot confine" in out:
             return skip("the app process cannot be confined here", out[-2000:])
         if "needs the GPU present path" in out:
-            sys.stdout.write(f"OK: {single}; --split not built (no GPU present path)\n")
+            sys.stdout.write(f"OK: {single}{stop_note}; --split not built (no GPU present "
+                             "path)\n")
             return 0
         err, split = check("--split", out, "split")
         if err:
@@ -235,7 +351,8 @@ def main() -> int:
         if got != sent:
             return fail(f"the broker's sink got {got} of {sent} frames", out)
         sys.stdout.write(f"OK: {A_FRAMES} + {B_FRAMES} frames through AudioTrack; {single}; "
-                         f"{split}, {got} frames at the broker's sink, 0 dropped, 0 rejected\n")
+                         f"{split}, {got} frames at the broker's sink, 0 dropped, 0 rejected"
+                         f"{stop_note}\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

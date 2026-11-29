@@ -36,6 +36,7 @@
 #include "dex/dex_to_jvm.h"
 #include "dex/dexfile.h"
 #include "log/log.h"
+#include "log/shutdown.h"
 #include "media/gst_codec.h"
 #include "pkg/apk.h"
 #include "pkg/apk_stage.h"
@@ -173,14 +174,11 @@ bool match_opt(std::string_view arg, std::string_view key, std::string& value) {
 // fault handler then reenters ("HandleUnexpected Signal reentered") and HANGS.
 // So end a run the Android way: skip the VM teardown and hard-exit the process
 // (the OS reclaims everything), both on normal completion (end_run) and on a
-// termination signal (acl_on_kill_signal, installed once the app is running).
-void acl_on_kill_signal(int /*sig*/) {
-  std::_Exit(0);
-}  // async-signal-safe: just the exit syscall
+// termination signal (shutdown::end_on_signals, once the app is running).
+// The devices the process holds are closed first, by a4l and not by the
+// kernel under threads that are being killed: see log/shutdown.h.
 [[noreturn]] void end_run(int code) {
-  std::fflush(
-      nullptr);  // flush app stdout/stderr (safe here — not a signal context)
-  std::_Exit(code);
+  acl::shutdown::exit_now(code);  // flushes app stdout/stderr on the way
 }
 
 // Split a comma-separated list of certificate digests into `out`. Returns
@@ -622,8 +620,12 @@ int run_split(const acl::pkg::Apk& apk,
   if (opt.confine)
     posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
   pid_t pid = 0;
-  const int rc =
-      ::posix_spawn(&pid, argv[0], &fa, nullptr, argv.data(), envp.data());
+  posix_spawnattr_t sa;
+  const bool unblocked = acl::confine::spawn_unblocked(&sa);
+  const int rc = ::posix_spawn(&pid, argv[0], &fa, unblocked ? &sa : nullptr,
+                               argv.data(), envp.data());
+  if (unblocked)
+    posix_spawnattr_destroy(&sa);
   posix_spawn_file_actions_destroy(&fa);
   child_end.close();
   if (rc != 0) {
@@ -1172,9 +1174,9 @@ int cmd_run(const std::vector<std::string>& args) {
   // now live. Terminate the process directly on a kill signal rather than
   // letting the default action / any handler race those native threads into a
   // JNI-on-a-dying-VM crash (see end_run). ART leaves SIGTERM/SIGINT at their
-  // defaults, so this only overrides "terminate" with "terminate now, cleanly".
-  std::signal(SIGTERM, acl_on_kill_signal);
-  std::signal(SIGINT, acl_on_kill_signal);
+  // defaults, so this only overrides "terminate" with "close the devices,
+  // then terminate". A JVM sets its own while it starts: set again.
+  acl::shutdown::end_on_signals();
 
   if (!service_class.empty() && !browse_window) {
     // Automotive media path: host a MediaBrowserService (no Views, no
@@ -1315,6 +1317,9 @@ int cmd_tone(const std::vector<std::string>& args) {
 }
 
 int main(int argc, char** argv) {
+  // Before any other thread: SIGTERM and SIGINT go to one thread of a4l's
+  // own from here on, never to one inside a device driver (log/shutdown.h).
+  acl::shutdown::begin();
   std::vector<std::string> args(argv + (argc > 0 ? 1 : 0), argv + argc);
 
   if (args.empty()) {

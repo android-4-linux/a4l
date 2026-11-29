@@ -27,10 +27,12 @@
 #include <vector>
 
 #include <alsa/asoundlib.h>
+#include <pthread.h>
 
 #include "audio/alsa_device.h"
 #include "audio/audio.h"
 #include "log/log.h"
+#include "log/shutdown.h"
 
 namespace acl::audio {
 
@@ -100,11 +102,14 @@ class AlsaSink final : public Sink {
     thread_ = std::thread([this] { run(); });
     log::i(kTag, "sink=alsa open: {} Hz, {} ch, S16, device '{}'",
            fmt.sample_rate, fmt.channels, device);
+    // Closed by a4l before the process exits, not by the kernel after.
+    stop_token_ = shutdown::add(
+        +[](void* self) { static_cast<AlsaSink*>(self)->close(); }, this);
     return true;
   }
 
   int write(const std::int16_t* pcm, int n_samples) override {
-    if (n_samples <= 0 || pcm_ == nullptr)
+    if (n_samples <= 0 || closed_.load(std::memory_order_acquire))
       return 0;
     {
       const std::lock_guard<std::mutex> lk(mu_);
@@ -119,7 +124,7 @@ class AlsaSink final : public Sink {
   void drain() override {
     // Bounded, as the PipeWire sink's is: a device that has stopped taking
     // samples must not hold the app.
-    if (pcm_ == nullptr)
+    if (closed_.load(std::memory_order_acquire))
       return;
     std::unique_lock<std::mutex> lk(mu_);
     drain_ = true;
@@ -128,18 +133,28 @@ class AlsaSink final : public Sink {
     drain_ = false;
   }
 
+  // Called by the owner (nativeRelease, then the destructor) and, when the
+  // process is ending, by the thread that ends it: whichever comes first
+  // closes, and the other finds it closed. Off the list first, which waits
+  // out a close the ending thread has begun, and only then the lock.
   void close() override {
-    if (closed_)
-      return;  // nativeRelease closes, then the destructor
-    closed_ = true;
+    shutdown::remove(stop_token_.exchange(0));
+    const std::lock_guard<std::mutex> once(close_mu_);
+    if (closed_.exchange(true))
+      return;
     {
       const std::lock_guard<std::mutex> lk(mu_);
       stop_ = true;
+      drain_ = false;  // a drain in progress has nothing left to wait for
     }
     more_.notify_one();
+    drained_.notify_all();
     if (thread_.joinable())
       thread_.join();
     if (pcm_ != nullptr) {
+      // What the device still holds is dropped, so the close does not wait
+      // for it to play out.
+      snd_pcm_drop(pcm_);
       snd_pcm_close(pcm_);
       pcm_ = nullptr;
     }
@@ -219,6 +234,9 @@ class AlsaSink final : public Sink {
   }
 
   void run() {
+    // This thread waits in the driver: no signal may cut that short.
+    shutdown::keep_signals_out();
+    ::pthread_setname_np(::pthread_self(), "a4l-alsa-out");
     const auto ch = static_cast<std::size_t>(fmt_.channels);
     // 20 ms at a time: short enough to stop promptly, long enough not to
     // wake for every few samples.
@@ -273,7 +291,11 @@ class AlsaSink final : public Sink {
   // A device that reports more than this is reporting a fault.
   static constexpr std::int64_t kMaxLatencyNs = 2'000'000'000;
   std::atomic<std::int64_t> latency_ns_{-1};  // -1: not yet read
-  bool closed_ = true;
+  std::atomic<bool> closed_{true};
+  std::mutex close_mu_;  // one close at a time
+  // This sink in the shutdown list. Atomic: the thread that ends the process
+  // may close the sink before open() has stored it.
+  std::atomic<std::uint64_t> stop_token_{0};
 };
 
 }  // namespace

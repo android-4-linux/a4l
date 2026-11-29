@@ -37,6 +37,12 @@ acl_exe = executable(
     '-Wl,--export-dynamic-symbol=acl_split_audio_write',
     '-Wl,--export-dynamic-symbol=acl_split_audio_close',
     '-Wl,--export-dynamic-symbol=acl_split_audio_latency_us',
+    # The devices to close before the process exits are one list: libsoundpool.so's copy of
+    # log/shutdown.cpp adds its audio device to the executable's through these.
+    '-Wl,--export-dynamic-symbol=acl_shutdown_add',
+    '-Wl,--export-dynamic-symbol=acl_shutdown_remove',
+    '-Wl,--export-dynamic-symbol=acl_shutdown_closing',
+    '-Wl,--export-dynamic-symbol=acl_shutdown_close_all',
   ],
   install : true,
 )

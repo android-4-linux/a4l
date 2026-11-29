@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "confine/confine.h"
 #include "ipc/ipc.h"
 #include "log/log.h"
 #include "wm/present_sink.h"
@@ -135,8 +136,12 @@ class SplitVm final : public Vm {
     log::i(kTag, "launching art-host: {} vm-lib={} main={}", host, vm_lib,
            main_class);
     pid_t pid = 0;
-    int rc =
-        ::posix_spawn(&pid, host.c_str(), &fa, nullptr, argv.data(), environ);
+    posix_spawnattr_t sa;
+    const bool unblocked = confine::spawn_unblocked(&sa);
+    int rc = ::posix_spawn(&pid, host.c_str(), &fa, unblocked ? &sa : nullptr,
+                           argv.data(), environ);
+    if (unblocked)
+      posix_spawnattr_destroy(&sa);
     posix_spawn_file_actions_destroy(&fa);
     child_end.close();  // parent keeps only its end
     if (rc != 0)
