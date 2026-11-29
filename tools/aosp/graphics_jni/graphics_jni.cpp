@@ -96,6 +96,7 @@
 #include "effects/SkImageFilters.h"
 #include "st_frame.h"
 #include "utils/SkCamera.h"
+#include "utils/SkNoDrawCanvas.h"
 #include "utils/SkParsePath.h"
 #include "utils/SkShadowUtils.h"
 
@@ -816,8 +817,21 @@ bool is_recording_canvas(void* p);
 // 0 is free, and a tagged handle never collides with an untagged SkCanvas* used
 // as a g_recorders key or as g_present_gpu_canvas). canvas_sk() resolves either
 // kind with one bit test — no lock, no lookup on the draw path.
+// A Picture's recording. The Picture and the Canvas it hands out for the
+// recording both hold it, and either may be freed first. Its canvas is the
+// recorder's while the recording is open and, once it has ended, one that
+// draws nothing: a draw on that Canvas after Picture.endRecording is a draw on
+// nothing rather than on memory the recorder has freed.
+struct PictureRecording {
+  SkPictureRecorder recorder;
+  SkCanvas* open = nullptr;
+  std::unique_ptr<SkCanvas> ended;
+  SkCanvas* canvas() const { return open != nullptr ? open : ended.get(); }
+};
 struct AclRasterCanvas {
   std::unique_ptr<SkCanvas> sk;
+  // Set for the Canvas a Picture hands out: draws go to its recording.
+  std::shared_ptr<PictureRecording> picture;
 };
 constexpr jlong kRasterTag = 1;
 // A RenderNode display-list recording canvas is a NodeRecorder (see the
@@ -849,8 +863,10 @@ inline SkCanvas* canvas_sk(jlong h) {
   if (h == 0)
     return nullptr;
   if (h & (kRasterTag | kRecorderTag)) {
-    if (h & kRasterTag)
-      return raster_of(h)->sk.get();
+    if (h & kRasterTag) {
+      AclRasterCanvas* rc = raster_of(h);
+      return rc->picture ? rc->picture->canvas() : rc->sk.get();
+    }
     return recorder_seg_canvas(h);
   }
   return reinterpret_cast<SkCanvas*>(h);
@@ -1612,6 +1628,7 @@ void Canvas_nSetBitmap(JNIEnv*, jclass, jlong canvas, jlong bitmapHandle) {
   if (!is_raster_handle(canvas))
     return;
   auto* w = reinterpret_cast<AclBitmap*>(bitmapHandle);
+  raster_of(canvas)->picture.reset();
   raster_of(canvas)->sk.reset(w != nullptr ? new SkCanvas(w->bitmap)
                                            : new SkCanvas());
 }
@@ -11222,6 +11239,99 @@ jlong RenderEffect_nCreateRuntimeShader(JNIEnv*, jclass, jlong, jstring) {
   return 0;
 }
 
+// ── Picture
+// ─────────────────────────────────────────────────────────────────
+// android.graphics.Picture: a recording of draw calls, played back with
+// Canvas.drawPicture or Picture.draw. A view's snapshot is taken this way: an
+// androidx transition draws the view into a Picture, and Spotify 9 does so as
+// a page with a video opens. Unbound, `new Picture()` threw
+// UnsatisfiedLinkError from the pre-draw listener that starts the transition,
+// the transition never ran, and the page stayed on its first, dark, frame.
+// The stream forms (createFromStream, writeToStream) are not here.
+struct AclPicture {
+  sk_sp<SkPicture> picture;                     // the last recording ended
+  std::shared_ptr<PictureRecording> recording;  // one that is open
+  int width = 0;
+  int height = 0;
+  void end() {
+    if (!recording)
+      return;
+    picture = recording->recorder.finishRecordingAsPicture();
+    recording->open = nullptr;
+    recording->ended = std::make_unique<SkNoDrawCanvas>(width, height);
+    recording.reset();
+  }
+};
+inline AclPicture* picture_of(jlong h) {
+  return reinterpret_cast<AclPicture*>(h);
+}
+// new Picture() and new Picture(src): a copy has src's size and what src has
+// recorded and ended; a recording src has open is not copied.
+jlong Picture_nConstructor(JNIEnv*, jclass, jlong src) {
+  auto* p = new AclPicture();
+  if (const AclPicture* s = picture_of(src)) {
+    p->picture = s->picture;  // an SkPicture does not change: shared
+    p->width = s->width;
+    p->height = s->height;
+  }
+  return reinterpret_cast<jlong>(p);
+}
+jint Picture_nGetWidth(JNIEnv*, jclass, jlong h) {
+  const AclPicture* p = picture_of(h);
+  return p != nullptr ? p->width : 0;
+}
+jint Picture_nGetHeight(JNIEnv*, jclass, jlong h) {
+  const AclPicture* p = picture_of(h);
+  return p != nullptr ? p->height : 0;
+}
+// A new recording replaces what was recorded before. The Canvas handed out is
+// a software Canvas's handle whose draws go to the recording.
+jlong Picture_nBeginRecording(JNIEnv*, jclass, jlong h, jint w, jint height) {
+  AclPicture* p = picture_of(h);
+  if (p == nullptr)
+    return 0;
+  p->end();
+  p->picture.reset();
+  p->width = w;
+  p->height = height;
+  auto rec = std::make_shared<PictureRecording>();
+  rec->open =
+      rec->recorder.beginRecording(SkIntToScalar(w), SkIntToScalar(height));
+  p->recording = rec;
+  auto* rc = new AclRasterCanvas();
+  rc->picture = std::move(rec);
+  return reinterpret_cast<jlong>(rc) | kRasterTag;
+}
+void Picture_nEndRecording(JNIEnv*, jclass, jlong h) {
+  if (AclPicture* p = picture_of(h))
+    p->end();
+}
+// A recording still open is ended first, as Android does.
+void Picture_nDraw(JNIEnv*, jclass, jlong canvas, jlong h) {
+  AclPicture* p = picture_of(h);
+  SkCanvas* c = canvas_sk(canvas);
+  if (p == nullptr || c == nullptr)
+    return;
+  p->end();
+  if (p->picture)
+    c->drawPicture(p->picture);
+}
+void Picture_nDestructor(JNIEnv*, jclass, jlong h) {
+  delete picture_of(h);
+}
+const JNINativeMethod kPicture[] = {
+    {"nativeConstructor", "(J)J",
+     reinterpret_cast<void*>(Picture_nConstructor)},
+    {"nativeGetWidth", "(J)I", reinterpret_cast<void*>(Picture_nGetWidth)},
+    {"nativeGetHeight", "(J)I", reinterpret_cast<void*>(Picture_nGetHeight)},
+    {"nativeBeginRecording", "(JII)J",
+     reinterpret_cast<void*>(Picture_nBeginRecording)},
+    {"nativeEndRecording", "(J)V",
+     reinterpret_cast<void*>(Picture_nEndRecording)},
+    {"nativeDraw", "(JJ)V", reinterpret_cast<void*>(Picture_nDraw)},
+    {"nativeDestructor", "(J)V", reinterpret_cast<void*>(Picture_nDestructor)},
+};
+
 const JNINativeMethod kRenderEffect[] = {
     {"nativeGetFinalizer", "()J",
      reinterpret_cast<void*>(RenderEffect_nGetFinalizer)},
@@ -11342,6 +11452,7 @@ extern "C" jint register_acl_graphics(JNIEnv* env) {
   // RuntimeShader (AGSL) — Material ripple / custom shaders. Best-effort.
   reg(env, "android/graphics/RuntimeShader", kRuntimeShader, n(kRuntimeShader));
   reg(env, "android/graphics/RenderEffect", kRenderEffect, n(kRenderEffect));
+  reg(env, "android/graphics/Picture", kPicture, n(kPicture));
   ok = reg(env, "android/graphics/BaseCanvas", kBaseCanvas, n(kBaseCanvas)) &&
        ok;
   ok = reg(env, "android/graphics/Path", kPath, n(kPath)) && ok;
