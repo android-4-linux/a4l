@@ -798,8 +798,9 @@ if py3.found() and have_gl and have_ffmpeg
     )
     # Nine-patches drawn as Android draws them: one an app builds itself, as WhatsApp builds
     # its chat bubbles (a chunk with its offsets left 0), filtered where it stretches, on a
-    # canvas of another density, a chunk too short to be one, and a decoded .9.png. Needs
-    # host ART; SKIPs otherwise, which includes CI.
+    # canvas of another density, a chunk too short to be one, and a .9.png decoded with its
+    # chunk, padding and insets through ImageDecoder and BitmapFactory, as is and scaled for
+    # density. Needs host ART; SKIPs otherwise, which includes CI.
     test(
       'nine-patch',
       py3,
