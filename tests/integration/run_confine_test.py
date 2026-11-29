@@ -59,6 +59,8 @@ say caps "$(grep '^CapEff' /proc/self/status | cut -f2)"
 say env_names "$(env | cut -d= -f1 | tr '\n' ' ')"
 say xdg_data "$XDG_DATA_HOME"
 say android_data "$ANDROID_DATA"
+say gpu_cache "$ACL_GPU_CACHE_DIR"
+say gpu_cache_write "$(can_write "$ACL_GPU_CACHE_DIR")"
 say cwd "$(pwd)"
 '''
 
@@ -176,6 +178,8 @@ def main() -> int:
             "cwd": "/",
             "xdg_data": data,
             "android_data": os.path.join(cache, "a4l", pkg, "android-data"),
+            "gpu_cache": os.path.join(cache, "a4l", pkg, "gpu"),
+            "gpu_cache_write": "yes",
         }
         for key, value in want.items():
             check(got.get(key) == value,

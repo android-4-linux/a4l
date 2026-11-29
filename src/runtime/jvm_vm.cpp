@@ -3729,31 +3729,41 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
       }
     }
   }
-  // DIAG: env-gated REPEATING fling (ACL_TEST_FLING="cx,cy,dy,gap") — sustains
-  // scrolling for jank measurement. Every `gap` frames from frame 120: Down at
-  // (cx,cy), 4 fast upward Moves totalling dy (fling velocity), Up — then let
-  // it decelerate before the next. Pair with ACL_FRAME_STATS on a scrolling
-  // list (ListView/RecyclerView) to sample present intervals under continuous
+  // DIAG: env-gated REPEATING fling (ACL_TEST_FLING="cx,cy,dy,gap[,start]") —
+  // sustains scrolling for jank measurement. Every `gap` frames from `start`
+  // (frame 120 by default; milliseconds under ACL_TEST_MS): Down at (cx,cy), 4
+  // fast Moves totalling dy (upward; a negative dy moves the finger down), Up —
+  // then let it decelerate before the next. A late start lets a tap open the
+  // screen to scroll first. Pair with ACL_FRAME_STATS on a scrolling list
+  // (ListView/RecyclerView) to sample present intervals under continuous
   // scroll.
   static float fl[3] = {-1.f, 0.f, 0.f};  // cx, cy, dy
   static long fl_gap = 60;
   static bool fl_parsed = false;
   constexpr long kFlingStart = 120, kFlingMoves = 4;
+  static long fl_start = kFlingStart;
+  static std::uint64_t fl_origin = 0;  // the frame the flings count from
+  static bool fl_begun = false;
   if (!fl_parsed) {
     fl_parsed = true;
     if (const char* d = std::getenv("ACL_TEST_FLING")) {
       float a = 0, b = 0, c = 0;
-      long g = 60;
-      if (std::sscanf(d, "%f,%f,%f,%ld", &a, &b, &c, &g) >= 3) {
+      long g = 60, st = kFlingStart;
+      if (std::sscanf(d, "%f,%f,%f,%ld,%ld", &a, &b, &c, &g, &st) >= 3) {
         fl[0] = a;
         fl[1] = b;
         fl[2] = c;
         fl_gap = g > kFlingMoves + 2 ? g : 60;
+        fl_start = st >= 0 ? st : kFlingStart;
       }
     }
   }
-  if (fl[0] >= 0.f && reached(kFlingStart)) {
-    const long phase = static_cast<long>(s->frames - kFlingStart) % fl_gap;
+  if (fl[0] >= 0.f && !fl_begun && reached(fl_start)) {
+    fl_begun = true;
+    fl_origin = s->frames;
+  }
+  if (fl_begun) {
+    const long phase = static_cast<long>(s->frames - fl_origin) % fl_gap;
     if (phase == 0) {
       present_deliver_input(
           s, wm::PointerInput{wm::PointerInput::Action::Down, fl[0], fl[1]});

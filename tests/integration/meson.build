@@ -820,6 +820,18 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # What ACL_FRAME_STATS reports, and the two savings it measures: an immutable bitmap's
+    # draws share its pixels (only a mutable one's are copied, and it still shows its latest
+    # pixels), and Skia's compiled GPU programs are kept on disk for the next run, which
+    # survives a damaged cache or none. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'gpu-stats',
+      py3,
+      args : [files('run_gpu_stats_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 600,
+      is_parallel : false,
+    )
     # An audio decoder in MediaCodec, end to end: a fixture app decodes AAC through MediaCodec
     # (dequeue calls and a Callback) into an AudioTrack, single-process and under --split.
     # Counting sink: no sound. Needs host ART and FFmpeg; SKIPs otherwise, which includes CI.
