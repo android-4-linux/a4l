@@ -1546,14 +1546,18 @@ public class Main extends Activity {
 
     static int sVideoCreated, sVideoDestroyed;
     static boolean sVideoDestroyedWhileCovered;
-    static String sVideoRemoved = "not tried";
+    static String sVideoRemoved = "not tried", sVideoDisconnect = "not tried";
+    static String sVideoCopy = "not told";
 
     /**
      * A screen with a player's SurfaceView. It is covered by another Activity for a while,
      * then finishes: the view's surface goes each time the screen is no longer shown, as it
      * does on Android, where that is what tells a player to stop drawing to it. Before it
-     * finishes it takes the view out of its window, as an app does with a player's view when
-     * it leaves the page the player is on: SurfaceView then destroys its Surface.
+     * finishes it does three things an app does with a player's view: asks for a copy of
+     * the picture (PixelCopy), which a4l answers and does not make; cuts the Surface's
+     * connection, as SurfaceView does each time the surface goes; and takes the view out of
+     * its window, as an app does when it leaves the page the player is on, at which
+     * SurfaceView destroys its Surface.
      */
     public static class VideoScreen extends Activity {
         private android.view.SurfaceView view;
@@ -1586,6 +1590,30 @@ public class Main extends Activity {
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override public void run() {
                     final int before = sVideoDestroyed;
+                    try {
+                        android.view.PixelCopy.request(view,
+                                android.graphics.Bitmap.createBitmap(8, 8,
+                                        android.graphics.Bitmap.Config.ARGB_8888),
+                                new android.view.PixelCopy.OnPixelCopyFinishedListener() {
+                            @Override public void onPixelCopyFinished(int result) {
+                                sVideoCopy = "told " + result;
+                            }
+                        }, new Handler(Looper.getMainLooper()));
+                    } catch (Throwable t) {
+                        sVideoCopy = t.toString();
+                    }
+                    try {
+                        // What SurfaceView.notifySurfaceDestroyed calls; not public.
+                        final java.lang.reflect.Method cut = android.view.Surface.class
+                                .getDeclaredMethod("forceScopedDisconnect");
+                        cut.setAccessible(true);
+                        cut.invoke(view.getHolder().getSurface());
+                        sVideoDisconnect = "true";
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        sVideoDisconnect = String.valueOf(e.getCause());
+                    } catch (Throwable t) {
+                        sVideoDisconnect = t.toString();
+                    }
                     try {
                         ((android.view.ViewGroup) view.getParent()).removeView(view);
                         sVideoRemoved = "true";
@@ -1622,8 +1650,8 @@ public class Main extends Activity {
 
     void afterVideoSurface() {
         log("video surface created=" + sVideoCreated + " destroyed=" + sVideoDestroyed
-                + " while covered=" + sVideoDestroyedWhileCovered + " taken out="
-                + sVideoRemoved);
+                + " while covered=" + sVideoDestroyedWhileCovered + " copy=" + sVideoCopy
+                + " disconnected=" + sVideoDisconnect + " taken out=" + sVideoRemoved);
         next();
     }
 

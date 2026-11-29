@@ -112,7 +112,8 @@ CHECKS = [
     "SERVICE: dialog drawn=true while covered=0 back=true returned=srR",
     "SERVICE: result then start order=psArp drawn=true",
     "SERVICE: activity started from the application context=true",
-    "SERVICE: video surface created=2 destroyed=2 while covered=true taken out=true",
+    "SERVICE: video surface created=2 destroyed=2 while covered=true copy=told 1"
+    " disconnected=true taken out=true",
     "SERVICE: window ids dialog true same true activity true other false",
     "SERVICE: overlay touch taken true/true at 0@10,12 1@10,12 above dismissed true"
     " outside taken true dismissed true",
