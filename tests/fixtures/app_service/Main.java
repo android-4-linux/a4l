@@ -1030,6 +1030,7 @@ public class Main extends Activity {
             case 26: notificationsOn(); break;
             case 27: picture(); break;
             case 28: leftBarrier(); break;
+            case 29: shown(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1428,6 +1429,34 @@ public class Main extends Activity {
                 });
             }
         }).start();
+    }
+
+    // 29. A view in the Activity's window is shown, as Android says of one in a window on
+    //     screen: the window's top view has a parent that is not a View (View.isShown), and a
+    //     view added to the window is told it is visible (onVisibilityAggregated). Spotify's
+    //     video page waits for its player's view to be shown.
+    void shown() {
+        final boolean[] told = new boolean[1];
+        final android.view.View seen = new android.view.View(this) {
+            @Override public void onVisibilityAggregated(boolean isVisible) {
+                super.onVisibilityAggregated(isVisible);
+                if (isVisible) told[0] = true;
+            }
+        };
+        final android.view.View gone = new android.view.View(this);
+        gone.setVisibility(android.view.View.GONE);
+        final android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+        box.addView(seen, new android.widget.FrameLayout.LayoutParams(40, 30));
+        box.addView(gone, new android.widget.FrameLayout.LayoutParams(40, 30));
+        addContentView(box, new android.view.ViewGroup.LayoutParams(-1, -1));
+        final android.view.ViewParent top = getWindow().getDecorView().getParent();
+        final String line = "shown visible=" + seen.isShown() + " gone=" + gone.isShown()
+                + " told=" + told[0] + " top=" + (top == null ? "none"
+                        : top instanceof android.view.View ? "a view" : "the window");
+        ((android.view.ViewGroup) box.getParent()).removeView(box);
+        log(line);
+        expect("shown visible=true gone=false told=true top=the window".equals(line), "shown");
+        next();
     }
 
     void picture() {

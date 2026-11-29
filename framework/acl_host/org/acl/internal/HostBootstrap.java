@@ -6019,6 +6019,21 @@ public final class HostBootstrap {
                 setField(Class.forName("android.view.ViewRootImpl"), vri, "mAttachInfo", attachInfo);
             } catch (Throwable ignored) {
             }
+            // The window's top view has a parent that is not a View, as on Android, where it is
+            // the ViewRootImpl: without one no view in the window is shown (View.isShown). Set
+            // before the attach, which tells a view it is visible only if it is shown. A window
+            // added through WindowManager already has its ViewRootImpl.
+            if (decor.getParent() == null) {
+                try {
+                    java.lang.reflect.Method assign = android.view.View.class.getDeclaredMethod(
+                            "assignParent", android.view.ViewParent.class);
+                    assign.setAccessible(true);
+                    assign.invoke(decor, new WindowParent(decor));
+                } catch (Throwable t) {
+                    System.err.println("acl HostBootstrap: the window's top view has no parent: "
+                            + t);
+                }
+            }
             java.lang.reflect.Method dispatch = android.view.View.class.getDeclaredMethod(
                     "dispatchAttachedToWindow", aiCls, int.class);
             dispatch.setAccessible(true);
