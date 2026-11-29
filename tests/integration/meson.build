@@ -776,6 +776,18 @@ if py3.found() and have_gl and have_ffmpeg
     # the app its density, keeps its view 1280 pixels wide when the window is sized in the
     # compositor's units, and puts one of the app's pixels on each of the screen's. Needs
     # host ART and sway; SKIPs otherwise, which includes CI.
+    # A ViewPager2 page given its content when it is selected, as Spotify's video feed does:
+    # the RecyclerView asks for a layout during its own first one, and a4l must not lose it.
+    # Built against the AOSP tree's androidx prebuilts. Needs host ART; SKIPs otherwise, which
+    # includes CI.
+    test(
+      'view-pager2',
+      py3,
+      args : [files('run_view_pager2_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     test(
       'hidpi-app',
       py3,

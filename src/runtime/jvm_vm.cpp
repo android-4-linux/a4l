@@ -1863,6 +1863,10 @@ struct PresentSession {
   // The windows of the Activities on screen under a translucent top one
   // (HostBootstrap.layoutUnderlays, drawUnderlays).
   jmethodID m_layout_underlays = nullptr;
+  // HostBootstrap.layoutBegins/layoutEnds: around a window's layout, a layout a
+  // view asks for during it is kept for the next frame.
+  jmethodID m_layout_begins = nullptr;
+  jmethodID m_layout_ends = nullptr;
   jmethodID m_draw_underlays = nullptr;
   bool global_layout_due = true;  // a root no traversal has reported yet
   bool draw_cancelled = false;    // the last traversal's pre-draw said no
@@ -1897,6 +1901,34 @@ struct PresentSession {
   bool is_gl = false;  // GL mode: no Skia presenter / nTraverse; Mesa renders
                        // the toplevel
 };
+
+// Lays out `view` at w x h, the top of a window a4l attached itself, with its
+// ViewRootImpl saying it is in layout, so that a layout a view asks for during
+// the pass is kept for the next frame's (HostBootstrap.layoutBegins/Ends).
+void layout_window(JNIEnv* env,
+                   PresentSession* s,
+                   jobject view,
+                   jint w,
+                   jint h) {
+  if (s->m_layout_begins != nullptr && s->hostbootstrap_cls != nullptr)
+    env->CallStaticVoidMethod(s->hostbootstrap_cls, s->m_layout_begins, view);
+  if (env->ExceptionCheck() == JNI_TRUE)
+    env->ExceptionClear();
+  env->CallVoidMethod(view, s->m_layout, 0, 0, w, h);
+  // The pass may have thrown; the window is said to be out of layout all the
+  // same, and the exception is left for the caller as before.
+  jthrowable pending = env->ExceptionOccurred();
+  if (pending != nullptr)
+    env->ExceptionClear();
+  if (s->m_layout_ends != nullptr && s->hostbootstrap_cls != nullptr)
+    env->CallStaticVoidMethod(s->hostbootstrap_cls, s->m_layout_ends, view);
+  if (env->ExceptionCheck() == JNI_TRUE)
+    env->ExceptionClear();
+  if (pending != nullptr) {
+    env->Throw(pending);
+    env->DeleteLocalRef(pending);
+  }
+}
 
 // Per-window RenderThread: owns ALL GrContext/Vulkan work (gpu_begin clear +
 // present picture replay + gpu_end flush/copy), so the present/UI thread does
@@ -2764,6 +2796,10 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
       env->ExceptionClear();
     s->m_layout_underlays =
         env->GetStaticMethodID(hb, "layoutUnderlays", "(II)Z");
+    s->m_layout_begins =
+        env->GetStaticMethodID(hb, "layoutBegins", "(Landroid/view/View;)V");
+    s->m_layout_ends =
+        env->GetStaticMethodID(hb, "layoutEnds", "(Landroid/view/View;)V");
     s->m_draw_underlays = env->GetStaticMethodID(
         hb, "drawUnderlays", "(Landroid/graphics/Canvas;)V");
     if (env->ExceptionCheck() == JNI_TRUE)
@@ -3841,7 +3877,7 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
     env->CallVoidMethod(s->view, s->m_measure, s->wspec, s->hspec);
     const jint mw = env->CallIntMethod(s->view, s->m_gmw);
     const jint mh = env->CallIntMethod(s->view, s->m_gmh);
-    env->CallVoidMethod(s->view, s->m_layout, 0, 0, mw, mh);
+    layout_window(env, s, s->view, mw, mh);
     if (diag)
       log::i(kTag, "PresentDriver.nTraverse: measured {}x{}", mw, mh);
     // DIAG (ACL_VIEWTREE_DIAG): decor-tree dump after layout, to pin a blank
@@ -4390,7 +4426,7 @@ void attach_view_to_gl_session(JNIEnv* env,
     const jint mask = 0x3 << 30;  // MeasureSpec.EXACTLY(size)
     env->CallVoidMethod(view, s->m_measure, (w & ~mask) | (1 << 30),
                         (h & ~mask) | (1 << 30));
-    env->CallVoidMethod(view, s->m_layout, 0, 0, w, h);
+    layout_window(env, s, view, w, h);
     if (env->ExceptionCheck() == JNI_TRUE)
       env->ExceptionClear();
   }
