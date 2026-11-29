@@ -127,6 +127,8 @@ CHECKS = [
     " all gone=true",
     "SERVICE: application context views have ids=true",
     "SERVICE: notifications permitted=true on=true importance=3",
+    "SERVICE: picture 10x10 canvas sized=true drawn=ffff0000/0 copy=ffff0000"
+    " again=0/ff0000ff view=ff00ff00/0",
     "SERVICE: PASS",
     "SERVICE: keystore generators made keys=true",
 ]

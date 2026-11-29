@@ -1028,6 +1028,7 @@ public class Main extends Activity {
             case 24: launchModes(); break;
             case 25: applicationContextView(); break;
             case 26: notificationsOn(); break;
+            case 27: picture(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1372,6 +1373,63 @@ public class Main extends Activity {
         expect("notifications permitted=true on=true importance=3".equals(line),
                 "notifications on");
         next();
+    }
+
+    // 27. A Picture: recorded through the Canvas it hands out, drawn back into a Bitmap,
+    //     copied, and recorded again, which replaces what it held; and a view drawn into
+    //     one, as an androidx transition takes its snapshot of a view.
+    void picture() {
+        String line;
+        try {
+            final android.graphics.Paint red = new android.graphics.Paint();
+            red.setColor(0xffff0000);
+            final android.graphics.Paint blue = new android.graphics.Paint();
+            blue.setColor(0xff0000ff);
+            final android.graphics.Picture p = new android.graphics.Picture();
+            final android.graphics.Canvas c = p.beginRecording(10, 10);
+            final boolean sized = c.getWidth() == 10 && c.getHeight() == 10;
+            c.drawRect(2, 2, 6, 6, red);
+            p.endRecording();
+            c.drawRect(0, 0, 10, 10, blue);  // after the end: draws nothing
+            final android.graphics.Picture copy = new android.graphics.Picture(p);
+            final android.graphics.Bitmap first = drawn(p);
+            final android.graphics.Bitmap copied = drawn(copy);
+            p.beginRecording(10, 10).drawRect(7, 7, 9, 9, blue);
+            p.endRecording();
+            final android.graphics.Bitmap again = drawn(p);
+            final android.view.View v = new android.view.View(this);
+            v.setBackgroundColor(0xff00ff00);
+            v.measure(android.view.View.MeasureSpec.makeMeasureSpec(4,
+                            android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(4,
+                            android.view.View.MeasureSpec.EXACTLY));
+            v.layout(0, 0, 4, 4);
+            final android.graphics.Picture snap = new android.graphics.Picture();
+            v.draw(snap.beginRecording(10, 10));
+            snap.endRecording();
+            final android.graphics.Bitmap view = drawn(snap);
+            line = "picture " + p.getWidth() + "x" + p.getHeight() + " canvas sized="
+                    + sized + " drawn=" + px(first, 3, 3) + "/" + px(first, 8, 8)
+                    + " copy=" + px(copied, 3, 3) + " again=" + px(again, 3, 3) + "/"
+                    + px(again, 8, 8) + " view=" + px(view, 1, 1) + "/" + px(view, 6, 6);
+        } catch (Throwable t) {
+            line = "picture " + t;
+        }
+        log(line);
+        expect(("picture 10x10 canvas sized=true drawn=ffff0000/0 copy=ffff0000"
+                + " again=0/ff0000ff view=ff00ff00/0").equals(line), "picture");
+        next();
+    }
+
+    private static android.graphics.Bitmap drawn(android.graphics.Picture p) {
+        final android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(10, 10,
+                android.graphics.Bitmap.Config.ARGB_8888);
+        new android.graphics.Canvas(b).drawPicture(p);
+        return b;
+    }
+
+    private static String px(android.graphics.Bitmap b, int x, int y) {
+        return Integer.toHexString(b.getPixel(x, y));
     }
 
     void popupPlaces() {
