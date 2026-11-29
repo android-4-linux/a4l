@@ -17,6 +17,12 @@
 # over when set. remove deletes both files; given the package in place of the APK it needs
 # neither the APK nor a host ART build. An entry a4l did not write is left alone.
 #
+# install also compiles the app's code ahead of time, with the baseline profile it carries, so
+# its first start does not run it interpreted; the entry starts it with ACL_AOT=1, which compiles
+# it again first when the APK or a4l's boot image has changed (tools/run-apk.sh, ACL_AOT).
+# remove given the APK deletes that compiled code. Given the package alone, it leaves it until
+# the APK is gone and a4l next compiles an app.
+#
 # No code from the APK runs: org.acl.internal.DesktopInstall reads its manifest and resources.
 # Env and exit status are those of tools/run-apk.sh (77 without a host ART build).
 set -u
@@ -63,11 +69,17 @@ TOOLS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 APK=$(cd "$(dirname "$APK")" && pwd)/$(basename "$APK")
 
 # The launch command, one argument per line; DesktopInstall quotes it for the Exec key.
-EXEC=$(printf '%s\n' env "ACL_ART_HOME=${ACL_ART_HOME:-}" ACL_RUN_TIMEOUT=0)
+EXEC=$(printf '%s\n' env "ACL_ART_HOME=${ACL_ART_HOME:-}" ACL_RUN_TIMEOUT=0 ACL_AOT=1)
 for v in ACL_PRESENT_GPU ACL_AUDIO; do
   [ -n "${!v:-}" ] && EXEC+=$'\n'"$v=${!v}"
 done
 EXEC+=$'\n'$(printf '%s\n' "$TOOLS/run-apk.sh" "$APK" "$@")
 
-ACL_DESKTOP_ACTION="$ACTION" ACL_DESKTOP_APK="$APK" ACL_DESKTOP_EXEC="$EXEC" \
+# Compile, or delete what was compiled. Neither stops the entry from being written or removed:
+# an app that is not compiled runs as it did before, with the JIT.
+case "$ACTION" in install) AOT=only ;; *) AOT=remove ;; esac
+ACL_AOT="$AOT" "$TOOLS/run-apk.sh" "$APK"
+[ "$?" -eq 77 ] && exit 77
+
+ACL_AOT=0 ACL_DESKTOP_ACTION="$ACTION" ACL_DESKTOP_APK="$APK" ACL_DESKTOP_EXEC="$EXEC" \
   exec "$TOOLS/run-apk.sh" "$APK" --verify=off --main=org.acl.internal.DesktopInstall

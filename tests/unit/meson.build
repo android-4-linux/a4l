@@ -36,6 +36,7 @@ unit_test_sources = files(
   'runtime_test.cpp',
   'debug_heap_test.cpp',
   'pkg_test.cpp',
+  'art_profile_test.cpp',
   'apk_stage_test.cpp',
   'apk_verify_test.cpp',
   'manifest_test.cpp',

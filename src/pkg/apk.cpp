@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -298,6 +299,61 @@ bool Apk::read(const Entry& entry,
   const uLong produced = zs.total_out;
   inflateEnd(&zs);
   if (rc != Z_STREAM_END || produced != entry.uncomp_size) {
+    out_error = err(
+        ZipStatus::Inflate,
+        "inflate('" + entry.name + "') failed (rc=" + std::to_string(rc) + ")");
+    return false;
+  }
+  out_error = {};
+  return true;
+}
+
+bool Apk::read_head(const Entry& entry,
+                    std::size_t n,
+                    std::vector<std::uint8_t>& out,
+                    ZipError& out_error) const {
+  std::uint64_t off = 0;
+  if (!data_offset(entry, off, out_error))
+    return false;
+  const std::uint8_t* src = base_ + off;
+  const std::size_t want =
+      static_cast<std::size_t>(std::min<std::uint64_t>(n, entry.uncomp_size));
+
+  if (entry.method == kMethodStore) {
+    if (entry.comp_size != entry.uncomp_size) {
+      out_error = err(ZipStatus::BadArchive, "stored size mismatch");
+      return false;
+    }
+    out.assign(src, src + want);
+    out_error = {};
+    return true;
+  }
+  if (entry.method != kMethodDeflate) {
+    out_error = err(ZipStatus::Unsupported, "compression method " +
+                                                std::to_string(entry.method) +
+                                                " not supported");
+    return false;
+  }
+  out.resize(want);
+  if (want == 0) {
+    out_error = {};
+    return true;
+  }
+  z_stream zs{};
+  if (inflateInit2(&zs, -15) != Z_OK) {
+    out_error = err(ZipStatus::Inflate, "inflateInit2 failed");
+    return false;
+  }
+  zs.next_in = const_cast<Bytef*>(src);
+  zs.avail_in = static_cast<uInt>(std::min<std::uint64_t>(
+      entry.comp_size, std::numeric_limits<uInt>::max()));
+  zs.next_out = out.data();
+  zs.avail_out = static_cast<uInt>(want);
+  // Stops when `out` is full; the rest of the entry is never inflated.
+  const int rc = inflate(&zs, Z_NO_FLUSH);
+  const uLong produced = zs.total_out;
+  inflateEnd(&zs);
+  if ((rc != Z_OK && rc != Z_STREAM_END) || produced != want) {
     out_error = err(
         ZipStatus::Inflate,
         "inflate('" + entry.name + "') failed (rc=" + std::to_string(rc) + ")");

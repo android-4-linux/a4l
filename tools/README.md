@@ -23,13 +23,22 @@ Repository tooling. Phase 0 placeholder for the items called out in `plan.md` §
   classpath, compiles `framework/acl_host` and performs the **boot-vs-app classpath split** that
   the framework shims require (see `docs/framework-bootstrap.md` A1.1), then `a4l run <apk>
   --vm=art`. Needs a host ART build (`$ACL_ART_HOME`) and the AOSP host toolchain; exits 77 (skip)
-  when absent. Example: `ACL_ART_HOME=… tools/run-apk.sh app.apk --present`.
+  when absent. Example: `ACL_ART_HOME=… tools/run-apk.sh app.apk --present`. The framework
+  runs from a boot image built for that classpath (`build-boot-image.sh`, built when missing or
+  stale; `ACL_USE_BOOT_IMAGE=0` runs without). With `ACL_AOT=1` the app's own code is compiled
+  ahead of time first, with the baseline profile its APK carries (`a4l profile` rewrites it in
+  the version this ART reads); `ACL_AOT_FILTER=speed` compiles all of it instead. The compiled
+  code goes where ART looks: `oat/x86_64/` beside the APK, or `$ANDROID_DATA/dalvik-cache` when
+  the APK's directory is read-only. App bundles (`.apkm`, `.apks`, `.xapk`) are not compiled
+  yet: they run from a new copy each time.
 - **`desktop-entry.sh` - write or remove an APK's desktop entry and icon.** `install <app.apk>`
   writes `<package>.desktop` and a 256-pixel icon under `$XDG_DATA_HOME`, so the desktop has a
   name and an icon for the app's window, its notifications and its launcher; the entry starts
   the app with `run-apk.sh` from this checkout. `remove <app.apk | package>` (or `uninstall`)
   deletes both; by package it needs neither the APK nor host ART. It reads the APK's manifest
   and resources and runs none of its code, and leaves alone an entry it did not write.
+  `install` also compiles the app (`run-apk.sh`, `ACL_AOT`), and the entry starts it with
+  `ACL_AOT=1`, which compiles it again first when the APK or the boot image has changed.
   `install` needs what `run-apk.sh` needs.
 - **`record-seccomp.py` - record the system calls a confined app process makes.** Runs APKs
   through `run-apk.sh --split` under `strace` with the filter off and prints the calls the app

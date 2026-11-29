@@ -48,6 +48,8 @@ ACL_BIN="${ACL_BIN:-$ACLROOT/build/src/shell/a4l}"
 
 APK="${1:-${ACL_APK:-}}"
 [ -n "$APK" ] && [ -f "$APK" ] || { printf 'usage: %s <app.apk> [acl args...]\n' "$0" >&2; exit 2; }
+# Absolute: it is the app's dex location, and ART finds compiled code (ACL_AOT) only for one.
+case "$APK" in /*) ;; *) APK="$PWD/$APK" ;; esac
 shift 2>/dev/null || true
 
 first() { for p in "$@"; do [ -e "$p" ] && { printf '%s\n' "$p"; return; }; done; }
@@ -103,8 +105,10 @@ trap 'rm -rf "$W"' EXIT
 # HostBootstrap.appResourcesViaSplits). Without this, bundle apps miss config-split resources
 # (a -xxhdpi drawable, a localized string) and throw Resources$NotFoundException.
 SPLITS=""
+BUNDLE=""
 case "$APK" in
   *.apkm|*.apks|*.xapk)
+    BUNDLE=1
     BDIR="$W/bundle"; mkdir -p "$BDIR"
     unzip -o -q "$APK" '*.apk' -d "$BDIR" 2>/dev/null || die_skip "cannot unzip app-bundle $APK"
     BASEAPK=$(first "$BDIR/base.apk" "$BDIR"/*base*.apk)
@@ -188,7 +192,7 @@ BOOT="$BOOT:$ACLSHIMS"
 if [ "${ACL_USE_BOOT_IMAGE:-1}" != "0" ] && [ -z "${ACL_ART_BOOT_IMAGE:-}" ]; then
   IMG="$JARDIR/x86_64/boot.art"
   image_stale() {
-    [ -f "$IMG" ] || return 0
+    [ -f "$IMG" ] && [ -f "$JARDIR/x86_64/boot.bcp" ] || return 0
     local j
     for j in ${BOOT//:/ } "$ACL_ART_HOME"/apex/com.android.{art,i18n,conscrypt}/javalib/*.jar; do
       [ "$j" -nt "$IMG" ] && return 0
@@ -210,6 +214,129 @@ if [ "${ACL_USE_BOOT_IMAGE:-1}" != "0" ] && [ -z "${ACL_ART_BOOT_IMAGE:-}" ]; th
     export ACL_ART_BOOT_IMAGE="$JARDIR/boot.art"
   fi
 fi
+
+# The app's own code. Without this its dex is interpreted at every start until the JIT compiles
+# what runs hot. dex2oat compiles it ahead of time against the boot image, to where ART looks:
+# oat/x86_64/ beside the APK when the APK's directory is writable, $ANDROID_DATA/dalvik-cache
+# when it is not. tools/desktop-entry.sh compiles at install, and its entries start the app with
+# ACL_AOT=1, which compiles again first if the APK, the boot image or hostboot.jar has changed.
+#   ACL_AOT=1        compile if what is there is out of date, then run
+#   ACL_AOT=only     compile if what is there is out of date, then exit
+#   ACL_AOT=remove   delete what was compiled for this APK, then exit
+#   ACL_AOT_FILTER   speed-profile (the default) compiles the classes and methods listed in the
+#                    baseline profile the APK carries; an APK with none is left to the JIT.
+#                    speed compiles all of it: for Spotify, 334 MB against 6 MB.
+# What a4l knows about each compile (a stamp, a lock, dex2oat's log) is kept in the
+# dalvik-cache, and compiling deletes what was compiled for APKs that are gone.
+aot() {
+  local mode="$1" data cache key odex stamp want filter imgdir bcp ctx dir file
+  if [ -n "${ANDROID_DATA+x}" ]; then
+    data="$ANDROID_DATA"
+  else
+    case "${XDG_DATA_HOME:-}" in
+      /*) data="$XDG_DATA_HOME/a4l/android-data" ;;
+      *) data="$HOME/.local/share/a4l/android-data" ;;
+    esac
+  fi
+  case "$data" in
+    /*) ;;
+    *) echo "run-apk: not compiled: ANDROID_DATA is not absolute" >&2; return 1 ;;
+  esac
+  cache="$data/dalvik-cache/x86_64"
+  # ART's dalvik-cache name: the path without its leading /, each / an @, then @classes.dex.
+  key="${APK#/}"
+  key="$cache/${key//\//@}@classes"
+  stamp="$key.a4l"
+  dir="${APK%/*}"
+  file="${APK##*/}"
+  if [ -w "$dir" ]; then
+    # ART's name beside the APK: oat/<isa>/, then the file name with .odex for its extension.
+    case "$file" in
+      *.*) odex="$dir/oat/x86_64/${file%.*}.odex" ;;
+      *) echo "run-apk: not compiled: the APK's file name has no extension" >&2; return 1 ;;
+    esac
+  else
+    odex="$key.dex"
+  fi
+  if [ "$mode" = remove ]; then
+    rm -f "$odex" "${odex%.*}.vdex" "$stamp" "$key.log" "$key.lock"
+    rmdir "$dir/oat/x86_64" "$dir/oat" 2>/dev/null
+    echo "run-apk: removed what was compiled for $APK" >&2
+    return 0
+  fi
+  if [ -n "$BUNDLE" ]; then
+    echo "run-apk: not compiled: an app bundle runs from a new copy each time" >&2
+    return 1
+  fi
+  imgdir="${ACL_ART_BOOT_IMAGE:+${ACL_ART_BOOT_IMAGE%/*}/x86_64}"
+  if [ -z "$imgdir" ] || [ ! -f "$imgdir/boot.bcp" ]; then
+    echo "run-apk: not compiled: no boot image with its boot.bcp" >&2
+    return 1
+  fi
+  filter="${ACL_AOT_FILTER:-speed-profile}"
+  want="a4l-aot 1 $filter $(stat -Lc '%s %Y' "$APK" "$imgdir/boot.art" "$HOSTBOOT" | paste -sd' ')"
+  # The stamp's first line; the second names the APK, the third what was compiled for it.
+  current() { local l; { IFS= read -r l < "$stamp"; } 2>/dev/null && [ "$l" = "$want" ]; }
+  current && return 0
+  (umask 077 && mkdir -p "$cache") || return 1
+  mkdir -p "${odex%/*}" || return 1
+  (
+    flock 9
+    current && exit 0
+    for s in "$cache"/*@classes.a4l; do
+      [ -f "$s" ] || continue
+      a=$(sed -n 2p "$s")
+      o=$(sed -n 3p "$s")
+      if [ -n "$a" ] && [ ! -e "$a" ]; then
+        case "$o" in *.odex|*@classes.dex) rm -f "$o" "${o%.*}.vdex" ;; esac
+        case "$o" in */oat/x86_64/*) rmdir "${o%/*}" "${o%/*/*}" 2>/dev/null ;; esac
+        rm -f "${s%.a4l}".{a4l,log,lock}
+      fi
+    done
+    rm -f "$odex" "${odex%.*}.vdex"
+    work="$cache/.${key##*/}.$$"
+    tmp="${odex%/*}/.${file}.$$"
+    trap 'rm -f "$work".* "$tmp".*' EXIT
+    done_stamp() { printf '%s\n%s\n%s\n' "$want" "$APK" "$odex" > "$stamp"; }
+    prof=()
+    if [ "$filter" = speed-profile ]; then
+      "$ACL_BIN" profile "$APK" "$work.prof" 2> "$work.err"
+      rc=$?
+      if [ "$rc" -ne 0 ]; then
+        if [ "$rc" -eq 4 ]; then
+          echo "run-apk: not compiled: the APK has no baseline profile" \
+               "(ACL_AOT_FILTER=speed compiles all of it)" >&2
+        else
+          echo "run-apk: not compiled: $(tail -1 "$work.err")" >&2
+        fi
+        done_stamp
+        exit 0
+      fi
+      prof=(--profile-file="$work.prof")
+    fi
+    bcp=$(cat "$imgdir/boot.bcp")
+    ctx="${ACL_ART_FRAMEWORK:+$ACL_ART_FRAMEWORK:}$HOSTBOOT"
+    echo "run-apk: compiling the app ($filter)" >&2
+    if "$HOME_DIR/bin/dex2oat64" --instruction-set=x86_64 --instruction-set-features=default \
+         --compiler-filter="$filter" "${prof[@]}" --boot-image="$ACL_ART_BOOT_IMAGE" \
+         --runtime-arg -Xbootclasspath:"$bcp" --runtime-arg -Xbootclasspath-locations:"$bcp" \
+         --class-loader-context="PCL[$ctx]" --dex-file="$APK" --dex-location="$APK" \
+         --oat-file="$tmp.odex" --android-root="$HOME_DIR" --host > "$key.log" 2>&1 \
+       && mv -f "$tmp.vdex" "${odex%.*}.vdex" && mv -f "$tmp.odex" "$odex"; then
+      echo "run-apk: compiled the app: $(du -h "$odex" | cut -f1) in $odex" >&2
+    else
+      echo "run-apk: not compiled: dex2oat failed (see $key.log)" >&2
+    fi
+    # Also after a failure, so that it is not tried at every start; it is tried again when
+    # something it depends on changes.
+    done_stamp
+  ) 9> "$key.lock"
+}
+case "${ACL_AOT:-0}" in
+  0) ;;
+  only|remove) aot "$ACL_AOT"; exit $? ;;
+  *) aot "$ACL_AOT" ;;
+esac
 
 # The bionic bridge (ADR-5): an app's lib/<abi>/*.so are bionic-ABI, so they load only through
 # acl's in-process bionic linker. Stage the runtime (linker + sysroot incl. acl's libandroid.so +
