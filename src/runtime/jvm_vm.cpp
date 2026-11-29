@@ -27,6 +27,7 @@
 #include <vector>
 
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <system_error>
@@ -4023,8 +4024,20 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
     last_full_draw = std::chrono::steady_clock::now();
   };
   const std::uint64_t gen_before = scene_gen != nullptr ? scene_gen() : 0;
+  // ACL_IDLE_GATE_CHECK: draw every frame, and tell the graphics library which
+  // ones the gate would have skipped. It compares what each of those rendered
+  // with the frame before and logs a difference: a change the gate missed.
+  // "no-views" leaves views' invalidates out of the decision, to see what
+  // they catch.
+  static const char* const gate_check_env = std::getenv("ACL_IDLE_GATE_CHECK");
+  static const bool gate_check = gate_check_env != nullptr;
+  static const bool gate_check_no_views =
+      gate_check && std::strcmp(gate_check_env, "no-views") == 0;
+  static auto gate_check_mark = reinterpret_cast<void (*)(int)>(
+      ::dlsym(RTLD_DEFAULT, "acl_graphics_gate_check_mark"));
   const bool invalidated =
-      g_view_invalidated.exchange(false, std::memory_order_relaxed);
+      g_view_invalidated.exchange(false, std::memory_order_relaxed) &&
+      !gate_check_no_views;
   const bool scene_changed =
       (scene_gen == nullptr) || (gen_before != gate_last_gen) || invalidated;
   // Safety backstop: draw at least ~5 Hz even when unchanged, bounding
@@ -4042,7 +4055,9 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
       log::i(kTag, "dirty-stats: {}/{} frames skippable ({}%)", stat_skipped,
              stat_total, stat_total ? stat_skipped * 100 / stat_total : 0);
   }
-  if (idle_gate && !scene_changed && !safety_redraw && fr_pulse == 0) {
+  const bool would_skip =
+      idle_gate && !scene_changed && !safety_redraw && fr_pulse == 0;
+  if (would_skip && !gate_check) {
     s->presenter->keepalive();  // nothing changed since the last drawn frame —
                                 // re-present, skip the draw
     return;
@@ -4177,6 +4192,8 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
                                 // one releases
     return;
   }
+  if (gate_check && gate_check_mark != nullptr)
+    gate_check_mark(would_skip ? 1 : 0);
   if (s->deferred) {
     // Snapshot the just-recorded picture and hand it to the RenderThread; it
     // renders into `bufidx` (gpu_begin clear + replay + flush/copy, incl. the

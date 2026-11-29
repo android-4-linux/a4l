@@ -1460,6 +1460,28 @@ static void maybe_dump_frame() {
   }
 }
 
+// ACL_IDLE_GATE_CHECK: a hash of the frame just rendered, for the idle gate's
+// check (graphics_jni.cpp). A read back of the whole frame: a diagnostic.
+extern "C" void acl_graphics_gate_check_rendered(std::uint64_t hash);
+static void maybe_check_frame() {
+  static const bool on = std::getenv("ACL_IDLE_GATE_CHECK") != nullptr;
+  if (!on || !g.opt)
+    return;
+  static std::vector<std::uint64_t> px;  // two pixels each; render side only
+  px.resize((static_cast<std::size_t>(g.w) * g.h + 1) / 2);
+  const SkImageInfo info =
+      SkImageInfo::Make(g.w, g.h, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
+  if (!g.opt->readPixels(info, px.data(), static_cast<std::size_t>(g.w) * 4, 0,
+                         0))
+    return;
+  std::uint64_t hash = 1469598103934665603ull;  // FNV-1a, a word at a time
+  for (const std::uint64_t v : px) {
+    hash ^= v;
+    hash *= 1099511628211ull;
+  }
+  acl_graphics_gate_check_rendered(hash != 0 ? hash : 1);
+}
+
 // Deferred-present replay: when the UI thread records the frame into an
 // SkPicture (ACL_PRESENT_RT), replay it onto the GPU canvas here, just before
 // flush. No-op in the default immediate path.
@@ -1475,6 +1497,7 @@ extern "C" bool acl_graphics_gpu_end_frame(int buffer_index, AclDmabuf* out) {
     g.opt->flush(GrFlushInfo{}, &toSrc);
     g.gr->submit(/*syncCpu=*/true);
     maybe_dump_frame();
+    maybe_check_frame();
     if (!present_swapchain())
       return false;
     // No dma-buf: the frame is already on the surface.
@@ -1500,6 +1523,7 @@ extern "C" bool acl_graphics_gpu_end_frame(int buffer_index, AclDmabuf* out) {
   g.gr->submit(/*syncCpu=*/true);
   const Clock::time_point t2 = Clock::now();
   maybe_dump_frame();
+  maybe_check_frame();
   const Clock::time_point t3 = Clock::now();
   if (!copy_to_dmabuf(t))
     return false;

@@ -26,11 +26,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -362,6 +364,9 @@ struct AclRenderNode : public SkRefCnt {
   // is_present_root marks acl's top-level node whose RecordingCanvas draws
   // immediately onto the GPU SkCanvas (not recorded).
   bool is_present_root = false;
+  // The name it was made with (a View's class name), kept under
+  // ACL_IDLE_GATE_CHECK to say which views recorded again in a frame.
+  std::string check_name;
   // Video SurfaceView hole-punch: when set, the walk clears this node's rect to
   // TRANSPARENT (kSrc) at the node's z-position — after the app's opaque
   // background, before the UI drawn on top — so the video wl_subsurface stacked
@@ -3593,6 +3598,8 @@ AclRenderNode* rnode(jlong h) {
 // a real implementation.
 std::atomic<std::uint64_t> g_rn_nodes{0};
 
+bool gate_check_on();  // ACL_IDLE_GATE_CHECK; defined with the check
+
 jlong RenderNode_nCreate(JNIEnv* env, jclass, jstring name) {
   g_rn_nodes.fetch_add(1, std::memory_order_relaxed);
   auto* n = new AclRenderNode();
@@ -3603,6 +3610,8 @@ jlong RenderNode_nCreate(JNIEnv* env, jclass, jstring name) {
     if (s != nullptr) {
       if (std::strcmp(s, "acl$present$root") == 0)
         n->is_present_root = true;
+      if (gate_check_on())
+        n->check_name = s;
       env->ReleaseStringUTFChars(name, s);
     }
   }
@@ -3632,6 +3641,52 @@ void RenderNode_nForceEndAnimators(JNIEnv*, jclass, jlong) {}
 // dlsym. Only bumps on an ACTUAL change (the setters compare first), so
 // re-setting a property to its current value doesn't dirty the frame.
 std::atomic<std::uint64_t> g_scene_gen{0};
+
+// ACL_IDLE_GATE_CHECK: the runtime draws every frame, and marks each one the
+// idle gate would have skipped (acl_graphics_gate_check_mark). The render of
+// each frame is hashed (acl_graphics_gate_check_rendered): a frame the gate
+// would have skipped that differs from the one before is a change the gate did
+// not see. It is logged with the views that recorded again in that frame,
+// which is where to look for the change. A value that is a path (it has a /)
+// also names a file the reports are added to, to collect them over many runs.
+bool gate_check_on() {
+  static const bool on = std::getenv("ACL_IDLE_GATE_CHECK") != nullptr;
+  return on;
+}
+void gate_check_report(const char* fmt, ...) {
+  static const char* const value = std::getenv("ACL_IDLE_GATE_CHECK");
+  static const char* const path =
+      value != nullptr && std::strchr(value, '/') != nullptr ? value : nullptr;
+  char line[2048];
+  va_list ap;
+  va_start(ap, fmt);
+  std::vsnprintf(line, sizeof line, fmt, ap);
+  va_end(ap);
+  std::fprintf(stderr, "[acl.gfx] gate-check: %s\n", line);
+  if (path != nullptr) {
+    if (FILE* f = std::fopen(path, "a")) {
+      std::fprintf(f, "%d %s\n", static_cast<int>(getpid()), line);
+      std::fclose(f);
+    }
+  }
+}
+std::mutex g_check_mu;
+// The views recorded again in the frame being drawn (UI thread), and those of
+// the frame handed to render with what the gate would have done with it.
+std::vector<std::string> g_check_recorded;
+struct GateCheckFrame {
+  bool would_skip = false;
+  std::vector<std::string> recorded;
+};
+GateCheckFrame g_check_pending;
+
+void gate_check_note_recorded(const AclRenderNode& n) {
+  if (!gate_check_on() || n.is_present_root)
+    return;
+  std::lock_guard<std::mutex> lock(g_check_mu);
+  if (g_check_recorded.size() < 256)
+    g_check_recorded.push_back(n.check_name.empty() ? "?" : n.check_name);
+}
 inline void bump_scene() {
   g_scene_gen.fetch_add(1, std::memory_order_relaxed);
 }
@@ -3740,6 +3795,70 @@ extern "C" void acl_gpu_shader_cache_stats(std::uint64_t* loads,
                                            std::uint64_t* stores,
                                            std::uint64_t* store_bytes,
                                            std::uint64_t* pipeline_saves);
+// The frame just drawn goes to render; `would_skip`: the idle gate would have
+// skipped it.
+extern "C" void acl_graphics_gate_check_mark(int would_skip) {
+  if (!gate_check_on())
+    return;
+  std::lock_guard<std::mutex> lock(g_check_mu);
+  g_check_pending.would_skip = would_skip != 0;
+  g_check_pending.recorded.swap(g_check_recorded);
+  g_check_recorded.clear();
+}
+
+// The frame marked last has rendered, and `hash` is a hash of its pixels.
+// Render side (the render thread under deferred present).
+extern "C" void acl_graphics_gate_check_rendered(std::uint64_t hash) {
+  if (!gate_check_on())
+    return;
+  static std::uint64_t prev = 0, frames = 0, skippable = 0, missed = 0;
+  static int logged = 0;
+  GateCheckFrame f;
+  {
+    std::lock_guard<std::mutex> lock(g_check_mu);
+    f = std::move(g_check_pending);
+    g_check_pending = GateCheckFrame{};
+  }
+  const bool changed = prev != 0 && hash != prev;
+  prev = hash;
+  ++frames;
+  if (f.would_skip) {
+    ++skippable;
+    if (changed) {
+      ++missed;
+      if (logged < 40) {
+        ++logged;
+        std::map<std::string, int> counts;
+        for (const std::string& name : f.recorded)
+          ++counts[name];
+        std::string views;
+        int shown = 0;
+        for (const auto& [name, count] : counts) {
+          if (shown++ == 8) {
+            views += ", ...";
+            break;
+          }
+          views += (views.empty() ? "" : ", ") + name;
+          if (count > 1)
+            views += " x" + std::to_string(count);
+        }
+        gate_check_report(
+            "frame %llu changed but would have been skipped; recorded "
+            "again: %s",
+            static_cast<unsigned long long>(frames),
+            views.empty() ? "nothing" : views.c_str());
+      }
+    }
+  }
+  if (frames % 120 == 0) {
+    gate_check_report(
+        "120 frames: %llu would have been skipped, %llu of them changed",
+        static_cast<unsigned long long>(skippable),
+        static_cast<unsigned long long>(missed));
+    skippable = missed = 0;
+  }
+}
+
 extern "C" void acl_graphics_frame_tick() {
   const std::uint64_t frame =
       g_frame_epoch.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -9610,6 +9729,7 @@ void RecordingCanvas_nFinish(jlong canvas, jlong node) {
       n->set_content(std::move(items), nullptr);
       n->force_epoch = g_frame_epoch.load(
           std::memory_order_relaxed);  // recorded this frame -> now valid
+      gate_check_note_recorded(*n);
     }
     bump_scene();  // a node re-recorded its content -> the frame changed
     return;

@@ -10,6 +10,12 @@
 # animation is drawn at about the display's rate, not at the gate's 5 Hz safety redraw. And
 # the change shows: the last frame a4l drew (ACL_GPU_DUMP) has the new color.
 #
+# Then the gate's check (ACL_IDLE_GATE_CHECK), which draws every frame and compares what each
+# one the gate would have skipped rendered with the frame before: none of this fixture's
+# differ. With "no-views", which leaves views' invalidates out of the gate's decision, the
+# color change is one that would have been skipped, and the check reports it with the view
+# that recorded again.
+#
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node and a Wayland
 # compositor. Exits 77 (skip) where any is missing.
 #
@@ -26,6 +32,10 @@ from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
 SKIPPABLE = re.compile(r"dirty-stats: (\d+)/(\d+) frames skippable")
+CHECKED = re.compile(r"gate-check: 120 frames: (\d+) would have been skipped, (\d+) of them "
+                     r"changed")
+MISSED = re.compile(r"gate-check: frame \d+ changed but would have been skipped; recorded "
+                    r"again: (.*)")
 
 
 def colored(ppm, rgb):
@@ -97,15 +107,19 @@ def main() -> int:
             weston, display = start_weston(runtime_dir, os.path.join(work, "weston.log"))
             if weston is None:
                 return skip(display)
-        env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
-                   ACL_PRESENT_GPU="1", ACL_DIRTY_STATS="1",
-                   ACL_GPU_DUMP=os.path.join(work, "last.ppm"),
-                   XDG_CACHE_HOME=os.path.join(work, "cache"),
-                   XDG_DATA_HOME=os.path.join(work, "data"))
-        p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
-                            "--present"],
-                           env=env, capture_output=True, text=True, timeout=180)
-        out = p.stdout + p.stderr
+        def launch(**extra):
+            env = {k: v for k, v in os.environ.items() if k != "ACL_IDLE_GATE_CHECK"}
+            env.update(WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
+                       ACL_PRESENT_GPU="1", ACL_DIRTY_STATS="1",
+                       ACL_GPU_DUMP=os.path.join(work, "last.ppm"),
+                       XDG_CACHE_HOME=os.path.join(work, "cache"),
+                       XDG_DATA_HOME=os.path.join(work, "data"), **extra)
+            p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk,
+                                "--verify=off", "--present"],
+                               env=env, capture_output=True, text=True, timeout=180)
+            return p, p.stdout + p.stderr
+
+        p, out = launch()
         if p.returncode == SKIP:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         if "IG: done" not in out:
@@ -126,11 +140,33 @@ def main() -> int:
         blue = colored(os.path.join(work, "last.ppm"), (0, 0, 255))
         if blue < 1000:
             failed.append(f"the last frame drawn has {blue} pixels of the new color")
+
+        # The check: nothing the gate would have skipped changed.
+        _, out = launch(ACL_IDLE_GATE_CHECK="1")
+        checked = [(int(a), int(b)) for a, b in CHECKED.findall(out)]
+        m = re.search(r"IG: animated draws=(\d+)", out)
+        if "IG: done" not in out or not checked:
+            failed.append("check: no report" if "IG: done" in out
+                          else "check: the fixture did not finish")
+        elif sum(a for a, _ in checked) < 90 or sum(b for _, b in checked) != 0:
+            failed.append(f"check: would have been skipped / of them changed, per 120 frames: "
+                          f"{checked}; expected many skipped and none changed")
+        if not m or int(m.group(1)) < 40:
+            failed.append(f"check: the view was drawn {m.group(1) if m else '?'} times in the "
+                          f"second it asked for every frame")
+        # Leaving views' invalidates out, the color change would have been skipped: the check
+        # sees it, and names the view.
+        _, out = launch(ACL_IDLE_GATE_CHECK="no-views")
+        missed = MISSED.findall(out)
+        if not any("com.acl.idlegate.Main$Fill" in m for m in missed):
+            failed.append(f"check without views' invalidates: reported {missed}, not the "
+                          f"color change of Main$Fill")
         if failed:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n")
             return 1
         sys.stdout.write(f"OK: skippable {windows}; {draws} animated draws; the change "
-                         f"shows\n")
+                         f"shows; checked {checked}; without views' invalidates "
+                         f"{len(missed)} missed\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
