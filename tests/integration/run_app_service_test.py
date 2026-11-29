@@ -124,6 +124,7 @@ CHECKS = [
     " nobody 5/five plain=3",
     "SERVICE: launch modes singleTask made=1 told=1/true singleTop made=1 told=1"
     " all gone=true",
+    "SERVICE: application context views have ids=true",
     "SERVICE: PASS",
     "SERVICE: keystore generators made keys=true",
 ]
