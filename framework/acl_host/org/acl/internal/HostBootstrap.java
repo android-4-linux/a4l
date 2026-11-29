@@ -5519,9 +5519,89 @@ public final class HostBootstrap {
             Class<?> wmgCls = Class.forName("android.view.WindowManagerGlobal");
             Object wmg = wmgCls.getMethod("getInstance").invoke(null);
             java.util.List<?> roots = (java.util.List<?>) getField(wmgCls, wmg, "mRoots");
-            if (roots == null || roots.isEmpty()) return;
-            for (Object root : new java.util.ArrayList<>(roots)) neuterViewRoot(root);
+            if (roots != null) {
+                for (Object root : new java.util.ArrayList<>(roots)) {
+                    sSeenRoots.put(root, Boolean.TRUE);
+                    neuterViewRoot(root);
+                }
+            }
         } catch (Throwable ignored) {}
+        clearLeftBarriers();
+    }
+
+    // Each window's ViewRootImpl a4l has cancelled traversals for, so that a barrier one left
+    // behind can be named after the window has gone. Main thread.
+    private static final java.util.WeakHashMap<Object, Boolean> sSeenRoots =
+            new java.util.WeakHashMap<>();
+    private static java.lang.reflect.Field sQueueHead, sMessageTarget;
+    private static java.lang.reflect.Method sRemoveBarrier;
+    private static int sBarriersTaken, sBarrierFailures;
+
+    /**
+     * Takes away a sync barrier at the head of the main thread's queue. Called right after
+     * every window's pending traversal has been cancelled, and the windows a4l attached itself
+     * never post one, so nothing is waiting on a barrier then: one still there was left by a
+     * window whose traversal nothing will run, such as one taken away while its traversal was
+     * pending. A barrier holds back every message that is not asynchronous. Frames and
+     * scrolling went on, as they do not wait on one, but a tap finishes with a posted
+     * View.performClick, and Spotify took no tap once one was left.
+     */
+    static void clearLeftBarriers() {
+        try {
+            final android.os.MessageQueue q = android.os.Looper.getMainLooper().getQueue();
+            if (sQueueHead == null) {
+                final java.lang.reflect.Field head =
+                        android.os.MessageQueue.class.getDeclaredField("mMessages");
+                head.setAccessible(true);
+                final java.lang.reflect.Field target =
+                        android.os.Message.class.getDeclaredField("target");
+                target.setAccessible(true);
+                final java.lang.reflect.Method remove = android.os.MessageQueue.class
+                        .getDeclaredMethod("removeSyncBarrier", int.class);
+                remove.setAccessible(true);
+                sMessageTarget = target;
+                sRemoveBarrier = remove;
+                sQueueHead = head;
+            }
+            // A few at most a frame; another is taken on the next.
+            for (int n = 0; n < 4; n++) {
+                final int token;
+                final long when;
+                synchronized (q) {  // as MessageQueue itself locks
+                    final android.os.Message m = (android.os.Message) sQueueHead.get(q);
+                    if (m == null || sMessageTarget.get(m) != null) return;  // not a barrier
+                    token = m.arg1;
+                    when = m.getWhen();
+                }
+                sRemoveBarrier.invoke(q, token);
+                if (sBarriersTaken++ < 10 || sBarriersTaken % 100 == 0) {
+                    System.out.println("acl HostBootstrap: took away a sync barrier left on the main"
+                            + " thread (token " + token + ", "
+                            + (android.os.SystemClock.uptimeMillis() - when) + " ms old, "
+                            + barrierOwner(token) + "); " + sBarriersTaken + " so far");
+                }
+            }
+        } catch (Throwable t) {
+            if (sBarrierFailures++ < 3) System.err.println("acl HostBootstrap: clearLeftBarriers: " + t);
+        }
+    }
+
+    // The window whose ViewRootImpl last posted the barrier `token`, if a4l saw one.
+    private static String barrierOwner(int token) {
+        try {
+            final Class<?> vriCls = Class.forName("android.view.ViewRootImpl");
+            for (Object vri : new java.util.ArrayList<>(sSeenRoots.keySet())) {
+                if (vri == null) continue;
+                final Object b = getField(vriCls, vri, "mTraversalBarrier");
+                if (!(b instanceof Integer) || (Integer) b != token) continue;
+                final Object lp = getField(vriCls, vri, "mWindowAttributes");
+                final CharSequence title = lp instanceof android.view.WindowManager.LayoutParams
+                        ? ((android.view.WindowManager.LayoutParams) lp).getTitle() : null;
+                final boolean removed = Boolean.TRUE.equals(getField(vriCls, vri, "mRemoved"));
+                return "posted by window '" + title + "'" + (removed ? ", since removed" : "");
+            }
+        } catch (Throwable ignored) {}
+        return "posted by no window a4l saw";
     }
 
     private static void neuterViewRoot(Object vri) {

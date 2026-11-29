@@ -1029,6 +1029,7 @@ public class Main extends Activity {
             case 25: applicationContextView(); break;
             case 26: notificationsOn(); break;
             case 27: picture(); break;
+            case 28: leftBarrier(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1378,6 +1379,57 @@ public class Main extends Activity {
     // 27. A Picture: recorded through the Canvas it hands out, drawn back into a Bitmap,
     //     copied, and recorded again, which replaces what it held; and a view drawn into
     //     one, as an androidx transition takes its snapshot of a view.
+    // 28. A sync barrier left on the main thread with no window waiting on it, as a window
+    //     that goes away with its traversal pending leaves one. A barrier holds back every
+    //     message that is not asynchronous, a click among them; frames, which are, go on. A
+    //     message posted after it must run all the same. If it has not in 3 s the fixture
+    //     takes the barrier away itself, to carry on, and says so.
+    void leftBarrier() {
+        final android.os.MessageQueue q = Looper.getMainLooper().getQueue();
+        final int token;
+        try {
+            final java.lang.reflect.Method post =
+                    android.os.MessageQueue.class.getDeclaredMethod("postSyncBarrier");
+            post.setAccessible(true);
+            token = (Integer) post.invoke(q);
+        } catch (Throwable t) {
+            log("left barrier " + t);
+            expect(false, "left barrier");
+            next();
+            return;
+        }
+        final java.util.concurrent.CountDownLatch ran = new java.util.concurrent.CountDownLatch(1);
+        main.post(new Runnable() {
+            @Override public void run() { ran.countDown(); }
+        });
+        new Thread(new Runnable() {
+            @Override public void run() {
+                boolean ok = false;
+                try {
+                    ok = ran.await(3, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                if (!ok) {
+                    try {
+                        final java.lang.reflect.Method remove = android.os.MessageQueue.class
+                                .getDeclaredMethod("removeSyncBarrier", int.class);
+                        remove.setAccessible(true);
+                        remove.invoke(q, token);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                final boolean result = ok;
+                main.post(new Runnable() {
+                    @Override public void run() {
+                        log("left barrier: a message posted after it ran=" + result);
+                        expect(result, "left barrier");
+                        next();
+                    }
+                });
+            }
+        }).start();
+    }
+
     void picture() {
         String line;
         try {
