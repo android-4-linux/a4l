@@ -10,7 +10,8 @@
 # services a Service's setup reads are there: UsageStatsManager, ShortcutManager, AppWidgetManager,
 # a notification channel read back, a media session's playback info, MediaRouter, and SearchManager. Then what
 # libraries ask before they schedule work: PackageManager finds the app's own services and
-# receivers by class and by action, Settings.Secure.ANDROID_ID has a value, and a JobInfo that
+# receivers by class and by action, and its own activities by class and by its own scheme,
+# Settings.Secure.ANDROID_ID has a value, and a JobInfo that
 # needs a network builds and is accepted. The fixture logs a "SERVICE:" line per case and
 # "SERVICE: PASS" at the end.
 #
@@ -103,6 +104,8 @@ CHECKS = [
     " receiver=.Main$TickReceiver/0",
     "SERVICE: undeclared service not found=true declared found=true",
     "SERVICE: web link resolves=true",
+    "SERVICE: own activities .Main$Asked exported=false app=true query=1"
+    " scheme=.Main$Linked/true undeclared=0 other=0",
     "SERVICE: settings android_id=16 stable=true",
     "SERVICE: settings location_mode=3 enabled=true",
     "SERVICE: job network=true/false specifier=null scheduled=1",
@@ -228,7 +231,9 @@ def main():
                                             (f"{PACKAGE}.Main$Once", None,
                                              {"launchMode": 2}),
                                             (f"{PACKAGE}.Main$OnTop", None,
-                                             {"launchMode": 1})],
+                                             {"launchMode": 1}),
+                                            (f"{PACKAGE}.Main$Linked", None,
+                                             {"exported": True, "view": "aclsvc"})],
                                 application=f"{PACKAGE}.Main$App"))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "app-service.apk")

@@ -1661,6 +1661,10 @@ public class Main extends Activity {
     static String sAnsweredOrder;
     static int sAnsweredDraws;
 
+    /** Takes the app's own scheme, aclsvc:. Never started: case 8 only resolves it. */
+    public static class Linked extends Activity {
+    }
+
     /** Finishes at once with a result. */
     public static class Asked extends Activity {
         @Override protected void onCreate(Bundle b) {
@@ -2183,6 +2187,32 @@ public class Main extends Activity {
                         android.net.Uri.parse("nosuch://example")), 0) == null;
         log("web link resolves=" + web);
         expect(web, "resolveActivity for a web link");
+        // The app's own activities resolve, as an installed package's do: one an Intent names,
+        // and the one an address in a scheme of the app's own goes to. Meta's apps ask before
+        // they start one of their own (WhatsApp opens a chat so) and start nothing when nothing
+        // resolves. One the manifest does not have does not, nor does another package's.
+        final Intent asked = new Intent(this, Asked.class);
+        final android.content.pm.ResolveInfo own = pm.resolveActivity(asked, 0);
+        final android.content.pm.ResolveInfo byScheme = pm.resolveActivity(
+                new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("aclsvc://open")), 0);
+        final String activities = "own activities " + (own != null ? shortName(own.activityInfo)
+                        : "null")
+                + " exported=" + (own != null && own.activityInfo.exported)
+                + " app=" + (own != null && own.activityInfo.applicationInfo != null
+                        && getPackageName().equals(own.activityInfo.applicationInfo.packageName))
+                + " query=" + pm.queryIntentActivities(asked,
+                        android.content.pm.PackageManager.MATCH_DEFAULT_ONLY).size()
+                + " scheme=" + (byScheme != null ? shortName(byScheme.activityInfo) + "/"
+                        + byScheme.activityInfo.exported : "null")
+                + " undeclared=" + pm.queryIntentActivities(new Intent().setClassName(this,
+                        getPackageName() + ".NoSuchActivity"), 0).size()
+                + " other=" + pm.queryIntentActivities(new Intent().setComponent(
+                        new ComponentName("com.example.other", "com.example.other.Act")), 0)
+                        .size();
+        log(activities);
+        expect(("own activities .Main$Asked exported=false app=true query=1"
+                + " scheme=.Main$Linked/true undeclared=0 other=0").equals(activities),
+                "own activities resolve");
         next();
     }
 
