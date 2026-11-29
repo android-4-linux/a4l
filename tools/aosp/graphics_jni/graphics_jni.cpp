@@ -6414,11 +6414,12 @@ void VirtualRefBasePtr_nDecStrong(JNIEnv*, jclass, jlong ptr) {
 // (build a codec) → nDecodeBitmap (decode to a Bitmap). Backed by Skia's
 // SkAndroidCodec (libpng/libjpeg/libwebp linked). Enough for static images
 // (drawables, layout inflation); animation is a follow-on. The PNG chunk reader
-// that captures a .9.png's nine-patch data (the aapt-written "npTc" chunk).
-// Mirrors AOSP's NinePatchPeeker (Apache-2.0) minus the insets/scale helpers we
-// don't need: readChunk deserializes Res_png_9patch into a malloc'd copy the
-// Bitmap chunk is built from. Ref-counted (SkPngChunkReader is SkRefCnt) so
-// SkCodec can hold it during decode.
+// that captures a .9.png's nine-patch data: the aapt-written "npTc" chunk, and
+// the optical ("npLb") and outline ("npOl") insets. Mirrors AOSP's
+// NinePatchPeeker (Apache-2.0): readChunk deserializes Res_png_9patch into a
+// malloc'd copy the Bitmap chunk is built from, and keeps the insets as aapt
+// wrote them, in the host's byte order. Ref-counted (SkPngChunkReader is
+// SkRefCnt) so SkCodec can hold it during decode.
 class AclNinePatchPeeker : public SkPngChunkReader {
  public:
   ~AclNinePatchPeeker() override { free(patch); }
@@ -6438,11 +6439,101 @@ class AclNinePatchPeeker : public SkPngChunkReader {
       std::free(patch);
       patch = copy;
       patch_size = sz;
+    } else if (std::strcmp("npLb", tag) == 0 && length == sizeof(optical)) {
+      has_insets = true;
+      std::memcpy(optical, data, sizeof(optical));
+    } else if (std::strcmp("npOl", tag) == 0 && length == 24) {
+      // Four insets, the radius as a float, the alpha in an int's low byte.
+      const auto* bytes = static_cast<const uint8_t*>(data);
+      int32_t alpha = 0;
+      has_insets = true;
+      std::memcpy(outline, bytes, sizeof(outline));
+      std::memcpy(&outline_radius, bytes + 16, sizeof(outline_radius));
+      std::memcpy(&alpha, bytes + 20, sizeof(alpha));
+      outline_alpha = alpha & 0xff;
     }
     return true;  // keep decoding
   }
+
+  // BitmapFactory's density scaling, carried to the divisions and padding as
+  // AOSP's NinePatchPeeker::scale does (Apache-2.0). Each division stays at
+  // least one pixel past the one before, and the last one pixel short of the
+  // edge, so that no patch comes out empty.
+  void scale(float sx, float sy, int width, int height) {
+    if (patch == nullptr)
+      return;
+    if (!SkScalarNearlyEqual(sx, 1.0f)) {
+      patch->paddingLeft = static_cast<int>(patch->paddingLeft * sx + 0.5f);
+      patch->paddingRight = static_cast<int>(patch->paddingRight * sx + 0.5f);
+      scale_divs(patch->getXDivs(), patch->numXDivs, sx, width - 1);
+    }
+    if (!SkScalarNearlyEqual(sy, 1.0f)) {
+      patch->paddingTop = static_cast<int>(patch->paddingTop * sy + 0.5f);
+      patch->paddingBottom = static_cast<int>(patch->paddingBottom * sy + 0.5f);
+      scale_divs(patch->getYDivs(), patch->numYDivs, sy, height - 1);
+    }
+  }
+
+  // The NinePatch.InsetStruct a Bitmap keeps (Bitmap.getOpticalInsets, the
+  // outline NinePatchDrawable gives), scaled as the bitmap was; null with no
+  // insets.
+  jobject insets(JNIEnv* env, float decode_scale) const {
+    if (!has_insets)
+      return nullptr;
+    // Looked up once, by whichever decoder thread comes first.
+    struct Ctor {
+      jclass cls = nullptr;
+      jmethodID init = nullptr;
+    };
+    static const Ctor k = [env] {
+      Ctor c;
+      if (jclass found =
+              env->FindClass("android/graphics/NinePatch$InsetStruct")) {
+        c.init = env->GetMethodID(found, "<init>", "(IIIIIIIIFIF)V");
+        if (c.init != nullptr)
+          c.cls = static_cast<jclass>(env->NewGlobalRef(found));
+        env->DeleteLocalRef(found);
+      }
+      env->ExceptionClear();
+      return c;
+    }();
+    if (k.cls == nullptr)
+      return nullptr;
+    return env->NewObject(k.cls, k.init, optical[0], optical[1], optical[2],
+                          optical[3], outline[0], outline[1], outline[2],
+                          outline[3], outline_radius, outline_alpha,
+                          decode_scale);
+  }
+
   android::Res_png_9patch* patch = nullptr;
   size_t patch_size = 0;
+  bool has_insets = false;
+  int32_t optical[4] = {};  // left, top, right, bottom
+  int32_t outline[4] = {};
+  float outline_radius = 0;
+  jint outline_alpha = 0;
+
+ private:
+  static void scale_divs(int32_t* divs, int count, float s, int max_value) {
+    if (count <= 0)
+      return;
+    for (int i = 0; i < count; i++) {
+      divs[i] = static_cast<int32_t>(divs[i] * s + 0.5f);
+      if (i > 0 && divs[i] == divs[i - 1])
+        divs[i]++;
+    }
+    if (divs[count - 1] > max_value) {
+      // Slide the last divisions back inside, keeping them apart.
+      int highest = max_value;
+      for (int i = count - 1; i >= 0; i--) {
+        divs[i] = highest;
+        if (i > 0 && divs[i] <= divs[i - 1])
+          highest = divs[i] - 1;
+        else
+          break;
+      }
+    }
+  }
 };
 
 struct AclImageDecoder {
@@ -6702,11 +6793,11 @@ jobject ImageDecoder_nDecodeBitmap(JNIEnv* env,
                               static_cast<jsize>(d->peeker->patch_size),
                               reinterpret_cast<const jbyte*>(d->peeker->patch));
   }
+  jobject np_insets = d->peeker ? d->peeker->insets(env, 1.0f) : nullptr;
   return env->NewObject(g_bitmap_class, g_bitmap_ctor,
                         reinterpret_cast<jlong>(w), w->bitmap.width(),
                         w->bitmap.height(), /*density=*/0,
-                        /*requestPremultiplied=*/JNI_TRUE, np_chunk,
-                        /*ninePatchInsets=*/static_cast<jobject>(nullptr));
+                        /*requestPremultiplied=*/JNI_TRUE, np_chunk, np_insets);
 }
 
 // nGetPadding: the nine-patch content padding (from the npTc chunk), or
@@ -6763,14 +6854,22 @@ jobject ImageDecoder_nGetSampledSize(JNIEnv* env,
 // placeholders). Decode over the same SkAndroidCodec (png/jpeg/webp) as
 // ImageDecoder, honoring the Options fields apps actually depend on:
 // inJustDecodeBounds (bounds-only probe), inSampleSize (subsample), inMutable,
-// and out{Width,Height}.
+// inScaled with inDensity, inTargetDensity and inScreenDensity (a resource
+// drawn at the screen's density), and out{Width,Height}.
+//
+// A .9.png gives its Bitmap the nine-patch chunk and insets, and `padding`
+// (when the caller passes one) the chunk's padding, or -1 on each side for an
+// image that is not a nine-patch. Scaled for density, the chunk's divisions,
+// padding and insets are scaled with the pixels, as Android does.
 jobject decode_encoded_to_bitmap(JNIEnv* env,
                                  sk_sp<SkData> data,
-                                 jobject options) {
+                                 jobject options,
+                                 jobject padding) {
   if (data == nullptr || data->isEmpty())
     return nullptr;
-  std::unique_ptr<SkCodec> codec =
-      SkCodec::MakeFromStream(SkMemoryStream::Make(data));
+  sk_sp<AclNinePatchPeeker> peeker(new AclNinePatchPeeker());
+  std::unique_ptr<SkCodec> codec = SkCodec::MakeFromStream(
+      SkMemoryStream::Make(data), nullptr, peeker.get());
   if (codec == nullptr)
     return nullptr;
   std::unique_ptr<SkAndroidCodec> acodec =
@@ -6780,8 +6879,9 @@ jobject decode_encoded_to_bitmap(JNIEnv* env,
   const SkImageInfo srcInfo = acodec->getInfo();
   int sampleSize = 1;
   bool justBounds = false, wantMutable = false, wantAlpha8 = false;
-  if (options != nullptr) {
-    jclass oc = env->GetObjectClass(options);
+  float scale = 1.0f;
+  jclass oc = options != nullptr ? env->GetObjectClass(options) : nullptr;
+  if (oc != nullptr) {
     if (jfieldID f = env->GetFieldID(oc, "inJustDecodeBounds", "Z"))
       justBounds = env->GetBooleanField(options, f) == JNI_TRUE;
     if (jfieldID f = env->GetFieldID(oc, "inSampleSize", "I")) {
@@ -6801,16 +6901,35 @@ jobject decode_encoded_to_bitmap(JNIEnv* env,
         env->DeleteLocalRef(cfg);
       }
     }
+    // As Android: a resource of one density drawn at another is scaled by
+    // their ratio, unless it is already the screen's.
+    const auto int_field = [&](const char* name) {
+      jfieldID f = env->GetFieldID(oc, name, "I");
+      return f != nullptr ? env->GetIntField(options, f) : 0;
+    };
+    jfieldID scaled = env->GetFieldID(oc, "inScaled", "Z");
+    if (scaled != nullptr &&
+        env->GetBooleanField(options, scaled) == JNI_TRUE) {
+      const int density = int_field("inDensity");
+      const int target = int_field("inTargetDensity");
+      if (density > 0 && target > 0 && density != int_field("inScreenDensity"))
+        scale = static_cast<float>(target) / static_cast<float>(density);
+    }
+    env->ExceptionClear();
+  }
+  // out{Width,Height}: the size the sample size gives, before any density
+  // scaling, as Android reports it.
+  const SkISize dim = acodec->getSampledDimensions(sampleSize);
+  if (oc != nullptr) {
     if (jfieldID f = env->GetFieldID(oc, "outWidth", "I"))
-      env->SetIntField(options, f, srcInfo.width());
+      env->SetIntField(options, f, dim.width());
     if (jfieldID f = env->GetFieldID(oc, "outHeight", "I"))
-      env->SetIntField(options, f, srcInfo.height());
+      env->SetIntField(options, f, dim.height());
     env->ExceptionClear();
     env->DeleteLocalRef(oc);
   }
   if (justBounds)
     return nullptr;  // caller only wanted out{Width,Height}
-  const SkISize dim = acodec->getSampledDimensions(sampleSize);
   // A grayscale image asked for as ALPHA_8 decodes to one, its gray levels
   // the alpha, as Android does: apps ship tint masks this way. Any other
   // image ignores the preference and decodes to 32 bits.
@@ -6822,28 +6941,69 @@ jobject decode_encoded_to_bitmap(JNIEnv* env,
                                       .makeAlphaType(kOpaque_SkAlphaType)
                                 : sized.makeColorType(kN32_SkColorType)
                                       .makeAlphaType(kPremul_SkAlphaType);
-  auto* w = new AclBitmap();
-  if (!w->bitmap.tryAllocPixels(gray ? info.makeColorType(kAlpha_8_SkColorType)
-                                           .makeAlphaType(kPremul_SkAlphaType)
-                                     : info)) {
-    delete w;
+  const SkImageInfo kept = gray ? info.makeColorType(kAlpha_8_SkColorType)
+                                      .makeAlphaType(kPremul_SkAlphaType)
+                                : info;
+  SkBitmap decoded;
+  if (!decoded.tryAllocPixels(kept))
     return nullptr;
-  }
   SkAndroidCodec::AndroidOptions aopts;
   aopts.fSampleSize = sampleSize;
   const SkCodec::Result r = acodec->getAndroidPixels(
-      info, w->bitmap.getPixels(), w->bitmap.rowBytes(), &aopts);
-  if (r != SkCodec::kSuccess && r != SkCodec::kIncompleteInput) {
-    delete w;
+      info, decoded.getPixels(), decoded.rowBytes(), &aopts);
+  if (r != SkCodec::kSuccess && r != SkCodec::kIncompleteInput)
     return nullptr;
+  auto* w = new AclBitmap();
+  const bool willScale = scale != 1.0f;
+  if (willScale) {
+    const double swd = dim.width() * static_cast<double>(scale) + 0.5;
+    const double shd = dim.height() * static_cast<double>(scale) + 0.5;
+    if (swd >= INT32_MAX || shd >= INT32_MAX) {  // no such bitmap to be had
+      delete w;
+      return nullptr;
+    }
+    const int sw = std::max(1, static_cast<int>(swd));
+    const int sh = std::max(1, static_cast<int>(shd));
+    if (!w->bitmap.tryAllocPixels(kept.makeWH(sw, sh)) ||
+        !decoded.pixmap().scalePixels(
+            w->bitmap.pixmap(), SkSamplingOptions(SkFilterMode::kLinear))) {
+      delete w;
+      return nullptr;
+    }
+  } else {
+    w->bitmap = decoded;
   }
   w->immutable = !wantMutable;  // BitmapFactory results are immutable unless
                                 // Options.inMutable
-  return env->NewObject(
-      g_bitmap_class, g_bitmap_ctor, reinterpret_cast<jlong>(w),
-      w->bitmap.width(), w->bitmap.height(), /*density=*/0,
-      /*requestPremultiplied=*/JNI_TRUE, static_cast<jbyteArray>(nullptr),
-      static_cast<jobject>(nullptr));
+  // The nine-patch data, scaled by the ratio of the sizes as Android does
+  // (which can differ slightly from `scale` by the rounding of the size).
+  jbyteArray np_chunk = nullptr;
+  if (peeker->patch != nullptr) {
+    if (willScale)
+      peeker->scale(static_cast<float>(w->bitmap.width()) / dim.width(),
+                    static_cast<float>(w->bitmap.height()) / dim.height(),
+                    w->bitmap.width(), w->bitmap.height());
+    np_chunk = env->NewByteArray(static_cast<jsize>(peeker->patch_size));
+    if (np_chunk != nullptr)
+      env->SetByteArrayRegion(np_chunk, 0,
+                              static_cast<jsize>(peeker->patch_size),
+                              reinterpret_cast<const jbyte*>(peeker->patch));
+  }
+  jobject np_insets = peeker->insets(env, scale);
+  if (padding != nullptr) {
+    const android::Res_png_9patch* p = peeker->patch;
+    jclass rc = env->GetObjectClass(padding);
+    if (jmethodID set = env->GetMethodID(rc, "set", "(IIII)V"))
+      env->CallVoidMethod(padding, set, p != nullptr ? p->paddingLeft : -1,
+                          p != nullptr ? p->paddingTop : -1,
+                          p != nullptr ? p->paddingRight : -1,
+                          p != nullptr ? p->paddingBottom : -1);
+    env->DeleteLocalRef(rc);
+  }
+  return env->NewObject(g_bitmap_class, g_bitmap_ctor,
+                        reinterpret_cast<jlong>(w), w->bitmap.width(),
+                        w->bitmap.height(), /*density=*/0,
+                        /*requestPremultiplied=*/JNI_TRUE, np_chunk, np_insets);
 }
 // nativeDecodeStream(InputStream is, byte[] storage, Rect padding, Options
 // opts, long, long).
@@ -6851,7 +7011,7 @@ jobject BitmapFactory_nativeDecodeStream(JNIEnv* env,
                                          jclass,
                                          jobject is,
                                          jbyteArray storage,
-                                         jobject /*padding*/,
+                                         jobject padding,
                                          jobject options,
                                          jlong,
                                          jlong) {
@@ -6892,7 +7052,7 @@ jobject BitmapFactory_nativeDecodeStream(JNIEnv* env,
   if (all.empty())
     return nullptr;
   return decode_encoded_to_bitmap(
-      env, SkData::MakeWithCopy(all.data(), all.size()), options);
+      env, SkData::MakeWithCopy(all.data(), all.size()), options, padding);
 }
 // nativeDecodeByteArray(byte[] data, int offset, int length, Options opts,
 // long, long).
@@ -6915,7 +7075,7 @@ jobject BitmapFactory_nativeDecodeByteArray(JNIEnv* env,
   sk_sp<SkData> sk = SkData::MakeWithCopy(
       reinterpret_cast<std::uint8_t*>(p) + offset, static_cast<size_t>(length));
   env->ReleaseByteArrayElements(data, p, JNI_ABORT);
-  return decode_encoded_to_bitmap(env, sk, options);
+  return decode_encoded_to_bitmap(env, sk, options, nullptr);
 }
 // nativeDecodeAsset(long nativeAsset, Rect padding, Options opts, long
 // inBitmap, long colorSpace). BitmapFactory.decodeResourceStream / decodeStream
@@ -6928,7 +7088,7 @@ jobject BitmapFactory_nativeDecodeByteArray(JNIEnv* env,
 jobject BitmapFactory_nativeDecodeAsset(JNIEnv* env,
                                         jclass,
                                         jlong nativeAsset,
-                                        jobject /*padding*/,
+                                        jobject padding,
                                         jobject options,
                                         jlong,
                                         jlong) {
@@ -6943,7 +7103,8 @@ jobject BitmapFactory_nativeDecodeAsset(JNIEnv* env,
   if (buf == nullptr)
     return nullptr;
   return decode_encoded_to_bitmap(
-      env, SkData::MakeWithCopy(buf, static_cast<size_t>(len)), options);
+      env, SkData::MakeWithCopy(buf, static_cast<size_t>(len)), options,
+      padding);
 }
 
 // ── android.graphics.NinePatch (over the npTc chunk)

@@ -6,7 +6,9 @@
 # Nine-patches drawn the way Android draws them: one an app builds itself, as WhatsApp builds
 # its chat bubbles (a chunk with its offset fields left 0), filtered where it stretches, on a
 # canvas of another density, a chunk too short to be one, and a .9.png decoded with its npTc
-# chunk. The fixture draws each into a bitmap and reads the pixels back.
+# chunk. The .9.png also carries optical and outline insets (npLb, npOl), and is decoded
+# through BitmapFactory as well, as is and scaled for density, with a plain PNG of the same
+# picture beside it. The fixture draws each into a bitmap and reads the pixels back.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, and a render node. Exits 77
 # (skip) where any is missing.
@@ -25,7 +27,9 @@ import zlib
 from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
-CASES = ["app-chunk", "filtered", "density", "too-short", "truncated", "decoded"]
+CASES = ["app-chunk", "filtered", "density", "too-short", "truncated", "decoded",
+         "decoded-insets", "factory-asset", "factory-stream", "factory-density",
+         "factory-plain", "factory-bounds"]
 SIZE, DIV0, DIV1 = 30, 10, 20
 
 
@@ -34,9 +38,11 @@ def png_chunk(kind, data):
     return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
 
 
-def nine_png():
+def nine_png(nine=True):
     """The fixture's source picture as a compiled .9.png: RGBA pixels and an npTc chunk as
-    aapt writes it, big-endian, with padding left 3, right 4, top 5, bottom 6."""
+    aapt writes it, big-endian, with padding left 3, right 4, top 5, bottom 6; optical insets
+    1, 2, 3, 4 and outline insets 5, 6, 7, 8 with radius 2.5 and alpha 128, which aapt2
+    writes in the host's byte order. With nine=False, the same picture as a plain PNG."""
     red, black, white = b"\xff\x00\x00\xff", b"\x00\x00\x00\xff", b"\xff\xff\xff\xff"
     rows = b""
     for y in range(SIZE):
@@ -50,9 +56,13 @@ def nine_png():
     np_tc += struct.pack(">I", 0)                # colorsOffset
     np_tc += struct.pack(">iiii", DIV0, DIV1, DIV0, DIV1)
     np_tc += struct.pack(">9I", *([1] * 9))      # Res_png_9patch::NO_COLOR
+    np_ol = struct.pack("<iiiifi", 5, 6, 7, 8, 2.5, 128)
+    np_lb = struct.pack("<iiii", 1, 2, 3, 4)
+    patch = (png_chunk(b"npOl", np_ol) + png_chunk(b"npLb", np_lb) + png_chunk(b"npTc", np_tc)
+             if nine else b"")
     return (b"\x89PNG\r\n\x1a\n"
             + png_chunk(b"IHDR", struct.pack(">IIBBBBB", SIZE, SIZE, 8, 6, 0, 0, 0))
-            + png_chunk(b"npTc", np_tc)
+            + patch
             + png_chunk(b"IDAT", zlib.compress(rows))
             + png_chunk(b"IEND", b""))
 
@@ -101,13 +111,15 @@ def main() -> int:
         shutil.copy(os.path.join(dexdir, "classes.dex"), app)
         with open(os.path.join(app, "assets", "nine.9.png"), "wb") as fh:
             fh.write(nine_png())
+        with open(os.path.join(app, "assets", "plain.png"), "wb") as fh:
+            fh.write(nine_png(nine=False))
         with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(utf8=True, package="com.acl.ninepatch",
                                 launcher="com.acl.ninepatch.Main"))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "nine-patch.apk")
         run(["zip", "-X", "-0", "-q", unaligned, "AndroidManifest.xml", "classes.dex",
-             "assets/nine.9.png"], cwd=app)
+             "assets/nine.9.png", "assets/plain.png"], cwd=app)
         run([zipalign, "-f", "4", unaligned, apk])
 
         # 2. Run it.

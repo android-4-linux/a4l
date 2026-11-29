@@ -1,29 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: original a4l test fixture; android.graphics.NinePatch, NinePatchDrawable,
-// ImageDecoder and Canvas as the Android SDK documents them, and the chunk layout of
-// Res_png_9patch (AOSP libs/androidfw ResourceTypes.h, Apache-2.0). No GPL-3.0 sources.
+// ImageDecoder, BitmapFactory, Outline and Canvas as the Android SDK documents them, the chunk
+// layout of Res_png_9patch (AOSP libs/androidfw ResourceTypes.h, Apache-2.0), and the
+// inset scaling of NinePatch.InsetStruct (AOSP, Apache-2.0). No GPL-3.0 sources.
 //
 // Nine-patches an app builds itself, as WhatsApp builds its chat bubbles: a bitmap it draws
 // and a chunk it writes into a ByteBuffer with the offset fields left 0. Android works the
 // offsets out from the counts when the chunk is validated. a4l took them as written, read
 // the stretch divisions from the chunk's own header, and drew the whole bitmap stretched,
 // corners and all. Also checked: the filtering of a stretched patch, a nine-patch drawn on a
-// canvas of another density, a chunk too short to be one, and one from a decoded .9.png.
+// canvas of another density, a chunk too short to be one, and one from a decoded .9.png, with
+// its optical and outline insets. BitmapFactory gave a .9.png no chunk, padding or insets, and
+// did not scale a resource for density; it is checked as is, scaled, and on a plain PNG.
 //
 // Each case logs "NP: <case> ok" or "NP: <case> FAIL <why>", then "NP: done".
 package com.acl.ninepatch;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ImageDecoder;
+import android.graphics.Insets;
 import android.graphics.NinePatch;
+import android.graphics.Outline;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.NinePatchDrawable;
 import android.os.Bundle;
 import android.util.Log;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -94,9 +104,11 @@ public class Main extends Activity {
     }
 
     // Corners and edges red and unscaled; the stretched center black on its left, white on
-    // its right. `corner` is how wide a corner is drawn.
+    // its right. `corner` is how wide a corner is drawn; the center is read half a corner in
+    // from it, clear of the blend a filtered scale leaves at the frame.
     static String laidOut(Bitmap b, int corner) {
-        int in = corner + 2, far = OUT - corner - 3, mid = OUT / 2, edge = corner / 2;
+        int in = corner + corner / 2, far = OUT - 1 - corner - corner / 2, mid = OUT / 2;
+        int edge = corner / 2;
         if (!red(b, edge, edge) || !red(b, OUT - 1 - edge, OUT - 1 - edge)) {
             return "corners not red: " + at(b, edge, edge) + " " + at(b, OUT - 1 - edge,
                     OUT - 1 - edge);
@@ -184,6 +196,132 @@ public class Main extends Activity {
         }
     }
 
+    byte[] asset(String name) throws IOException {
+        try (InputStream in = getAssets().open(name)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            for (int n; (n = in.read(buf)) > 0; ) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    // Bitmap.getNinePatchInsets() is hidden; the fields of what it returns are public.
+    static String insets(Bitmap bm) {
+        try {
+            Object s = Bitmap.class.getDeclaredMethod("getNinePatchInsets").invoke(bm);
+            if (s == null) {
+                return "none";
+            }
+            Class<?> c = s.getClass();
+            return "optical " + ((Rect) c.getField("opticalRect").get(s)).toShortString()
+                    + " outline " + ((Rect) c.getField("outlineRect").get(s)).toShortString()
+                    + " radius " + c.getField("outlineRadius").getFloat(s)
+                    + " alpha " + Math.round(c.getField("outlineAlpha").getFloat(s) * 255);
+        } catch (ReflectiveOperationException e) {
+            return e.toString();
+        }
+    }
+
+    // What the .9.png's chunk and insets come to, as is and scaled twice.
+    static final String INSETS = "optical [1,2][3,4] outline [5,6][7,8] radius 2.5 alpha 128";
+    static final String INSETS_2X =
+            "optical [2,4][6,8] outline [10,12][14,16] radius 5.0 alpha 128";
+
+    // A .9.png through BitmapFactory: the chunk, the padding and the insets.
+    static String factoryNine(Bitmap bm, Rect pad, Rect wantPad, String wantInsets,
+            int corner, int density) {
+        if (bm == null) {
+            return "not decoded";
+        }
+        byte[] chunk = bm.getNinePatchChunk();
+        if (chunk == null || !NinePatch.isNinePatchChunk(chunk)) {
+            return "no nine-patch chunk";
+        }
+        if (!pad.equals(wantPad)) {
+            return "padding " + pad.toShortString();
+        }
+        String got = insets(bm);
+        if (!got.equals(wantInsets)) {
+            return "insets " + got;
+        }
+        Bitmap out = target(density);
+        new NinePatch(bm, chunk).draw(new Canvas(out), new Rect(0, 0, OUT, OUT));
+        return laidOut(out, corner);
+    }
+
+    void factory() throws IOException {
+        Rect pad = new Rect();
+        Bitmap bm = BitmapFactory.decodeStream(getAssets().open("nine.9.png"), pad, null);
+        report("factory-asset", factoryNine(bm, pad, new Rect(3, 5, 4, 6), INSETS, DIV0, 160));
+
+        byte[] nine = asset("nine.9.png");
+        pad = new Rect();
+        bm = BitmapFactory.decodeStream(new ByteArrayInputStream(nine), pad, null);
+        report("factory-stream", factoryNine(bm, pad, new Rect(3, 5, 4, 6), INSETS, DIV0, 160));
+
+        // A 160 dpi resource for a 320 dpi screen: the pixels, the divisions, the padding and
+        // the insets all twice the size, and the bitmap marked 320 dpi.
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inDensity = 160;
+        o.inTargetDensity = 320;
+        pad = new Rect();
+        bm = BitmapFactory.decodeStream(new ByteArrayInputStream(nine), pad, o);
+        String why = bm == null ? "not decoded"
+                : bm.getWidth() != 2 * SIZE || bm.getDensity() != 320
+                        ? "decoded " + bm.getWidth() + "x" + bm.getHeight() + " at "
+                                + bm.getDensity() + " dpi"
+                        : factoryNine(bm, pad, new Rect(6, 10, 8, 12), INSETS_2X, 2 * DIV0, 320);
+        report("factory-density", why);
+
+        // A plain PNG: scaled the same, no chunk, and the padding -1 on every side.
+        pad = new Rect();
+        bm = BitmapFactory.decodeStream(new ByteArrayInputStream(asset("plain.png")), pad, o);
+        report("factory-plain", bm == null ? "not decoded"
+                : bm.getWidth() != 2 * SIZE ? "decoded " + bm.getWidth() + "x" + bm.getHeight()
+                : bm.getNinePatchChunk() != null ? "a nine-patch chunk"
+                : !pad.equals(new Rect(-1, -1, -1, -1)) ? "padding " + pad.toShortString()
+                : null);
+
+        // Bounds only, at half size: out{Width,Height} are the sampled size.
+        o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        o.inSampleSize = 2;
+        BitmapFactory.decodeByteArray(nine, 0, nine.length, o);
+        report("factory-bounds", o.outWidth == SIZE / 2 && o.outHeight == SIZE / 2 ? null
+                : "bounds " + o.outWidth + "x" + o.outHeight);
+    }
+
+    void decodedInsets() {
+        try {
+            Drawable d = ImageDecoder.decodeDrawable(
+                    ImageDecoder.createSource(getAssets(), "nine.9.png"));
+            // An asset has no density, and a NinePatchDrawable made without Resources takes
+            // the bitmap's: none, which scales the outline's radius by 0/0 on Android too.
+            // Give it one, as an app showing it would.
+            if (d instanceof NinePatchDrawable) {
+                ((NinePatchDrawable) d).setTargetDensity(160);
+            }
+            Insets optical = d.getOpticalInsets();
+            d.setBounds(0, 0, OUT, OUT);
+            Outline outline = new Outline();
+            d.getOutline(outline);
+            Rect rect = new Rect();
+            boolean round = outline.getRect(rect);
+            String why = !optical.equals(Insets.of(1, 2, 3, 4)) ? "optical insets " + optical
+                    : !round || !rect.equals(new Rect(5, 6, OUT - 7, OUT - 8))
+                            || outline.getRadius() != 2.5f
+                            || Math.round(outline.getAlpha() * 255) != 128
+                    ? "outline " + (round ? rect.toShortString() : "not a round rect")
+                            + " radius " + outline.getRadius() + " alpha " + outline.getAlpha()
+                    : null;
+            report("decoded-insets", why);
+        } catch (Exception e) {
+            report("decoded-insets", e.toString());
+        }
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -191,6 +329,12 @@ public class Main extends Activity {
         density();
         tooShort();
         decoded();
+        decodedInsets();
+        try {
+            factory();
+        } catch (IOException e) {
+            log("factory FAIL " + e);
+        }
         log("done");
         System.exit(0);
     }
