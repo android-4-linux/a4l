@@ -6072,6 +6072,20 @@ public final class HostBootstrap {
           .append(" hscroll=").append(v.canScrollHorizontally(-1)).append(',').append(v.canScrollHorizontally(1))
           .append(" vscroll=").append(v.canScrollVertically(-1)).append(',').append(v.canScrollVertically(1))
           .append(" attached=").append(v.isAttachedToWindow());
+        // What makes a view drawn but not seen: its alpha (and the alpha a transition gives
+        // it), and a move or scale off its place. Only when not the default.
+        if (v.getAlpha() != 1f) sb.append(" alpha=").append(v.getAlpha());
+        if (v.getTransitionAlpha() != 1f) {
+            sb.append(" transitionAlpha=").append(v.getTransitionAlpha());
+        }
+        if (v.getTranslationX() != 0f || v.getTranslationY() != 0f) {
+            sb.append(" translation=").append(v.getTranslationX()).append(',')
+              .append(v.getTranslationY());
+        }
+        if (v.getScaleX() != 1f || v.getScaleY() != 1f) {
+            sb.append(" scale=").append(v.getScaleX()).append(',').append(v.getScaleY());
+        }
+        if (v.willNotDraw() && !(v instanceof android.view.ViewGroup)) sb.append(" willNotDraw");
         if (v.getId() != android.view.View.NO_ID) {
             try {
                 sb.append(" id=").append(v.getResources().getResourceEntryName(v.getId()));
