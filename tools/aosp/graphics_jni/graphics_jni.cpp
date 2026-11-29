@@ -117,7 +117,23 @@ struct AclPaint {
   int textAlign = 0;  // Paint.Align: LEFT=0, CENTER=1, RIGHT=2
   float letterSpacing =
       0;  // em; SkFont has no letter spacing, tracked for get/set parity
+  // Paint flags with no SkPaint or SkFont state, kept as hwui's Paint keeps
+  // them so that Paint.getFlags() gives them back. Only filterBitmap changes
+  // what is drawn: a bitmap drawn with it is sampled linearly.
+  bool filterBitmap = false;
+  bool underline = false;
+  bool strikeThru = false;
+  bool devKern = false;
 };
+
+// The sampling a bitmap drawn with `ap` gets: linear when the paint has
+// FILTER_BITMAP_FLAG (Java's default paint does), nearest otherwise and with
+// no paint, as hwui samples.
+SkSamplingOptions bitmap_sampling(const AclPaint* ap) {
+  return SkSamplingOptions(ap != nullptr && ap->filterBitmap
+                               ? SkFilterMode::kLinear
+                               : SkFilterMode::kNearest);
+}
 
 // RenderNode shim (ADR-4: hwui dropped, render stack re-owned). acl renders via
 // the GPU (Ganesh Vulkan → dma-buf), but immediate-mode: a Canvas over an
@@ -2136,7 +2152,7 @@ void Canvas_nDrawBitmap(JNIEnv*,
     return;
   auto* ap = reinterpret_cast<AclPaint*>(paint);
   if (sk_sp<SkImage> img = SkImage::MakeFromBitmap(b->bitmap))
-    c->drawImage(img.get(), left, top, SkSamplingOptions(),
+    c->drawImage(img.get(), left, top, bitmap_sampling(ap),
                  ap != nullptr ? &ap->paint : nullptr);
 }
 
@@ -2165,7 +2181,7 @@ void Canvas_nDrawBitmapRect(JNIEnv*,
   auto* ap = reinterpret_cast<AclPaint*>(paint);
   if (sk_sp<SkImage> img = SkImage::MakeFromBitmap(b->bitmap))
     c->drawImageRect(img.get(), SkRect::MakeLTRB(sl, st, sr, sb),
-                     SkRect::MakeLTRB(dl, dt, dr, db), SkSamplingOptions(),
+                     SkRect::MakeLTRB(dl, dt, dr, db), bitmap_sampling(ap),
                      ap != nullptr ? &ap->paint : nullptr,
                      SkCanvas::kStrict_SrcRectConstraint);
 }
@@ -2197,7 +2213,7 @@ void Canvas_nDrawBitmapMatrix(JNIEnv*,
   SkAutoCanvasRestore acr(c, true);
   if (mat != nullptr)
     c->concat(*mat);
-  c->drawImage(img.get(), 0, 0, SkSamplingOptions(),
+  c->drawImage(img.get(), 0, 0, bitmap_sampling(ap),
                ap != nullptr ? &ap->paint : nullptr);
 }
 
@@ -4168,13 +4184,21 @@ void Paint_nSetDither(jlong p, jboolean d) {
   if (ap)
     ap->paint.setDither(d);
 }
-void Paint_nSetLinearText(jlong, jboolean) {}
+void Paint_nSetLinearText(jlong p, jboolean on) {
+  ACLP(p);
+  if (ap)
+    ap->font.setLinearMetrics(on != JNI_FALSE);
+}
 void Paint_nSetSubpixelText(jlong p, jboolean on) {
   ACLP(p);
   if (ap)
     ap->font.setSubpixel(on);
 }
-void Paint_nSetUnderlineText(jlong, jboolean) {}
+void Paint_nSetUnderlineText(jlong p, jboolean on) {
+  ACLP(p);
+  if (ap)
+    ap->underline = on != JNI_FALSE;
+}
 jint Paint_nGetHinting(jlong p) {
   ACLP(p);
   return ap ? static_cast<jint>(ap->font.getHinting()) : 0;
@@ -4202,8 +4226,16 @@ void Paint_nSetFakeBoldText(jlong p, jboolean on) {
   if (ap)
     ap->font.setEmbolden(on);
 }
-void Paint_nSetFilterBitmap(jlong, jboolean) {}
-void Paint_nSetStrikeThruText(jlong, jboolean) {}
+void Paint_nSetFilterBitmap(jlong p, jboolean on) {
+  ACLP(p);
+  if (ap)
+    ap->filterBitmap = on != JNI_FALSE;
+}
+void Paint_nSetStrikeThruText(jlong p, jboolean on) {
+  ACLP(p);
+  if (ap)
+    ap->strikeThru = on != JNI_FALSE;
+}
 void Paint_nSetUnderlineTextFlag(jlong, jboolean) {}
 jboolean Paint_nIsElegantTextHeight(jlong) {
   return JNI_FALSE;
@@ -4618,18 +4650,53 @@ void Paint_nReset(jlong paintPtr) {
   ap->font = SkFont();
   ap->font.setTypeface(default_typeface());
   ap->font.setSize(16.0f);
+  ap->filterBitmap = ap->underline = ap->strikeThru = ap->devKern = false;
 }
-// @CriticalNative — ANTI_ALIAS_FLAG == 0x01.
+// Paint's Java flags, as hwui maps them (PaintImpl.cpp, Apache-2.0): some to
+// the SkPaint, some to the SkFont, the rest kept beside them. Bits hwui does
+// not keep (LCD, vertical text) are dropped, as there. The font's edging is
+// left as a4l sets it; hwui also aliases text whose paint is not antialiased.
+constexpr jint kAntiAliasFlag = 0x01, kFilterBitmapFlag = 0x02,
+               kDitherFlag = 0x04, kUnderlineFlag = 0x08,
+               kStrikeThruFlag = 0x10, kFakeBoldFlag = 0x20,
+               kLinearTextFlag = 0x40, kSubpixelTextFlag = 0x80,
+               kDevKernFlag = 0x100, kEmbeddedBitmapFlag = 0x400,
+               kForceAutoHintingFlag = 0x800;
+// @CriticalNative
 void Paint_nSetFlags(jlong paintPtr, jint flags) {
   auto* ap = reinterpret_cast<AclPaint*>(paintPtr);
-  if (ap != nullptr)
-    ap->paint.setAntiAlias((flags & 0x01) != 0);
+  if (ap == nullptr)
+    return;
+  ap->paint.setAntiAlias((flags & kAntiAliasFlag) != 0);
+  ap->paint.setDither((flags & kDitherFlag) != 0);
+  ap->font.setEmbolden((flags & kFakeBoldFlag) != 0);
+  ap->font.setLinearMetrics((flags & kLinearTextFlag) != 0);
+  ap->font.setSubpixel((flags & kSubpixelTextFlag) != 0);
+  ap->font.setEmbeddedBitmaps((flags & kEmbeddedBitmapFlag) != 0);
+  ap->font.setForceAutoHinting((flags & kForceAutoHintingFlag) != 0);
+  ap->filterBitmap = (flags & kFilterBitmapFlag) != 0;
+  ap->underline = (flags & kUnderlineFlag) != 0;
+  ap->strikeThru = (flags & kStrikeThruFlag) != 0;
+  ap->devKern = (flags & kDevKernFlag) != 0;
 }
-// @CriticalNative — return the flags we track (just antialias for the raster
-// subset).
+// @CriticalNative — the flags back, from where nSetFlags and the one-flag
+// setters (nSetAntiAlias, nSetFilterBitmap, ...) put them. Paint.isAntiAlias,
+// isFilterBitmap and the others read them from here.
 jint Paint_nGetFlags(jlong paintPtr) {
   auto* ap = reinterpret_cast<AclPaint*>(paintPtr);
-  return (ap != nullptr && ap->paint.isAntiAlias()) ? 0x01 : 0;
+  if (ap == nullptr)
+    return 0;
+  const auto bit = [](bool on, jint flag) { return on ? flag : 0; };
+  return bit(ap->paint.isAntiAlias(), kAntiAliasFlag) |
+         bit(ap->paint.isDither(), kDitherFlag) |
+         bit(ap->font.isEmbolden(), kFakeBoldFlag) |
+         bit(ap->font.isLinearMetrics(), kLinearTextFlag) |
+         bit(ap->font.isSubpixel(), kSubpixelTextFlag) |
+         bit(ap->font.isEmbeddedBitmaps(), kEmbeddedBitmapFlag) |
+         bit(ap->font.isForceAutoHinting(), kForceAutoHintingFlag) |
+         bit(ap->filterBitmap, kFilterBitmapFlag) |
+         bit(ap->underline, kUnderlineFlag) |
+         bit(ap->strikeThru, kStrikeThruFlag) | bit(ap->devKern, kDevKernFlag);
 }
 // @FastNative — minikin locale id; no-op (no text in the raster subset).
 jint Paint_nSetTextLocales(JNIEnv*, jclass, jlong, jstring) {
