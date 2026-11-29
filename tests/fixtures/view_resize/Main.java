@@ -76,7 +76,7 @@ public class Main extends Activity {
         final DisplayMetrics dm = getResources().getDisplayMetrics();
         final Configuration rc = getResources().getConfiguration();
         Log.i(TAG, "VR: created resources " + rc.screenWidthDp + "x" + rc.screenHeightDp + " metrics "
-                + dm.widthPixels + "x" + dm.heightPixels);
+                + dm.widthPixels + "x" + dm.heightPixels + " density " + dm.densityDpi);
         try {  // the fixture's manifest states 42 / "1.2.3"
             android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
             Log.i(TAG, "VR: package version " + pi.versionCode + " / " + pi.versionName);

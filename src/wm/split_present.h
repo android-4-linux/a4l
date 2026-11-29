@@ -32,12 +32,15 @@ namespace acl::wm {
 // ── Child ────────────────────────────────────────────────────────────────
 
 // Make this process a split child: every presenter it opens is a proxy over
-// `ipc_fd`, and query_display() reports the size given here. Call once, before
-// the VM starts. Takes ownership of the fd.
-void split_child_install(int ipc_fd, int display_w, int display_h, int scale);
+// `ipc_fd`, and query_display() reports the size given here, its scale in
+// 120ths. Call once, before the VM starts. Takes ownership of the fd.
+void split_child_install(int ipc_fd,
+                         int display_w,
+                         int display_h,
+                         int scale_120);
 bool split_child_active() noexcept;
 // The display the broker reported. False if this is not a split child.
-bool split_child_display(int& width, int& height, int& scale) noexcept;
+bool split_child_display(int& width, int& height, int& scale_120) noexcept;
 
 // The child's audio, as audio::make_sink() reaches it: by name, because
 // libsoundpool.so carries its own copy of the audio code and cannot see this

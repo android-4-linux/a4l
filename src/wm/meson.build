@@ -64,6 +64,15 @@ if have_wcs
     command : [wcs_scanner, '--mode=client-header', '--std=c++23',
                '--emit-interface-tables', '@INPUT@', '@OUTPUT@'],
   )
+  # xdg-output: an output's size in the compositor's logical units, which with its mode
+  # gives a fractional scale before any surface exists (query_display).
+  xdg_output_client_hpp = custom_target(
+    'wm-xdg-output-client-header',
+    input : xdg_output_xml,
+    output : 'xdg_output_v1_client.hpp',
+    command : [wcs_scanner, '--mode=client-header', '--std=c++23',
+               '--emit-interface-tables', '@INPUT@', '@OUTPUT@'],
+  )
   # ivi-shell's ivi_application (a numeric surface id, and a configure with the size the
   # compositor's controller gives it). Both presenters take the role with ACL_WL_SHELL=ivi.
   # No wcs framework wrapper, so --emit-interface-tables. The XML is vendored (MIT).
@@ -87,7 +96,8 @@ if have_wcs
                  ivi_application_client_hpp,
                  xdg_shell_client_hpp, presentation_time_client_hpp,
                  text_input_v3_client_hpp, fractional_scale_client_hpp,
-                 viewporter_client_hpp, color_representation_client_hpp]
+                 viewporter_client_hpp, xdg_output_client_hpp,
+                 color_representation_client_hpp]
   # include_directories('.') resolves to BOTH src/wm (source) and build/src/wm
   # (where the generated headers land); wcs_dep supplies the wl/ framework headers.
   wm_inc += include_directories('.')

@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <utility>
@@ -46,6 +47,7 @@
 #include "text_input_v3_client.hpp"  // WL_IME_BACKEND_TEXT_INPUT_V3
 #include "viewporter_client.hpp"
 #include "wayland_client.hpp"
+#include "xdg_output_v1_client.hpp"
 #include "xdg_shell_client.hpp"
 
 #include <wl/client_helpers.hpp>
@@ -73,6 +75,7 @@ using namespace wayland::client;
 using namespace xdg_shell::client;
 namespace fs = fractional_scale_v1::client;
 namespace vp = viewporter::client;
+namespace xo = xdg_output_unstable_v1::client;
 namespace ivi = ivi_application::client;
 
 constexpr const char* kTag = "acl.wm";
@@ -130,6 +133,19 @@ class FrameH : public CWlCallback<FrameH> {
 // fractional-scale + viewporter (HiDPI). Managers/viewport have no events
 // (Attach); wp_fractional_scale_v1 carries preferred_scale.
 class FracScaleMgrH : public fs::CWpFractionalScaleManagerV1<FracScaleMgrH> {};
+// xdg-output: an output's size in the compositor's own units (query_display).
+class XdgOutputMgrH : public xo::CZxdgOutputManagerV1<XdgOutputMgrH> {};
+class XdgOutputH : public xo::CZxdgOutputV1<XdgOutputH> {
+ public:
+  int* width = nullptr;
+  int* height = nullptr;
+  void OnLogicalSize(int32_t w, int32_t h) override {
+    if (width != nullptr)
+      *width = w;
+    if (height != nullptr)
+      *height = h;
+  }
+};
 class ViewporterH : public vp::CWpViewporter<ViewporterH> {};
 class ViewportH : public vp::CWpViewport<ViewportH> {};
 class FracScaleH : public fs::CWpFractionalScaleV1<FracScaleH> {
@@ -1044,21 +1060,24 @@ bool wayland_available() noexcept {
   return d.Connect();  // disconnects on destruction
 }
 
-bool query_display(int& width, int& height, int& scale) noexcept {
+bool query_display(int& width, int& height, int& scale_120) noexcept {
   if (split_child_active())
-    return split_child_display(width, height, scale);
+    return split_child_display(width, height, scale_120);
   wl::DisplayHandle d;
   if (!d.Connect())
     return false;
   wl::CRegistry reg;
   if (!reg.Create(d.Get()))
     return false;
-  uint32_t out_name = 0, out_ver = 0;
+  uint32_t out_name = 0, out_ver = 0, xo_name = 0, xo_ver = 0;
   reg.OnGlobal(
       [&](wl::CRegistry&, uint32_t name, std::string_view iface, uint32_t ver) {
-        if (iface == wl_output_traits::interface_name) {
+        if (iface == wl_output_traits::interface_name && out_name == 0) {
           out_name = name;
           out_ver = ver;
+        } else if (iface == xo::zxdg_output_manager_v1_traits::interface_name) {
+          xo_name = name;
+          xo_ver = ver;
         }
       });
   if (!wl::RoundtripWithTimeout(d.Get()) || out_name == 0)
@@ -1073,7 +1092,26 @@ bool query_display(int& width, int& height, int& scale) noexcept {
   out.Get()->mode_h = &mh;
   out.Get()->out_scale = &sc;
   out.Get()->transform = &transform;
-  // geometry/mode/scale/done arrive together after bind.
+  // The output's size in the compositor's units, where it says.
+  int lw = 0, lh = 0;
+  wl::WlPtr<XdgOutputMgrH> xo_mgr;
+  wl::WlPtr<XdgOutputH> xo_out;
+  if (xo_name != 0) {
+    if (wl_proxy* raw = reg.Bind<xo::zxdg_output_manager_v1_traits>(
+            xo_name,
+            std::min(xo_ver, xo::zxdg_output_manager_v1_traits::version)))
+      xo_mgr.Attach(raw);
+  }
+  if (!xo_mgr.IsNull() &&
+      wl::SetupHandler(
+          xo_out,
+          wl::construct<xo::zxdg_output_v1_traits,
+                        xo::zxdg_output_manager_v1_traits::Op::GetXdgOutput>(
+              *xo_mgr.Get(), out.Get()->GetProxy()))) {
+    xo_out.Get()->width = &lw;
+    xo_out.Get()->height = &lh;
+  }
+  // geometry/mode/scale/done, and the logical size, arrive after bind.
   if (!wl::RoundtripWithTimeout(d.Get()) || mw <= 0 || mh <= 0)
     return false;
   // The mode is the panel's own, before the output's transform. An output
@@ -1082,7 +1120,16 @@ bool query_display(int& width, int& height, int& scale) noexcept {
   const bool quarter_turn = (transform & 1u) != 0u;
   width = quarter_turn ? mh : mw;
   height = quarter_turn ? mw : mh;
-  scale = sc;
+  // The logical size is after the transform, as `width` is. A compositor at
+  // 150% gives a 1280-pixel mode a logical width of 853: 180/120. wl_output
+  // says 2 there, the scale rounded up, which made an app's interface a
+  // third larger than it should be.
+  scale_120 = 120 * std::max(sc, 1);
+  if (lw > 0) {
+    const long s = std::lround(120.0 * width / lw);
+    if (s >= 60 && s <= 1200)
+      scale_120 = static_cast<int>(s);
+  }
   return true;
 }
 

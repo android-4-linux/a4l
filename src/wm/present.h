@@ -114,11 +114,24 @@ bool present_surface(const gfx::Surface& surface,
                      int timeout_ms = 3000) noexcept;
 
 // Query the compositor's current display metrics from wl_output: the active
-// mode's pixel dimensions and the integer output scale. Connects, reads one
+// mode's pixel dimensions, and the output's scale in 120ths, the unit of
+// wp_fractional_scale_v1 (120 is one). The scale is the mode over the output's
+// size in the compositor's own units (xdg-output's logical size), which is
+// how a fractional scale shows before any surface exists; where the compositor
+// has no xdg-output, it is wl_output's integer scale. Connects, reads one
 // wl_output, and disconnects (a throwaway connection, so it can run before the
 // app's lifecycle to seed android.view.Display). Returns false when no
 // backend/compositor/wl_output is available, leaving the outputs untouched.
-bool query_display(int& width, int& height, int& scale) noexcept;
+bool query_display(int& width, int& height, int& scale_120) noexcept;
+
+// The scale a presenter draws at, in 120ths: buffer pixels for each unit of
+// the surface's own coordinates. Set once, from query_display, before a
+// presenter is opened, and kept for the life of the presenter: the app's
+// density is set from the same number and does not follow a window that is
+// moved to another output. 120 until set; a value outside 60 to 1200 is
+// taken as 120.
+void set_display_scale(int scale_120) noexcept;
+int display_scale() noexcept;
 
 #if ACL_HAVE_VULKAN && ACL_HAVE_WCS
 // The GPU present path (P2.4/V2b): present a Ganesh-Vulkan-rendered frame to

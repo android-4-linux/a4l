@@ -31,7 +31,7 @@ struct ChildState {
   ipc::Channel channel;
   int width = 0;
   int height = 0;
-  int scale = 1;
+  int scale_120 = 120;
   bool active = false;
 };
 
@@ -42,12 +42,15 @@ ChildState& child_state() noexcept {
 
 }  // namespace
 
-void split_child_install(int ipc_fd, int display_w, int display_h, int scale) {
+void split_child_install(int ipc_fd,
+                         int display_w,
+                         int display_h,
+                         int scale_120) {
   ChildState& s = child_state();
   s.channel = ipc::Channel(ipc_fd);
   s.width = display_w;
   s.height = display_h;
-  s.scale = scale > 0 ? scale : 1;
+  s.scale_120 = scale_120 > 0 ? scale_120 : 120;
   s.active = s.channel.valid();
 }
 
@@ -55,13 +58,13 @@ bool split_child_active() noexcept {
   return child_state().active;
 }
 
-bool split_child_display(int& width, int& height, int& scale) noexcept {
+bool split_child_display(int& width, int& height, int& scale_120) noexcept {
   const ChildState& s = child_state();
   if (!s.active || s.width <= 0 || s.height <= 0)
     return false;
   width = s.width;
   height = s.height;
-  scale = s.scale;
+  scale_120 = s.scale_120;
   return true;
 }
 

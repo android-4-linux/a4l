@@ -49,17 +49,19 @@ class ActivityService {
 
 // Backs android.view.WindowManager / Display: display metrics. Defaults to a
 // 1080p logical display; wm::query_display() overrides it from the compositor's
-// wl_output (active mode + integer scale) before the app queries
-// android.view.Display.
+// wl_output (active mode, and the output's scale in 120ths) before the app
+// queries android.view.Display.
 class WindowService {
  public:
   int display_width() const { return width_; }
   int display_height() const { return height_; }
-  int density_dpi() const {
-    return 160 * scale_;
-  }  // Android baseline 160 dpi * scale
+  // Android's baseline of 160 dpi times the output's scale, to the nearest
+  // whole dpi: 240 at 150%, as an app's resources are chosen and its sizes
+  // in dp are turned into pixels.
+  int density_dpi() const { return (160 * scale_120_ + 60) / 120; }
+  int scale_120() const { return scale_120_; }
   int rotation() const { return 0; }  // Surface.ROTATION_0
-  void set_display(int width, int height, int scale) {
+  void set_display(int width, int height, int scale_120) {
     // ACL_DISPLAY_SIZE="WxH" pins the logical display to a fixed size (e.g. an
     // average tablet, 1280x800) instead of the compositor's wl_output.
     // Everything downstream derives from here: DisplayMetrics/Configuration,
@@ -73,8 +75,8 @@ class WindowService {
       if (ew > 0 && eh > 0) {
         width_ = static_cast<int>(ew);
         height_ = static_cast<int>(eh);
-        if (scale > 0)
-          scale_ = scale;
+        if (scale_120 > 0)
+          scale_120_ = scale_120;
         return;
       }
     }
@@ -82,14 +84,14 @@ class WindowService {
       width_ = width;
     if (height > 0)
       height_ = height;
-    if (scale > 0)
-      scale_ = scale;
+    if (scale_120 > 0)
+      scale_120_ = scale_120;
   }
 
  private:
   int width_ = 1920;
   int height_ = 1080;
-  int scale_ = 1;
+  int scale_120_ = 120;  // 120ths
 };
 
 // Backs android.media.session.MediaSessionManager: tracks active sessions. A
