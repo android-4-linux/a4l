@@ -13,7 +13,11 @@
 #     callbacks, the activity and the view, with resources that say 800x600;
 #   - the activity was not created a second time;
 #   - with grim installed, a screenshot has the corner color in the window's far corner and
-#     the compositor's background just outside it, so the picture is the window's size.
+#     the compositor's background just outside it, so the picture is the window's size; it
+#     is taken after the app has filled its view with another color, a change to that view
+#     alone, and the middle has to be that color. The frames a4l records whole after a
+#     resize left the view's parent holding a frozen copy of it, and the screen kept the
+#     old fill.
 # Across the boundary the broker must also get a frame of that size and refuse none.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, bubblewrap and sway (Weston's
@@ -122,7 +126,7 @@ def near(c, want):
     return all(abs(a - b) <= 24 for a, b in zip(c, want))
 
 
-FILL, CORNER = (0x20, 0xA0, 0x40), (0xE0, 0x20, 0x20)
+FILL, REFILL, CORNER = (0x20, 0xA0, 0x40), (0x20, 0x40, 0xA0), (0xE0, 0x20, 0x20)
 
 
 def main() -> int:
@@ -215,7 +219,7 @@ def main() -> int:
                 subprocess.run(msg + ["move", "position", "0", "0"], capture_output=True)
 
             def shoot():
-                time.sleep(1.0)  # the app exits 2.5 s after it is told
+                time.sleep(0.5)  # after the refill; the app exits 2.5 s after it is told
                 shot = os.path.join(keep or work, f"shot-{tag}.ppm")
                 state["at"] = screenshot(display, shot)
 
@@ -226,7 +230,7 @@ def main() -> int:
                 if not state["asked"] and "VR: size" in line:
                     state["asked"] = True
                     threading.Thread(target=resize, daemon=True).start()
-                if shooter is None and "VR: size 800x" in line:
+                if shooter is None and "VR: refilled" in line:
                     shooter = threading.Thread(target=shoot, daemon=True)
                     shooter.start()
                 if time.time() > deadline:
@@ -284,9 +288,10 @@ def main() -> int:
                 inside, outside, middle = at(790, 590), at(830, 300), at(400, 300)
                 if not near(inside, CORNER):
                     return f"the window's far corner is {inside}, not the corner color", None
-                if not near(middle, FILL):
-                    return f"the window's middle is {middle}, not the fill color", None
-                if near(outside, FILL) or near(outside, CORNER):
+                if not near(middle, REFILL):
+                    return (f"the window's middle is {middle}, not the color the app filled "
+                            "it with after the resize"), None
+                if near(outside, FILL) or near(outside, REFILL) or near(outside, CORNER):
                     return f"the app's picture reaches past the window ({outside} at x=830)", None
                 pixels = "picture is 800x600"
             return None, f"{m.group(2)} configuration change(s), {pixels}"

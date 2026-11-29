@@ -6,8 +6,10 @@
 // square of another in each corner, so a screenshot shows whether the picture is the
 // window's size. What the app is told is logged as `VR: ...`: its view's size, and the
 // configuration change in the activity, in a view and in the application's registered
-// callbacks, each with what the resources then say the screen is. It exits 2.5 s after the
-// first configuration change, or after 12 s without one.
+// callbacks, each with what the resources then say the screen is. 0.8 s after the first
+// configuration change it fills its view with another color, a change to that view alone,
+// and logs `VR: refilled`. It exits 2.5 s after the first configuration change, or after 12 s
+// without one.
 package com.acl.viewresize;
 
 import android.app.Activity;
@@ -25,13 +27,15 @@ import android.widget.FrameLayout;
 
 public class Main extends Activity {
     static final String TAG = "acl";
-    static final int FILL = 0xFF20A040, CORNER = 0xFFE02020, SQUARE = 40;
+    static final int FILL = 0xFF20A040, REFILL = 0xFF2040A0, CORNER = 0xFFE02020, SQUARE = 40;
     private int configs, sizes, draws;
     private boolean created2;
     private Handler handler;
+    private Corners corners;
 
     final class Corners extends View {
         private final Paint paint = new Paint();
+        int fill = FILL;
         Corners(Context c) { super(c); }
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
             sizes++;
@@ -43,7 +47,7 @@ public class Main extends Activity {
         @Override protected void onDraw(Canvas canvas) {
             draws++;
             final int w = getWidth(), h = getHeight();
-            canvas.drawColor(FILL);
+            canvas.drawColor(fill);
             paint.setColor(CORNER);
             canvas.drawRect(0, 0, SQUARE, SQUARE, paint);
             canvas.drawRect(w - SQUARE, 0, w, SQUARE, paint);
@@ -64,7 +68,8 @@ public class Main extends Activity {
         if (handler != null) created2 = true;  // a4l does not relaunch; this would show it had
         handler = new Handler(getMainLooper());
         final FrameLayout root = new FrameLayout(this);
-        root.addView(new Corners(this), new FrameLayout.LayoutParams(-1, -1));
+        corners = new Corners(this);
+        root.addView(corners, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
         getApplication().registerComponentCallbacks(new ComponentCallbacks() {
             public void onConfigurationChanged(Configuration c) {
@@ -100,6 +105,13 @@ public class Main extends Activity {
                 + " layer limit "
                 + android.view.ViewConfiguration.get(this).getScaledMaximumDrawingCacheSize());
         if (configs++ == 0) {
+            handler.postDelayed(new Runnable() {
+                public void run() {
+                    corners.fill = REFILL;
+                    corners.invalidate();
+                    Log.i(TAG, "VR: refilled");
+                }
+            }, 800);
             handler.postDelayed(new Runnable() {
                 public void run() { finishRun("after the configuration change"); }
             }, 2500);
