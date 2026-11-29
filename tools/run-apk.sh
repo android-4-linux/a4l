@@ -149,7 +149,7 @@ esac
 # *locations* of every bootclasspath entry, so aclshims.jar must sit at the same path when the
 # image is built (tools/build-boot-image.sh) and when the app runs, or ART rejects the image
 # ("Image component ... does not match a boot class path component") and silently falls back to
-# imageless -Xint. Rebuilt only when a framework/acl_host source is newer than the jar.
+# imageless. Rebuilt only when a framework/acl_host source is newer than the jar.
 JARDIR="$ACLROOT/build/framework/artjars"
 ACLSHIMS="$JARDIR/aclshims.jar"
 HOSTBOOT="$JARDIR/hostboot.jar"
@@ -181,19 +181,34 @@ fi
 BOOT="$BOOT:$ACLSHIMS"
 
 # A boot image built for exactly this bootclasspath (tools/build-boot-image.sh) lets ART run the
-# framework AOT-compiled instead of interpreting it (-Xint): ~1.6x with the core-only image, ~7.3x
-# with the full one. OPT-IN ONLY (ACL_USE_BOOT_IMAGE=1) — the Typeface SIGSEGV that used to block it
-# is fixed, but WebView apps still render nothing under the FULL image. See build-boot-image.sh.
-if [ -n "${ACL_USE_BOOT_IMAGE:-}" ] && [ -z "${ACL_ART_BOOT_IMAGE:-}" ] \
-   && [ -f "$JARDIR/x86_64/boot.art" ] && [ "$JARDIR/x86_64/boot.art" -nt "$ACLSHIMS" ]; then
-  export ACL_ART_BOOT_IMAGE="$JARDIR/boot.art"
-  # With the image mapped, ART can no longer also reserve its default 512MB region-space heap
-  # ("Failed anonymous mmap(... 537133056 ...): Cannot allocate memory" ->
-  # "Check failed: region_space_mem_map.IsValid()"), so cap the heap unless the caller set one.
-  case "${ACL_ART_OPTS:-}" in
-    *-Xmx*) ;;
-    *) export ACL_ART_OPTS="${ACL_ART_OPTS:+$ACL_ART_OPTS }-Xmx${ACL_ART_HEAP_MB:-256}m" ;;
-  esac
+# framework compiled ahead of time, where without one it is interpreted until the JIT gets to the
+# parts that run hot. It is built here when there is none or a bootclasspath jar is newer, under a
+# lock, as tests run this script in parallel; it takes seconds. ACL_USE_BOOT_IMAGE=0 runs
+# imageless.
+if [ "${ACL_USE_BOOT_IMAGE:-1}" != "0" ] && [ -z "${ACL_ART_BOOT_IMAGE:-}" ]; then
+  IMG="$JARDIR/x86_64/boot.art"
+  image_stale() {
+    [ -f "$IMG" ] || return 0
+    local j
+    for j in ${BOOT//:/ } "$ACL_ART_HOME"/apex/com.android.{art,i18n,conscrypt}/javalib/*.jar; do
+      [ "$j" -nt "$IMG" ] && return 0
+    done
+    return 1
+  }
+  if image_stale; then
+    (
+      flock 9
+      if image_stale; then
+        echo "run-apk: building the boot image for this bootclasspath" >&2
+        "$ACLROOT/tools/build-boot-image.sh" "$JARDIR" > "$JARDIR/boot-image.log" 2>&1 || true
+      fi
+    ) 9> "$JARDIR/.boot-image.lock"
+  fi
+  if image_stale; then
+    echo "run-apk: no boot image (see $JARDIR/boot-image.log); running imageless" >&2
+  else
+    export ACL_ART_BOOT_IMAGE="$JARDIR/boot.art"
+  fi
 fi
 
 # The bionic bridge (ADR-5): an app's lib/<abi>/*.so are bionic-ABI, so they load only through

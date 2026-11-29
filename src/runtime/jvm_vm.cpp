@@ -7390,6 +7390,13 @@ class ArtVm final : public JniVm {
       // image, so it still needs the JIT to compile its hot methods. Compose
       // them: image for the framework, JIT for the app. ACL_ART_INT drops JIT.
       option_strings.push_back(std::string("-Ximage:") + img);
+      // At the address it was built for, not where ART would move it. ART's
+      // heap falls back to the 1-2 GB window whenever its preferred range is
+      // in the way of a4l's brk area, which the kernel places up to 1 GB
+      // above the executable; moved to its usual place in that window, the
+      // image left no room for a 512 MB heap about one start in three ("No
+      // region space mem map"). tools/build-boot-image.sh says where it goes.
+      option_strings.push_back("-Xnorelocate");
       if (!force_int)
         option_strings.push_back("-Xusejit:true");
     } else if (force_int) {
