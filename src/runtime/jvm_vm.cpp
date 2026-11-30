@@ -1905,8 +1905,11 @@ struct PresentSession {
   jmethodID dispatch_touch = nullptr, dispatch_key = nullptr;
   jclass hostbootstrap_cls = nullptr;  // global ref
   jmethodID route_overlay_touch =
-      nullptr;                 // HostBootstrap.routeOverlayTouch(MotionEvent)Z
-  std::int64_t down_time = 0;  // of the touch in progress, input_now_ms()
+      nullptr;  // HostBootstrap.routeOverlayTouch(MotionEvent)Z
+  // HostBootstrap.keyWindow()View: the Dialog over the Activity that takes keys
+  // and typed text, or null for the Activity's own window.
+  jmethodID key_window = nullptr;
+  std::int64_t down_time = 0;      // of the touch in progress, input_now_ms()
   std::int64_t key_down_time = 0;  // of the last key press, input_now_ms()
   std::uint64_t frames = 0;        // presented-frame count (progress evidence)
   // Latest real wp_presentation feedback (present-clock ns / refresh ns / KIND
@@ -2118,6 +2121,33 @@ JNIEnv* present_env(PresentSession* s) {
   return e;
 }
 
+// The window that takes keys and typed text (HostBootstrap.keyWindow): the
+// topmost Dialog over the Activity that can take focus, as Android gives the
+// focused window its keys; else the Activity's own. Taps went to a Dialog
+// (routeOverlayTouch) while keys and text went to the Activity under it, so a
+// date dialog's field took no typing. Holds a local reference.
+struct KeyWindow {
+  JNIEnv* env;
+  jobject view = nullptr;
+  KeyWindow(PresentSession* s, JNIEnv* e) : env(e) {
+    if (s->key_window != nullptr && s->hostbootstrap_cls != nullptr) {
+      view = env->CallStaticObjectMethod(s->hostbootstrap_cls, s->key_window);
+      if (env->ExceptionCheck() == JNI_TRUE) {
+        env->ExceptionClear();
+        view = nullptr;
+      }
+    }
+    if (view == nullptr)
+      view = env->NewLocalRef(s->view);
+  }
+  ~KeyWindow() {
+    if (view != nullptr)
+      env->DeleteLocalRef(view);
+  }
+  KeyWindow(const KeyWindow&) = delete;
+  KeyWindow& operator=(const KeyWindow&) = delete;
+};
+
 // Sync the compositor's text-input to the currently-focused view. Called after
 // each input event: when a tap moves focus onto a text editor (EditText /
 // Compose TextField, i.e. View .onCheckIsTextEditor() == true) this is a FRESH
@@ -2130,12 +2160,13 @@ void present_sync_ime_focus(PresentSession* s) {
   JNIEnv* env = present_env(s);
   if (env == nullptr || s->presenter == nullptr || s->view == nullptr)
     return;
-  jclass vcls = env->GetObjectClass(s->view);
+  const KeyWindow root(s, env);
+  jclass vcls = env->GetObjectClass(root.view);
   jmethodID find_focus =
       vcls ? env->GetMethodID(vcls, "findFocus", "()Landroid/view/View;")
            : nullptr;
   jobject focused =
-      find_focus ? env->CallObjectMethod(s->view, find_focus) : nullptr;
+      find_focus ? env->CallObjectMethod(root.view, find_focus) : nullptr;
   bool want = false;
   if (focused != nullptr) {
     jclass fcls = env->GetObjectClass(focused);
@@ -2202,13 +2233,14 @@ bool present_try_delete_surrounding(PresentSession* s,
                                     JNIEnv* env,
                                     jint before,
                                     jint after) {
-  jclass vcls = env->GetObjectClass(s->view);
+  const KeyWindow root(s, env);
+  jclass vcls = env->GetObjectClass(root.view);
   jmethodID find_focus =
       vcls ? env->GetMethodID(vcls, "findFocus", "()Landroid/view/View;")
            : nullptr;
   jobject focused =
-      find_focus ? env->CallObjectMethod(s->view, find_focus) : nullptr;
-  jobject target = focused != nullptr ? focused : s->view;
+      find_focus ? env->CallObjectMethod(root.view, find_focus) : nullptr;
+  jobject target = focused != nullptr ? focused : root.view;
   jclass fcls = env->GetObjectClass(target);
   jmethodID create_ic =
       fcls ? env->GetMethodID(fcls, "onCreateInputConnection",
@@ -2306,13 +2338,14 @@ bool present_try_delete_surrounding(PresentSession* s,
 bool present_try_extend_selection(PresentSession* s,
                                   JNIEnv* env,
                                   jint keycode) {
-  jclass vcls = env->GetObjectClass(s->view);
+  const KeyWindow root(s, env);
+  jclass vcls = env->GetObjectClass(root.view);
   jmethodID find_focus =
       vcls ? env->GetMethodID(vcls, "findFocus", "()Landroid/view/View;")
            : nullptr;
   jobject focused =
-      find_focus ? env->CallObjectMethod(s->view, find_focus) : nullptr;
-  jobject target = focused != nullptr ? focused : s->view;
+      find_focus ? env->CallObjectMethod(root.view, find_focus) : nullptr;
+  jobject target = focused != nullptr ? focused : root.view;
   jclass fcls = env->GetObjectClass(target);
   jmethodID create_ic =
       fcls ? env->GetMethodID(fcls, "onCreateInputConnection",
@@ -2670,7 +2703,18 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
                             : nullptr);
     jboolean kh = JNI_FALSE;
     if (ke != nullptr) {
-      kh = env->CallBooleanMethod(s->view, s->dispatch_key, ke);
+      // The method looked up on the window's own class: a focusable
+      // PopupWindow's root is no DecorView, which s->dispatch_key is from.
+      const KeyWindow root(s, env);
+      jclass rc = env->GetObjectClass(root.view);
+      jmethodID dispatch = rc != nullptr
+                               ? env->GetMethodID(rc, "dispatchKeyEvent",
+                                                  "(Landroid/view/KeyEvent;)Z")
+                               : nullptr;
+      if (dispatch != nullptr)
+        kh = env->CallBooleanMethod(root.view, dispatch, ke);
+      if (rc != nullptr)
+        env->DeleteLocalRef(rc);
       env->DeleteLocalRef(ke);
     }
     static int kdiag = 0;
@@ -2705,13 +2749,14 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
     // Its length only: the text is what was typed, a password among it.
     log::i(kTag, "IME {}: {} bytes", t->preedit ? "preedit" : "committed",
            t->text.size());
-    jclass vcls = env->GetObjectClass(s->view);
+    const KeyWindow root(s, env);
+    jclass vcls = env->GetObjectClass(root.view);
     jmethodID find_focus =
         vcls ? env->GetMethodID(vcls, "findFocus", "()Landroid/view/View;")
              : nullptr;
     jobject focused =
-        find_focus ? env->CallObjectMethod(s->view, find_focus) : nullptr;
-    jobject target = focused != nullptr ? focused : s->view;
+        find_focus ? env->CallObjectMethod(root.view, find_focus) : nullptr;
+    jobject target = focused != nullptr ? focused : root.view;
     jclass fcls = env->GetObjectClass(target);
     jmethodID create_ic =
         fcls ? env->GetMethodID(
@@ -2837,6 +2882,10 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
       env->ExceptionClear();
     s->route_overlay_touch = env->GetStaticMethodID(
         hb, "routeOverlayTouch", "(Landroid/view/MotionEvent;)Z");
+    if (env->ExceptionCheck() == JNI_TRUE)
+      env->ExceptionClear();
+    s->key_window =
+        env->GetStaticMethodID(hb, "keyWindow", "()Landroid/view/View;");
     env->DeleteLocalRef(hb);
   }
   if (env->ExceptionCheck() == JNI_TRUE)
@@ -4441,6 +4490,10 @@ void attach_view_to_gl_session(JNIEnv* env,
       env->ExceptionClear();
     s->route_overlay_touch = env->GetStaticMethodID(
         hb, "routeOverlayTouch", "(Landroid/view/MotionEvent;)Z");
+    if (env->ExceptionCheck() == JNI_TRUE)
+      env->ExceptionClear();
+    s->key_window =
+        env->GetStaticMethodID(hb, "keyWindow", "()Landroid/view/View;");
     env->DeleteLocalRef(hb);
   }
   if (env->ExceptionCheck() == JNI_TRUE)

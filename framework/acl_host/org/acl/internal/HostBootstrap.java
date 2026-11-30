@@ -4299,6 +4299,7 @@ public final class HostBootstrap {
         final android.app.Activity a = top.activity;
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             try {
+                if (backToKeyWindow()) return;
                 // Mirror the platform's decision: if the app has an enabled OnBackPressedCallback (a
                 // drawer/bottom-sheet/WebView-history handler), dispatch to it via onBackPressed();
                 // otherwise the SYSTEM finishes the top activity. On API 33 + androidx, an unhandled
@@ -5511,12 +5512,54 @@ public final class HostBootstrap {
         final boolean touchable;     // not FLAG_NOT_TOUCHABLE
         final boolean modal;         // not FLAG_NOT_TOUCH_MODAL: takes touches outside itself too
         final boolean watchOutside;  // FLAG_WATCH_OUTSIDE_TOUCH: told of a touch that lands elsewhere
+        final boolean focusable;     // not FLAG_NOT_FOCUSABLE: takes keys and typed text
         ShownOverlay(android.view.View v, android.graphics.Rect r, int flags) {
             view = v; rect = r;
             touchable = (flags & 0x10) == 0;
             modal = (flags & 0x20) == 0;
             watchOutside = (flags & 0x40000) != 0;
+            focusable = (flags & 0x8) == 0;
         }
+    }
+
+    // The window that takes keys and typed text, as the window manager gives them to the focused
+    // window: the topmost of those over the Activity that can take focus, or null, and the
+    // Activity's own window takes them. A Dialog's window can take focus; a PopupWindow's only
+    // where it was made focusable, and a Toast's never. Taps went to a Dialog while keys and
+    // typing went to the Activity under it, so the text field of a date dialog took none.
+    public static android.view.View keyWindow() {
+        final java.util.List<ShownOverlay> shown = sShownOverlays;
+        for (int i = shown.size() - 1; i >= 0; i--) {
+            if (shown.get(i).focusable) return shown.get(i).view;
+        }
+        return null;
+    }
+
+    // Back for a window over the Activity that takes keys: a Dialog's onBackPressed, which
+    // cancels it where it is cancelable (and runs an androidx dialog's back callbacks), as
+    // Android sends Back to the focused window; another window gets the key itself. False
+    // when no such window is up, and Back is the Activity's.
+    private static boolean backToKeyWindow() {
+        final android.view.View w = keyWindow();
+        if (w == null) return false;
+        try {
+            final Object window = getField(w.getClass(), w, "mWindow");
+            final Object cb = window instanceof android.view.Window
+                    ? ((android.view.Window) window).getCallback() : null;
+            if (cb instanceof android.app.Dialog) {
+                ((android.app.Dialog) cb).onBackPressed();
+                return true;
+            }
+        } catch (Throwable ignored) {
+            // not a DecorView: a PopupWindow's root
+        }
+        final long now = android.os.SystemClock.uptimeMillis();
+        for (int action : new int[] {android.view.KeyEvent.ACTION_DOWN,
+                                     android.view.KeyEvent.ACTION_UP}) {
+            w.dispatchKeyEvent(new android.view.KeyEvent(now, now, action,
+                    android.view.KeyEvent.KEYCODE_BACK, 0));
+        }
+        return true;
     }
     private static int sOverlayFailures;
     private static volatile java.util.List<ShownOverlay> sShownOverlays =
