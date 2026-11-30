@@ -12,7 +12,8 @@
 // Theme.Translucent.NoTitleBar, as soon as it is resumed, as an app that asks its user to
 // sign in does. Welcome draws a yellow card in the middle and a half-black strip down the
 // right edge, and leaves the rest of its window clear. Cover is an opaque Activity started
-// over Welcome.
+// over Welcome. Map also holds twelve views nested one in the next, for the test to count
+// how many views a frame records.
 //
 // The test drives it through a control file named by A4L_TEST_CONTROL, which holds a
 // sequence number and a command: close (finish Welcome), open (start it again, with the
@@ -37,6 +38,7 @@ import java.io.FileReader;
 
 public class Main extends Activity {
     static final int BANNER_HEIGHT = 96;
+    static final int NESTED = 12;
     static Map sMap;
     static Welcome sWelcome;
     static Cover sCover;
@@ -109,6 +111,18 @@ public class Main extends Activity {
             sBanner = banner;
             root.addView(banner, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, BANNER_HEIGHT, Gravity.TOP));
+            // Views NESTED deep, each the parent of the next, as on an app's screen; the last
+            // is a speck in the banner's corner, in its color. The test counts how many views
+            // each frame records.
+            FrameLayout parent = root;
+            for (int i = 0; i < NESTED; i++) {
+                final FrameLayout next = new FrameLayout(this);
+                parent.addView(next, new FrameLayout.LayoutParams(8, 8, Gravity.TOP | Gravity.LEFT));
+                parent = next;
+            }
+            final View speck = new View(this);
+            speck.setBackgroundColor(0xFFC02020);
+            parent.addView(speck, new FrameLayout.LayoutParams(4, 4));
             setContentView(root);
             log("map onCreate");
             final Handler h = new Handler(Looper.getMainLooper());
