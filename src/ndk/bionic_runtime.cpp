@@ -377,6 +377,9 @@ char g_ldpath[4096];
 constexpr const char* kBionicEnv[] = {"ANDROID_DATA", "ANDROID_TZDATA_ROOT",
                                       "ANDROID_ROOT"};
 char g_env[std::size(kBionicEnv)][4096 + 32];
+// The zone it reads from TZ, as a4l run sets it from the host's. Without it
+// bionic's localtime is GMT: an app's clock read UTC. Passed only when set.
+char g_tz_env[128];
 
 void* build_kab(const Mapped& lk,
                 const char* stub_path,
@@ -397,6 +400,11 @@ void* build_kab(const Mapped& lk,
       value = "/nonexistent";
     std::snprintf(g_env[i], sizeof(g_env[i]), "%s=%s", kBionicEnv[i], value);
     g_block[k++] = reinterpret_cast<std::uintptr_t>(g_env[i]);
+  }
+  if (const char* tz = std::getenv("TZ");
+      tz != nullptr && *tz != '\0' && std::strlen(tz) + 4 <= sizeof(g_tz_env)) {
+    std::snprintf(g_tz_env, sizeof(g_tz_env), "TZ=%s", tz);
+    g_block[k++] = reinterpret_cast<std::uintptr_t>(g_tz_env);
   }
   g_block[k++] = 0;
   auto aux = [&](std::uint64_t t, std::uint64_t v) {
