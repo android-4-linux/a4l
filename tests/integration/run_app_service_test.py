@@ -137,6 +137,7 @@ CHECKS = [
     "SERVICE: device config=true gles2+=true memory class=true/true",
     "SERVICE: time zone Asia/Tokyo 32400 property Asia/Tokyo",
     "SERVICE: time zone changed to Asia/Kolkata default Asia/Kolkata 19800 on main=true",
+    "SERVICE: temp dir is the cache dir: property=true TMPDIR=true createTempFile=true",
     # a4l says it took a barrier away, and that no window it saw had posted it.
     "acl HostBootstrap: took away a sync barrier left on the main thread",
     "posted by no window a4l saw); 1 so far",

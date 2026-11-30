@@ -1034,6 +1034,7 @@ public class Main extends Activity {
             case 30: deviceConfiguration(); break;
             case 31: timeZone(); break;
             case 32: timeZoneChange(); break;
+            case 33: tempDir(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1431,6 +1432,28 @@ public class Main extends Activity {
                 next();
             }
         }, 10000);
+    }
+
+    // 33. Temporary files go in the app's cache directory, as Android sets java.io.tmpdir
+    //     and TMPDIR when an app starts. They were the host's /tmp, a directory the app does
+    //     not own, where DexFile refuses to put optimized code.
+    void tempDir() {
+        final String cache = getCacheDir().getAbsolutePath();
+        final boolean property = cache.equals(System.getProperty("java.io.tmpdir"));
+        final boolean env = cache.equals(android.system.Os.getenv("TMPDIR"));
+        boolean made = false;
+        try {
+            final java.io.File f = java.io.File.createTempFile("a4l", ".tmp");
+            made = cache.equals(f.getParent());
+            f.delete();
+        } catch (java.io.IOException e) {
+            made = false;
+        }
+        final String line = "temp dir is the cache dir: property=" + property + " TMPDIR=" + env
+                + " createTempFile=" + made;
+        log(line);
+        expect(property && env && made, "temp dir");
+        next();
     }
 
     // 31. The default time zone, which the test sets to Asia/Tokyo through the host's zone (a
