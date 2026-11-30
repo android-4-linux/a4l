@@ -1846,6 +1846,43 @@ public final class HostBootstrap {
                     return null;
                 }
             }
+            if ("restrictions".equals(name)) {
+                // RestrictionsManager: the settings an organization gives an app on a managed
+                // device. Teams reads them as its sign-in screen opens, and with no manager its
+                // onCreate threw, so "Get started" did nothing. A host is no managed device: no
+                // restrictions (an empty Bundle, as Android gives an app with none), and no
+                // restrictions provider.
+                try {
+                    Object svc = java.lang.reflect.Proxy.newProxyInstance(
+                            android.content.IRestrictionsManager.class.getClassLoader(),
+                            new Class<?>[]{android.content.IRestrictionsManager.class},
+                            (p, m, a) -> m.getReturnType() == android.os.Bundle.class
+                                    ? new android.os.Bundle() : defaultValue(m.getReturnType()));
+                    return new android.content.RestrictionsManager(this,
+                            (android.content.IRestrictionsManager) svc);
+                } catch (Throwable t) {
+                    return null;
+                }
+            }
+            if ("deviceidle".equals(name) || "power_exemption".equals(name)) {
+                // DeviceIdleManager, and PowerExemptionManager over it: which apps are exempt
+                // from power saving. PowerManager.isIgnoringBatteryOptimizations asks the second,
+                // and with none it threw; Teams asks on each telemetry event, and each thread that
+                // asked died, thousands a minute. No app is on the host's exemption list: every
+                // query answers false, as for an ordinary app.
+                try {
+                    Object svc = java.lang.reflect.Proxy.newProxyInstance(
+                            android.os.IDeviceIdleController.class.getClassLoader(),
+                            new Class<?>[]{android.os.IDeviceIdleController.class},
+                            (p, m, a) -> defaultValue(m.getReturnType()));
+                    android.os.DeviceIdleManager idle = new android.os.DeviceIdleManager(this,
+                            (android.os.IDeviceIdleController) svc);
+                    return "deviceidle".equals(name) ? idle
+                            : new android.os.PowerExemptionManager(this);
+                } catch (Throwable t) {
+                    return null;
+                }
+            }
             if ("telephony_registry".equals(name)) {
                 // TelephonyManager.registerTelephonyCallback() takes its registry from here and
                 // throws IllegalStateException("telephony service is null.") without one, which
@@ -1954,6 +1991,9 @@ public final class HostBootstrap {
             if (serviceClass == android.media.session.MediaSessionManager.class) return "media_session";
             if (serviceClass == android.app.WallpaperManager.class) return "wallpaper";
             if (serviceClass == android.telephony.TelephonyManager.class) return "phone";
+            if (serviceClass == android.content.RestrictionsManager.class) return "restrictions";
+            if (serviceClass == android.os.DeviceIdleManager.class) return "deviceidle";
+            if (serviceClass == android.os.PowerExemptionManager.class) return "power_exemption";
             if (serviceClass == android.telephony.TelephonyRegistryManager.class)
                 return "telephony_registry";
             if (serviceClass == android.hardware.input.InputManager.class) return "input";

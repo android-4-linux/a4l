@@ -1036,6 +1036,7 @@ public class Main extends Activity {
             case 32: timeZoneChange(); break;
             case 33: tempDir(); break;
             case 34: ownFiles(); break;
+            case 35: managedAndPower(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1481,6 +1482,34 @@ public class Main extends Activity {
         final String line = "own files: owner=" + owner + " loadDex=" + loaded;
         log(line);
         expect(owner && "yes".equals(loaded), "own files");
+        next();
+    }
+
+    // 35. What an app reads of a managed, power-saving device: the restrictions its
+    //     organization set, none on a host (an empty Bundle), and whether it is exempt from
+    //     battery optimization, which it is not. Both managers were null: Teams' sign-in
+    //     screen threw in onCreate, and its telemetry threads died on the second.
+    void managedAndPower() {
+        String restrictions;
+        try {
+            final android.os.Bundle b = getSystemService(android.content.RestrictionsManager.class)
+                    .getApplicationRestrictions();
+            restrictions = b == null ? "null" : String.valueOf(b.size());
+        } catch (Throwable t) {
+            restrictions = t.getClass().getSimpleName();
+        }
+        String exempt;
+        try {
+            exempt = String.valueOf(((android.os.PowerManager) getSystemService(POWER_SERVICE))
+                    .isIgnoringBatteryOptimizations(getPackageName()));
+        } catch (Throwable t) {
+            exempt = t.getClass().getSimpleName();
+        }
+        final String line = "managed: restrictions " + restrictions
+                + ", ignoring battery optimizations " + exempt;
+        log(line);
+        expect(line.endsWith("restrictions 0, ignoring battery optimizations false"),
+                "managed and power");
         next();
     }
 
