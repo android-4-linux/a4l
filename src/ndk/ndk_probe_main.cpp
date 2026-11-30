@@ -291,9 +291,6 @@ static bool run_jni_selftest(acl::ndk::BionicRuntime& rt, const char* so_path) {
   return ok;
 }
 
-#if defined(ACL_NDK_PROBE_REALVM)
-// End-to-end against a REAL JVM (the host OpenJDK linked via jni_dep) — the
-// strongest proof that the jvm_vm.cpp Runtime.nativeLoad hook will work: boot a
 // GL-through-the-host mode: load the library the way an app's is loaded, which
 // points the GL forwarders it links at the host's GL library, and call its
 // acl_gl_host_call(). Which forwarder the call goes through is the library's
@@ -329,6 +326,9 @@ static bool run_gl_host_call(acl::ndk::BionicRuntime& rt, const char* so_path) {
   return result == 42;
 }
 
+#if defined(ACL_NDK_PROBE_REALVM)
+// End-to-end against a REAL JVM (the host OpenJDK linked via jni_dep) — the
+// strongest proof that the jvm_vm.cpp Runtime.nativeLoad hook will work: boot a
 // genuine JVM, load_library the bionic .so (drives JNI_OnLoad ->
 // FindClass(Main) -> RegisterNatives(answer) with a down-call trampoline), then
 // call Main.answer() from Java. The JVM's own dispatch invokes the trampoline
@@ -629,6 +629,7 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+#if ACL_HAVE_JNI  // both defined with the fake VM above
   // GL forwarder mode: see run_gl_forward_selftest.
   if (std::string(argv[2]) == "--glforward") {
     return run_gl_forward_selftest(*rt, h) ? 0 : 1;
@@ -636,6 +637,7 @@ int main(int argc, char** argv) {
   if (std::string(argv[2]) == "--glhost") {
     return run_gl_host_call(*rt, argv[1]) ? 0 : 1;
   }
+#endif
 
   // Thread mode: attach a second thread and run bionic code as that thread.
   if (std::string(argv[2]) == "--thread") {
