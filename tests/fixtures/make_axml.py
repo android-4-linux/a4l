@@ -45,6 +45,7 @@ ATTR_NAMES = [
     ("exported", 0x01010010),
     ("scheme", 0x01010027),
     ("launchMode", 0x0101001D),
+    ("appComponentFactory", 0x0101057A),
 ]
 
 
@@ -144,7 +145,8 @@ def end_elem(pool, name):
 
 def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                permissions=None, services=None, launcher_theme=None, activities=None,
-               receivers=None, label="Example", providers=None, application=None):
+               receivers=None, label="Example", providers=None, application=None,
+               component_factory=None):
     pool = Pool()
     uri = lambda: pool.sid(ANDROID_URI)          # noqa: E731
     a = lambda name, val: _attribute(pool, uri(), pool.sid(name), val)  # noqa: E731
@@ -173,6 +175,8 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
     app_attrs = [a("label", ("str", label))]
     if application is not None:
         app_attrs.append(a("name", ("str", application)))
+    if component_factory is not None:  # <application android:appComponentFactory="...">
+        app_attrs.append(a("appComponentFactory", ("str", component_factory)))
     body += start_elem(pool, "application", app_attrs)
     launcher_attrs = [a("name", ("str", launcher))]
     if launcher_theme is not None:
