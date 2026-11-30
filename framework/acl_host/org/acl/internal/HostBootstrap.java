@@ -5083,6 +5083,20 @@ public final class HostBootstrap {
         }
     }
 
+    // The Activities a launch clears (NEW_TASK | CLEAR_TASK, or a noHistory one it covers), as
+    // settled before the new one was made, that are still in the task. Each is finished the way
+    // its own finish() would: on a later turn of the main loop. The Activity that called
+    // startActivity is often still inside its onCreate (a router screen), and its remaining
+    // lifecycle calls must not land on a destroyed one.
+    private static void finishCleared(java.util.List<ActivityRecord> gone, boolean clear) {
+        for (ActivityRecord r : gone) {
+            if (!sTask.contains(r)) continue;  // finished meanwhile
+            System.out.println("acl activity-stack: clearing " + r.activity.getClass().getName()
+                    + (clear ? " (clear task)" : " (no history)"));
+            finishActivityByToken(r.token, android.app.Activity.RESULT_CANCELED, null);
+        }
+    }
+
     // Launch an Activity of THIS app internally and make it the presented decor. Many apps run a
     // splash/router Activity that immediately startActivity()s the real main Activity and finish()es
     // (Pandora: LauncherActivity -> com.pandora.android.Main). acl launches only the first Activity
@@ -5198,6 +5212,16 @@ public final class HostBootstrap {
                     return true;
                 }
             }
+            // One that finished itself while it was being made (a setup screen with nothing to
+            // set up, which starts the home screen and finishes) is never shown: put on screen,
+            // its empty window covered what it had started, and stayed once it was destroyed.
+            // The task is still cleared for it.
+            if (a.isFinishing()) {
+                finishCleared(gone, clear);
+                android.util.Log.i("acl", "launchInternalActivity: " + targetCls
+                        + " finished while starting; not shown");
+                return true;
+            }
             ensureResumed(a);
             android.view.Window w = a.getWindow();
             android.view.View decor = w != null ? w.getDecorView() : null;
@@ -5207,16 +5231,7 @@ public final class HostBootstrap {
             // The outgoing one is stopped once the new one shows, unless the new one is
             // translucent: then it stays on screen under it, paused.
             syncShown();
-            // Each one settled above and still in the task is finished the way its own finish() would: on a later turn of the main loop.
-            // The Activity that called startActivity is often still inside its onCreate (a
-            // router screen), and its remaining lifecycle calls must not land on a destroyed one.
-            for (ActivityRecord r : gone) {
-                if (!sTask.contains(r)) continue;  // finished meanwhile
-                System.out.println("acl activity-stack: clearing "
-                        + r.activity.getClass().getName()
-                        + (clear ? " (clear task)" : " (no history)"));
-                finishActivityByToken(r.token, android.app.Activity.RESULT_CANCELED, null);
-            }
+            finishCleared(gone, clear);
             android.util.Log.i("acl", "launchInternalActivity: " + targetCls + (shown ? " presented" : " launched (no present)"));
             return shown;
         } catch (Throwable t) {

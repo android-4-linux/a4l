@@ -113,7 +113,7 @@ CHECKS = [
     " notification=true sdk=24/33",
     "SERVICE: permissions asked twice 5/1/0 6/2/0",
     "SERVICE: dialog drawn=true while covered=0 back=true returned=srR",
-    "SERVICE: result then start order=psArp drawn=true",
+    "SERVICE: result then start order=pArp drawn=true",
     "SERVICE: activity started from the application context=true",
     "SERVICE: video surface created=2 destroyed=2 while covered=true copy=told 1"
     " disconnected=true taken out=true",

@@ -8,8 +8,10 @@
 # cleared the task once the new screen was up, home screen and all: with nothing left, it
 # ended the app. Teams closed this way right after signing in.
 #
-# The fixture's first screen must be destroyed, the setup screen destroyed, and the home screen
-# kept until it finishes itself ("home alive").
+# The fixture's first screen must be destroyed, the setup screen destroyed and never put on
+# screen, and the home screen kept until it finishes itself ("home alive"). a4l also showed the
+# setup screen, finished in its own onCreate, over the home screen; Teams was left on a blank
+# window.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, Weston with its kiosk shell, and a
 # render node. Exits 77 (skip) where any of these is missing.
@@ -117,6 +119,12 @@ def main() -> int:
                 return fail(f"no \"{want}\"")
         if "home onDestroy before alive" in own:
             return fail("the home screen was cleared with the task")
+        shown = [line.strip() for line in lines
+                 if f"launchInternalActivity: {PACKAGE}.Main$Setup " in line
+                 and ("presented" in line or "launched" in line)]
+        if shown:
+            return fail(f"the setup screen, finished in its onCreate, was put on screen: "
+                        f"{shown[0]}")
         sys.stdout.write("OK: the clear-task screen's earlier screens were cleared and the home "
                          "screen it started was kept\n")
         return 0
