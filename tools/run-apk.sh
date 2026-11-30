@@ -113,21 +113,13 @@ case "$APK" in
     unzip -o -q "$APK" '*.apk' -d "$BDIR" 2>/dev/null || die_skip "cannot unzip app-bundle $APK"
     BASEAPK=$(first "$BDIR/base.apk" "$BDIR"/*base*.apk)
     [ -n "$BASEAPK" ] || die_skip "no base.apk inside app-bundle $APK"
-    RUNAPK="$W/app.apk"; cp "$BASEAPK" "$RUNAPK"
-    # The base APK as it was signed. Adding the native libraries to the copy below moves its
-    # central directory away from its APK Signing Block, so the app's signing certificates
-    # are read from the original (HostBootstrap's signing()).
-    export ACL_APK_SIGNED="$BASEAPK"
-    # Host-abi native split -> merge its lib/<abi>/*.so into the run APK, stored (uncompressed) so
-    # the bionic loader can mmap/extract them. acl is an x86_64 host.
+    # The APKs run as they were signed, as an installed bundle does: base.apk is the app, and
+    # the host-abi split goes with the resource splits in ACL_SPLIT_APKS, which a4l extracts the
+    # native libraries from. Merging the split's lib/ into a copy of the base, as was done, ran
+    # an APK no publisher made, and one whose signature no longer verified.
+    RUNAPK="$BASEAPK"
     HOSTABI=x86_64; case "$(uname -m)" in aarch64|arm64) HOSTABI=arm64_v8a;; esac
     ABISPLIT=$(first "$BDIR/split_config.$HOSTABI.apk" "$BDIR"/*"$HOSTABI"*.apk)
-    if [ -n "$ABISPLIT" ]; then
-      ( cd "$W" && rm -rf abilib && mkdir abilib && cd abilib \
-          && unzip -o -q "$ABISPLIT" 'lib/*' >/dev/null 2>&1 \
-          && zip -0 -q -r -X "$RUNAPK" lib ) \
-        || printf 'run-apk: warning: could not merge native split %s\n' "$ABISPLIT" >&2
-    fi
     # Density resource split matching acl's advertised DPI (default mdpi=160), + the host-locale
     # language split. The base language/densities stay in base.apk; splits only supplement.
     DPI="${ACL_DENSITY_DPI:-160}"
@@ -139,6 +131,7 @@ case "$APK" in
     elif [ "$DPI" -le 560 ]; then DENS=xxhdpi
     else DENS=xxxhdpi; fi
     add_split() { [ -f "$1" ] && SPLITS="${SPLITS:+$SPLITS:}$1"; }
+    add_split "$ABISPLIT"
     DENSSPLIT=$(first "$BDIR/split_config.$DENS.apk")
     [ -z "$DENSSPLIT" ] && DENSSPLIT=$(first "$BDIR"/split_config.xxhdpi.apk "$BDIR"/split_config.xhdpi.apk \
                                             "$BDIR"/split_config.hdpi.apk "$BDIR"/split_config.mdpi.apk)

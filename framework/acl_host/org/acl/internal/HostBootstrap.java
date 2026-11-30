@@ -1026,6 +1026,22 @@ public final class HostBootstrap {
             // extracted them (matches the run-time java.library.path). Absent -> new File(null) NPE.
             ai.sourceDir = apkPath;
             ai.publicSourceDir = apkPath;
+            // An app bundle's splits, as PackageManager lists them for an installed one: the
+            // paths, and each split's name (split_config.x86_64.apk is "config.x86_64"). A
+            // loader looks for the libraries in the ABI split there.
+            final String[] splits = splitApkPaths();
+            if (splits.length > 0) {
+                final String[] names = new String[splits.length];
+                for (int i = 0; i < splits.length; i++) {
+                    String n = new java.io.File(splits[i]).getName();
+                    if (n.endsWith(".apk")) n = n.substring(0, n.length() - 4);
+                    if (n.startsWith("split_")) n = n.substring(6);
+                    names[i] = n;
+                }
+                ai.splitSourceDirs = splits;
+                ai.splitPublicSourceDirs = splits;
+                ai.splitNames = names;
+            }
             ai.dataDir = ensure(dataRoot()).getAbsolutePath();
             ai.nativeLibraryDir = new java.io.File(cacheRoot(), "lib").getAbsolutePath();
             // FLAG_EXTRACT_NATIVE_LIBS: the app's libraries are files in nativeLibraryDir, not

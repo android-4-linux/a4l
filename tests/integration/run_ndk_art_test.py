@@ -186,11 +186,17 @@ def main() -> int:
     tz = "--tz" in argv                   # the app's clock in a set zone; see TZ_CHECKS
     if tz:
         argv.remove("--tz")
+    # The library in an app bundle's ABI split, as Android installs a bundle: base.apk has no
+    # lib/, split_config.<abi>.apk has it, and a4l is given the split in ACL_SPLIT_APKS. a4l read
+    # the libraries from the APK it runs only, and a bundle's had to be merged into the base.
+    split = "--split" in argv
+    if split:
+        argv.remove("--split")
     if len(argv) != 4:
         sys.stderr.write(
             "usage: run_ndk_art_test.py <acl> <src_root> <android.jar> <ndk.apk> "
             "[--worker|--donor|--cycles|--storm|--handler|--nullcheck|--trace|--aaudio|"
-            "--opensles|--tz]\n")
+            "--opensles|--tz|--split]\n")
         return 2
     acl, src_root, android_jar, ndk_apk = argv
 
@@ -286,7 +292,15 @@ def main() -> int:
         # keeps its lib/x86_64/ path, which is what pkg's ABI selection matches on.
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
              os.path.join(app, "AndroidManifest.xml"), os.path.join(app, "classes.dex")])
-        run(["zip", "-X", "-0", "-q", unaligned, f"lib/{abi}/libndktest.so"], cwd=app)
+        split_apk = os.path.join(work, f"split_config.{abi}.apk")
+        if split:
+            split_unaligned = os.path.join(work, "split-unaligned.apk")
+            run(["zip", "-X", "-0", "-j", "-q", split_unaligned,
+                 os.path.join(app, "AndroidManifest.xml")])
+            run(["zip", "-X", "-0", "-q", split_unaligned, f"lib/{abi}/libndktest.so"], cwd=app)
+            run([zipalign, "-f", "4", split_unaligned, split_apk])
+        else:
+            run(["zip", "-X", "-0", "-q", unaligned, f"lib/{abi}/libndktest.so"], cwd=app)
         run([zipalign, "-f", "4", unaligned, apk])
 
         # 4. run it on host ART with the bionic loader armed. ACL_BIONIC_APP_LIBS is NOT set
@@ -298,6 +312,8 @@ def main() -> int:
         env["ACL_BIONIC_SYSROOT"] = os.path.join(stage, "bionic")
         env["ACL_BIONIC_STUB"] = os.path.join(stage, "stub")
         env["XDG_CACHE_HOME"] = os.path.join(work, "cache")  # keep lib extraction in the sandbox
+        if split:
+            env["ACL_SPLIT_APKS"] = split_apk
         env.pop("ACL_BIONIC_APP_LIBS", None)
         if target_home != home:
             env["ACL_ART_HOME"] = target_home
@@ -459,7 +475,7 @@ def main() -> int:
         if p.returncode != 0:
             sys.stderr.write(f"FAIL: acl run --vm=art exit {p.returncode}\n")
             ok = False
-        for c in CHECKS:
+        for c in CHECKS + (["native libs: from the split "] if split else []):
             if c not in out:
                 sys.stderr.write(f"FAIL: missing '{c}'\n")
                 ok = False

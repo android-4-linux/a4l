@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1048,7 +1049,36 @@ int cmd_run(const std::vector<std::string>& args) {
       dex_files.push_back(e.name);
     }
   }
-  const std::vector<std::string> abis = apk->native_abis();
+  std::vector<std::string> abis = apk->native_abis();
+  // An app bundle keeps its native libraries in its ABI split, not in
+  // base.apk, and Android extracts them from there. The splits installed with
+  // the base come in ACL_SPLIT_APKS; the first with libraries for this host is
+  // where they are read from. The APKs are run as they were signed.
+  std::optional<acl::pkg::Apk> abi_split;
+  if (acl::pkg::Apk::select_abi(abis).empty()) {
+    const char* splits = std::getenv("ACL_SPLIT_APKS");
+    std::string_view rest = splits != nullptr ? splits : "";
+    while (!rest.empty() && !abi_split) {
+      const std::size_t colon = rest.find(':');
+      const std::string path(rest.substr(0, colon));
+      rest = colon == std::string_view::npos ? std::string_view{}
+                                             : rest.substr(colon + 1);
+      if (path.empty())
+        continue;
+      acl::pkg::ZipError split_error{};
+      std::optional<acl::pkg::Apk> split =
+          acl::pkg::Apk::open(path, split_error);
+      if (!split)
+        continue;
+      std::vector<std::string> split_abis = split->native_abis();
+      if (acl::pkg::Apk::select_abi(split_abis).empty())
+        continue;
+      acl::log::i(kTag, "native libs: from the split {}", path);
+      abis = std::move(split_abis);
+      abi_split = std::move(split);
+    }
+  }
+  const acl::pkg::Apk& lib_apk = abi_split ? *abi_split : *apk;
 
   acl::log::i(kTag, "opened {} ({} entries, {} dex, abis=[{}])", apk_path,
               apk->entries().size(), dex_files.size(), [&] {
@@ -1161,8 +1191,8 @@ int cmd_run(const std::vector<std::string>& args) {
         }
       }
       int nlibs = 0;
-      if (libdir.empty() ||
-          !acl::pkg::extract_native_libs(*apk, abi, libdir, nlibs, lib_error)) {
+      if (libdir.empty() || !acl::pkg::extract_native_libs(lib_apk, abi, libdir,
+                                                           nlibs, lib_error)) {
         if (enforces(verify_policy)) {
           acl::log::e(kTag, "native libs: {}; refusing to run", lib_error);
           return kRuntimeError;
