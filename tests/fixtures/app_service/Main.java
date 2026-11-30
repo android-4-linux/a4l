@@ -1035,6 +1035,7 @@ public class Main extends Activity {
             case 31: timeZone(); break;
             case 32: timeZoneChange(); break;
             case 33: tempDir(); break;
+            case 34: ownFiles(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1453,6 +1454,33 @@ public class Main extends Activity {
                 + " createTempFile=" + made;
         log(line);
         expect(property && env && made, "temp dir");
+        next();
+    }
+
+    // 34. The app's own files are its uid's: a directory it made has the owner Os.getuid()
+    //     names. a4l reports an app uid from getuid() but gave the host user's as a file's
+    //     owner, and DexFile, which writes optimized code only into a directory the caller
+    //     owns, refused the app's own cache directory.
+    void ownFiles() {
+        final java.io.File dir = new java.io.File(getCacheDir(), "own-files");
+        dir.mkdirs();
+        boolean owner = false;
+        try {
+            owner = android.system.Os.stat(dir.getPath()).st_uid == android.system.Os.getuid();
+        } catch (android.system.ErrnoException e) {
+            owner = false;
+        }
+        String loaded;
+        try {
+            dalvik.system.DexFile.loadDex(getApplicationInfo().sourceDir,
+                    new java.io.File(dir, "app.odex").getPath(), 0).close();
+            loaded = "yes";
+        } catch (Throwable t) {
+            loaded = t.getClass().getSimpleName();
+        }
+        final String line = "own files: owner=" + owner + " loadDex=" + loaded;
+        log(line);
+        expect(owner && "yes".equals(loaded), "own files");
         next();
     }
 
