@@ -1521,6 +1521,16 @@ if have_secret and have_jni
     depends : [keystore_probe],
     timeout : 120,
   )
+  # A locked keyring on a board with nobody at its screen (a stand-in Secret Service on a
+  # private bus): with ACL_KEYRING_PROMPT=0 the probe does not ask and keeps keys in memory.
+  # Needs dbus-daemon and PyGObject; SKIPs without them.
+  test(
+    'keystore-prompt-off',
+    py3,
+    args : [files('run_keystore_prompt_test.py'), keystore_probe],
+    depends : [keystore_probe],
+    timeout : 120,
+  )
 endif
 
 # The gpsd location source against a stand-in gpsd (a TCP server in the test): the ?WATCH
