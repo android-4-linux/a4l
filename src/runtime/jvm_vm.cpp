@@ -9,6 +9,7 @@
 // DestroyJavaVM, so tests spawn a dedicated process.
 
 #include "runtime/jvm_vm.h"
+#include "input/keysym_text.h"
 
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -2673,11 +2674,20 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
     }
     static int kdiag = 0;
     if (kdiag < 24) {
-      log::i(kTag,
-             "input: key action={} evdev={} keysym={:#x} android={} meta={:#x} "
-             "full_ctor={} ke={} handled={}",
-             action, k->keycode, k->keysym, keycode, s->meta_state,
-             s->ke_obtain_meta != nullptr, ke != nullptr, kh == JNI_TRUE);
+      // A key that types text is logged without its codes: they say what was
+      // typed, and the first keys an app gets are often a sign-in's.
+      if (input::keysym_types_text(k->keysym))
+        log::i(kTag,
+               "input: key action={} (a key that types text) meta={:#x} "
+               "full_ctor={} ke={} handled={}",
+               action, s->meta_state, s->ke_obtain_meta != nullptr,
+               ke != nullptr, kh == JNI_TRUE);
+      else
+        log::i(kTag,
+               "input: key action={} evdev={} keysym={:#x} android={} "
+               "meta={:#x} full_ctor={} ke={} handled={}",
+               action, k->keycode, k->keysym, keycode, s->meta_state,
+               s->ke_obtain_meta != nullptr, ke != nullptr, kh == JNI_TRUE);
       ++kdiag;
     }
     if (env->ExceptionCheck() == JNI_TRUE)
@@ -2691,8 +2701,9 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
     // (findFocus, then onCreateInputConnection) so it tracks focus changes; a
     // Compose AndroidComposeView returns the connection for its active
     // TextField.
-    log::i(kTag, "IME {}: \"{}\"", t->preedit ? "preedit" : "committed",
-           t->text);
+    // Its length only: the text is what was typed, a password among it.
+    log::i(kTag, "IME {}: {} bytes", t->preedit ? "preedit" : "committed",
+           t->text.size());
     jclass vcls = env->GetObjectClass(s->view);
     jmethodID find_focus =
         vcls ? env->GetMethodID(vcls, "findFocus", "()Landroid/view/View;")
@@ -6116,8 +6127,8 @@ class JniVm : public Vm {
     // setComposingText (composing), a final commit -> commitText.
     const auto on_text = [&, this](const wm::TextInput& ev) {
       const jmethodID m = ev.preedit ? set_composing : commit_text;
-      log::i(kTag, "IME {}: \"{}\"", ev.preedit ? "preedit" : "committed",
-             ev.text);
+      log::i(kTag, "IME {}: {} bytes", ev.preedit ? "preedit" : "committed",
+             ev.text.size());
       if (input_conn == nullptr || m == nullptr)
         return;
       jstring s = env_->NewStringUTF(ev.text.c_str());

@@ -7,7 +7,7 @@
 # the compositor sends commit_string "hello". That must flow zwp_text_input_v3 ->
 # wcs TextInputV3 facade -> presenter -> InputConnection.commitText -> ImeConn logs
 # "commitText". Asserts the native commit line AND the app-side dispatch, then a
-# clean close.
+# clean close. a4l logs the text's length, not the text: what is typed is often a password.
 #
 # Usage: run_ime_test.py <acl_binary> <ime.apk> <framework_dir> <compositor>
 import os
@@ -51,8 +51,9 @@ def main() -> int:
         if (p.returncode != 0
                 or "launching Activity com.acl.hello.MainActivity" not in out
                 or "acl.ime: deleteSurroundingText" not in out  # delete_surrounding_text
-                or 'IME preedit: "hel"' not in out           # presenter received preedit_string
-                or 'IME committed: "hello"' not in out       # ...and commit_string
+                or "IME preedit: 3 bytes" not in out         # presenter received preedit_string
+                or "IME committed: 5 bytes" not in out       # ...and commit_string
+                or '"hello"' in out or '"hel"' in out        # what was typed is not logged
                 or "acl.ime: setComposingText" not in out # dispatched to setComposingText
                 or "acl.ime: commitText" not in out       # ...and commitText
                 or "toplevel closed" not in out):
