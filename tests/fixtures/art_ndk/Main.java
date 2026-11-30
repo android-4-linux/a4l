@@ -102,6 +102,33 @@ public class Main extends Activity {
         return name + big + more.length;
     }
 
+    // --tz: the host's zone changes while the app runs. The test's /etc/localtime stand-in
+    // (ACL_TZ_LOCALTIME_PATH) is linked to Asia/Kolkata (+5:30), as timedatectl does it, and
+    // native code is to see the new offset without a restart: it kept the one it started with.
+    private static void timeZoneChange() {
+        final String path = System.getenv("ACL_TZ_LOCALTIME_PATH");
+        try {
+            if (path == null) throw new IllegalStateException("no ACL_TZ_LOCALTIME_PATH");
+            final String fresh = path + ".new";
+            new java.io.File(fresh).delete();
+            android.system.Os.symlink("/usr/share/zoneinfo/Asia/Kolkata", fresh);
+            android.system.Os.rename(fresh, path);
+        } catch (Exception e) {
+            Log.i("acl", "TZ: change not made: " + e);
+            return;
+        }
+        int offset = localOffset();
+        for (int i = 0; i < 100 && offset == 32400; i++) {  // up to 10 s
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                break;
+            }
+            offset = localOffset();
+        }
+        Log.i("acl", "TZ: native offset after the change=" + offset);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -115,6 +142,7 @@ public class Main extends Activity {
         // Opt-in (run_ndk_art_test.py --tz): the clock as native code sees it.
         if (System.getenv("ACL_NDK_TEST_TZ") != null) {
             Log.i("acl", "TZ: native offset=" + localOffset());
+            timeZoneChange();
         }
         if (System.getenv("ACL_NDK_TEST_DONOR") != null) {
             Log.i("acl", "DONOR: second attached thread got " + donorReuse());

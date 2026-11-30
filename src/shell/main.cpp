@@ -854,9 +854,13 @@ int cmd_run(const std::vector<std::string>& args) {
   // to libcore from there. Neither has the device's settings, and both fell
   // back to GMT. Set from the host's zone unless TZ already says.
   if (const char* tz = std::getenv("TZ"); tz == nullptr || *tz == '\0') {
-    const std::string zone = acl::runtime::host_time_zone(nullptr);
-    if (!zone.empty())
+    const std::string zone = acl::runtime::host_time_zone(
+        nullptr, acl::runtime::timezone_file_path(),
+        acl::runtime::localtime_path());
+    if (!zone.empty()) {
       ::setenv("TZ", zone.c_str(), 1);
+      acl::runtime::set_time_zone_from_host(true);  // follow its changes
+    }
   }
 
   std::string apk_path;

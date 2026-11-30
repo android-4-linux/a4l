@@ -57,14 +57,17 @@ WORKER_MUST_NOT = [
     "no bionic TCB",                 # nothing should be refused now
 ]
 
-# --tz: a4l run with TZ=Asia/Tokyo (no daylight saving, so a fixed +9 h). The app's native
-# code reads its clock through bionic, which a4l gave no TZ: localtime was GMT and an app's
-# clock read UTC. The x86 bionic a4l stages (the device build) opens only the fixed
+# --tz: a4l run on a host whose zone is Asia/Tokyo (no daylight saving, so a fixed +9 h), from
+# a link in place of /etc/localtime, with TZ unset. The app's native code reads its clock
+# through bionic, which a4l gave no TZ: localtime was GMT and an app's clock read UTC. The
+# fixture then links the zone to Asia/Kolkata (+5:30), and native code is to follow. The x86
+# bionic a4l stages (the device build) opens only the fixed
 # /apex/com.android.tzdata/etc/tz/tzdata, so the run is in a sandbox that binds the ART home's
 # tzdata there, as run-apk.sh's does. The fixture runs without a4l's HostBootstrap, so its
 # Java default zone is libcore's own (GMT here): app-service checks Java's.
 TZ_CHECKS = [
     "TZ: native offset=32400",
+    "TZ: native offset after the change=19800",
 ]
 
 # --donor: a native thread attaches to the VM after another has detached, so it is given the
@@ -307,7 +310,11 @@ def main() -> int:
             env["ACL_NDK_TEST_DONOR"] = "1"
         if tz:
             env["ACL_NDK_TEST_TZ"] = "1"
-            env["TZ"] = "Asia/Tokyo"
+            localtime = os.path.join(work, "localtime")
+            os.symlink("/usr/share/zoneinfo/Asia/Tokyo", localtime)
+            env["ACL_TZ_LOCALTIME_PATH"] = localtime
+            env["ACL_TZ_FILE_PATH"] = os.path.join(work, "no-timezone")
+            env.pop("TZ", None)
         if cycles:
             env["ACL_NDK_TEST_CYCLES"] = "1"
         if aaudio:

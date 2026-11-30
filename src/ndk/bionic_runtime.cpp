@@ -379,7 +379,12 @@ constexpr const char* kBionicEnv[] = {"ANDROID_DATA", "ANDROID_TZDATA_ROOT",
 char g_env[std::size(kBionicEnv)][4096 + 32];
 // The zone it reads from TZ, as a4l run sets it from the host's. Without it
 // bionic's localtime is GMT: an app's clock read UTC. Passed only when set.
+// A change of the host's zone is written over it in place (set_bionic_tz):
+// bionic's localtime reads TZ on each call and reloads when it differs, and an
+// app that copied its environment (bionic's setenv does, to add a name) still
+// points here. The last byte is never written, so it stays the terminator.
 char g_tz_env[128];
+std::atomic<bool> g_tz_placed{false};
 
 void* build_kab(const Mapped& lk,
                 const char* stub_path,
@@ -405,6 +410,7 @@ void* build_kab(const Mapped& lk,
       tz != nullptr && *tz != '\0' && std::strlen(tz) + 4 <= sizeof(g_tz_env)) {
     std::snprintf(g_tz_env, sizeof(g_tz_env), "TZ=%s", tz);
     g_block[k++] = reinterpret_cast<std::uintptr_t>(g_tz_env);
+    g_tz_placed = true;
   }
   g_block[k++] = 0;
   auto aux = [&](std::uint64_t t, std::uint64_t v) {
@@ -704,6 +710,21 @@ alignas(16) char g_zero_dtv[ACL_BIONIC_SIZEOF_TLSDTV] = {};
 
 }  // namespace
 
+// The host's zone changed while the app runs. Nothing to do when TZ was not
+// passed (the linker not yet bootstrapped takes it from this process's
+// environment, which a4l updates as well). A localtime call that overlaps the
+// write can read a mix of the two names: the bound above keeps it inside the
+// buffer, that one call gets GMT, and the next reloads.
+void set_bionic_tz(const std::string& zone) {
+  if (!g_tz_placed.load() || zone.empty() ||
+      zone.size() + 4 > sizeof(g_tz_env) - 1)
+    return;
+  char next[sizeof(g_tz_env)] = {};
+  std::snprintf(next, sizeof(next), "TZ=%s", zone.c_str());
+  for (std::size_t i = 0; i + 1 < sizeof(g_tz_env); ++i)
+    __atomic_store_n(&g_tz_env[i], next[i], __ATOMIC_RELAXED);
+}
+
 #if defined(__aarch64__) && ACL_BIONIC_OFFSETS_AVAILABLE
 // Defined with the arm64 down-call, further down; set where the thread-local
 // it measures is first seen.
@@ -711,6 +732,9 @@ extern "C" __attribute__((visibility("hidden"))) std::int64_t acl_ndk_tls_disp;
 #endif
 
 #endif  // x86_64 || aarch64
+#if !defined(__x86_64__) && !defined(__aarch64__)
+void set_bionic_tz(const std::string&) {}  // no bionic runtime here
+#endif
 
 #if defined(__x86_64__) || defined(__aarch64__)
 

@@ -1033,6 +1033,7 @@ public class Main extends Activity {
             case 29: shown(); break;
             case 30: deviceConfiguration(); break;
             case 31: timeZone(); break;
+            case 32: timeZoneChange(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1379,9 +1380,63 @@ public class Main extends Activity {
         next();
     }
 
-    // 31. The default time zone, which the test sets to Asia/Tokyo through TZ (fixed +9 h): an
-    //     app's clock read UTC, as libcore fell back to GMT where the host has no
-    //     /etc/timezone. persist.sys.timezone, which framework code reads, says the same.
+    // 32. The host's zone changes while the app runs: the test's /etc/localtime stand-in
+    //     (ACL_TZ_LOCALTIME_PATH) is linked to Asia/Kolkata (+5:30, no daylight saving), as
+    //     timedatectl does it. The app hears ACTION_TIMEZONE_CHANGED with the zone, on the
+    //     main thread, and by then the default zone is the new one. It kept the zone it
+    //     started with.
+    void timeZoneChange() {
+        final String path = System.getenv("ACL_TZ_LOCALTIME_PATH");
+        final boolean[] done = {false};
+        final android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                if (done[0]) return;
+                done[0] = true;
+                unregisterReceiver(this);
+                final java.util.TimeZone zone = java.util.TimeZone.getDefault();
+                final String line = "time zone changed to "
+                        + i.getStringExtra(Intent.EXTRA_TIMEZONE) + " default " + zone.getID()
+                        + " " + zone.getOffset(System.currentTimeMillis()) / 1000
+                        + " on main=" + (Looper.myLooper() == Looper.getMainLooper());
+                log(line);
+                expect("time zone changed to Asia/Kolkata default Asia/Kolkata 19800 on main=true"
+                        .equals(line), "time zone change");
+                next();
+            }
+        };
+        registerReceiver(r, new android.content.IntentFilter(Intent.ACTION_TIMEZONE_CHANGED));
+        try {
+            if (path == null) throw new IllegalStateException("no ACL_TZ_LOCALTIME_PATH");
+            final String fresh = path + ".new";
+            new java.io.File(fresh).delete();
+            android.system.Os.symlink("/usr/share/zoneinfo/Asia/Kolkata", fresh);
+            android.system.Os.rename(fresh, path);
+        } catch (Exception e) {
+            done[0] = true;
+            unregisterReceiver(r);
+            log("time zone change not made: " + e);
+            expect(false, "time zone change");
+            next();
+            return;
+        }
+        main.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (done[0]) return;
+                done[0] = true;
+                unregisterReceiver(r);
+                log("time zone change: no broadcast in 10 s");
+                expect(false, "time zone change");
+                next();
+            }
+        }, 10000);
+    }
+
+    // 31. The default time zone, which the test sets to Asia/Tokyo through the host's zone (a
+    //     link in place of /etc/localtime, fixed +9 h): an app's clock read UTC, as libcore
+    //     fell back to GMT where the host has no /etc/timezone. persist.sys.timezone, which
+    //     framework code reads, says the same.
     void timeZone() {
         final java.util.TimeZone zone = java.util.TimeZone.getDefault();
         String prop = "?";
