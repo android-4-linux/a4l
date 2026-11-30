@@ -43,25 +43,32 @@ TEST_CASE("time zone: TZ wins, without its leading colon", "[time_zone]") {
   CHECK(host_time_zone("PST8PDT", "/nonexistent", "/nonexistent") == "PST8PDT");
 }
 
-TEST_CASE("time zone: /etc/timezone, then the /etc/localtime link",
+TEST_CASE("time zone: the /etc/localtime link, then /etc/timezone",
           "[time_zone]") {
   TempDir d;
   const auto tzfile = (d.path / "timezone").string();
   const auto link = d.path / "localtime";
   fs::create_symlink("/usr/share/zoneinfo/America/Los_Angeles", link);
 
-  write(tzfile, "  Europe/Berlin \n");
-  CHECK(host_time_zone(nullptr, tzfile, link.string()) == "Europe/Berlin");
-  CHECK(host_time_zone("", tzfile, link.string()) == "Europe/Berlin");
+  // The two disagree (a stale /etc/timezone, as on a Pi 5): the link wins.
+  write(tzfile, "Europe/London\n");
+  CHECK(host_time_zone(nullptr, tzfile, link.string()) ==
+        "America/Los_Angeles");
+  CHECK(host_time_zone("", tzfile, link.string()) == "America/Los_Angeles");
 
   // Fedora has no /etc/timezone: the link names the zone.
   CHECK(host_time_zone(nullptr, "/nonexistent", link.string()) ==
         "America/Los_Angeles");
 
-  // Not a zone ID in the file: the link is next.
+  // /etc/localtime a copy of the zone file, not a link: /etc/timezone says.
+  const auto copy = d.path / "copy";
+  write(copy, "TZif");
+  write(tzfile, "  Europe/Berlin \n");
+  CHECK(host_time_zone(nullptr, tzfile, copy.string()) == "Europe/Berlin");
+
+  // Not a zone ID in the file, and no link: nothing.
   write(tzfile, "../../etc/passwd\n");
-  CHECK(host_time_zone(nullptr, tzfile, link.string()) ==
-        "America/Los_Angeles");
+  CHECK(host_time_zone(nullptr, tzfile, copy.string()).empty());
 }
 
 TEST_CASE("time zone: link forms", "[time_zone]") {
