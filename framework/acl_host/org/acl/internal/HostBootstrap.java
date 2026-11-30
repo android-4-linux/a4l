@@ -314,6 +314,7 @@ public final class HostBootstrap {
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: ServiceManager seed failed: " + t);
         }
+        seedHeapProperties();
         seedTelephonyFrameworkInitializer();
         seedMediaFrameworkInitializer();
         seedSqliteDefaults();
@@ -6851,8 +6852,165 @@ public final class HostBootstrap {
                                     return defaultValue(cm.getReturnType());
                                 });
                     }
+                    if ("getDeviceConfigurationInfo".equals(method.getName())) {
+                        return deviceConfigurationInfo();
+                    }
                     return defaultValue(method.getReturnType());
                 });
+    }
+
+    // ActivityManager.getMemoryClass() and getLargeMemoryClass() read dalvik.vm.heapgrowthlimit
+    // and dalvik.vm.heapsize, and fall back to "16m" when neither is set. On the host these
+    // are in-process properties nothing set, so apps were told 16 MB while ART allowed 256 MB;
+    // some size their caches by it. Both are set to the heap ART allows, unless already set.
+    private static void seedHeapProperties() {
+        try {
+            long mb = Runtime.getRuntime().maxMemory() / (1024 * 1024);
+            if (mb <= 0 || mb >= Integer.MAX_VALUE) return;
+            for (String key : new String[] {"dalvik.vm.heapsize", "dalvik.vm.heapgrowthlimit"}) {
+                if (android.os.SystemProperties.get(key, "").isEmpty())
+                    android.os.SystemProperties.set(key, mb + "m");
+            }
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: heap properties not set: " + t);
+        }
+    }
+
+    // What ActivityTaskManagerService.getDeviceConfigurationInfo() answers: the input kinds of
+    // the current Configuration and the GLES version. Returning null (the proxy's default) was
+    // a NullPointerException in apps that read reqGlEsVersion.
+    static android.content.pm.ConfigurationInfo deviceConfigurationInfo() {
+        android.content.pm.ConfigurationInfo info = new android.content.pm.ConfigurationInfo();
+        android.content.res.Configuration c = null;
+        try {
+            c = sAppContext != null ? sAppContext.getResources().getConfiguration()
+                    : android.content.res.Resources.getSystem().getConfiguration();
+        } catch (Throwable ignored) {
+        }
+        if (c != null) {
+            info.reqTouchScreen = c.touchscreen;
+            info.reqKeyboardType = c.keyboard;
+            info.reqNavigation = c.navigation;
+            if (c.navigation == android.content.res.Configuration.NAVIGATION_DPAD
+                    || c.navigation == android.content.res.Configuration.NAVIGATION_TRACKBALL)
+                info.reqInputFeatures |= android.content.pm.ConfigurationInfo.INPUT_FEATURE_FIVE_WAY_NAV;
+            if (c.keyboard != android.content.res.Configuration.KEYBOARD_UNDEFINED
+                    && c.keyboard != android.content.res.Configuration.KEYBOARD_NOKEYS)
+                info.reqInputFeatures |= android.content.pm.ConfigurationInfo.INPUT_FEATURE_HARD_KEYBOARD;
+        }
+        info.reqGlEsVersion = glEsVersion();
+        return info;
+    }
+
+    private static final Object sGlEsLock = new Object();
+    private static int sGlEsVersion = -1;
+
+    // The GLES version as ro.opengles.version encodes it ((major << 16) | minor). A set
+    // ro.opengles.version wins; otherwise it is read once from the host's GL, and the property
+    // is set to agree. 0 (undefined) when no ES context can be made.
+    static int glEsVersion() {
+        synchronized (sGlEsLock) {
+            if (sGlEsVersion >= 0) return sGlEsVersion;
+            int v = 0;
+            try {
+                v = android.os.SystemProperties.getInt("ro.opengles.version", 0);
+            } catch (Throwable ignored) {
+            }
+            if (v == 0) {
+                v = probeGlEsVersionOnOwnThread();
+                if (v != 0) {
+                    try {
+                        android.os.SystemProperties.set("ro.opengles.version", Integer.toString(v));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            sGlEsVersion = v;
+            return v;
+        }
+    }
+
+    // A thread of its own has no current context, so the caller's (an app's GLThread may ask)
+    // is left alone.
+    private static int probeGlEsVersionOnOwnThread() {
+        final java.util.concurrent.atomic.AtomicInteger out =
+                new java.util.concurrent.atomic.AtomicInteger();
+        Thread t = new Thread(() -> {
+            try {
+                out.set(probeGlEsVersion());
+            } catch (Throwable e) {
+                System.err.println("acl HostBootstrap: GLES version probe failed: " + e);
+            }
+        }, "acl-gles-probe");
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(5000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return out.get();
+    }
+
+    // A surfaceless context, ES 3 first, then ES 2, from a config of any surface type: on
+    // Mesa's surfaceless platform there are no window configs, and eglChooseConfig asks for
+    // a window one unless told otherwise. The display is not terminated: it is the process's
+    // one default display, which the app's own EGL use shares.
+    private static int probeGlEsVersion() {
+        android.opengl.EGLDisplay dpy = android.opengl.EGL14.eglGetDisplay(
+                android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+        if (dpy == null || dpy.equals(android.opengl.EGL14.EGL_NO_DISPLAY)) return 0;
+        int[] ver = new int[2];
+        if (!android.opengl.EGL14.eglInitialize(dpy, ver, 0, ver, 1)) return 0;
+        try {
+            for (int client : new int[] {3, 2}) {
+                int bit = client == 3 ? android.opengl.EGLExt.EGL_OPENGL_ES3_BIT_KHR
+                        : android.opengl.EGL14.EGL_OPENGL_ES2_BIT;
+                android.opengl.EGLConfig[] cfg = new android.opengl.EGLConfig[1];
+                int[] n = new int[1];
+                if (!android.opengl.EGL14.eglChooseConfig(dpy,
+                        new int[] {android.opengl.EGL14.EGL_RENDERABLE_TYPE, bit,
+                                android.opengl.EGL14.EGL_SURFACE_TYPE, -1 /* EGL_DONT_CARE */,
+                                android.opengl.EGL14.EGL_NONE}, 0, cfg, 0, 1, n, 0)
+                        || n[0] < 1) continue;
+                android.opengl.EGLContext ctx = android.opengl.EGL14.eglCreateContext(dpy, cfg[0],
+                        android.opengl.EGL14.EGL_NO_CONTEXT,
+                        new int[] {android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, client,
+                                android.opengl.EGL14.EGL_NONE}, 0);
+                if (ctx == null || ctx.equals(android.opengl.EGL14.EGL_NO_CONTEXT)) continue;
+                try {
+                    if (!android.opengl.EGL14.eglMakeCurrent(dpy, android.opengl.EGL14.EGL_NO_SURFACE,
+                            android.opengl.EGL14.EGL_NO_SURFACE, ctx)) continue;
+                    String s = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VERSION);
+                    android.opengl.EGL14.eglMakeCurrent(dpy, android.opengl.EGL14.EGL_NO_SURFACE,
+                            android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
+                    int v = parseGlEsVersion(s);
+                    if (v != 0) return v;
+                } finally {
+                    android.opengl.EGL14.eglDestroyContext(dpy, ctx);
+                }
+            }
+            return 0;
+        } finally {
+            android.opengl.EGL14.eglReleaseThread();
+        }
+    }
+
+    // "OpenGL ES 3.1 Mesa 25.0.7" -> 0x30001. 0 for anything else.
+    static int parseGlEsVersion(String s) {
+        final String prefix = "OpenGL ES ";
+        if (s == null || !s.startsWith(prefix)) return 0;
+        java.util.regex.Matcher m =
+                java.util.regex.Pattern.compile("(\\d+)\\.(\\d+)").matcher(s.substring(prefix.length()));
+        if (!m.lookingAt()) return 0;
+        try {
+            int major = Integer.parseInt(m.group(1));
+            int minor = Integer.parseInt(m.group(2));
+            if (major < 1 || major > 0x7fff || minor > 0xffff) return 0;
+            return (major << 16) | minor;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     // INotificationManager translated to the host notification daemon (svc/notify).

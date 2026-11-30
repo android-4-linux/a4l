@@ -1031,6 +1031,7 @@ public class Main extends Activity {
             case 27: picture(); break;
             case 28: leftBarrier(); break;
             case 29: shown(); break;
+            case 30: deviceConfiguration(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1374,6 +1375,26 @@ public class Main extends Activity {
         log(line);
         expect("notifications permitted=true on=true importance=3".equals(line),
                 "notifications on");
+        next();
+    }
+
+    // 30. What a game reads before it picks a renderer and sizes its caches: the device
+    //     configuration (a null one was a NullPointerException in the app) with its GLES
+    //     version, and the memory classes, which were 16 MB while ART allowed far more.
+    void deviceConfiguration() {
+        final android.app.ActivityManager am =
+                (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        final android.content.pm.ConfigurationInfo ci = am.getDeviceConfigurationInfo();
+        final int gl = ci == null ? -1 : ci.reqGlEsVersion;
+        final long max = Runtime.getRuntime().maxMemory() / (1024 * 1024);
+        log("device gles=0x" + Integer.toHexString(gl) + " memoryClass=" + am.getMemoryClass()
+                + " large=" + am.getLargeMemoryClass() + " max=" + max);
+        final String line = "device config=" + (ci != null) + " gles2+=" + (gl >= 0x20000)
+                + " memory class=" + (am.getMemoryClass() == max)
+                + "/" + (am.getLargeMemoryClass() == max);
+        log(line);
+        expect("device config=true gles2+=true memory class=true/true".equals(line),
+                "device configuration");
         next();
     }
 
