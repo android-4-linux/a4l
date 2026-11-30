@@ -34,18 +34,6 @@ std::string host_time_zone(const char* tz_env,
     if (!tz.empty())
       return tz;
   }
-  if (std::ifstream in(etc_timezone); in) {
-    std::string line;
-    if (std::getline(in, line)) {
-      const auto b = line.find_first_not_of(" \t\r");
-      const auto e = line.find_last_not_of(" \t\r");
-      if (b != std::string::npos) {
-        line = line.substr(b, e - b + 1);
-        if (looks_like_zone(line))
-          return line;
-      }
-    }
-  }
   std::error_code ec;
   const std::string target =
       std::filesystem::read_symlink(localtime, ec).string();
@@ -61,6 +49,18 @@ std::string host_time_zone(const char* tz_env,
           zone.erase(0, std::char_traits<char>::length(sub));
       if (looks_like_zone(zone))
         return zone;
+    }
+  }
+  if (std::ifstream in(etc_timezone); in) {
+    std::string line;
+    if (std::getline(in, line)) {
+      const auto b = line.find_first_not_of(" \t\r");
+      const auto e = line.find_last_not_of(" \t\r");
+      if (b != std::string::npos) {
+        line = line.substr(b, e - b + 1);
+        if (looks_like_zone(line))
+          return line;
+      }
     }
   }
   return {};

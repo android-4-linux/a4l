@@ -14,10 +14,12 @@
 namespace acl::runtime {
 
 // The host's zone as a zone ID ("Europe/Berlin"): `tz_env` when set (a leading
-// ':' dropped), else the first line of `etc_timezone` (Debian keeps one), else
-// the zone `localtime` links into a zoneinfo tree. Empty when none of them
-// says. A value read from a file is taken only if it looks like a zone ID:
-// letters, digits, '/', '_', '+', '-', no "..".
+// ':' dropped), else the zone `localtime` links into a zoneinfo tree, else the
+// first line of `etc_timezone`. The link comes first: it is what glibc and
+// systemd-timedated use, and timedatectl changes only it, so Debian's
+// /etc/timezone can be stale (a Pi 5 had another zone there). Empty when none
+// of them says. A value read from a file is taken only if it looks like a zone
+// ID: letters, digits, '/', '_', '+', '-', no "..".
 std::string host_time_zone(const char* tz_env,
                            const std::string& etc_timezone = "/etc/timezone",
                            const std::string& localtime = "/etc/localtime");
