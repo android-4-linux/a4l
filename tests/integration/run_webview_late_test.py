@@ -10,8 +10,9 @@
 # Activity's Resources, the drawable Chromium decodes for a video with no poster. The fixture
 # logs "WEBVIEW:" lines and "WEBVIEW: PASS" at the end.
 #
-# The page is not checked for what it draws: the AOSP prebuilt WebView loads and runs a page
-# under a4l but does not draw it.
+# The page is not checked for what it draws, only for how: the app sets no layer on its
+# WebView, and a4l must draw it through a software layer. Through a4l's hardware path the AOSP
+# prebuilt WebView loads and runs a page but draws nothing.
 #
 # Needs a host ART build (ACL_ART_HOME), the AOSP toolchain, a WebView APK (ACL_WEBVIEW_APK, or
 # the AOSP prebuilt under external/chromium-webview), a render node and a Wayland compositor.
@@ -34,6 +35,7 @@ PACKAGE = "com.acl.wvlate"
 CHECKS = [
     "WEBVIEW: page finished",
     "WEBVIEW: script ran",
+    "WEBVIEW: app's webview drawn in software=true",
     "WEBVIEW: activity resources hold the WebView's=true",
     "WEBVIEW: default poster decoded=true",
     "WEBVIEW: PASS",

@@ -374,7 +374,8 @@ public final class HostBootstrap {
         // android.webkit.* (many do, via bundled libraries) never call a provider method, so they pay
         // nothing. That makes it safe for run-apk to auto-set ACL_WEBVIEW_APK for EVERY app — no manual
         // env, no cost to non-WebView apps. On the first call, loadWebViewProviderReal() builds the real
-        // provider AND replaces sProviderInstance with it, so getProvider() bypasses this proxy for good.
+        // provider. With ACL_WEBVIEW_VULKAN it replaces sProviderInstance, so getProvider() bypasses
+        // this proxy for good; without, the proxy stays to set each new WebView to draw in software.
         try {
             Class<?> ifaceCls = Class.forName("android.webkit.WebViewFactoryProvider");
             Object proxy = java.lang.reflect.Proxy.newProxyInstance(
@@ -409,12 +410,35 @@ public final class HostBootstrap {
             }
             if (real == null)
                 throw new UnsupportedOperationException("acl: WebView provider failed to load");
+            final Object r;
             try {
-                return m.invoke(real, args);
+                r = m.invoke(real, args);
             } catch (java.lang.reflect.InvocationTargetException e) {
                 throw e.getCause();
             }
+            if (!WEBVIEW_VULKAN && "createWebView".equals(m.getName()) && args != null
+                    && args.length > 0 && args[0] instanceof android.webkit.WebView) {
+                drawInSoftware((android.webkit.WebView) args[0]);
+            }
+            return r;
         }
+    }
+
+    // Set: the WebView is one built to draw through a4l's Vulkan functor, and draws as it chooses.
+    static final boolean WEBVIEW_VULKAN = System.getenv("ACL_WEBVIEW_VULKAN") != null;
+
+    // An app's WebView draws through a software layer, as a4l's own tab does (BrowserActivity):
+    // the AOSP prebuilt WebView draws nothing through a4l's hardware path, and Teams' sign-in
+    // page was a white screen. Set once the view is attached, since the WebView has no provider
+    // to take a layer while it is being made; an app's own later setLayerType still wins.
+    static void drawInSoftware(final android.webkit.WebView wv) {
+        wv.post(new Runnable() {
+            @Override public void run() {
+                if (wv.getLayerType() != android.view.View.LAYER_TYPE_SOFTWARE) {
+                    wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null);
+                }
+            }
+        });
     }
 
     // The Android ABI directory for a JVM os.arch value, or null for a host no WebView APK has an
@@ -429,8 +453,8 @@ public final class HostBootstrap {
     }
 
     // Heavy body (run lazily by LazyWebViewProvider): extract the engine, load it under the WebView
-    // classloader, build the chromium provider, publish it as sProviderInstance, and RETURN it (null on
-    // failure). Publishing the real provider means getProvider() no longer routes through the proxy.
+    // classloader, build the chromium provider, and RETURN it (null on failure). It is published as
+    // sProviderInstance only with ACL_WEBVIEW_VULKAN (see LazyWebViewProvider).
     private static Object loadWebViewProviderReal(final String apkPath) {
         try {
             java.io.File apk = new java.io.File(apkPath);
@@ -523,8 +547,14 @@ public final class HostBootstrap {
                     "create", Class.forName("android.webkit.WebViewDelegate"));
             Object provider = create.invoke(null, delegate);
             // Publish it so WebViewFactory.getProvider() returns it (skips the update-service path).
-            Class<?> wvf = Class.forName("android.webkit.WebViewFactory");
-            setStaticField(wvf, "sProviderInstance", provider);
+            // Published so WebViewFactory.getProvider() returns it (skips the update-service
+            // path), except where each WebView made must be set to draw in software: the lazy
+            // proxy stays in front for that. Only factory calls go through it, not the
+            // WebView's own.
+            if (WEBVIEW_VULKAN) {
+                setStaticField(Class.forName("android.webkit.WebViewFactory"),
+                        "sProviderInstance", provider);
+            }
             System.err.println("acl WebView: provider installed (" + factoryCls.getName() + ")");
             return provider;
         } catch (Throwable t) {
