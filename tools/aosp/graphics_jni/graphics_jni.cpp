@@ -3909,8 +3909,14 @@ jboolean RenderNode_nIsValid(jlong node) {
     return JNI_TRUE;
   const std::shared_ptr<const NodeContent> content = n->content();
   // Recorded under force_record, with frozen copies of its children: recorded
-  // again once, now with the live ones.
-  if (content->frozen_children)
+  // again once, now with the live ones, after force_record ends. Not while it
+  // lasts: every recording then holds frozen copies, and the node just
+  // recorded this frame would be out of date at once. View.draw falls back to
+  // drawing such a node's children itself, which records each of them again,
+  // so the count doubled with each level of nesting (131k recordings a frame
+  // for a 30-view window twelve deep; 30 s frames in Waze).
+  if (content->frozen_children &&
+      !g_force_record.load(std::memory_order_relaxed))
     return JNI_FALSE;
   return (!content->items.empty() || content->picture != nullptr) ? JNI_TRUE
                                                                   : JNI_FALSE;

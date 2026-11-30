@@ -15,8 +15,10 @@
 #
 #   1. Welcome over Map: Map shows through, paused and not stopped, and its GL view has a
 #      surface and draws.
-#   2. Welcome finished: Map is resumed without a restart, and keeps its surface. Its
-#      banner is then turned cyan and back to red, and the screen follows. That change is
+#   2. Welcome finished: Map is resumed without a restart, and keeps its surface. The
+#      frames a4l records whole then record each of Map's views once a frame; a view just
+#      recorded was out of date at once, and the count doubled with each level of nesting.
+#      Its banner is then turned cyan and back to red, and the screen follows. That change is
 #      to the banner alone, which is drawn again without its parent's being recorded again;
 #      the frames a4l records whole after an Activity closes left each parent holding a
 #      frozen copy of its children, and the screen kept showing the red banner.
@@ -31,6 +33,7 @@
 # Usage: run_translucent_activity_test.py <a4l> <android.jar>
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +45,12 @@ from run_gl_surfaceview_test import BANNER, H, TOLERANCE, W, first, shot, start_
 from run_video_plane_test import skip
 
 THEME_TRANSLUCENT_NO_TITLE_BAR = 0x01030010  # android.R.style.Theme_Translucent_NoTitleBar
+
+# The views of Map's window, with its decor, the GL view, the banner and the twelve nested.
+MAP_VIEWS = 24
+# Each view once a frame, with room to spare; doubling with each level was 131,107.
+MAX_RECORDS = 2 * MAP_VIEWS
+RECORDED_FRAMES = 4  # a4l's RESTORE_RECORD_FRAMES
 
 RED, GREEN, BLUE = (0xC0, 0x20, 0x20), (0x20, 0xC0, 0x20), (0x20, 0x20, 0xC0)
 CYAN = (0x20, 0xC0, 0xC0)
@@ -141,6 +150,26 @@ class Fixture:
     def output(self):
         with self.lock:
             return "".join(self.lines)
+
+    def mark(self):
+        with self.lock:
+            return len(self.lines)
+
+    def records_per_frame(self, since):
+        """How many views each frame recorded, from a4l's line for each frame drawn: a running
+        count of recordings finished, kept in 20 bits."""
+        with self.lock:
+            lines = self.lines[since:]
+        counts, last = [], None
+        for line in lines:
+            m = re.search(r"PresentDriver\.nTraverse: drawn in .* finishes=(\d+) ", line)
+            if not m:
+                continue
+            n = int(m.group(1))
+            if last is not None:
+                counts.append((n - last) % (1 << 20))
+            last = n
+        return counts
 
 
 def main() -> int:
@@ -248,6 +277,7 @@ def main() -> int:
             return r
 
         step = "Welcome finished"
+        since = fx.mark()
         fx.send("close")
         if not fx.wait("TRANSLUCENT: map onResume", 2):
             return fail(step, "Map was not resumed")
@@ -257,6 +287,17 @@ def main() -> int:
             "GLPLANE: surfaceCreated": 1, "GLPLANE: surfaceDestroyed": 0})
         if r:
             return r
+        # The frames a4l records whole once Welcome has closed: each view once a frame.
+        deadline = time.monotonic() + 10
+        while len(fx.records_per_frame(since)) < RECORDED_FRAMES and time.monotonic() < deadline:
+            time.sleep(0.1)
+        records = fx.records_per_frame(since)
+        sys.stdout.write(f"views recorded in each frame after Welcome finished: {records}\n")
+        if len(records) < RECORDED_FRAMES:
+            return fail(step, f"{len(records) + 1} frames drawn, not {RECORDED_FRAMES + 1}")
+        if max(records) > MAX_RECORDS:
+            return fail(step, f"a frame recorded {max(records)} views, more than "
+                              f"{MAX_RECORDS}; Map has about {MAP_VIEWS}")
 
         for command, color in (("tint", CYAN), ("untint", RED)):
             step = f"Map's banner {command}ed after Welcome finished"
