@@ -429,6 +429,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The keyboard goes to a Dialog over the Activity: typing fills the dialog's field, and
+    # Back cancels the dialog, not the Activity. Starts a headless Weston for itself. Needs
+    # host ART; SKIPs otherwise, which includes CI.
+    test(
+      'dialog-keys',
+      py3,
+      args : [files('run_dialog_keys_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # A SurfaceView that asks to be over its window and is clear where it draws nothing,
     # in a translucent Activity (a Flutter screen with a clear background): the screen
     # underneath shows there, read off a headless Weston's screen. Needs what
