@@ -4952,8 +4952,23 @@ class JniVm : public Vm {
     // ApplicationLoader.applicationContext).
     ensure_application();
     Error result = Error::ok();
-    jmethodID ctor = env_->GetMethodID(cls, "<init>", "()V");
-    jobject activity = ctor != nullptr ? env_->NewObject(cls, ctor) : nullptr;
+    // Made through the app's AppComponentFactory, as Android makes it, where
+    // the app names one (HostBootstrap.instantiateActivity); directly where
+    // it names none or the framework has no such call.
+    jobject activity = nullptr;
+    if (jclass boot = env_->FindClass("org/acl/internal/HostBootstrap")) {
+      if (jmethodID make = env_->GetStaticMethodID(
+              boot, "instantiateActivity",
+              "(Ljava/lang/Class;Landroid/content/Intent;)Landroid/app/"
+              "Activity;"))
+        activity = env_->CallStaticObjectMethod(boot, make, cls, nullptr);
+      env_->DeleteLocalRef(boot);
+    }
+    if (activity == nullptr) {
+      clear_exception();
+      jmethodID ctor = env_->GetMethodID(cls, "<init>", "()V");
+      activity = ctor != nullptr ? env_->NewObject(cls, ctor) : nullptr;
+    }
     if (activity == nullptr) {
       result =
           fail_with_exception("instantiate " + std::string(activity_class));

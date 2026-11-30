@@ -140,6 +140,8 @@ CHECKS = [
     "SERVICE: temp dir is the cache dir: property=true TMPDIR=true createTempFile=true",
     "SERVICE: own files: owner=true loadDex=yes",
     "SERVICE: managed: restrictions 0, ignoring battery optimizations false",
+    "SERVICE: component factory made the application=true the launcher=true"
+    " a started activity=true",
     # a4l says it took a barrier away, and that no window it saw had posted it.
     "acl HostBootstrap: took away a sync barrier left on the main thread",
     "posted by no window a4l saw); 1 so far",
@@ -240,7 +242,8 @@ def main():
                                              {"launchMode": 1}),
                                             (f"{PACKAGE}.Main$Linked", None,
                                              {"exported": True, "view": "aclsvc"})],
-                                application=f"{PACKAGE}.Main$App"))
+                                application=f"{PACKAGE}.Main$App",
+                                component_factory=f"{PACKAGE}.Main$Factory"))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "app-service.apk")
         run(["zip", "-X", "-0", "-j", "-q", unaligned,

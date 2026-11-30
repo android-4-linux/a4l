@@ -29,6 +29,28 @@ import android.util.Log;
 
 public class Main extends Activity {
     /** The manifest's Application: records that attachBaseContext came before onCreate. */
+    // The app's AppComponentFactory (the manifest names it): what Android was asked to make
+    // through it, for case 36.
+    public static class Factory extends android.app.AppComponentFactory {
+        static final java.util.List<String> sMade =
+                java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+
+        @Override
+        public android.app.Application instantiateApplication(ClassLoader cl, String className)
+                throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+            sMade.add("application " + className);
+            return super.instantiateApplication(cl, className);
+        }
+
+        @Override
+        public android.app.Activity instantiateActivity(ClassLoader cl, String className,
+                android.content.Intent intent)
+                throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+            sMade.add("activity " + className);
+            return super.instantiateActivity(cl, className, intent);
+        }
+    }
+
     public static class App extends android.app.Application {
         static final StringBuilder calls = new StringBuilder();
 
@@ -1037,6 +1059,7 @@ public class Main extends Activity {
             case 33: tempDir(); break;
             case 34: ownFiles(); break;
             case 35: managedAndPower(); break;
+            case 36: componentFactory(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1510,6 +1533,25 @@ public class Main extends Activity {
         log(line);
         expect(line.endsWith("restrictions 0, ignoring battery optimizations false"),
                 "managed and power");
+        next();
+    }
+
+    // 36. The app's AppComponentFactory made its Application, its launcher Activity and the
+    //     Activities it started after. a4l made them all directly: Teams registers its
+    //     lifecycle callbacks from its factory, and took itself to be in the background.
+    void componentFactory() {
+        final java.util.List<String> made;
+        synchronized (Factory.sMade) {
+            made = new java.util.ArrayList<String>(Factory.sMade);
+        }
+        final String pkg = getPackageName();
+        final boolean app = made.contains("application " + pkg + ".Main$App");
+        final boolean launcher = made.contains("activity " + pkg + ".Main");
+        final boolean started = made.contains("activity " + pkg + ".Main$Cover");
+        final String line = "component factory made the application=" + app
+                + " the launcher=" + launcher + " a started activity=" + started;
+        log(line);
+        expect(app && launcher && started, "component factory");
         next();
     }
 

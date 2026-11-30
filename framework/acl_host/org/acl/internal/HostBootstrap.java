@@ -3655,6 +3655,62 @@ public final class HostBootstrap {
         }
     }
 
+    // The app's AppComponentFactory (android:appComponentFactory on <application>), which Android
+    // asks to make the app's Application, each Activity and each ContentProvider. An app does work
+    // there: Teams registers its ActivityLifecycleCallbacks from instantiateActivity, and with
+    // the factory never asked, it took itself to be in the background and refused to sign in
+    // ("App is not visible"). null where the app names none, or it cannot be made.
+    private static android.app.AppComponentFactory sComponentFactory;
+    private static boolean sComponentFactoryRead;
+    static synchronized android.app.AppComponentFactory componentFactory(android.content.Context c) {
+        if (sComponentFactoryRead || c == null) return sComponentFactory;
+        sComponentFactoryRead = true;
+        String name = null;
+        android.content.res.XmlResourceParser xml = null;
+        try {
+            xml = openBaseManifest(c.getResources().getAssets(), c.getPackageCodePath());
+            for (int ev = xml.getEventType(); ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT;
+                    ev = xml.next()) {
+                if (ev == org.xmlpull.v1.XmlPullParser.START_TAG
+                        && "application".equals(xml.getName())) {
+                    name = normalizeClass(xml.getAttributeValue(
+                            "http://schemas.android.com/apk/res/android", "appComponentFactory"),
+                            c.getPackageName());
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: appComponentFactory not read: " + t);
+        } finally {
+            if (xml != null) xml.close();
+        }
+        if (name == null) return null;
+        try {
+            sComponentFactory = (android.app.AppComponentFactory) Class.forName(name, true,
+                    c.getClassLoader()).getConstructor().newInstance();
+            android.util.Log.i("acl", "AppComponentFactory: " + name);
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: AppComponentFactory " + name
+                    + " not made (" + t + "); components made directly");
+        }
+        return sComponentFactory;
+    }
+
+    // An Activity of the app's, made through its AppComponentFactory as Android makes it, or
+    // directly where it has none. `intent` is the one it is started with; the launcher's when
+    // null. Called from jvm_vm.cpp for the first Activity.
+    public static android.app.Activity instantiateActivity(Class<?> cls,
+            android.content.Intent intent) throws Exception {
+        final android.app.AppComponentFactory f = componentFactory(sAppContext);
+        if (f == null) return (android.app.Activity) cls.getConstructor().newInstance();
+        if (intent == null) {
+            intent = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+            if (sAppContext != null) intent.setClassName(sAppContext.getPackageName(), cls.getName());
+        }
+        return f.instantiateActivity(cls.getClassLoader(), cls.getName(), intent);
+    }
+
     public static android.app.Application createApplication(String appClass, String apkPath,
             String frameworkResPath, String pkg) throws Exception {
         android.content.Context base = newAppContext(apkPath, frameworkResPath, pkg);
@@ -3664,7 +3720,10 @@ public final class HostBootstrap {
         android.app.Application app = null;
         if (appClass != null && !appClass.isEmpty()) {
             try {
-                app = (android.app.Application) Class.forName(appClass).getConstructor().newInstance();
+                final android.app.AppComponentFactory f = componentFactory(base);
+                app = f != null ? f.instantiateApplication(base.getClassLoader(), appClass)
+                        : (android.app.Application) Class.forName(appClass).getConstructor()
+                                .newInstance();
             } catch (Throwable t) {
                 System.err.println("acl HostBootstrap: Application " + appClass
                         + " construct failed (" + t + "); using a bare Application");
@@ -3878,9 +3937,11 @@ public final class HostBootstrap {
         for (String[] p : providers) {
             String cls = p[0], auth = p[1];
             try {
-                Class<?> c = Class.forName(cls, false, base.getClassLoader());
-                android.content.ContentProvider cp =
-                        (android.content.ContentProvider) c.getConstructor().newInstance();
+                final android.app.AppComponentFactory f = componentFactory(base);
+                android.content.ContentProvider cp = f != null
+                        ? f.instantiateProvider(base.getClassLoader(), cls)
+                        : (android.content.ContentProvider) Class.forName(cls, false,
+                                base.getClassLoader()).getConstructor().newInstance();
                 android.content.pm.ProviderInfo info = new android.content.pm.ProviderInfo();
                 info.name = cls;
                 info.authority = auth;
@@ -5047,7 +5108,7 @@ public final class HostBootstrap {
             // Standard launch: instantiate, pause the current top, attach (pushes the record), resume, present.
             Class<?> cls = sAppContext.getClassLoader().loadClass(targetCls);
             if (!android.app.Activity.class.isAssignableFrom(cls)) return false;
-            a = (android.app.Activity) cls.getConstructor().newInstance();
+            a = instantiateActivity(cls, intent);
             prev = sTask.peek();
             if (prev != null) pause(prev);  // pause the outgoing before the new resumes
             // attachActivityContext (not attachActivity) also sets mApplication, so getApplication()
