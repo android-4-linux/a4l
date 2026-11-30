@@ -1856,6 +1856,39 @@ ACL_EXPORT int ASensor_getMinDelay(const ASensor* s) {
   (void)s;
   return 0;
 }
+// The sensor list, empty: a pointer to no sensors, never NULL, since a
+// caller may read it before it reads the count. A Unity engine lists the
+// sensors when it starts, and libunity.so did not load without these.
+static const ASensor* const g_acl_no_sensors[1] = {NULL};
+ACL_EXPORT int ASensorManager_getSensorList(ASensorManager* m,
+                                            const ASensor* const** list) {
+  (void)m;
+  if (list != NULL)
+    *list = g_acl_no_sensors;
+  return 0;
+}
+ACL_EXPORT int ASensorEventQueue_hasEvents(ASensorEventQueue* q) {
+  (void)q;
+  return 0;  // none: the queue's sensors never report
+}
+// For a sensor, of which there are none: an empty name and vendor, and
+// ASENSOR_TYPE_INVALID.
+ACL_EXPORT const char* ASensor_getName(const ASensor* s) {
+  (void)s;
+  return "";
+}
+ACL_EXPORT const char* ASensor_getVendor(const ASensor* s) {
+  (void)s;
+  return "";
+}
+ACL_EXPORT int ASensor_getType(const ASensor* s) {
+  (void)s;
+  return -1;
+}
+ACL_EXPORT float ASensor_getResolution(const ASensor* s) {
+  (void)s;
+  return 0.0f;
+}
 
 // ── NDK multi-network API (android/multinetwork.h)
 // ───────────────────────────────────────────── On real Android these bind a

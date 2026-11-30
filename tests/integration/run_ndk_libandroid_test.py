@@ -13,6 +13,10 @@
 #   - a write to a registered pipe reports back OUR ident, fd, events and data pointer
 # i.e. a real epoll round trip, not merely a symbol that links.
 #
+# It also makes the NDK sensor calls a Unity engine makes when it loads (--sensor): the sensor
+# list, each sensor's name, vendor, type and resolution, and a queue's events. a4l has no sensors
+# on this path, and libunity.so did not load for want of getSensorList and the rest.
+#
 # Needs a staged bionic runtime + the repro .so ($AOSP). SKIPs (exit 77) when absent.
 #
 # Usage: run_ndk_libandroid_test.py <acl-ndk-probe> <source_root>
@@ -59,17 +63,21 @@ def main() -> int:
             "ACL_BIONIC_SYSROOT": os.path.join(stage, "bionic"),
             "ACL_BIONIC_STUB": os.path.join(stage, "stub"),
         })
-        p = subprocess.run(wrapper + [probe, os.path.join(so_dir, "libndktest.so"), "--looper"],
-                           env=env, capture_output=True, text=True, timeout=120)
-        out = p.stdout + p.stderr
+        runs = {}
+        for mode in ("--looper", "--sensor"):
+            p = subprocess.run(wrapper + [probe, os.path.join(so_dir, "libndktest.so"), mode],
+                               env=env, capture_output=True, text=True, timeout=120)
+            runs[mode] = (p.returncode, p.stdout + p.stderr)
     finally:
         subprocess.run(["rm", "-rf", work], check=False)
 
-    if p.returncode != 0 or "(PASS)" not in out:
-        sys.stderr.write(f"FAIL: --looper exit {p.returncode}\n--- output ---\n{out}\n")
-        return 1
+    for mode, (rc, out) in runs.items():
+        if rc != 0 or "(PASS)" not in out:
+            sys.stderr.write(f"FAIL: {mode} exit {rc}\n--- output ---\n{out}\n")
+            return 1
     sys.stdout.write("OK: acl's libandroid.so ALooper drives a real epoll round trip "
-                     "(prepare/addFd/wake/pollOnce) from a bionic .so\n")
+                     "(prepare/addFd/wake/pollOnce) from a bionic .so, and its NDK sensor calls "
+                     "(the list, each sensor, a queue's events) answer as having no sensors\n")
     return 0
 
 
