@@ -38,6 +38,7 @@ unit_test_sources = files(
   'pkg_test.cpp',
   'art_profile_test.cpp',
   'time_zone_test.cpp',
+  'keysym_text_test.cpp',
   'apk_stage_test.cpp',
   'apk_verify_test.cpp',
   'manifest_test.cpp',
