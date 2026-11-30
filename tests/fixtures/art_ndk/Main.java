@@ -37,6 +37,14 @@ public class Main extends Activity {
     // Bound by NAME: the .so exports Java_com_acl_ndktest_Main_nativeAnswer, nothing registers it.
     public static native int nativeAnswer();
 
+    // Bound by NAME in a nested class, which the library is not loaded from: the .so exports
+    // Java_com_acl_ndktest_Main_00024Nested_nestedAnswer ($ is _00024 in a JNI name). a4l found
+    // no class for such a name and left the native unbound, as Microsoft's telemetry SDK in
+    // Teams declares its natives in LogManagerProvider$LogManagerImpl.
+    static final class Nested {
+        static native int nestedAnswer();
+    }
+
     // Bound by name. Two native threads, one after the other, attach to the VM, call
     // callBack() and detach; see Java_com_acl_ndktest_Main_donorReuse in
     // tools/build-ndk-repro.sh.
@@ -136,6 +144,14 @@ public class Main extends Activity {
                      + " nativeAnswer()=" + nativeAnswer());
 
         Log.i("acl", "PROPS: native ro.build.version.sdk=" + sdkProperty());
+
+        String nested;
+        try {
+            nested = String.valueOf(Nested.nestedAnswer());
+        } catch (UnsatisfiedLinkError e) {
+            nested = "unbound";
+        }
+        Log.i("acl", "NESTED: Main$Nested.nestedAnswer()=" + nested);
 
         // Opt-in (run_ndk_art_test.py --donor): a native thread that attaches after another
         // has detached, and takes a native call from Java.
