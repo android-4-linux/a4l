@@ -838,6 +838,17 @@ bool adopt_split_child() {
 int cmd_run(const std::vector<std::string>& args) {
   namespace r = acl::runtime;
 
+  // Android's GPU drivers link GLSL ES that Mesa's linker refuses, and games
+  // ship it: a uniform declared in two stages at different precisions (a vertex
+  // shader's highp default against a fragment shader's mediump; Zwift's
+  // cube-map shader). Mesa's driconf option allow_glsl_relaxed_es accepts that,
+  // derivatives in ES 1.00 shaders and stages of different ES versions in one
+  // program; nothing else. It helps where mediump stays 32-bit (V3D, llvmpipe);
+  // a driver that lowers mediump to 16 bits (radeonsi) still refuses such a
+  // program on its types. It is read when the app's first display is made; a
+  // value already set wins.
+  ::setenv("allow_glsl_relaxed_es", "true", 0);
+
   std::string apk_path;
   std::string vm_name;
   std::string main_class;

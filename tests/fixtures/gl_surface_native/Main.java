@@ -6,7 +6,8 @@
 // renderer draws in native code, as Zwift's does. On the GL thread the native side asks GL
 // for its version, as an engine does before it picks a renderer, then clears to green each
 // frame. A red banner view lies over the top of the picture, as Zwift lays its text field
-// over the game. Logged as `GLNATIVE: ...`; the test reads the log and a screenshot.
+// over the game. It also reports Mesa's allow_glsl_relaxed_es as its process has it. Logged
+// as `GLNATIVE: ...`; the test reads the log and a screenshot.
 package com.acl.glnative;
 
 import android.app.Activity;
@@ -35,6 +36,7 @@ public class Main extends Activity {
         super.onCreate(b);
         // No title bar, as a game's full-screen theme has: the content fills the window.
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        Log.i(TAG, "GLNATIVE: allow_glsl_relaxed_es=" + System.getenv("allow_glsl_relaxed_es"));
         // Loaded before the GL thread starts, as Zwift's library is.
         System.loadLibrary("glnative");
         final FrameLayout root = new FrameLayout(this);

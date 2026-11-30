@@ -20,6 +20,13 @@
 # its kiosk shell and weston-screenshooter, and a render node. Exits 77 (skip) where any of
 # these is missing.
 #
+# Both modes also check that the app runs with Mesa's allow_glsl_relaxed_es=true, which a4l
+# sets: Android's drivers link a uniform that is highp in the vertex shader and mediump in the
+# fragment shader (each stage's default), as Zwift's cube-map shader has it, and Mesa refuses
+# it without the option. Whether the option then links such a program depends on the driver
+# (V3D and llvmpipe do; radeonsi lowers mediump to 16 bits and still fails on the types), so
+# the program itself is not linked here.
+#
 # Usage: run_gl_native_test.py <a4l> <source_root> <android.jar> [--plane]
 import glob
 import os
@@ -155,6 +162,11 @@ def main() -> int:
         if not m or not m.group(1).startswith("OpenGL ES"):
             got = m.group(1) if m else "nothing"
             sys.stderr.write(f"FAIL: native glGetString(GL_VERSION) gave {got}\n{out[-4000:]}\n")
+            return 1
+        # a4l sets Mesa's allow_glsl_relaxed_es for the app (see the header).
+        if "GLNATIVE: allow_glsl_relaxed_es=true" not in out:
+            sys.stderr.write(f"FAIL: the app runs without allow_glsl_relaxed_es=true\n"
+                             f"{out[-4000:]}\n")
             return 1
         if "GLNATIVE: 60 frames" not in out:
             sys.stderr.write(f"FAIL: the renderer did not draw 60 frames\n{out[-4000:]}\n")
