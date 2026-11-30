@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: signatures and error values from the NDK <media/NdkMediaCodec.h>,
-// <media/NdkMediaFormat.h> and <media/NdkMediaError.h> stable API (AOSP,
-// Apache-2.0). No GPL-3.0 sources.
+// <media/NdkMediaExtractor.h>, <media/NdkMediaFormat.h> and
+// <media/NdkMediaError.h> stable API (AOSP, Apache-2.0). No GPL-3.0 sources.
 //
 // Staged as bionic libmediandk.so. An app's native library that DT_NEEDs it
 // does not load at all without one, and takes with it whatever else the
@@ -807,4 +807,98 @@ AMediaCodec_queueSecureInputBuffer(AMediaCodec* c,
                                    uint32_t flags) {
   (void)c, (void)idx, (void)offset, (void)info, (void)time, (void)flags;
   NO_CODEC("AMediaCodec_queueSecureInputBuffer");
+}
+
+// ── AMediaExtractor: no container reader yet ────────────────────────────────
+// An extractor is made, and takes no source: setDataSource* says the format is
+// unsupported, so it has no tracks and no samples. That is what the NDK gives
+// for a file it cannot read. Without these, a library that imports them does
+// not load: Teams' libSlimCV.so (its camera background effects) does, and with
+// it went libRtmMediaManagerDyn.so, its whole calling engine.
+typedef struct AMediaExtractor {
+  int unused;
+} AMediaExtractor;
+typedef int32_t SeekMode;
+
+EXPORT AMediaExtractor* AMediaExtractor_new(void) {
+  return (AMediaExtractor*)calloc(1, sizeof(AMediaExtractor));
+}
+
+EXPORT media_status_t AMediaExtractor_delete(AMediaExtractor* x) {
+  free(x);
+  return AMEDIA_OK;
+}
+
+EXPORT media_status_t AMediaExtractor_setDataSourceFd(AMediaExtractor* x,
+                                                      int fd,
+                                                      off64_t offset,
+                                                      off64_t length) {
+  (void)fd, (void)offset, (void)length;
+  if (x == NULL)
+    return AMEDIA_ERROR_INVALID_OBJECT;
+  say("AMediaExtractor_setDataSourceFd: no container reader, unsupported");
+  return AMEDIA_ERROR_UNSUPPORTED;
+}
+
+EXPORT media_status_t AMediaExtractor_setDataSource(AMediaExtractor* x,
+                                                    const char* location) {
+  if (x == NULL)
+    return AMEDIA_ERROR_INVALID_OBJECT;
+  say("AMediaExtractor_setDataSource(%s): no container reader, unsupported",
+      location != NULL ? location : "(null)");
+  return AMEDIA_ERROR_UNSUPPORTED;
+}
+
+EXPORT size_t AMediaExtractor_getTrackCount(AMediaExtractor* x) {
+  (void)x;
+  return 0;
+}
+
+EXPORT AMediaFormat* AMediaExtractor_getTrackFormat(AMediaExtractor* x,
+                                                    size_t idx) {
+  (void)x, (void)idx;
+  return NULL;
+}
+
+EXPORT media_status_t AMediaExtractor_selectTrack(AMediaExtractor* x,
+                                                  size_t idx) {
+  (void)idx;
+  return x == NULL ? AMEDIA_ERROR_INVALID_OBJECT
+                   : AMEDIA_ERROR_INVALID_PARAMETER;
+}
+
+EXPORT media_status_t AMediaExtractor_unselectTrack(AMediaExtractor* x,
+                                                    size_t idx) {
+  (void)idx;
+  return x == NULL ? AMEDIA_ERROR_INVALID_OBJECT
+                   : AMEDIA_ERROR_INVALID_PARAMETER;
+}
+
+EXPORT ssize_t AMediaExtractor_readSampleData(AMediaExtractor* x,
+                                              uint8_t* buffer,
+                                              size_t capacity) {
+  (void)x, (void)buffer, (void)capacity;
+  return -1;
+}
+
+EXPORT int AMediaExtractor_getSampleTrackIndex(AMediaExtractor* x) {
+  (void)x;
+  return -1;
+}
+
+EXPORT int64_t AMediaExtractor_getSampleTime(AMediaExtractor* x) {
+  (void)x;
+  return -1;
+}
+
+EXPORT bool AMediaExtractor_advance(AMediaExtractor* x) {
+  (void)x;
+  return false;
+}
+
+EXPORT media_status_t AMediaExtractor_seekTo(AMediaExtractor* x,
+                                             int64_t seekPosUs,
+                                             SeekMode mode) {
+  (void)seekPosUs, (void)mode;
+  return x == NULL ? AMEDIA_ERROR_INVALID_OBJECT : AMEDIA_ERROR_UNSUPPORTED;
 }
