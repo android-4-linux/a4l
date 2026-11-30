@@ -82,7 +82,10 @@ mkdir -p "$DEST/apex/com.android.i18n/javalib" "$DEST/apex/com.android.conscrypt
 cp -u "$X/apex/com.android.i18n/javalib/core-icu4j.jar" "$DEST/apex/com.android.i18n/javalib/" 2>/dev/null
 cp -u "$X/apex/com.android.conscrypt/javalib/conscrypt.jar" "$DEST/apex/com.android.conscrypt/javalib/" 2>/dev/null
 # ICU + tzdata *data* roots (arch-independent) — acl sets ANDROID_I18N_ROOT / ANDROID_TZDATA_ROOT.
-for d in com.android.i18n/etc/icu com.android.tzdata/etc/tz com.android.tzdata/etc/tzdata; do
+# The tzdata module's etc/icu holds ICU's zone rules (icu_tzdata.dat); ICU's own data has none, so
+# without it ICU lists no zones and java.time has no rules for any ZoneId but GMT.
+for d in com.android.i18n/etc/icu com.android.tzdata/etc/tz com.android.tzdata/etc/icu \
+    com.android.tzdata/etc/tzdata; do
   [ -e "$X/$d" ] && { mkdir -p "$DEST/$(dirname "$d")"; cp -ru "$X/$d" "$DEST/$d" 2>/dev/null; }
 done
 

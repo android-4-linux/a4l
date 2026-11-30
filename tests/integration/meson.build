@@ -19,6 +19,15 @@ if py3.found()
     timeout : 60,
   )
 
+  # tools/assemble-arm64-art.sh copies ICU's data and the tzdata module's files, its ICU zone
+  # rules among them, into the arm64 ART tree. A stand-in AOSP tree; runs everywhere.
+  test(
+    'assemble-arm64-art',
+    py3,
+    args : [files('run_assemble_arm64_art_test.py'), meson.project_source_root()],
+    timeout : 120,
+  )
+
   # The bionic struct offsets the per-thread attach path needs (docs/ndk-scope.md). The no-AOSP
   # half runs everywhere and pins that a checkout-less build stays green; the measuring half runs
   # only where $AOSP has bionic sources, and pins the slot ABI + struct bounds — a wrong offset
