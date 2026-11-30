@@ -4,13 +4,19 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 using acl::runtime::host_time_zone;
+using acl::runtime::watch_host_time_zone;
 
 namespace {
 
@@ -84,4 +90,64 @@ TEST_CASE("time zone: link forms", "[time_zone]") {
   const auto elsewhere = d.path / "elsewhere";
   fs::create_symlink("/opt/zones/UTC", elsewhere);
   CHECK(host_time_zone(nullptr, "/nonexistent", elsewhere.string()).empty());
+}
+
+namespace {
+
+// What the watcher reported, shared with its thread, which outlives the test.
+struct Seen {
+  std::mutex m;
+  std::condition_variable cv;
+  std::vector<std::string> zones;
+
+  std::vector<std::string> wait_for(std::size_t n, int seconds = 5) {
+    std::unique_lock<std::mutex> lock(m);
+    cv.wait_for(lock, std::chrono::seconds(seconds),
+                [&] { return zones.size() >= n; });
+    return zones;
+  }
+};
+
+// The link replaced the way timedatectl does it: a new link renamed over it.
+void relink(const fs::path& link, const std::string& zone) {
+  const fs::path next = link.string() + ".new";
+  fs::create_symlink("/usr/share/zoneinfo/" + zone, next);
+  fs::rename(next, link);
+}
+
+}  // namespace
+
+TEST_CASE("time zone: the watcher sees the link change", "[time_zone]") {
+  TempDir d;
+  const auto link = d.path / "localtime";
+  fs::create_symlink("/usr/share/zoneinfo/Asia/Tokyo", link);
+  ::setenv("ACL_TZ_LOCALTIME_PATH", link.c_str(), 1);
+  ::setenv("ACL_TZ_FILE_PATH", (d.path / "timezone").c_str(), 1);
+  auto seen = std::make_shared<Seen>();
+  const bool watching =
+      watch_host_time_zone("Asia/Tokyo", [seen](const std::string& zone) {
+        {
+          std::lock_guard<std::mutex> lock(seen->m);
+          seen->zones.push_back(zone);
+        }
+        seen->cv.notify_all();
+      });
+  ::unsetenv("ACL_TZ_LOCALTIME_PATH");  // the watcher has its paths by now
+  ::unsetenv("ACL_TZ_FILE_PATH");
+  REQUIRE(watching);
+
+  write(d.path / "other", "another file in the directory: not a change\n");
+  relink(link, "Asia/Kolkata");
+  CHECK(seen->wait_for(1) == std::vector<std::string>{"Asia/Kolkata"});
+
+  // Linked again to the zone it names: no second call. Then another zone: one.
+  relink(link, "Asia/Kolkata");
+  relink(link, "Europe/Berlin");
+  CHECK(seen->wait_for(2) ==
+        std::vector<std::string>{"Asia/Kolkata", "Europe/Berlin"});
+
+  // A /etc/timezone written while the link names the zone: the link still wins.
+  write(d.path / "timezone", "America/New_York\n");
+  CHECK(seen->wait_for(3, 1) ==
+        std::vector<std::string>{"Asia/Kolkata", "Europe/Berlin"});
 }

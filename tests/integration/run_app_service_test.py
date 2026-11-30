@@ -136,6 +136,7 @@ CHECKS = [
     "SERVICE: shown visible=true gone=false told=true top=the window",
     "SERVICE: device config=true gles2+=true memory class=true/true",
     "SERVICE: time zone Asia/Tokyo 32400 property Asia/Tokyo",
+    "SERVICE: time zone changed to Asia/Kolkata default Asia/Kolkata 19800 on main=true",
     # a4l says it took a barrier away, and that no window it saw had posted it.
     "acl HostBootstrap: took away a sync barrier left on the main thread",
     "posted by no window a4l saw); 1 so far",
@@ -252,11 +253,18 @@ def main():
         # A location source that needs no daemon: the fixture asks whether location is on.
         # ACL_NET_WIRED_AS_WIFI: a host on a wired network is a Wi-Fi one to the fixture,
         # which then has a WifiInfo to ask for.
+        # The host's zone, Asia/Tokyo, from a link in place of /etc/localtime, which the
+        # fixture moves to another zone while it runs. TZ unset: a4l reads the host's.
+        localtime = os.path.join(work, "localtime")
+        os.symlink("/usr/share/zoneinfo/Asia/Tokyo", localtime)
         env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
-                   ACL_PRESENT_GPU="1", ACL_LOCATION_LATLON="1.5,2.5", TZ="Asia/Tokyo",
+                   ACL_PRESENT_GPU="1", ACL_LOCATION_LATLON="1.5,2.5",
+                   ACL_TZ_LOCALTIME_PATH=localtime,
+                   ACL_TZ_FILE_PATH=os.path.join(work, "no-timezone"),
                    ACL_NET_WIRED_AS_WIFI="1",
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))
+        env.pop("TZ", None)
         p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
                             "--present"], env=env, capture_output=True, text=True, timeout=240)
         out = p.stdout + p.stderr

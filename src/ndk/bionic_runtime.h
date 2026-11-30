@@ -128,6 +128,10 @@ void set_asset_provider(
     void (*free_cb)(void* user, void* buf),
     void* user);
 
+// The host's time zone changed while the app runs: put `zone` in the TZ that
+// bionic's localtime reads, which reloads on its next call.
+void set_bionic_tz(const std::string& zone);
+
 // Bridge the calling thread's NDK ALooper into a Java Looper.
 // `main_looper_bridge_fd` returns an fd (the ALooper's epoll set) that becomes
 // readable whenever a task/timer registered on the ALooper is ready; watch it

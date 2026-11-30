@@ -6901,6 +6901,28 @@ public final class HostBootstrap {
         }
     }
 
+    // The host's time zone changed while the app runs (a4l watches /etc/localtime; called on
+    // its watcher thread). What a device does when the zone is set: persist.sys.timezone names
+    // it, the default zone is computed again from there (setDefault(null) also drops ICU's),
+    // and the app hears ACTION_TIMEZONE_CHANGED with the zone. On the main thread, as there.
+    public static void hostTimeZoneChanged(final String zone) {
+        if (zone == null || !java.util.TimeZone.getTimeZone(zone).getID().equals(zone)) return;
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+            @Override public void run() {
+                try {
+                    android.os.SystemProperties.set("persist.sys.timezone", zone);
+                    java.util.TimeZone.setDefault(null);
+                } catch (Throwable t) {
+                    System.err.println("acl HostBootstrap: time zone change not applied: " + t);
+                    return;
+                }
+                deliverBroadcast(new android.content.Intent(
+                        android.content.Intent.ACTION_TIMEZONE_CHANGED)
+                        .putExtra(android.content.Intent.EXTRA_TIMEZONE, zone));
+            }
+        });
+    }
+
     // What ActivityTaskManagerService.getDeviceConfigurationInfo() answers: the input kinds of
     // the current Configuration and the GLES version. Returning null (the proxy's default) was
     // a NullPointerException in apps that read reqGlEsVersion.

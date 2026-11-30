@@ -92,6 +92,7 @@
 #include "runtime/ndk_audio.h"
 #include "runtime/process_proc_jni.h"
 #include "runtime/test_fling.h"
+#include "runtime/time_zone.h"
 #include "runtime/tone_generator_jni.h"
 #include "runtime/vsync_cap.h"
 #include "svc/svc.h"
@@ -7561,6 +7562,7 @@ class ArtVm final : public JniVm {
     // floor's early returns.
     register_ndk_loadlibrary_override(
         env);  // opt-in (ACL_BIONIC_LINKER); no-op otherwise
+    watch_time_zone(env);  // ahead of the early returns too
     const char* opt = std::getenv("ACL_ART_NATIVE");
     const char* home_c = std::getenv("ACL_ART_HOME");
     if (opt == nullptr || *opt == '\0' || home_c == nullptr ||
@@ -8276,6 +8278,66 @@ class ArtVm final : public JniVm {
     // present, approach A).
     register_present_driver_natives(env);
 #endif
+  }
+
+  // The host's zone changing while the app runs (timedatectl, a desktop's
+  // settings): the app follows it, when a4l chose the zone from the host's. Its
+  // native code through bionic's TZ, a4l's own log through glibc's, and Java
+  // through HostBootstrap, which tells the app as a device does. HostBootstrap
+  // is looked up on the first change, on the watcher thread, so that nothing
+  // here initializes it ahead of bootstrap_host_env.
+  void watch_time_zone(JNIEnv* env) {
+    static std::atomic<bool> started{false};
+    const char* tz = std::getenv("TZ");
+    if (!acl::runtime::time_zone_from_host() || tz == nullptr || *tz == '\0' ||
+        started.exchange(true))
+      return;
+    JavaVM* vm = nullptr;
+    env->GetJavaVM(&vm);
+    const bool watching = acl::runtime::watch_host_time_zone(
+        tz, [vm, boot = jclass{nullptr}, changed = jmethodID{nullptr},
+             looked = false](const std::string& zone) mutable {
+          // TZ is in glibc's environment from the start, so this replaces its
+          // entry and the array is not reallocated under a reader.
+          ::setenv("TZ", zone.c_str(), 1);
+          ::tzset();
+          acl::ndk::set_bionic_tz(zone);
+          JNIEnv* jenv = nullptr;
+          JavaVMAttachArgs args{JNI_VERSION_1_6,
+                                const_cast<char*>("acl-time-zone"), nullptr};
+          // The watcher thread stays attached: it lives as long as the app.
+          if (vm == nullptr ||
+              vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&jenv),
+                                              &args) != JNI_OK)
+            return;
+          if (!looked) {
+            looked = true;
+            if (jclass c = find_class_optional(
+                    jenv, "org/acl/internal/HostBootstrap")) {
+              changed = jenv->GetStaticMethodID(c, "hostTimeZoneChanged",
+                                                "(Ljava/lang/String;)V");
+              if (changed != nullptr)
+                boot = static_cast<jclass>(jenv->NewGlobalRef(c));
+              jenv->DeleteLocalRef(c);
+            }
+            if (jenv->ExceptionCheck() == JNI_TRUE)
+              jenv->ExceptionClear();
+          }
+          if (boot == nullptr)
+            return;  // no HostBootstrap: native code follows, Java keeps its
+          if (jstring z = jenv->NewStringUTF(zone.c_str())) {
+            jenv->CallStaticVoidMethod(boot, changed, z);
+            jenv->DeleteLocalRef(z);
+          }
+          if (jenv->ExceptionCheck() == JNI_TRUE) {
+            jenv->ExceptionDescribe();
+            jenv->ExceptionClear();
+          }
+        });
+    if (watching)
+      log::i(kTag, "time zone: {}, following the host's changes", tz);
+    else
+      log::w(kTag, "time zone: cannot watch the host's; the app keeps {}", tz);
   }
 
   // Run acl's host-ART runtime bootstrap (org.acl.internal.HostBootstrap.init)
