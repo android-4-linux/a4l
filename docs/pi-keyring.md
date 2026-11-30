@@ -79,6 +79,13 @@ used.
 | The keyring is locked and nothing can prompt | memory | `the default keyring is locked and was not unlocked` |
 | The keyring is unlocked | Secret Service | `keystore backend: secret-service (login keyring)` |
 
+When a desktop can show the keyring's unlock prompt, a locked keyring stops the app's start
+until the prompt is answered: the password unlocks it, Cancel leaves keys in memory. The prompt
+comes before the app has a window, so it is in front. There is no time limit: gnome-keyring 48
+aborts when a prompt it shows is dismissed, and keeps one up when the client that asked goes
+away, where the app's window would hide it. On a board with nobody at its screen, set
+`ACL_KEYRING_PROMPT=0`: a4l does not ask, and keys stay in memory.
+
 The second and third lines include the command from step 3. Before a4l checked for these two
 states it chose the Secret Service and every store failed.
 

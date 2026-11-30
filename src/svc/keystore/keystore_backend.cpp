@@ -256,9 +256,21 @@ bool secret_service_reachable() {
   }
   // A locked keyring refuses a store too. Ask for it to be unlocked: a desktop
   // prompts for the password, here instead of at the app's first key. Where
-  // nothing can prompt the keyring stays locked.
+  // nothing can prompt the keyring stays locked. The app's start waits for the
+  // answer, while the prompt is in front: the app has no window yet. There is
+  // no time limit, because a prompt cannot be taken back once shown:
+  // gnome-keyring 48 aborts when one it shows is dismissed
+  // (gkd-secret-unlock.c: assertion !self->current), and keeps it up when the
+  // client that asked goes away, where the app's window then hides it and the
+  // password is typed into the app. A board with nobody at its screen sets
+  // ACL_KEYRING_PROMPT=0 and is not asked.
   bool locked = secret_collection_get_locked(def) != FALSE;
-  if (locked) {
+  const char* prompt = std::getenv("ACL_KEYRING_PROMPT");
+  if (locked && prompt != nullptr && std::string(prompt) == "0") {
+    log::i(kTag,
+           "the default keyring is locked; not asking to unlock it "
+           "(ACL_KEYRING_PROMPT=0)");
+  } else if (locked) {
     GList* objects = g_list_append(nullptr, def);
     GList* unlocked = nullptr;
     secret_service_unlock_sync(svc, objects, nullptr, &unlocked, nullptr);
