@@ -3582,9 +3582,27 @@ public final class HostBootstrap {
     // e.g. FDroidApp.INSTANCE). ActivityThread normally does this; we construct it, bind an app
     // Context, and call onCreate. Returns the Application (acl also sets it as Activity.mApplication
     // so getApplication()/getApplicationContext() work). appClass empty → a bare Application.
+    // The app's temporary files go in its cache directory, as ActivityThread.handleBindApplication
+    // sets them: java.io.tmpdir for Java, TMPDIR for native code. Left as the host's /tmp, a
+    // DexFile.loadDex into it was refused ("Optimized data directory /tmp is not owned by the
+    // current user"), and Netflix's start-up, which unpacks its code there, failed.
+    private static void useCacheDirForTemp(android.content.Context c) {
+        try {
+            final java.io.File cache = c.getCacheDir();
+            if (cache == null) return;
+            cache.mkdirs();
+            final String dir = cache.getAbsolutePath();
+            System.setProperty("java.io.tmpdir", dir);
+            android.system.Os.setenv("TMPDIR", dir, true);
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: no cache directory for temporary files: " + t);
+        }
+    }
+
     public static android.app.Application createApplication(String appClass, String apkPath,
             String frameworkResPath, String pkg) throws Exception {
         android.content.Context base = newAppContext(apkPath, frameworkResPath, pkg);
+        useCacheDirForTemp(base);
         // Construct the app's Application, falling back to a bare Application if the declared
         // class can't be instantiated — so getApplication() is ALWAYS a real object.
         android.app.Application app = null;
