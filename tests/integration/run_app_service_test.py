@@ -142,6 +142,7 @@ CHECKS = [
     "SERVICE: managed: restrictions 0, ignoring battery optimizations false",
     "SERVICE: component factory made the application=true the launcher=true"
     " a started activity=true",
+    "SERVICE: webview package before one is made: com.android.webview",
     # a4l says it took a barrier away, and that no window it saw had posted it.
     "acl HostBootstrap: took away a sync barrier left on the main thread",
     "posted by no window a4l saw); 1 so far",

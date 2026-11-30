@@ -335,6 +335,27 @@ public final class HostBootstrap {
     // WebViewFactory.sProviderInstance directly — getProvider() then returns it and never touches the
     // update service. The 96MB libwebviewchromium.so loads through acl's bionic linker (ACL_BIONIC_LINKER).
     // Opt-in (unset -> no-op), and eager: an app that wants WebView pays the load; others are untouched.
+    // The vendored WebView APK as an installed package; libDir is where its engine was extracted,
+    // null before it is.
+    static android.content.pm.PackageInfo webViewPackageInfo(String apkPath, java.io.File libDir) {
+        android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
+        pi.packageName = "com.android.webview";
+        pi.versionName = "120.0.0.0";
+        try { pi.setLongVersionCode(541412306L); } catch (Throwable ignored) { pi.versionCode = 541412306; }
+        android.content.pm.ApplicationInfo ai = new android.content.pm.ApplicationInfo();
+        ai.packageName = "com.android.webview";
+        // AwBrowserProcess reads className.toLowerCase().contains("monochrome") to pick the WebView
+        // variant; the standalone SystemWebView's Application class (no "monochrome") => standalone.
+        ai.className = "org.chromium.android_webview.nonembedded.WebViewApkApplication";
+        ai.sourceDir = apkPath;
+        ai.publicSourceDir = apkPath;
+        if (libDir != null) ai.nativeLibraryDir = libDir.getAbsolutePath();
+        ai.metaData = new android.os.Bundle();
+        ai.metaData.putString("com.android.webview.WebViewLibrary", "libwebviewchromium.so");
+        pi.applicationInfo = ai;
+        return pi;
+    }
+
     private static boolean sWebViewInstalled;
     static android.content.pm.PackageInfo sWebViewPackageInfo;  // the vendored WebView pkg (AppPackageManager)
     static synchronized void installWebViewProvider() {
@@ -360,6 +381,13 @@ public final class HostBootstrap {
                     ifaceCls.getClassLoader(), new Class<?>[]{ifaceCls},
                     new LazyWebViewProvider(apkPath));
             setStaticField(Class.forName("android.webkit.WebViewFactory"), "sProviderInstance", proxy);
+            // The installed WebView package, before the engine loads: WebView.getCurrentWebViewPackage
+            // reads WebViewFactory's loaded package, and with no update service to ask after it,
+            // said null until a WebView was first made. An app asks before it makes one: Microsoft's
+            // OneAuth (Teams' sign-in) took null for "WebView is not installed" and gave up. The
+            // full PackageInfo replaces this one when the engine loads.
+            setStaticField(Class.forName("android.webkit.WebViewFactory"), "sPackageInfo",
+                    webViewPackageInfo(apkPath, null));
             System.err.println("acl WebView: lazy provider armed (chromium loads on first WebView use)");
         } catch (Throwable t) {
             System.err.println("acl WebView: lazy provider arm failed: " + t);
@@ -468,21 +496,7 @@ public final class HostBootstrap {
             load0.invoke(Runtime.getRuntime(), factoryCls, soFile.getAbsolutePath());
             // The provider ctor reads WebViewFactory.getLoadedPackageInfo() (= sPackageInfo), which the
             // bypassed getWebViewContextAndSetProvider() would have set. Build one for the WebView APK.
-            android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
-            pi.packageName = "com.android.webview";
-            pi.versionName = "120.0.0.0";
-            try { pi.setLongVersionCode(541412306L); } catch (Throwable ignored) { pi.versionCode = 541412306; }
-            android.content.pm.ApplicationInfo ai = new android.content.pm.ApplicationInfo();
-            ai.packageName = "com.android.webview";
-            // AwBrowserProcess reads className.toLowerCase().contains("monochrome") to pick the WebView
-            // variant; the standalone SystemWebView's Application class (no "monochrome") => standalone.
-            ai.className = "org.chromium.android_webview.nonembedded.WebViewApkApplication";
-            ai.sourceDir = apkPath;
-            ai.publicSourceDir = apkPath;
-            ai.nativeLibraryDir = libDir.getAbsolutePath();
-            ai.metaData = new android.os.Bundle();
-            ai.metaData.putString("com.android.webview.WebViewLibrary", "libwebviewchromium.so");
-            pi.applicationInfo = ai;
+            android.content.pm.PackageInfo pi = webViewPackageInfo(apkPath, libDir);
             sWebViewPackageInfo = pi;  // so AppPackageManager can resolve "com.android.webview"
             Class<?> wvf0 = Class.forName("android.webkit.WebViewFactory");
             setStaticField(wvf0, "sPackageInfo", pi);

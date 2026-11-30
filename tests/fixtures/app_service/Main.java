@@ -1060,6 +1060,7 @@ public class Main extends Activity {
             case 34: ownFiles(); break;
             case 35: managedAndPower(); break;
             case 36: componentFactory(); break;
+            case 37: webViewPackage(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1552,6 +1553,23 @@ public class Main extends Activity {
                 + " the launcher=" + launcher + " a started activity=" + started;
         log(line);
         expect(app && launcher && started, "component factory");
+        next();
+    }
+
+    // 37. The installed WebView package, asked before any WebView is made, as Microsoft's
+    //     OneAuth asks before it shows its sign-in page. a4l said none until a WebView was made,
+    //     and Teams' sign-in gave up ("WebView is not installed").
+    void webViewPackage() {
+        String name;
+        try {
+            final android.content.pm.PackageInfo pi = android.webkit.WebView.getCurrentWebViewPackage();
+            name = pi == null ? "none" : pi.packageName;
+        } catch (Throwable t) {
+            name = t.getClass().getSimpleName();
+        }
+        final String line = "webview package before one is made: " + name;
+        log(line);
+        expect(line.endsWith("com.android.webview"), "webview package");
         next();
     }
 
