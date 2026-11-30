@@ -72,6 +72,8 @@ cat >"$OUT/ndktest.c" <<'EOF'
 #include <SLES/OpenSLES_Android.h>
 typedef struct ALooper ALooper;
 JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_00024Nested_nestedAnswer(JNIEnv* e, jclass c) { return 77; }
+JNIEXPORT jint JNICALL
 Java_com_acl_ndktest_Main_nativeAnswer(JNIEnv* e, jclass c) {
   __android_log_print(ANDROID_LOG_INFO, "ndktest", "nativeAnswer called");
   return 42;

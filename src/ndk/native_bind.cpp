@@ -335,8 +335,30 @@ std::string class_binary_name(const char* tail) {
       out += '_';
       ++i;
     }  // escaped underscore
-    else if (nx >= '0' && nx <= '3')
-      return "";  // ';'/'['/unicode in a class name: not ours
+    else if (nx == '0') {
+      // "_0xxxx": a character by its UTF-16 unit. A nested class's '$' is
+      // "_00024" (LogManagerProvider$LogManagerImpl); it was taken for no
+      // class, and the natives Microsoft's telemetry SDK declares there were
+      // never bound. ASCII only, as mangle() writes it.
+      unsigned unit = 0;
+      if (i + 6 > cls.size())
+        return "";
+      for (std::size_t h = i + 2; h < i + 6; ++h) {
+        const char d = cls[h];
+        const int v = d >= '0' && d <= '9'   ? d - '0'
+                      : d >= 'a' && d <= 'f' ? d - 'a' + 10
+                      : d >= 'A' && d <= 'F' ? d - 'A' + 10
+                                             : -1;
+        if (v < 0)
+          return "";
+        unit = unit * 16 + static_cast<unsigned>(v);
+      }
+      if (unit == 0 || unit >= 0x80)
+        return "";
+      out += static_cast<char>(unit);
+      i += 5;
+    } else if (nx >= '2' && nx <= '3')
+      return "";  // ';'/'[' in a class name: not ours
     else
       out += '.';  // package separator
   }
