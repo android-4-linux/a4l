@@ -577,6 +577,26 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  // Sensor mode: acl's NDK sensor calls from the bionic .so, as a Unity engine
+  // makes them when it loads -- see Java_com_acl_ndktest_Main_sensorTest in
+  // tools/build-ndk-repro.sh for what 66 means.
+  if (std::string(argv[2]) == "--sensor") {
+    void* fn = rt->symbol(h, "Java_com_acl_ndktest_Main_sensorTest");
+    if (!fn) {
+      std::fprintf(stderr, "sensorTest not in the target\n");
+      return 1;
+    }
+    int r;
+    {
+      acl::ndk::BionicRuntime::RunScope scope(*rt);
+      r = reinterpret_cast<int (*)(void*, void*)>(fn)(nullptr, nullptr);
+    }
+    std::printf(
+        "acl-ndk-probe: NDK sensor list, sensor and queue calls = %d %s\n", r,
+        r == 66 ? "(PASS)" : "(FAIL)");
+    return r == 66 ? 0 : 1;
+  }
+
   // Looper mode: drive acl's libandroid.so (ALooper) from the bionic .so, the
   // way a real engine does — see Java_com_acl_ndktest_Main_looperTest in
   // tools/build-ndk-repro.sh for what 55 means.

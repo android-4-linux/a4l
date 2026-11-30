@@ -581,6 +581,45 @@ Java_com_acl_ndktest_Main_looperTest(JNIEnv* e, jclass c) {
   if (r != 7 || out_fd != fds[0] || !(out_events & 1) || out_data != (void*)0x1234) return -7;
   return 55;
 }
+// Exercises acl's NDK sensor API (android/sensor.h) the way Unity's libunity.so does when it
+// starts: list the sensors, ask each one's name, vendor, type and resolution, and check an event
+// queue for events. acl has no sensors on this path (the Java SensorManager has them), so the
+// list is empty and the queue has nothing; each call must exist and say so. Returns 66.
+typedef struct ASensorManager ASensorManager;
+typedef struct ASensor ASensor;
+typedef struct ASensorEventQueue ASensorEventQueue;
+typedef ASensor const* const* ASensorList;
+extern ASensorManager* ASensorManager_getInstance(void);
+extern int ASensorManager_getSensorList(ASensorManager* m, ASensorList* list);
+extern const ASensor* ASensorManager_getDefaultSensor(ASensorManager* m, int type);
+extern ASensorEventQueue* ASensorManager_createEventQueue(ASensorManager* m, ALooper* l,
+                                                          int ident,
+                                                          int (*cb)(int, int, void*),
+                                                          void* data);
+extern int ASensorManager_destroyEventQueue(ASensorManager* m, ASensorEventQueue* q);
+extern int ASensorEventQueue_hasEvents(ASensorEventQueue* q);
+extern const char* ASensor_getName(const ASensor* s);
+extern const char* ASensor_getVendor(const ASensor* s);
+extern int ASensor_getType(const ASensor* s);
+extern float ASensor_getResolution(const ASensor* s);
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_sensorTest(JNIEnv* e, jclass c) {
+  ASensorManager* m = ASensorManager_getInstance();
+  if (!m) return -1;
+  ASensorList list = NULL;
+  if (ASensorManager_getSensorList(m, &list) != 0 || list == NULL) return -2;
+  if (ASensorManager_getDefaultSensor(m, 1 /*ASENSOR_TYPE_ACCELEROMETER*/) != NULL) return -3;
+  ASensorEventQueue* q = ASensorManager_createEventQueue(m, ALooper_prepare(1), 3, NULL, NULL);
+  if (!q) return -4;
+  const int has = ASensorEventQueue_hasEvents(q);
+  ASensorManager_destroyEventQueue(m, q);
+  if (has != 0) return -5;
+  // A sensor the list gave none of, as getDefaultSensor's NULL: named nothing, of no type.
+  if (ASensor_getType(NULL) != -1 /*ASENSOR_TYPE_INVALID*/ || ASensor_getName(NULL) == NULL ||
+      ASensor_getVendor(NULL) == NULL || ASensor_getResolution(NULL) != 0.0f)
+    return -6;
+  return 66;
+}
 // Exercises the JNIEnv/JavaVM boundary: GetEnv (VM up-call) then GetVersion/FindClass/
 // RegisterNatives (Env up-calls), each crossing bionic->glibc. Returns JNI_VERSION_1_6.
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
