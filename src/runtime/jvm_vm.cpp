@@ -7562,7 +7562,8 @@ class ArtVm final : public JniVm {
     // floor's early returns.
     register_ndk_loadlibrary_override(
         env);  // opt-in (ACL_BIONIC_LINKER); no-op otherwise
-    watch_time_zone(env);  // ahead of the early returns too
+    // Ahead of the early returns: every path follows the host's zone.
+    watch_time_zone(env);
     const char* opt = std::getenv("ACL_ART_NATIVE");
     const char* home_c = std::getenv("ACL_ART_HOME");
     if (opt == nullptr || *opt == '\0' || home_c == nullptr ||
