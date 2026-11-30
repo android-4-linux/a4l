@@ -468,6 +468,18 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The same app with ACL_SURFACEVIEW=plane: on the View-tree present with its GL on the
+    # plane, so the banner view over the picture is drawn, as a game's text field over its
+    # screen must be. SKIPs where gl-surfaceview-native-gl does.
+    test(
+      'gl-surfaceview-native-gl-plane',
+      py3,
+      args : [files('run_gl_native_test.py'), acl_exe, meson.project_source_root(),
+              framework_android_jar, '--plane'],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # Offscreen GL through android.opengl.EGL14 on the default display, as a player's
     # placeholder surface sets it up, where Mesa's default platform has no server running and
     # where there is no display server at all. Needs host ART, Mesa and a render node; SKIPs

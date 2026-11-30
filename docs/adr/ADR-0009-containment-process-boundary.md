@@ -347,7 +347,10 @@ Not covered:
 - **Which `SurfaceView` is video** is decided at launch from its class: the platform
   `SurfaceView` itself and `VideoView` are video, any other subclass is GL. An app that renders
   GL from native code into a plain `SurfaceView` is taken for video; `ACL_SURFACEVIEW=gl`
-  overrides. This is not the split's; it is the same single-process.
+  overrides. A GL view at launch gets the GL present, which draws none of the app's other
+  views; `ACL_SURFACEVIEW=plane` puts its GL on the plane under them instead, for a game that
+  lays a view over its picture (Zwift's text field). This is not the split's; it is the same
+  single-process.
 
 Two limits found while building this were fixed after it, in both modes: a `SurfaceView` over
 an opaque background showed no video, and a `SurfaceView` present at launch was taken for a GL

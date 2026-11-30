@@ -7649,13 +7649,26 @@ public final class HostBootstrap {
     // the GL present, where the whole window is the GL surface. Any other SurfaceView is a
     // video surface: the app stays on the View-tree present and the SurfaceView gets a decoder
     // Surface when it is laid out (maybeInjectVideoSurface).
+    //
+    // The GL present draws none of the app's other views. A game that shows one over its
+    // picture is not seen doing it: Zwift edits text in an EditText it lays over the game,
+    // and what is typed shows only once the field is left. ACL_SURFACEVIEW=plane keeps such
+    // an app on the View-tree present, with its GL on the plane under the views
+    // (maybeInjectGlPlane), as for a GL view in an Activity after the first.
     public static boolean hasGlSurfaceView(android.view.View v) {
         android.view.SurfaceView sv = findSurfaceView(v);
         if (sv == null) return false;
         boolean gl = isGlSurfaceView(sv);
+        boolean present = gl && !glOnPlane();
         android.util.Log.i("acl", "SurfaceView at launch: " + sv.getClass().getName()
-                + (gl ? " -> GL present" : " -> video surface on the View-tree present"));
-        return gl;
+                + (present ? " -> GL present"
+                        : gl ? " -> GL on the plane under the View-tree present"
+                        : " -> video surface on the View-tree present"));
+        return present;
+    }
+
+    static boolean glOnPlane() {
+        return "plane".equals(System.getenv("ACL_SURFACEVIEW"));
     }
 
     // Nothing at launch says what an app will do with a SurfaceView, so the class decides.
@@ -7664,9 +7677,10 @@ public final class HostBootstrap {
     // platform class itself, or VideoView. So android.view.SurfaceView exactly, and VideoView,
     // are video; any other subclass is GL. An app that renders GL into a plain SurfaceView
     // from native code is the case this gets wrong; ACL_SURFACEVIEW=gl (or =video) overrides.
+    // =plane is GL too, on the plane rather than the GL present (hasGlSurfaceView).
     static boolean isGlSurfaceView(android.view.SurfaceView sv) {
         String mode = System.getenv("ACL_SURFACEVIEW");
-        if ("gl".equals(mode)) return true;
+        if ("gl".equals(mode) || "plane".equals(mode)) return true;
         if ("video".equals(mode)) return false;
         if (sv instanceof android.widget.VideoView) return false;
         return sv.getClass() != android.view.SurfaceView.class;

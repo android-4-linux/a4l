@@ -5,13 +5,17 @@
 // A game's screen: a GLSurfaceView whose context Java's EGL makes current, and whose
 // renderer draws in native code, as Zwift's does. On the GL thread the native side asks GL
 // for its version, as an engine does before it picks a renderer, then clears to green each
-// frame. Logged as `GLNATIVE: ...`; the test reads the log and a screenshot.
+// frame. A red banner view lies over the top of the picture, as Zwift lays its text field
+// over the game. Logged as `GLNATIVE: ...`; the test reads the log and a screenshot.
 package com.acl.glnative;
 
 import android.app.Activity;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
 import android.widget.FrameLayout;
 
 import javax.microedition.khronos.egl.EGLConfig;
@@ -29,6 +33,8 @@ public class Main extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // No title bar, as a game's full-screen theme has: the content fills the window.
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
         // Loaded before the GL thread starts, as Zwift's library is.
         System.loadLibrary("glnative");
         final FrameLayout root = new FrameLayout(this);
@@ -48,6 +54,9 @@ public class Main extends Activity {
             }
         });
         root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        final View banner = new View(this);
+        banner.setBackgroundColor(0xFFC02020);
+        root.addView(banner, new FrameLayout.LayoutParams(-1, 96, Gravity.TOP));
         setContentView(root);
     }
 }

@@ -7,15 +7,20 @@
 # the app's native GL had none: glGetString(GL_VERSION) was null, and Zwift crashed on it.
 #
 # The fixture's renderer asks for the version natively, then clears to green natively each
-# frame. The test starts a headless Weston, runs the fixture with --present (the GL present
-# path a GLSurfaceView filling the window takes), and checks the version, the frames, and a
-# screenshot that is green.
+# frame; a red banner view lies over the top of it. The test starts a headless Weston, runs
+# the fixture with --present (the GL present path a GLSurfaceView filling the window takes),
+# and checks the version, the frames, and a screenshot that is green.
+#
+# --plane: the same with ACL_SURFACEVIEW=plane, which keeps the app on the View-tree present
+# with its GL on the plane under the views. The GL present draws no view over the picture, so
+# a game's text field over it (Zwift's) was not seen; here the banner must show, red over the
+# green.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain and a built bionic, Weston with
 # its kiosk shell and weston-screenshooter, and a render node. Exits 77 (skip) where any of
 # these is missing.
 #
-# Usage: run_gl_native_test.py <a4l> <source_root> <android.jar>
+# Usage: run_gl_native_test.py <a4l> <source_root> <android.jar> [--plane]
 import glob
 import os
 import re
@@ -29,13 +34,17 @@ from run_gl_surfaceview_test import H, TOLERANCE, W, first, shot, start_weston
 from run_video_plane_test import skip
 
 GREEN = (0x20, 0xC0, 0x20)
+RED = (0xC0, 0x20, 0x20)
+BANNER = 96
 
 
 def main() -> int:
-    if len(sys.argv) != 4:
-        sys.stderr.write("usage: run_gl_native_test.py <a4l> <src_root> <android.jar>\n")
+    plane = "--plane" in sys.argv[4:]
+    if len(sys.argv) != 4 + int(plane):
+        sys.stderr.write("usage: run_gl_native_test.py <a4l> <src_root> <android.jar> "
+                         "[--plane]\n")
         return 2
-    acl, src_root, android_jar = sys.argv[1:]
+    acl, src_root, android_jar = sys.argv[1:4]
     home = os.environ.get("ACL_ART_HOME", "")
     if not home or not os.path.isdir(home):
         return skip("ACL_ART_HOME not set")
@@ -117,6 +126,8 @@ def main() -> int:
         env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="90", ACL_BIN=acl,
                    ACL_PRESENT_GPU="1", XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))
+        if plane:
+            env["ACL_SURFACEVIEW"] = "plane"
         app = subprocess.Popen([os.path.join(tools, "run-apk.sh"), apk,
                                 "--verify=off", "--present"], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -136,8 +147,9 @@ def main() -> int:
         out = "".join(lines)
         if app.poll() == 77:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
-        if "-> GL present" not in out:
-            sys.stderr.write(f"FAIL: the view did not take the GL present path\n{out[-4000:]}\n")
+        path = "-> GL on the plane under the View-tree present" if plane else "-> GL present"
+        if path not in out:
+            sys.stderr.write(f"FAIL: the view did not take the path '{path}'\n{out[-4000:]}\n")
             return 1
         m = re.search(r"GLNATIVE: version (.*)", out)
         if not m or not m.group(1).startswith("OpenGL ES"):
@@ -155,16 +167,21 @@ def main() -> int:
         if (w, h) != (W, H):
             sys.stderr.write(f"FAIL: the screen is {w}x{h}, not {W}x{H}\n")
             return 1
+        want = [((W // 2, H // 2), GREEN), ((W // 8, BANNER + 40), GREEN),
+                ((7 * W // 8, 7 * H // 8), GREEN)]
+        if plane:
+            want.append(((W // 2, BANNER // 2), RED))
         wrong = []
-        for x, y in ((W // 2, H // 2), (W // 8, H // 8), (7 * W // 8, 7 * H // 8)):
+        for (x, y), colour in want:
             got = tuple(px[(y * w + x) * 3:(y * w + x) * 3 + 3])
-            if any(abs(g - c) > TOLERANCE for g, c in zip(got, GREEN)):
-                wrong.append(f"{x},{y} is {got}, not {GREEN}")
+            if any(abs(g - c) > TOLERANCE for g, c in zip(got, colour)):
+                wrong.append(f"{x},{y} is {got}, not {colour}")
         if wrong:
             sys.stderr.write("FAIL: " + "; ".join(wrong) + f"\n{out[-4000:]}\n")
             return 1
         sys.stdout.write(f"OK: native GL on a GLSurfaceView's context: {m.group(1)}, "
-                         "60 frames, green on screen\n")
+                         "60 frames, green on screen"
+                         + (", the banner view over it (plane)" if plane else "") + "\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
