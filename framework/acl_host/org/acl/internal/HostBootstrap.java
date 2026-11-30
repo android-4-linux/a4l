@@ -5154,6 +5154,22 @@ public final class HostBootstrap {
             if (!android.app.Activity.class.isAssignableFrom(cls)) return false;
             a = instantiateActivity(cls, intent);
             prev = sTask.peek();
+            // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK: the Activities already in the task
+            // are finished and the new one becomes its root. An app's router screen starts its
+            // home screen this way; kept underneath, the router would come back when home finishes.
+            // android:noHistory (or FLAG_ACTIVITY_NO_HISTORY): the Activity the new one covers is
+            // finished rather than kept. Pandora's startup screen is one.
+            // Which ones is settled now, before the new one is made, as Android does: what the
+            // new one starts while it is being made is kept. Teams' setup screen, started with
+            // CLEAR_TASK, starts the home screen from its onCreate and finishes; with the task
+            // cleared afterwards, the home screen went too, and with nothing left the app ended.
+            final int clearTask = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                    | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
+            final boolean clear = (flags & clearTask) == clearTask;
+            final java.util.List<ActivityRecord> gone = new java.util.ArrayList<ActivityRecord>();
+            for (ActivityRecord r : sTask) {
+                if (clear || (r == prev && noHistory(r.activity))) gone.add(r);
+            }
             if (prev != null) pause(prev);  // pause the outgoing before the new resumes
             // attachActivityContext (not attachActivity) also sets mApplication, so getApplication()
             // is non-null before onCreate -- androidx ComponentActivity.getDefaultViewModelProvider
@@ -5191,23 +5207,11 @@ public final class HostBootstrap {
             // The outgoing one is stopped once the new one shows, unless the new one is
             // translucent: then it stays on screen under it, paused.
             syncShown();
-            // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK: the Activities already in the task
-            // are finished and the new one becomes its root. An app's router screen starts its
-            // home screen this way; kept underneath, the router would come back when home finishes.
-            // android:noHistory (or FLAG_ACTIVITY_NO_HISTORY): the Activity the new one covers is
-            // finished rather than kept. Pandora's startup screen is one.
-            final int clearTask = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                    | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
-            final boolean clear = (flags & clearTask) == clearTask;
-            final java.util.List<ActivityRecord> gone = new java.util.ArrayList<ActivityRecord>();
-            for (ActivityRecord r : sTask) {
-                if (r.activity == a) continue;
-                if (clear || (r == prev && noHistory(r.activity))) gone.add(r);
-            }
-            // Each is finished the way its own finish() would: on a later turn of the main loop.
+            // Each one settled above and still in the task is finished the way its own finish() would: on a later turn of the main loop.
             // The Activity that called startActivity is often still inside its onCreate (a
             // router screen), and its remaining lifecycle calls must not land on a destroyed one.
             for (ActivityRecord r : gone) {
+                if (!sTask.contains(r)) continue;  // finished meanwhile
                 System.out.println("acl activity-stack: clearing "
                         + r.activity.getClass().getName()
                         + (clear ? " (clear task)" : " (no history)"));
