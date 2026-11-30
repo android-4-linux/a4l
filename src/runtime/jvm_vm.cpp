@@ -285,6 +285,7 @@ jlong st_handle_of(JNIEnv* env, jobject surface_texture) {
 // Mesa's raw swap would skip.
 extern "C" void acl_gl_run_on_donor(void (*fn)(void*),
                                     void* arg);  // bionic_runtime.cpp
+extern "C" int acl_gl_native_wired(void);        // bionic_runtime.cpp
 extern "C" void acl_sensor_kbd_tilt(float nx,
                                     float ny);  // svc/sensor (ACL_TILT_KEYS)
 bool st_readback_and_swap(void* egl_surface) {
@@ -425,6 +426,22 @@ void gl_plane_surface_destroyed(void* egl_surface) {
   if (egl_surface != nullptr && g_gl_plane.window != nullptr &&
       g_gl_plane.window->egl_surface() == egl_surface)
     g_gl_plane.window->surrender_egl_surface();
+}
+
+// The GL present session's window (a GLSurfaceView's, on the toplevel) in an
+// app whose native code has the bionic GL forwarders: Java's EGL makes the
+// context current there and the app's native code draws with it (Zwift asks
+// glGetString first and crashes on a null). Native GL looks for the context on
+// the thread's donor, so it is bound there. A --split child's window is
+// swapped on the GL thread's own thread pointer (split_gl_swap) and is left
+// alone. An app that loads its GL library after the context is current is not
+// routed this way.
+bool is_gl_present_native_surface(void* egl_surface) {
+  if (egl_surface == nullptr || acl_gl_native_wired() == 0)
+    return false;
+  std::lock_guard<std::mutex> lk(g_gl_session.mtx);
+  return !g_gl_session.split && g_gl_session.window != nullptr &&
+         g_gl_session.window->egl_surface() == egl_surface;
 }
 
 bool is_gl_plane_surface(void* egl_surface) {
@@ -8877,9 +8894,11 @@ class ArtVm final : public JniVm {
              st_readback_and_swap(egl_surface);
     };
     // Surfaces whose context is bound where the app's native GL looks for
-    // it: a producer's, and a SurfaceView's window under the view tree.
+    // it: a producer's, a SurfaceView's window under the view tree, and the
+    // GL present window of an app with native GL.
     hooks.is_surfacetexture_surface = [](void* egl_surface, void*) -> bool {
-      if (is_gl_plane_surface(egl_surface))
+      if (is_gl_plane_surface(egl_surface) ||
+          is_gl_present_native_surface(egl_surface))
         return true;
       std::lock_guard<std::mutex> lk(g_st_gl_mtx);
       return g_st_gl_producers.find(egl_surface) != g_st_gl_producers.end();

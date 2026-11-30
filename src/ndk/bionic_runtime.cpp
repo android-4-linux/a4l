@@ -2290,6 +2290,11 @@ extern "C" void acl_gl_donor_route_set(int on) {
       return;
     }
 }
+// Whether the app's native GL goes through the bionic forwarders: their donor
+// picker is found once the forwarder libraries load.
+extern "C" int acl_gl_native_wired(void) {
+  return g_gl_pick_donor != nullptr ? 1 : 0;
+}
 extern "C" int acl_gl_donor_route_get(void) {
   const std::uintptr_t glibc = tp_read();
   for (std::uintptr_t r : g_gl_route)
@@ -2402,6 +2407,9 @@ extern "C" void acl_gl_run_on_donor(void (*fn)(void*), void* arg) {
 }
 extern "C" void acl_gl_donor_route_set(int) {}
 extern "C" int acl_gl_donor_route_get(void) {
+  return 0;
+}
+extern "C" int acl_gl_native_wired(void) {
   return 0;
 }
 // No bionic thread exists to pair, and nothing reads the hooks: the
