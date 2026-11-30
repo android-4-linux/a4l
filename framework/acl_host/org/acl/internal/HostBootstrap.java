@@ -4986,19 +4986,23 @@ public final class HostBootstrap {
             final ActivityRecord rec = sTask.peek();
             final boolean own = rec != null && rec.activity == a;
             if (own) rec.created = false;
-            invokeActivityLifecycle(a, "onCreate", android.os.Bundle.class, null);
-            // Cleared from the task inside its own onCreate, by starting another Activity
-            // with FLAG_ACTIVITY_CLEAR_TOP: it has been destroyed, and is not started,
-            // resumed or shown. What it started is on top and on screen.
-            if (own && !sTask.contains(rec)) {
-                android.util.Log.i("acl", "launchInternalActivity: " + targetCls
-                        + " cleared during onCreate");
-                return true;
+            // Each step but onCreate is skipped once the Activity has been cleared from the
+            // task inside an earlier one, by starting another Activity with
+            // FLAG_ACTIVITY_CLEAR_TOP: it has been destroyed, and is not started, resumed or
+            // shown. What it started is on top and on screen. A launch screen that takes the
+            // app's links passes one on that way from onStart (Waze's), and was resumed
+            // destroyed: its launch failed, and the link was dropped.
+            final String[] steps = {"onCreate", "onStart", "onPostCreate", "onResume"};
+            for (String step : steps) {
+                if ("onStart".equals(step) && own) rec.created = true;
+                final boolean bundle = "onCreate".equals(step) || "onPostCreate".equals(step);
+                invokeActivityLifecycle(a, step, bundle ? android.os.Bundle.class : null, null);
+                if (own && !sTask.contains(rec)) {
+                    android.util.Log.i("acl", "launchInternalActivity: " + targetCls
+                            + " cleared during " + step);
+                    return true;
+                }
             }
-            if (own) rec.created = true;
-            invokeActivityLifecycle(a, "onStart", null, null);
-            invokeActivityLifecycle(a, "onPostCreate", android.os.Bundle.class, null);
-            invokeActivityLifecycle(a, "onResume", null, null);
             ensureResumed(a);
             android.view.Window w = a.getWindow();
             android.view.View decor = w != null ? w.getDecorView() : null;

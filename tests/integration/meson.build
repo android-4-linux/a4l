@@ -449,6 +449,19 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # A screen that takes the app's links passes one on to the main screen with
+    # FLAG_ACTIVITY_CLEAR_TOP from its onStart, then from its onResume: the main screen is
+    # given each link, and the cleared screen gets no call after onDestroy and is not put on
+    # screen. Starts a headless Weston for itself. Needs host ART; SKIPs otherwise, which
+    # includes CI.
+    test(
+      'link-hop',
+      py3,
+      args : [files('run_link_hop_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # A SurfaceView that asks to be over its window and is clear where it draws nothing,
     # in a translucent Activity (a Flutter screen with a clear background): the screen
     # underneath shows there, read off a headless Weston's screen. Needs what
