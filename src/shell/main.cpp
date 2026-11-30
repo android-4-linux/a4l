@@ -43,6 +43,7 @@
 #include "pkg/apk_verify.h"
 #include "pkg/art_profile.h"
 #include "pkg/manifest.h"
+#include "runtime/time_zone.h"
 #include "runtime/vm.h"
 #include "wm/present.h"
 #include "wm/split_present.h"
@@ -848,6 +849,15 @@ int cmd_run(const std::vector<std::string>& args) {
   // program on its types. It is read when the app's first display is made; a
   // value already set wins.
   ::setenv("allow_glsl_relaxed_es", "true", 0);
+
+  // The app's clock: bionic takes the zone from TZ, and HostBootstrap gives it
+  // to libcore from there. Neither has the device's settings, and both fell
+  // back to GMT. Set from the host's zone unless TZ already says.
+  if (const char* tz = std::getenv("TZ"); tz == nullptr || *tz == '\0') {
+    const std::string zone = acl::runtime::host_time_zone(nullptr);
+    if (!zone.empty())
+      ::setenv("TZ", zone.c_str(), 1);
+  }
 
   std::string apk_path;
   std::string vm_name;

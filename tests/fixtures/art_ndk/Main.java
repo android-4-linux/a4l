@@ -55,6 +55,10 @@ public class Main extends Activity {
     // Java_com_acl_ndktest_Main_handlerKept in tools/build-ndk-repro.sh.
     public static native int handlerKept();
 
+    // Bound by name. The UTC offset of local time now, in seconds, as native code reads its
+    // clock (bionic's localtime_r).
+    public static native int localOffset();
+
     // Bound by name. ro.build.version.sdk as the library's native code reads it; see
     // Java_com_acl_ndktest_Main_sdkProperty in tools/build-ndk-repro.sh.
     public static native int sdkProperty();
@@ -108,6 +112,10 @@ public class Main extends Activity {
 
         // Opt-in (run_ndk_art_test.py --donor): a native thread that attaches after another
         // has detached, and takes a native call from Java.
+        // Opt-in (run_ndk_art_test.py --tz): the clock as native code sees it.
+        if (System.getenv("ACL_NDK_TEST_TZ") != null) {
+            Log.i("acl", "TZ: native offset=" + localOffset());
+        }
         if (System.getenv("ACL_NDK_TEST_DONOR") != null) {
             Log.i("acl", "DONOR: second attached thread got " + donorReuse());
         }

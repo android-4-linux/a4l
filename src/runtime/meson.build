@@ -4,7 +4,7 @@
 # runtime/ — the runtime spine: VM-embedding seam (ART target / JVM fallback /
 # Null plumbing backend), class-loader plumbing, DEX/OAT cache, JNI registration
 # tables. Consumes prebuilt AOSP `art` (host build) once R-1 lands.
-runtime_sources = files('runtime.cpp', 'vm.cpp', 'split_vm.cpp')
+runtime_sources = files('runtime.cpp', 'vm.cpp', 'split_vm.cpp', 'time_zone.cpp')
 runtime_deps = [fmt_dep]   # via log/log.h; split_vm.cpp uses acl_ipc (header-only here, linked below)
 
 # The two JNI-Invocation-API backends (OpenJDK fallback + host-ART target), compiled

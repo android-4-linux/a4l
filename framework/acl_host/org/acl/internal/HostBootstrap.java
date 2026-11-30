@@ -315,6 +315,7 @@ public final class HostBootstrap {
             System.err.println("acl HostBootstrap: ServiceManager seed failed: " + t);
         }
         seedHeapProperties();
+        seedTimeZone();
         seedTelephonyFrameworkInitializer();
         seedMediaFrameworkInitializer();
         seedSqliteDefaults();
@@ -6873,6 +6874,30 @@ public final class HostBootstrap {
             }
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: heap properties not set: " + t);
+        }
+    }
+
+    // The app's default time zone: the host's, which a4l run puts in TZ (bionic takes it from
+    // there too). On a device RuntimeInit points libcore at persist.sys.timezone; a4l does not
+    // run it, and libcore then reads /etc/timezone, which Fedora has not: the default was GMT.
+    // A TZ that is a POSIX rule rather than a zone ID (one libcore does not know) is left to
+    // bionic.
+    private static void seedTimeZone() {
+        try {
+            String tz = System.getenv("TZ");
+            if (tz == null) return;
+            if (tz.startsWith(":")) tz = tz.substring(1);
+            if (tz.isEmpty() || !java.util.TimeZone.getTimeZone(tz).getID().equals(tz)) return;
+            if (android.os.SystemProperties.get("persist.sys.timezone", "").isEmpty())
+                android.os.SystemProperties.set("persist.sys.timezone", tz);
+            try {
+                dalvik.system.RuntimeHooks.setTimeZoneIdSupplier(
+                        () -> android.os.SystemProperties.get("persist.sys.timezone"));
+            } catch (UnsupportedOperationException alreadySet) {
+                java.util.TimeZone.setDefault(null);  // recomputed by the supplier there is
+            }
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: time zone not set: " + t);
         }
     }
 

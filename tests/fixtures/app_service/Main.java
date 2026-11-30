@@ -1032,6 +1032,7 @@ public class Main extends Activity {
             case 28: leftBarrier(); break;
             case 29: shown(); break;
             case 30: deviceConfiguration(); break;
+            case 31: timeZone(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1375,6 +1376,24 @@ public class Main extends Activity {
         log(line);
         expect("notifications permitted=true on=true importance=3".equals(line),
                 "notifications on");
+        next();
+    }
+
+    // 31. The default time zone, which the test sets to Asia/Tokyo through TZ (fixed +9 h): an
+    //     app's clock read UTC, as libcore fell back to GMT where the host has no
+    //     /etc/timezone. persist.sys.timezone, which framework code reads, says the same.
+    void timeZone() {
+        final java.util.TimeZone zone = java.util.TimeZone.getDefault();
+        String prop = "?";
+        try {
+            prop = (String) Class.forName("android.os.SystemProperties")
+                    .getMethod("get", String.class).invoke(null, "persist.sys.timezone");
+        } catch (Throwable ignored) {
+        }
+        final String line = "time zone " + zone.getID() + " "
+                + zone.getOffset(System.currentTimeMillis()) / 1000 + " property " + prop;
+        log(line);
+        expect("time zone Asia/Tokyo 32400 property Asia/Tokyo".equals(line), "time zone");
         next();
     }
 

@@ -29,6 +29,7 @@
 # Usage: run_ndk_art_test.py <acl> <source_root> <android.jar> <ndk.apk>
 import glob
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,16 @@ WORKER_CHECKS = [
 WORKER_MUST_NOT = [
     "Check failed: self == thread",  # the ART corruption a shared/borrowed TCB used to cause
     "no bionic TCB",                 # nothing should be refused now
+]
+
+# --tz: a4l run with TZ=Asia/Tokyo (no daylight saving, so a fixed +9 h). The app's native
+# code reads its clock through bionic, which a4l gave no TZ: localtime was GMT and an app's
+# clock read UTC. The x86 bionic a4l stages (the device build) opens only the fixed
+# /apex/com.android.tzdata/etc/tz/tzdata, so the run is in a sandbox that binds the ART home's
+# tzdata there, as run-apk.sh's does. The fixture runs without a4l's HostBootstrap, so its
+# Java default zone is libcore's own (GMT here): app-service checks Java's.
+TZ_CHECKS = [
+    "TZ: native offset=32400",
 ]
 
 # --donor: a native thread attaches to the VM after another has detached, so it is given the
@@ -169,11 +180,14 @@ def main() -> int:
     opensles = "--opensles" in argv       # libOpenSLES.so; see OPENSLES_CHECKS
     if opensles:
         argv.remove("--opensles")
+    tz = "--tz" in argv                   # the app's clock in a set zone; see TZ_CHECKS
+    if tz:
+        argv.remove("--tz")
     if len(argv) != 4:
         sys.stderr.write(
             "usage: run_ndk_art_test.py <acl> <src_root> <android.jar> <ndk.apk> "
             "[--worker|--donor|--cycles|--storm|--handler|--nullcheck|--trace|--aaudio|"
-            "--opensles]\n")
+            "--opensles|--tz]\n")
         return 2
     acl, src_root, android_jar, ndk_apk = argv
 
@@ -291,6 +305,9 @@ def main() -> int:
             env["ACL_NDK_TEST_WORKER"] = "1"  # the fixture also calls the native off-main-thread
         if donor:
             env["ACL_NDK_TEST_DONOR"] = "1"
+        if tz:
+            env["ACL_NDK_TEST_TZ"] = "1"
+            env["TZ"] = "Asia/Tokyo"
         if cycles:
             env["ACL_NDK_TEST_CYCLES"] = "1"
         if aaudio:
@@ -314,6 +331,23 @@ def main() -> int:
             env["ACL_JVMTI_DIAG"] = "1"
             env["ACL_JVMTI_TRACE"] = ("Lcom/acl/ndktest/Main;.helper,"
                                       "Lcom/acl/ndktest/Main;.traced")
+        if tz:
+            tzroot = os.path.join(env.get("ACL_ART_HOME", home), "com.android.tzdata")
+            bwrap = shutil.which("bwrap")
+            if not bwrap or not os.path.isfile(os.path.join(tzroot, "etc", "tz", "tzdata")):
+                sys.stdout.write("SKIP: bwrap or the ART home's tzdata not found\n")
+                return SKIP
+            box = [bwrap, "--dev-bind", "/dev", "/dev", "--proc", "/proc"]
+            for d in sorted(os.listdir("/")):
+                full = "/" + d
+                if full in ("/proc", "/dev", "/apex"):
+                    continue
+                if os.path.islink(full):
+                    box += ["--symlink", os.readlink(full), full]
+                elif os.path.isdir(full):
+                    box += ["--bind", full, full]
+            box += ["--ro-bind", tzroot, "/apex/com.android.tzdata"]
+            wrapper = box + wrapper
         p = subprocess.run(wrapper + [acl, "run", apk, "--vm=art"],
                            env=env, capture_output=True, text=True, timeout=300)
         out = p.stdout + p.stderr
@@ -384,6 +418,15 @@ def main() -> int:
         for ln in out.splitlines():
             if "CYCLES: " in ln or "too-small stack" in ln:
                 sys.stdout.write(ln[-160:] + "\n")
+    elif tz:
+        if p.returncode != 0:
+            sys.stderr.write(f"FAIL: the clock run: acl exit {p.returncode}\n")
+            ok = False
+        for c in TZ_CHECKS:
+            if c not in out:
+                got = [ln[-120:] for ln in out.splitlines() if "TZ: " in ln]
+                sys.stderr.write(f"FAIL: '{c}' missing; got {got}\n")
+                ok = False
     elif donor:
         if p.returncode != 0:
             sys.stderr.write(f"FAIL: attach after detach: acl exit {p.returncode}\n")

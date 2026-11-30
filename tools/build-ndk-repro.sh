@@ -201,6 +201,22 @@ Java_com_acl_ndktest_Main_handlerKept(JNIEnv* e, jclass c) {
   if (now.handler == (void*)ndktest_own_handler) return 0;
   return now.handler == before.handler ? 1 : 2;
 }
+// Bound by name. The UTC offset of local time now, in seconds: bionic's localtime_r, which
+// takes the zone from TZ. bionic's struct tm (nine ints, then long tm_gmtoff, tm_zone).
+struct ndktest_tm {
+  int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst;
+  long tm_gmtoff;
+  const char* tm_zone;
+};
+extern long time(long* t);
+extern struct ndktest_tm* localtime_r(const long* t, struct ndktest_tm* out);
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_localOffset(JNIEnv* e, jclass c) {
+  long now = time(0);
+  struct ndktest_tm tm;
+  if (localtime_r(&now, &tm) == 0) return -99999;
+  return (jint)tm.tm_gmtoff;
+}
 // Bound by name. Reads ro.build.version.sdk the way native code does. The symbol is libc's by
 // link; a4l's libacl_sysprops.so comes ahead of libc in the lookup, and answers from the table
 // the runtime gives android.os.SystemProperties. libc's own has no property area: 0.

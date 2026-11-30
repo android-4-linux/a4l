@@ -466,6 +466,12 @@ if [ -z "${ACL_NO_SYSTEM:-}" ] && command -v bwrap >/dev/null 2>&1; then
       # bind the CA store into it.
       SANDBOX+=(--tmpfs /system/etc/security --ro-bind "$CACERTS" /system/etc/security/cacerts)
     fi
+    # Bionic's time zone loader, in the device build a4l stages for x86, opens only the fixed
+    # /apex/com.android.tzdata/etc/tz/tzdata: without it an app's native clock is GMT whatever
+    # its TZ says. Bind the ART home's there.
+    if [ -f "$HOME_DIR/com.android.tzdata/etc/tz/tzdata" ]; then
+      SANDBOX+=(--ro-bind "$HOME_DIR/com.android.tzdata" /apex/com.android.tzdata)
+    fi
     printf 'run-apk: engine fonts via bwrap (/system/etc/fonts.xml + %s/fonts)\n' "$HOME_DIR" >&2
     # WebView command-line file (ACL_WEBVIEW_ARGS): Chromium's CommandLineUtil reads
     # /data/local/tmp/webview-command-line when the app is debuggable (HostBootstrap sets
