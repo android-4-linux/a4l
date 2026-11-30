@@ -456,6 +456,18 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # A GLSurfaceView's context made current by Java's EGL, used by the app's native GL on
+    # the GL thread, as a game's renderer does: the version string, frames, and green on the
+    # screen. Needs what native-egl-under-views needs; SKIPs otherwise, which includes CI.
+    test(
+      'gl-surfaceview-native-gl',
+      py3,
+      args : [files('run_gl_native_test.py'), acl_exe, meson.project_source_root(),
+              framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # Offscreen GL through android.opengl.EGL14 on the default display, as a player's
     # placeholder surface sets it up, where Mesa's default platform has no server running and
     # where there is no display server at all. Needs host ART, Mesa and a render node; SKIPs
