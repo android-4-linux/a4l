@@ -48,6 +48,7 @@ extern EGLBoolean eglMakeCurrent(EGLDisplay,
 extern EGLBoolean eglDestroySurface(EGLDisplay, EGLSurface);
 extern EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface);
 extern EGLint eglGetError(void);
+extern void* eglGetProcAddress(const char*);
 extern void glViewport(int, int, int, int);
 extern void glEnable(unsigned int);
 extern void glScissor(int, int, int, int);
@@ -80,6 +81,30 @@ static void say(const char* what) {
   __android_log_print(ANDROID_LOG_INFO, "acl", "NATIVEEGL: %s", what);
 }
 
+// EGL_KHR_debug: the driver reports an EGL error to the app's callback, on
+// the thread whose call failed. The callback is the app's own code, so it runs
+// on the app's thread pointer: here it reads a key of its own through bionic's
+// pthread_getspecific, as Chromium's WebView logging does. Run on the GL
+// library's thread pointer instead, that call faulted.
+typedef void (
+    *EglDebugProc)(unsigned, const char*, EGLint, void*, void*, const char*);
+static pthread_key_t g_debug_key;
+static volatile int g_debug_calls;
+static volatile int g_debug_key_read;
+
+static void debug_callback(unsigned error,
+                           const char* command,
+                           EGLint type,
+                           void* thread_label,
+                           void* object_label,
+                           const char* message) {
+  (void)error, (void)command, (void)type, (void)thread_label,
+      (void)object_label, (void)message;
+  ++g_debug_calls;
+  if (pthread_getspecific(g_debug_key) == &g_debug_key)
+    g_debug_key_read = 1;
+}
+
 static void* failed(const char* step) {
   __android_log_print(ANDROID_LOG_INFO, "acl",
                       "NATIVEEGL: FAILED at %s (error 0x%x)", step,
@@ -106,6 +131,27 @@ static void* render(void* unused) {
   if (!eglInitialize(d, 0, 0) || !eglTerminate(d))
     return failed("a second user's eglInitialize and eglTerminate");
   say("another user let go of the display");
+
+  // An EGL error, reported to the app's debug callback where the driver has
+  // EGL_KHR_debug.
+  EGLBoolean (*debug_control)(EglDebugProc, const intptr_t*) =
+      (EGLBoolean (*)(EglDebugProc, const intptr_t*))eglGetProcAddress(
+          "eglDebugMessageControlKHR");
+  if (debug_control != 0) {
+    pthread_key_create(&g_debug_key, 0);
+    pthread_setspecific(g_debug_key, &g_debug_key);
+    debug_control(debug_callback, 0);
+    eglMakeCurrent(d, (EGLSurface)1, (EGLSurface)1, (EGLContext)1);  // fails
+    debug_control(0, 0);
+    if (g_debug_calls > 0 && g_debug_key_read)
+      say("debug callback ran on the app's thread");
+    else if (g_debug_calls > 0)
+      say("debug callback ran without the app's thread-local storage");
+    else
+      say("debug callback not called");
+  } else {
+    say("debug callback not tested: no EGL_KHR_debug");
+  }
 
   // The offscreen surface an engine keeps a context current on while it has
   // no window.
