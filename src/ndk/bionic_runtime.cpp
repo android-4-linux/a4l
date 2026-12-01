@@ -906,6 +906,9 @@ std::atomic<std::uintptr_t> g_gl_donor_pool[kGlDonorPool];
 std::atomic<int> g_gl_donor_published{0};
 void* g_gl_pick_donor =
     nullptr;  // address of libEGL.so's acl_gl_pick_donor, for the JIT stubs
+// libEGL.so's acl_gl_donor_map: {bionic thread pointer, donor} pairs, the
+// thread each GL donor is lent to.
+const std::uintptr_t* g_gl_donor_map = nullptr;
 #if defined(__aarch64__)
 // libEGL.so's acl_gl_call_x15: calls the function in x15 on the calling
 // thread's donor thread pointer. The arm64 JIT stubs end there.
@@ -1317,9 +1320,100 @@ void* acl_egl_create_image_khr(void* dpy,
                                void* buffer,
                                const int* attribs);
 
+// EGL_KHR_debug. The callback an app gives eglDebugMessageControlKHR is its
+// own code, and Mesa calls it on whichever thread an EGL call failed on, under
+// the GL donor thread pointer that call was made on. Handed to Mesa as it is,
+// it ran on glibc's thread pointer: Chromium's WebView registers one, Zoom's
+// own GL library made an EGL call that failed, and Chromium's callback faulted
+// in bionic's pthread_getspecific. Mesa is given a4l's callback instead, which
+// finds the bionic thread the donor is lent to, calls the app's on it, and
+// comes back. A message on a thread with no bionic side is dropped: there is
+// no thread pointer to run the app's code under. (glDebugMessageCallback, GL's
+// own, is not forwarded at all; see tools/gen-gl-forwarders.py.)
+using EglDebugProc = void (*)(unsigned error,
+                              const char* command,
+                              int type,
+                              void* thread_label,
+                              void* object_label,
+                              const char* message);
+std::atomic<EglDebugProc> g_app_egl_debug{nullptr};
+int (*g_mesa_egl_debug_control)(EglDebugProc, const std::intptr_t*) = nullptr;
+unsigned (*g_mesa_egl_query_debug)(int, std::intptr_t*) = nullptr;
+constexpr int kEglDebugCallbackKhr = 0x33B8;  // EGL_DEBUG_CALLBACK_KHR
+
+// The bionic thread pointer the GL donor `donor` is lent to, or 0.
+std::uintptr_t bionic_fs_for_gl_donor(std::uintptr_t donor) {
+  if (g_gl_donor_map == nullptr || donor == 0)
+    return 0;
+  for (int i = 0; i < kGlDonorPool; ++i) {
+    const std::uintptr_t b =
+        __atomic_load_n(&g_gl_donor_map[2 * i], __ATOMIC_ACQUIRE);
+    const std::uintptr_t d =
+        __atomic_load_n(&g_gl_donor_map[2 * i + 1], __ATOMIC_ACQUIRE);
+    if (b != 0 && d == donor)
+      return b;
+  }
+  return 0;
+}
+
+// Mesa's callback, on the donor. Nothing between the two set_fs calls touches
+// glibc's thread-local storage.
+void acl_egl_debug_callback(unsigned error,
+                            const char* command,
+                            int type,
+                            void* thread_label,
+                            void* object_label,
+                            const char* message) {
+  const EglDebugProc app = g_app_egl_debug.load(std::memory_order_acquire);
+  if (app == nullptr)
+    return;
+  const std::uintptr_t donor = get_fs();
+  const std::uintptr_t bionic = bionic_fs_for_gl_donor(donor);
+  if (bionic == 0)
+    return;
+  set_fs(bionic);
+  app(error, command, type, thread_label, object_label, message);
+  set_fs(donor);
+}
+
+// The app's eglDebugMessageControlKHR, reached through a JIT stub, so on the
+// donor thread pointer.
+int acl_egl_debug_message_control_khr(EglDebugProc callback,
+                                      const std::intptr_t* attribs) {
+  g_app_egl_debug.store(callback, std::memory_order_release);
+  return g_mesa_egl_debug_control(
+      callback != nullptr ? &acl_egl_debug_callback : nullptr, attribs);
+}
+
+// eglQueryDebugKHR: the app asking for its callback is given its own.
+unsigned acl_egl_query_debug_khr(int attribute, std::intptr_t* value) {
+  if (attribute == kEglDebugCallbackKhr && value != nullptr) {
+    *value = reinterpret_cast<std::intptr_t>(
+        g_app_egl_debug.load(std::memory_order_acquire));
+    return 1;  // EGL_TRUE
+  }
+  return g_mesa_egl_query_debug(attribute, value);
+}
+
 void* acl_egl_get_proc_address(const char* name) {
   if (g_mesa_egl_gpa == nullptr || name == nullptr)
     return nullptr;
+  if (std::strcmp(name, "eglDebugMessageControlKHR") == 0) {
+    g_mesa_egl_debug_control =
+        reinterpret_cast<decltype(g_mesa_egl_debug_control)>(
+            g_mesa_egl_gpa(name));
+    return g_mesa_egl_debug_control == nullptr
+               ? nullptr
+               : gl_jit_wrap(reinterpret_cast<void*>(
+                     &acl_egl_debug_message_control_khr));
+  }
+  if (std::strcmp(name, "eglQueryDebugKHR") == 0) {
+    g_mesa_egl_query_debug = reinterpret_cast<decltype(g_mesa_egl_query_debug)>(
+        g_mesa_egl_gpa(name));
+    return g_mesa_egl_query_debug == nullptr
+               ? nullptr
+               : gl_jit_wrap(reinterpret_cast<void*>(&acl_egl_query_debug_khr));
+  }
   // The engine imports an AHardwareBuffer as an EGLImage via these two;
   // translate to a dma-buf import.
   if (std::strcmp(name, "eglGetNativeClientBufferANDROID") == 0)
@@ -1681,6 +1775,8 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
     void* he = rt->load((std::string(sysroot) + "/libEGL.so").c_str(), &err);
     if (he != nullptr) {
       g_gl_pick_donor = rt->symbol(he, "acl_gl_pick_donor");
+      g_gl_donor_map = static_cast<const std::uintptr_t*>(
+          rt->symbol(he, "acl_gl_donor_map"));
 #if defined(__aarch64__)
       g_gl_call_x15 = rt->symbol(he, "acl_gl_call_x15");
 #endif
@@ -1835,6 +1931,132 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
 #endif
 }
 
+// ACL_FAULT_DEBUG, for a fault in bionic code: the /proc/self/maps line that
+// covers `a`, into `out` (no newline). Signal-safe: fixed buffers, raw reads.
+// False if no line covers it.
+bool fault_map_line(std::uintptr_t a,
+                    char* out,
+                    std::size_t cap,
+                    std::size_t* len) {
+  int fd = open("/proc/self/maps", O_RDONLY);
+  if (fd < 0)
+    return false;
+  char m[4096];
+  char line[512];
+  std::size_t ll = 0;
+  bool found = false;
+  ssize_t r;
+  while (!found && (r = read(fd, m, sizeof m)) > 0) {
+    for (ssize_t i = 0; i < r && !found; ++i) {
+      if (m[i] != '\n') {
+        if (ll < sizeof line - 1)
+          line[ll++] = m[i];
+        continue;
+      }
+      std::uintptr_t lo = 0, hi = 0;
+      std::size_t j = 0;
+      auto rd = [&](std::uintptr_t& v) {
+        for (v = 0; j < ll; ++j) {
+          const char c = line[j];
+          const int d = (c >= '0' && c <= '9')   ? c - '0'
+                        : (c >= 'a' && c <= 'f') ? c - 'a' + 10
+                                                 : -1;
+          if (d < 0)
+            break;
+          v = v * 16 + static_cast<std::uintptr_t>(d);
+        }
+      };
+      rd(lo);
+      if (j < ll && line[j] == '-') {
+        ++j;
+        rd(hi);
+      }
+      if (hi != 0 && a >= lo && a < hi) {
+        const std::size_t n = ll < cap ? ll : cap;
+        std::memcpy(out, line, n);
+        *len = n;
+        found = true;
+      }
+      ll = 0;
+    }
+  }
+  close(fd);
+  return found;
+}
+
+// ACL_FAULT_DEBUG: a fault whose pc is in a bionic library (the staged
+// bionic libc, an app's .so) is reported however many of ART's own faults came
+// first: the thread pointer and whose it is, the link register, and the frame
+// pointer chain, each address with the mapping it is in. A bionic call reached
+// without the thread pointer switch shows as glibc's pointer here, and the
+// frames name who called it. ART's own null and suspend checks fault in its
+// code, not bionic's, and are not reported.
+void fault_frames(const ucontext_t* uc, std::uintptr_t cur) {
+  if (uc == nullptr)
+    return;
+  static std::atomic<int> reported{0};
+  char line[512];
+  std::size_t len = 0;
+  const std::uintptr_t pc = uc_pc(*uc);
+  if (!fault_map_line(pc, line, sizeof line, &len))
+    return;
+  bool bionic = false;
+  static const char kBionic[] = "/bionic/";
+  for (std::size_t i = 0; i + sizeof kBionic - 1 <= len && !bionic; ++i)
+    bionic = std::memcmp(line + i, kBionic, sizeof kBionic - 1) == 0;
+  if (!bionic || reported.fetch_add(1) >= 4)
+    return;
+  auto put = [](const char* s) { (void)!write(2, s, std::strlen(s)); };
+  auto put_hex = [](std::uintptr_t v) {
+    char b[18] = {'0', 'x'};
+    for (int i = 15; i >= 0; --i) {
+      const int d = static_cast<int>((v >> (i * 4)) & 0xf);
+      b[17 - i] = static_cast<char>(d < 10 ? '0' + d : 'a' + d - 10);
+    }
+    (void)!write(2, b, sizeof b);
+  };
+  auto put_where = [&](const char* what, std::uintptr_t a) {
+    put("[acl.fault] ");
+    put(what);
+    put(" ");
+    put_hex(a);
+    std::size_t n = 0;
+    if (fault_map_line(a, line, sizeof line, &n)) {
+      put(" in ");
+      (void)!write(2, line, n);
+    }
+    put("\n");
+  };
+  put("[acl.fault] in bionic code; thread pointer ");
+  put_hex(cur);
+  put(is_glibc_fs(cur) ? " is glibc's\n" : " is not glibc's\n");
+  put_where("pc", pc);
+#if defined(__aarch64__)
+  const std::uintptr_t sp = uc->uc_mcontext.sp;
+  std::uintptr_t fp = uc->uc_mcontext.regs[29];
+  put_where("lr", uc->uc_mcontext.regs[30]);
+#elif defined(__x86_64__)
+  const std::uintptr_t sp =
+      static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RSP]);
+  std::uintptr_t fp =
+      static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RBP]);
+#else
+  const std::uintptr_t sp = 0;
+  std::uintptr_t fp = 0;
+#endif
+  // The frame records: each {previous fp, return address}, walked while they
+  // stay on this stack (above sp, within 8 MiB) and move up it.
+  for (int i = 0; i < 24; ++i) {
+    if (fp < sp || fp - sp > (8u << 20) || (fp & 7) != 0)
+      break;
+    const auto* rec = reinterpret_cast<const std::uintptr_t*>(fp);
+    put_where("ret", rec[1]);
+    if (rec[0] <= fp)
+      break;
+    fp = rec[0];
+  }
+}
+
 void acl_signal_trampoline(int sig, siginfo_t* info, void* uctx) {
   const std::uintptr_t cur = get_fs();
   // DIAG (ACL_FAULT_DEBUG): identify the faulting instruction's library — ART's
@@ -1843,6 +2065,8 @@ void acl_signal_trampoline(int sig, siginfo_t* info, void* uctx) {
   // Bounded; no stdio/malloc. Env cached once (getenv is safe here).
   static const bool fault_dbg = std::getenv("ACL_FAULT_DEBUG") != nullptr;
   static std::atomic<int> fdbg{0};
+  if (fault_dbg && (sig == SIGSEGV || sig == SIGBUS))
+    fault_frames(static_cast<const ucontext_t*>(uctx), cur);
   if (fault_dbg && (sig == SIGSEGV || sig == SIGBUS) &&
       fdbg.fetch_add(1) < 64) {
     const auto* uc = static_cast<const ucontext_t*>(uctx);
