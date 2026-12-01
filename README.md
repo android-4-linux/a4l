@@ -1,58 +1,85 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # a4l
 
+[![ci](https://github.com/android-4-linux/a4l/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/android-4-linux/a4l/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![REUSE 3.3](https://img.shields.io/badge/REUSE-3.3-green.svg)](REUSE.toml)
+
 Android apps on Linux, without an emulator and without an Android device image.
 
-If a Linux product needs an Android app on it -- an IVI head unit, a kiosk, a panel, a
-workstation -- there have been two ways to get one. Run a whole Android OS beside your own,
-as an emulator or as a container carrying Android's userspace, its binder, its compositor
-and its graphics stack. Or get the app ported, which is usually not on offer, because you do
-not own the app. The first duplicates the stack the product already ships and taxes every
-frame that crosses between the two.
+a4l runs the app, not the OS. An unmodified APK's DEX executes on real ART in one glibc process,
+next to a4l's native core and the app's own NDK libraries. The app is an `xdg-toplevel` (or an
+ivi-shell surface) on the compositor the product already runs. There is no second compositor, no
+binder, no device image and no VM boundary. The Java framework is a vendored Apache-2.0 AOSP
+subset. a4l is clean-room C++23 and Apache-2.0; it shares no source with the GPL-3.0 project
+that came before it.
 
-a4l takes a third position: run the app, not the OS. The APK's DEX executes on real ART, in one
-glibc process on x86-64, alongside a4l's native core and the app's own bionic-ABI `.so` files. The
-Java framework is a vendored Apache-2.0 AOSP subset. There is no second compositor, no binder, no
-device image and no VM boundary -- the app is an `xdg-toplevel` on the compositor the product
-already runs. On arm64 the only stock host ART is bionic, which a glibc process cannot `dlopen`, so
-that path runs ART in its own all-bionic process and keeps the platform in the first
-([`docs/split-process-art.md`](docs/split-process-art.md)). A patch set that builds host ART for
-arm64 glibc is in [`tools/aosp/glibc-arm64`](tools/aosp/glibc-arm64/README.md); with it a
-Java-only app runs in the a4l process on an SA8155P board and draws on its screen through the
-GPU present path. Apps with native libraries do not run on arm64 that way yet.
+It is meant for a Linux product that needs an Android app it does not own: an IVI head unit, a
+kiosk, a panel, a workstation. It runs on x86-64 and arm64.
 
-a4l is clean-room and **C++23-first**, comparable in function to the GPL-3.0 project that
-preceded it while sharing **none** of its source. Output license is **Apache-2.0**. The
-automotive profile (media apps + Car App Library templates) is a first-class target and
-reaches a useful milestone ahead of the phone/View path.
+## What runs
 
-> **Status: unmodified APKs render — Android UI toolkits, Flutter, WebView and video.** Of 18
-> F-Droid apps run headless on `a4l run --vm=art`, 15 reach layout and 3 fail; reaching layout means
-> the app booted without an `onCreate` crash and its decor measured and laid out, which is not a
-> pixel check. Rendering is verified on screen for Jetpack Compose (`SVS.pdfinspector`),
-> Views/Material (`opendrummer`, `a2dp.Vol`, `batterytemperature`) and a custom-View clock
-> (`octalsuntime`). A real app needs `ACL_PRESENT_GPU=1`, the zero-copy path that draws through Skia
-> (Ganesh Vulkan) into a dma-buf with a tiled format modifier; the default shm path can only present
-> a4l's own Bitmap shim. CI enforces the clean-room and license discipline.
->
-> **Flutter APKs built with the Flutter tooling render on screen too**, on an unmodified engine:
-> `libflutter.so` loads against a4l's own bionic-side `libandroid.so`, its EGL/GLES forward to host
-> Mesa, and for a native-GL app Mesa renders and commits a4l's toplevel `wl_surface` itself. Text,
-> network images, `Texture`-widget external textures (an a4l dma-buf imported as an `EGLImage`
-> through `ImageReader`) and a `video_player` clip that decodes, plays and loops have each been seen
-> on screen.
->
-> Also landed, each one named as a wall in the 2026-07-18 corpus notes: Chromium **WebView**
-> composites through its `AwDrawFn` Vulkan functor (a full OSM map, an EPUB reader); a video
-> **`SurfaceView`** hole-punches onto a `wl_subsurface` below the toplevel, Android's own model; and
-> the legacy **`gles_jni`** EGL10/GLES JNI is registered, so `GLSurfaceView` apps (libGDX) run and
-> take input. What is still open is narrower than those: apps whose own GL draws to an FBO can
-> present nothing, a GLES3-heavy app can link its whole native stack and then trip a robustness bug
-> in a4l's JNI bridge, and a4l does not confine an app's native code. APK signatures are checked,
-> and required only when asked with `--verify=require` or a pinned `--signer` (see
-> [`SECURITY.md`](SECURITY.md)). `docs/app-corpus-status.md` tracks the corpus app by app and dates
-> every claim. The authoritative design is [`plan.md`](plan.md); contributor guidance is in
-> [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Seen on screen on an x86-64 desktop and on Raspberry Pi 4 and 5 boards, as of 2026-12-01. The
+corpus row is a headless count from 2026-11-15.
+
+| App | What works |
+|---|---|
+| Sonos | Sign-in and everything tried |
+| Pandora | Everything tried |
+| Spotify | Works, and so does its Android Automotive build |
+| WhatsApp | Sign-in, chat, audio calls |
+| Telegram | Sign-in, chat, audio, embedded YouTube video |
+| Microsoft Teams | Calls |
+| Waze | Works |
+| Zwift | Signs in and runs |
+| SuperTuxKart 1.5 | Tutorial race, steered by touch |
+| Gems of War | Runs to its age check, which needs the Play Store |
+| F-Droid corpus (18 apps) | 15 reach layout |
+
+Sign-in by QR code or by email works. Sign-in through Google or Facebook has not been tested.
+
+By toolkit:
+
+- **Compose and Views** draw through Skia (Ganesh Vulkan) into a dma-buf, with no copy.
+- **Flutter** runs on an unmodified engine. `libflutter.so` loads against a4l's `libandroid.so`
+  and its EGL/GLES calls forward to host Mesa. A Flutter app with Rive animations works
+  (Sonos).
+- **WebView** composites through Chromium's Vulkan functor.
+- **Video** in a `SurfaceView` goes to a `wl_subsurface` under the toplevel, as on Android.
+- **Native GL** (`GLSurfaceView`, SDL2, Unity, libGDX) renders with Mesa straight to a4l's
+  `wl_surface`.
+
+Not there yet: Google Play services and the Play Store, more than one app at a time with Binder
+between them, and confinement of an app's native code. An app that checks its own integrity
+will usually refuse to start. [`docs/app-corpus-status.md`](docs/app-corpus-status.md) has the
+F-Droid corpus app by app, and [`SECURITY.md`](SECURITY.md) says what a4l does and does not
+check about an APK.
+
+## Quick start
+
+a4l needs a host ART build from an AOSP tree at the tag in
+[`third_party/aosp/METADATA`](third_party/aosp/METADATA):
+
+```sh
+source build/envsetup.sh && lunch aosp_x86_64-eng && m dalvikvm dex2oat libart
+```
+
+With that and a Wayland session:
+
+```sh
+meson setup build && meson compile -C build
+export ACL_ART_HOME=<aosp>/out/host/linux-x86
+ACL_PRESENT_GPU=1 ACL_RUN_TIMEOUT=0 tools/run-apk.sh app.apk --present
+```
+
+`ACL_PRESENT_GPU=1` selects the zero-copy path that real apps need. Without it a4l uses `wl_shm`,
+and a first run usually looks empty. `tools/run-apk.sh` builds the framework jars on first use
+and stops the app after 60 seconds unless `ACL_RUN_TIMEOUT=0`.
+
+On arm64 AOSP has no glibc host ART. The patch set in
+[`tools/aosp/glibc-arm64`](tools/aosp/glibc-arm64/README.md) builds one, and the Raspberry Pi
+rows above run on it. [`docs/split-process-art.md`](docs/split-process-art.md) describes the
+older path that keeps ART in its own bionic process.
 
 ## One process, and three paths that never copy a frame
 
@@ -86,7 +113,7 @@ allocates no buffer at all -- Mesa renders and commits a4l's own `wl_surface` in
 
 Build system is **Meson** (native to the Wayland/PipeWire/Mesa stack this integrates against).
 Heavy vendored deps keep their own builds — **Skia via GN, AOSP ART/frameworks via Soong** — and
-are consumed as prebuilt imported artifacts; the Phase 0 skeleton needs none of them.
+are consumed as prebuilt imported artifacts. The unit tests need none of them.
 
 ```sh
 meson setup build
