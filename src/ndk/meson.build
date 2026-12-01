@@ -42,7 +42,7 @@ module_libs += acl_ndk
 # (ACL_BIONIC_LINKER/_SYSROOT/_STUB); build always. tests/integration/run_ndk_attach_test.py drives
 # --thread.
 # The probe's --realvm self-test calls JNI_CreateJavaVM directly, so this standalone tool
-# links libjvm (jvm_link_dep). The acl binary never does — it dlopens libjvm with RTLD_LOCAL.
+# links libjvm (jvm_link_dep). The a4l binary never does — it dlopens libjvm with RTLD_LOCAL.
 # A cross build has no libjvm for the target; the probe is then built without --realvm.
 ndk_probe_exe = executable(
   'acl-ndk-probe',

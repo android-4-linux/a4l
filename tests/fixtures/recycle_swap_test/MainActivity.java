@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl diagnostic fixture; Android SDK View/ViewGroup/Handler docs
+// Provenance: original a4l diagnostic fixture; Android SDK View/ViewGroup/Handler docs
 // (setVisibility, addView/removeView, postDelayed). No GPL-3.0 sources.
 //
 // Minimal repro of the podcast Discover white-out (see rendernode-boundary-walk memory): a static
 // "toolbar" + a content area whose "list" is hidden (setVisibility GONE) and swapped for freshly-added
 // replacement views on a 2s timer — exactly the mid-session content swap (list <-> skeleton, with view
 // add/remove like a RecyclerView rebind) that made the real app's whole content (INCLUDING the static
-// toolbar) collapse to blank while the view tree stayed intact/visible/sized. If acl's display-list
+// toolbar) collapse to blank while the view tree stayed intact/visible/sized. If a4l's display-list
 // CACHE goes stale after the swap, this reproduces the collapse in isolation — with none of podcast's
 // network/skeleton-lib/WorkManager noise — so updateDisplayListIfDirty can be step-debugged and this
 // becomes a permanent regression fixture. Correct render: toolbar + colored rows ALWAYS visible,

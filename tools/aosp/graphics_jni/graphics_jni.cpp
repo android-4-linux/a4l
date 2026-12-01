@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl P2.4/V3 (docs/render-host-scope.md); native method contracts
+// Provenance: a4l P2.4/V3 (docs/render-host-scope.md); native method contracts
 // read from AOSP frameworks/base android.graphics
 // {Bitmap,Canvas,BaseCanvas,Paint,ColorSpace} (Apache-2.0); Skia public core
 // API. No GPL-3.0 sources.
@@ -9,9 +9,9 @@
 // convention (nativeIsImmutable / nSetColor take just the handle — no
 // JNIEnv/jclass — matching the framework's @CriticalNative annotation that host
 // ART honors). This is the ADR-4 "re-own android.graphics on our Skia" seam:
-// real framework Bitmap/Canvas/Paint classes, acl natives, Android's host
-// libskia. Registered by acl (register_acl_graphics) after dlopen; the Canvas's
-// SkBitmap is later backed by acl's dma-buf VkImage for GPU present (S3/S4).
+// real framework Bitmap/Canvas/Paint classes, a4l natives, Android's host
+// libskia. Registered by a4l (register_acl_graphics) after dlopen; the Canvas's
+// SkBitmap is later backed by a4l's dma-buf VkImage for GPU present (S3/S4).
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -200,7 +200,7 @@ SkSamplingOptions bitmap_sampling(const AclPaint* ap) {
                                : SkFilterMode::kNearest);
 }
 
-// RenderNode shim (ADR-4: hwui dropped, render stack re-owned). acl renders via
+// RenderNode shim (ADR-4: hwui dropped, render stack re-owned). a4l renders via
 // the GPU (Ganesh Vulkan → dma-buf), but immediate-mode: a Canvas over an
 // SkSurface is NOT a RecordingCanvas, so the framework's View.draw() sees
 // isHardwareAccelerated()==false and calls onDraw directly onto the (GPU or
@@ -212,7 +212,7 @@ SkSamplingOptions bitmap_sampling(const AclPaint* ap) {
 // re-owned on Skia) ────────────── hwui records each RenderNode's content as a
 // display list whose child references are LIVE pointers, and the RenderThread
 // WALKS the tree every frame — a child's update is picked up with no parent
-// re-record. acl's earlier model recorded a node into ONE SkPicture, and
+// re-record. a4l's earlier model recorded a node into ONE SkPicture, and
 // drawRenderNode(child) became an SkDrawable that SkPictureRecorder SNAPSHOTS
 // at finishRecording — so a parent cached a FROZEN copy of the child (the
 // inversion that made settled TextureViews/Compose layers go stale and forced a
@@ -361,7 +361,7 @@ struct AclRenderNode : public SkRefCnt {
   }
   // Read and replaced only through content() and set_content().
   std::shared_ptr<const NodeContent> content_;
-  // is_present_root marks acl's top-level node whose RecordingCanvas draws
+  // is_present_root marks a4l's top-level node whose RecordingCanvas draws
   // immediately onto the GPU SkCanvas (not recorded).
   bool is_present_root = false;
   // The name it was made with (a View's class name), kept under
@@ -461,18 +461,18 @@ static sk_sp<AclRenderNode> freeze_subtree(AclRenderNode* n) {
 
 // ── Native handle guard ──────────────────────────────────────────────────────
 // The framework stores every native object as a bare jlong in a Java field, so
-// a native can be handed a pointer acl never minted and has no way to tell from
+// a native can be handed a pointer a4l never minted and has no way to tell from
 // the value alone. Two ways that happens here, both observed as SIGSEGV:
 //   * an ART boot image pre-initializes boot classes and bakes their static
 //   state, including
 //     native pointers minted inside dex2oat that mean nothing at run time
 //     (Typeface_nativeGetStyle -> SkTypeface::fontStyle(), from a
 //     preinitialized android.graphics.Typeface.<init>);
-//   * a framework path acl does not intercept constructs the Java object itself
+//   * a framework path a4l does not intercept constructs the Java object itself
 //   and leaves a
 //     stale or foreign long behind (android.graphics.fonts.Font.getStyle, fault
 //     0x800000008).
-// A null check does not catch either: the value is non-zero garbage. So acl
+// A null check does not catch either: the value is non-zero garbage. So a4l
 // records every handle it mints and validates membership before dereferencing —
 // an unrecognized handle degrades to a documented default instead of taking the
 // process down.
@@ -536,9 +536,9 @@ jlong handle_mint(T* p, HandleKind k) {
   return reinterpret_cast<jlong>(p);
 }
 
-// Consume: nullptr unless this is a live handle acl minted of exactly this
+// Consume: nullptr unless this is a live handle a4l minted of exactly this
 // kind. Set ACL_GRAPHICS_HANDLE_DEBUG=1 to see rejects — a silent default can
-// otherwise hide a real gap (a framework path acl should be intercepting but is
+// otherwise hide a real gap (a framework path a4l should be intercepting but is
 // not).
 template <class T>
 T* handle_checked(jlong h, HandleKind k, const char* who) {
@@ -588,7 +588,7 @@ sk_sp<SkTypeface> default_typeface() {
 
 // Build an SkTypeface from a font file and hand back its raw handle (an
 // SkTypeface*, +1 ref) as android.graphics.Typeface's native pointer —
-// Typeface(long) wraps it, free_typeface() unrefs it. acl calls this to seed
+// Typeface(long) wraps it, free_typeface() unrefs it. a4l calls this to seed
 // distinct system families (sans/serif/monospace) from real font files: the
 // framework's own path (Typeface.createFromFile / the @CriticalNative
 // Font$Builder natives) is unavailable on this host. A dedicated,
@@ -1302,7 +1302,7 @@ void Bitmap_nativeErase(JNIEnv*, jclass, jlong ptr, jint color) {
 // copy for a mutable working buffer. density + premultiplied are re-applied by
 // Bitmap.copy() in Java on the returned object, so density=0 here matches
 // nativeCreate. Bitmap.nativeComputeColorSpace(nativeBitmap) ->
-// android.graphics.ColorSpace. acl's bitmaps are sRGB; return
+// android.graphics.ColorSpace. a4l's bitmaps are sRGB; return
 // ColorSpace.get(ColorSpace.Named.SRGB) rather than reconstructing one from the
 // SkColorSpace. Telegram computes this on its theme-loading thread; the missing
 // native killed that thread and stalled the UI. Returns null on any resolution
@@ -1411,7 +1411,7 @@ jobject Bitmap_nativeExtractAlpha(JNIEnv* env,
 }
 // Bitmap.asShared() / createAshmemBitmap(): on Android an immutable copy in
 // shared memory, made so the pixels cross Binder without another copy (a
-// notification's large icon). acl sends no bitmap to another process, so an
+// notification's large icon). a4l sends no bitmap to another process, so an
 // immutable heap copy answers both forms.
 jobject Bitmap_nativeCopyAshmem(JNIEnv* env, jclass, jlong srcPtr) {
   auto* src = reinterpret_cast<AclBitmap*>(srcPtr);
@@ -1428,9 +1428,9 @@ jobject Bitmap_nativeCopyAshmemConfig(JNIEnv* env,
 }
 
 // Bitmap.writeToParcel / CREATOR.createFromParcel. On Android the pixels cross
-// Binder; on acl a Parcel never leaves the process, and what parcels a Bitmap
+// Binder; on a4l a Parcel never leaves the process, and what parcels a Bitmap
 // is a round trip in place (androidx media turns its metadata, artwork
-// included, into the platform's through a Parcel). The layout is acl's own:
+// included, into the platform's through a Parcel). The layout is a4l's own:
 // width, height, SkColorType, SkAlphaType, density, mutable, then the pixel
 // rows as one byte array. Written through Parcel's Java methods, so it works
 // with whichever Parcel backs the runtime.
@@ -1633,7 +1633,7 @@ jboolean Bitmap_nativeHasAlpha(JNIEnv*, jclass, jlong ptr) {
   auto* w = reinterpret_cast<AclBitmap*>(ptr);
   return (w != nullptr && !w->bitmap.isOpaque()) ? JNI_TRUE : JNI_FALSE;
 }
-// acl's SkBitmaps carry no mipmap chain (a hint set via Bitmap.setHasMipMap),
+// a4l's SkBitmaps carry no mipmap chain (a hint set via Bitmap.setHasMipMap),
 // so always false.
 jboolean Bitmap_nativeHasMipMap(JNIEnv*, jclass, jlong) {
   return JNI_FALSE;
@@ -2894,7 +2894,7 @@ void Canvas_nRestoreToCount(jlong canvas, jint saveCount) {
 }
 // View fading edges: saveUnclippedLayer saves a layer over a rect WITHOUT
 // clipping subsequent draws to it; restoreUnclippedLayer composites it with a
-// gradient paint that fades the edge to transparent. acl's first cut treats the
+// gradient paint that fades the edge to transparent. a4l's first cut treats the
 // pair as a plain save/restore — content renders correctly and scrolling works;
 // the cosmetic edge-fade gradient is not yet applied. This exists to stop the
 // UnsatisfiedLink that took down ANY fading-edge
@@ -3485,7 +3485,7 @@ jlong LinearGradient_nativeCreate(JNIEnv* env,
 // BitmapShader.nativeCreate is a STATIC native: an image shader over the
 // bitmap's pixels, tiled per axis. AdaptiveIconDrawable masks its layers
 // through one of these. filterFromPaint picks bilinear vs nearest sampling;
-// isDirectSampled is a HWUI texture-atlas hint acl doesn't need.
+// isDirectSampled is a HWUI texture-atlas hint a4l doesn't need.
 jlong BitmapShader_nativeCreate(JNIEnv*,
                                 jclass,
                                 jlong matrix,
@@ -3603,7 +3603,7 @@ bool gate_check_on();  // ACL_IDLE_GATE_CHECK; defined with the check
 jlong RenderNode_nCreate(JNIEnv* env, jclass, jstring name) {
   g_rn_nodes.fetch_add(1, std::memory_order_relaxed);
   auto* n = new AclRenderNode();
-  // acl's top-level present node: its RecordingCanvas draws immediately onto
+  // a4l's top-level present node: its RecordingCanvas draws immediately onto
   // the GPU SkCanvas.
   if (name != nullptr) {
     const char* s = env->GetStringUTFChars(name, nullptr);
@@ -3763,7 +3763,7 @@ void RenderNode_nDiscardDisplayList(jlong node) {
 // View.updateDisplayListIfDirty() re-records them every frame. The
 // draw_rendernode drawable fix makes the MAIN content's settled layers resolve
 // correctly, but an OVERLAY (Dialog/Popup) is a SEPARATE composition whose
-// recomposer acl doesn't drive, so its children never re-record after the
+// recomposer a4l doesn't drive, so its children never re-record after the
 // initial (empty) compose and stay blank. jvm_vm sets this only around the
 // overlay pass to force those layers fresh each frame (the main content, drawn
 // with the flag off, keeps its cache + the drawable fix).
@@ -4296,7 +4296,7 @@ void Paint_nSetLetterSpacing(jlong p, jfloat s) {
   if (ap)
     ap->letterSpacing = s;
 }
-// Filters/effects acl doesn't model yet: color filter is applied
+// Filters/effects a4l doesn't model yet: color filter is applied
 // (SkColorFilter*), the rest are accepted and ignored. The (JJ)J setters return
 // the incoming handle (Java stores it).
 jlong Paint_nSetColorFilter(jlong p, jlong cf) {
@@ -5302,7 +5302,7 @@ void PathParser_nParseStringForPath(JNIEnv* env,
 
 // ── VectorDrawable (android.graphics.drawable.VectorDrawable)
 // ──────────────────── A retained SkPath/SkPaint scene-graph (Tree → Groups →
-// FullPaths/ClipPaths). acl dropped hwui (ADR-4), so nDraw renders the tree
+// FullPaths/ClipPaths). a4l dropped hwui (ADR-4), so nDraw renders the tree
 // DIRECTLY onto the (GPU Ganesh) SkCanvas instead of hwui's
 // bitmap-cache/texture-atlas indirection.
 
@@ -6091,7 +6091,7 @@ void Region_scale(JNIEnv* env, jobject o, jfloat scale, jobject dst) {
 }
 
 // ── Typeface / Font / FontFamily (android.graphics.Typeface + .fonts.*)
-// ────────── Backed by SkTypeface. acl ships a single bundled font
+// ────────── Backed by SkTypeface. a4l ships a single bundled font
 // (default_typeface); Fonts and FontFamilies loaded from a path/buffer use
 // SkTypeface::MakeFromFile/MakeFromData, else fall back to it. Typeface's
 // native handle is an SkTypeface* (+1 ref, released by the nativeGetReleaseFunc
@@ -6289,7 +6289,7 @@ jint Font_nGetSourceId(jlong) {
   return 0;
 }  // @CriticalNative
 jlong Font_nGetMinikinFontPtr(jlong p) {  // @CriticalNative
-  // acl has no minikin; the AclFont doubles as the "minikin font". Hand back
+  // a4l has no minikin; the AclFont doubles as the "minikin font". Hand back
   // only a handle we minted, so a foreign long cannot be laundered into one
   // that later passes validation.
   return handle_checked<AclFont>(p, HandleKind::kFont,
@@ -6422,13 +6422,13 @@ void Typeface_nativeForceSetStaticFinalField(JNIEnv* env,
 void Typeface_nativeAddFontCollections(jlong) {}  // @CriticalNative
 void Typeface_nativeWarmUpCache(JNIEnv*, jclass, jstring) {}
 
-// android.graphics.HardwareRenderer — acl dropped hwui (ADR-4); RT-animation
+// android.graphics.HardwareRenderer — a4l dropped hwui (ADR-4); RT-animation
 // and other process-global config natives are accepted no-ops (Compose's
 // recomposer toggles them).
 void HardwareRenderer_nSetRtAnimationsEnabled(JNIEnv*, jclass, jboolean) {}
 // RenderThread animation registration. A RippleDrawable (Material touch
 // feedback), circular reveal, and AnimatedVectorDrawable register a
-// RenderNodeAnimator with the RootRenderNode so the RT pumps it. acl has no
+// RenderNodeAnimator with the RootRenderNode so the RT pumps it. a4l has no
 // RenderThread pump, so these are no-ops — the animation just does not play.
 // Registering them (rather than leaving them unbound) is what keeps
 // HardwareRenderer.registerAnimatingRenderNode from throwing
@@ -6446,7 +6446,7 @@ void HardwareRenderer_nRegisterVectorDrawableAnimator(JNIEnv*,
 
 // ── android.view.DisplayEventReceiver (synthetic vsync source)
 // ─────────────────── The Choreographer's vsync source (normally
-// SurfaceFlinger). acl provides a synthetic one: scheduleVsync dispatches a
+// SurfaceFlinger). a4l provides a synthetic one: scheduleVsync dispatches a
 // frame with a MONOTONIC timestamp (posted async by the Choreographer's
 // FrameHandler, so it runs when the looper is pumped — the present loop).
 // Enough for Compose's frame clock / recomposer to initialize. Real vsync via
@@ -6619,7 +6619,7 @@ extern "C" void acl_vsync_set_immediate(int on) {
 }
 
 // ── android.graphics.Interpolator (legacy keyframe interpolator)
-// ───────────────── Skia dropped SkInterpolator; acl keeps the first keyframe's
+// ───────────────── Skia dropped SkInterpolator; a4l keeps the first keyframe's
 // values and returns them statically (animations don't advance in a
 // single-frame render). Enough to inflate views that reference an interpolator.
 struct AclInterpolator {
@@ -7367,7 +7367,7 @@ jobject BitmapFactory_nativeDecodeByteArray(JNIEnv* env,
 // nativeDecodeAsset(long nativeAsset, Rect padding, Options opts, long
 // inBitmap, long colorSpace). BitmapFactory.decodeResourceStream / decodeStream
 // take the AssetManager fast path for an AssetInputStream, handing us the
-// native android::Asset* directly. acl uses the real libandroidfw AssetManager
+// native android::Asset* directly. a4l uses the real libandroidfw AssetManager
 // (register_android_content_AssetManager), so the pointer is a valid Asset —
 // read its whole buffer and decode. Telegram's sign-in screens (country flags,
 // backgrounds) load images this way; without it every such image threw
@@ -7501,7 +7501,7 @@ void Canvas_nDrawNinePatch(JNIEnv*,
                       ap != nullptr ? &ap->paint : nullptr);
 }
 
-// android.graphics.drawable.AnimatedVectorDrawable: acl re-owns the render
+// android.graphics.drawable.AnimatedVectorDrawable: a4l re-owns the render
 // stack (ADR-4, hwui dropped), and the RenderThread AnimatorSet backing this
 // lives in hwui. Stub the animator seam so an AVD inflates and draws its
 // underlying (static) VectorDrawable — the animation itself is a follow-on.
@@ -7564,7 +7564,7 @@ const JNINativeMethod kAnimatedVectorDrawable[] = {
 
 // android.graphics.animation.NativeInterpolatorFactory: each returns a native
 // Interpolator handle used by the RenderThread AVD animator
-// (VectorDrawableAnimatorRT). That animator is hwui-only and acl stubs its
+// (VectorDrawableAnimatorRT). That animator is hwui-only and a4l stubs its
 // whole native chain to no-ops (kAnimatedVectorDrawable above), so the handle
 // is handed to nAddAnimator and never dereferenced — it only has to be
 // non-zero. Without these an AVD with a path/animated interpolator
@@ -7760,12 +7760,12 @@ const JNINativeMethod kBitmap[] = {
 // ── RenderNode record/replay (Compose)
 // ─────────────────────────────────────────────────────── Compose records each
 // layer's content into a RenderNode via RecordingCanvas (beginRecording -> draw
-// ops -> endRecording), then paints it with canvas.drawRenderNode(node). acl
+// ops -> endRecording), then paints it with canvas.drawRenderNode(node). a4l
 // re-owns this on Skia: a RenderNode's recording canvas is an SkPictureRecorder
 // (its SkCanvas ptr is STABLE across begin/reset on the same recorder, so the
 // pool's nResetDisplayListCanvas works); endRecording finalizes the SkPicture
 // into the node; drawRenderNode replays it with the node's transform/alpha/
-// clip. acl's top-level (present-root) node is special: its RecordingCanvas
+// clip. a4l's top-level (present-root) node is special: its RecordingCanvas
 // draws IMMEDIATELY onto the GPU SkCanvas (set via
 // acl_graphics_set_present_canvas) so the whole tree renders GPU-native.
 jlong g_present_gpu_canvas = 0;
@@ -8332,7 +8332,7 @@ void draw_child_shadow(SkCanvas* c, const AclRenderNode* n) {
   const float lightX = base.width() > 0 ? base.width() * 0.5f : 640.0f;
   const SkPoint3 zParams = SkPoint3::Make(0.0f, 0.0f, z);
   const SkPoint3 lightPos =
-      SkPoint3::Make(lightX, 0.0f, 500.0f);  // dp≈px (acl presents at scale 1)
+      SkPoint3::Make(lightX, 0.0f, 500.0f);  // dp≈px (a4l presents at scale 1)
   auto mulA = [](int color, float a) {
     const SkColor sc = static_cast<SkColor>(color);
     return SkColorSetA(sc, static_cast<U8CPU>(SkColorGetA(sc) * a + 0.5f));
@@ -9200,7 +9200,7 @@ void draw_texture_layer(SkCanvas* c, jlong layer) {
 // handle (read from SurfaceTexture.mSurfaceTexture). Software path: a
 // CPU-copied raster SkImage (immutable, built on the producer thread) latched
 // as `current`, so the TextureLayer drawable draws it at the next present.
-// `rgba` is tightly packed, top-down RGBA_8888. Called from acl runtime via
+// `rgba` is tightly packed, top-down RGBA_8888. Called from a4l runtime via
 // dlsym.
 extern "C" void acl_graphics_surfacetexture_set_pixels(jlong st_handle,
                                                        const void* rgba,
@@ -9250,7 +9250,7 @@ void st_deliver(jlong st_id, std::shared_ptr<AclStBuffer> buf, jlong ts);
 // called exactly once, when graphics_jni lets go of the frame, whether it
 // was taken or not. `st_id` (acl_graphics_surfacetexture_id) may name a
 // SurfaceTexture already finalized; the frame is then dropped. Called from
-// acl runtime via dlsym, on the codec's timed-release thread.
+// a4l runtime via dlsym, on the codec's timed-release thread.
 extern "C" void acl_graphics_surfacetexture_set_frame(jlong st_id,
                                                       const AclStFrame* f,
                                                       jlong ts,
@@ -9396,7 +9396,7 @@ void st_deliver(jlong st_id, std::shared_ptr<AclStBuffer> buf, jlong ts) {
   post_frame_available(env, weak);
 }
 // a4l's EGL hooks for binding a decoder frame to an app's external texture
-// (updateTexImage). Called once by acl runtime after loading this library.
+// (updateTexImage). Called once by a4l runtime after loading this library.
 extern "C" void acl_graphics_set_st_gl_hooks(StGlBindFn bind,
                                              StGlUnbindFn unbind) {
   g_st_gl_unbind.store(unbind, std::memory_order_release);
@@ -9412,9 +9412,9 @@ extern "C" std::uint64_t acl_graphics_surfacetexture_produced() {
   return g_st_produced.load(std::memory_order_relaxed);
 }
 // The SurfaceTexture's default buffer size (TextureView set it to the view's
-// WxH before the app's GLThread created the producer surface), so acl can size
+// WxH before the app's GLThread created the producer surface), so a4l can size
 // the offscreen GL window to match — no aspect distortion. false if unset.
-// Called from acl runtime via dlsym.
+// Called from a4l runtime via dlsym.
 extern "C" bool acl_graphics_surfacetexture_default_size(jlong st_handle,
                                                          int* w,
                                                          int* h) {
@@ -9487,7 +9487,7 @@ void SurfaceTexture_nativeGetTransformMatrix(JNIEnv* env,
   // the matrix holds Android's Y flip: texture coordinate (0, 0), the bottom
   // left in GL, samples the picture's bottom left. A converted frame is
   // already cropped; a frame as it is carries its own matrix, which crops it
-  // too. A produced image (a GL producer's readback) is drawn by acl's
+  // too. A produced image (a GL producer's readback) is drawn by a4l's
   // TextureView layer, not sampled by the app, and keeps the identity.
   static const float ident[16] = {1, 0, 0, 0, 0, 1, 0, 0,
                                   0, 0, 1, 0, 0, 0, 0, 1};
@@ -9585,7 +9585,7 @@ jboolean TextureLayer_nPrepare(JNIEnv*,
     l->width = w;
     l->height = h;
   }
-  return JNI_TRUE;  // "layer changed" — cheap; acl re-records the layer draw
+  return JNI_TRUE;  // "layer changed" — cheap; a4l re-records the layer draw
                     // every frame anyway
 }
 void TextureLayer_nSetLayerPaint(JNIEnv*, jclass, jlong layer, jlong paint) {
@@ -9612,7 +9612,7 @@ void TextureLayer_nUpdateSurfaceTexture(JNIEnv*, jclass, jlong layer) {
 }
 
 // android.graphics.HardwareRenderer layer natives (static; nativeProxy ignored
-// — acl has no RT proxy).
+// — a4l has no RT proxy).
 jlong HardwareRenderer_nCreateTextureLayer(JNIEnv*, jclass, jlong /*proxy*/) {
   return reinterpret_cast<jlong>(
       new AclTextureLayer());  // TextureLayer.<init> incStrongs via
@@ -9787,7 +9787,7 @@ jint RecordingCanvas_nGetMaximumTextureHeight() {
   return 8192;
 }
 // RecordingCanvas' hardware-only draws take animatable CanvasProperty handles
-// (ripple/reveal) or a WebView functor — acl has no display-list animator, so
+// (ripple/reveal) or a WebView functor — a4l has no display-list animator, so
 // these are no-op stubs (no crash; the static content still renders through the
 // BaseRecordingCanvas.nDraw* path). All @CriticalNative.
 void RecordingCanvas_nDrawCircleProp(jlong, jlong, jlong, jlong, jlong) {}
@@ -9809,7 +9809,7 @@ void RecordingCanvas_nDrawRipple(jlong,
                                  jint,
                                  jlong) {}
 // The WebView hardware draw: RecordingCanvas.drawWebViewFunctor(functor) lands
-// here on acl's present- root canvas. Route the functor into acl's
+// here on a4l's present- root canvas. Route the functor into a4l's
 // Ganesh-Vulkan present via the AwDrawFn Vulkan path (webview_functor.cpp):
 // draw an SkDrawable whose Skia GPU flush hands Chromium the frame's secondary
 // command buffer to record into. No-op if the VK seam isn't wired (GL mode /
@@ -9918,7 +9918,7 @@ const JNINativeMethod kBaseRecordingExtra[] = {
 };
 
 // android.graphics.CanvasProperty — an animatable float/paint holder for
-// RecordingCanvas' ripple/ reveal draws (RippleDrawable). acl has no
+// RecordingCanvas' ripple/ reveal draws (RippleDrawable). a4l has no
 // display-list animator (nDrawCircleProp is a no-op), so the value is never
 // read; the handle only has to be a real VirtualLightRefBase because
 // CanvasProperty wraps it in a VirtualRefBasePtr that inc/decStrongs it on
@@ -9936,7 +9936,7 @@ const JNINativeMethod kCanvasProperty[] = {
 
 // android.graphics.animation.RenderNodeAnimator — the RenderThread-driven
 // property animator behind Material ripples, circular reveals, and property
-// (alpha/translation/scale) animations. acl re-owns the render stack (hwui
+// (alpha/translation/scale) animations. a4l re-owns the render stack (hwui
 // dropped), and there is no display-list animator on the RenderThread, so the
 // animated value is never read: the paired CanvasProperty/RecordingCanvas draws
 // (nDrawRipple/ nDrawCircleProp) are no-ops. Stub the whole seam so an app that
@@ -10096,7 +10096,7 @@ const JNINativeMethod kRecordingCanvas[] = {
 // ── Text measurement + line breaking (android.graphics.text.*)
 // ──────────────────────────────── Compose's text stack drives layout through
 // MeasuredText (per-char advances + font metrics) and LineBreaker (greedy line
-// breaking over those advances). acl backs both with Skia SkFont — the same
+// breaking over those advances). a4l backs both with Skia SkFont — the same
 // font/size each run's Paint carries — so text composes/measures/wraps.
 // Advances are per-UTF-16 code unit (measured individually); adequate for
 // layout width without full cluster shaping. The nInit/
@@ -10419,7 +10419,7 @@ const JNINativeMethod kLineBreaker[] = {
 // ── android.graphics.RuntimeShader (AGSL/SkSL runtime effects)
 // ───────────────────────────────── The Material touch ripple (RippleShader),
 // blur, and app custom shaders build an SkRuntimeEffect from an AGSL program,
-// push uniforms, then make an SkShader. acl backs it with Skia's
+// push uniforms, then make an SkShader. a4l backs it with Skia's
 // SkRuntimeEffect + SkRuntimeShaderBuilder. If the AGSL doesn't compile under
 // this Skia (version skew), the builder keeps a null effect and makeShader
 // yields a transparent shader so the draw completes without crashing (the
@@ -11488,7 +11488,7 @@ const JNINativeMethod kVectorDrawable[] = {
 // and android.view.WindowManagerImpl/WindowManagerGlobal are final, so
 // Dialog/PopupWindow/Toast unavoidably reach ViewRootImpl.setView ->
 // SurfaceControl. Register no-op natives so that path SURVIVES (the view is
-// held by WindowManagerGlobal but no real surface is produced); acl renders
+// held by WindowManagerGlobal but no real surface is produced); a4l renders
 // such secondary windows itself (overlay pass).
 // SurfaceControl$Transaction.<clinit> feeds the finalizer into a
 // NativeAllocationRegistry, which REQUIRES a non-zero free-function pointer, so
@@ -11580,7 +11580,7 @@ void SC_nSetFrameRateSelectionPriority(JNIEnv*, jclass, jlong, jlong, jint) {}
 void SC_nSetDropInputMode(JNIEnv*, jclass, jlong, jlong, jint) {}
 // A secondary window's real ViewRootImpl.relayoutWindow() calls
 // SurfaceControl.setTransformHint during performTraversals
-// (Dialog/PopupWindow); acl composites such windows itself, so no-op it.
+// (Dialog/PopupWindow); a4l composites such windows itself, so no-op it.
 void SC_nSetTransformHint(JNIEnv*, jclass, jlong, jint) {}
 
 // android.view.SurfaceSession (ViewRootImpl creates one) — no-op
@@ -11870,7 +11870,7 @@ bool reg(JNIEnv* env, const char* cls, const JNINativeMethod* m, jint n) {
 
 // S3b: read a rendered Bitmap's pixels (by its native handle) into `dst` as
 // 0xAARRGGBB (kBGRA_8888 on little-endian — the gfx::Surface / dma-buf
-// convention). acl dlsyms this to get the app's android.graphics render output
+// convention). a4l dlsyms this to get the app's android.graphics render output
 // onto the Wayland present path.
 extern "C" bool acl_read_bitmap(long handle, std::uint32_t* dst, int w, int h) {
   auto* b = reinterpret_cast<AclBitmap*>(handle);
@@ -11896,7 +11896,7 @@ extern "C" std::uint64_t acl_graphics_profile_drawops() {
   return g_draw_ops.load(std::memory_order_relaxed);
 }
 
-// acl calls this after dlopen. Returns JNI_OK when the minimal graphics floor
+// a4l calls this after dlopen. Returns JNI_OK when the minimal graphics floor
 // is bound.
 extern "C" jint register_acl_graphics(JNIEnv* env) {
   jclass bmp = env->FindClass("android/graphics/Bitmap");

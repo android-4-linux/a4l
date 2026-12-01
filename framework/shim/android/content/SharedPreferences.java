@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: Android SDK docs (developer.android.com/reference/android/content/
 // SharedPreferences + its Editor): public API surface. The native underside is
-// acl's own bridge to the svc/ PreferencesService (no Binder). No GPL-3.0 sources.
+// a4l's own bridge to the svc/ PreferencesService (no Binder). No GPL-3.0 sources.
 //
 // A minimal source-compatible shim for android.content.SharedPreferences + Editor
 // (Gate G2.e, svc hub). Returned by Context.getSharedPreferences(name, mode); its

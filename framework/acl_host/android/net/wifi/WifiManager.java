@@ -6,7 +6,7 @@
 package android.net.wifi;
 
 /**
- * acl Wi-Fi shim: the real android.net.wifi.* live in the com.android.wifi mainline
+ * a4l Wi-Fi shim: the real android.net.wifi.* live in the com.android.wifi mainline
  * module, absent from an apex-split host image, so this minimal clean-room class sits
  * on the boot classpath and answers from the host network daemon via svc/net.
  *
@@ -14,7 +14,7 @@ package android.net.wifi;
  * switch, and {@link #getConnectionInfo} reports the access point the host is actually
  * associated with (SSID, BSSID, signal, frequency, negotiated rate).
  *
- * <p>Mutations are not: acl will not reconfigure the host's networking on an app's
+ * <p>Mutations are not: a4l will not reconfigure the host's networking on an app's
  * behalf, so {@link #setWifiEnabled} refuses (returning false, exactly as the platform
  * does for non-privileged apps since API 29) and scans are not started. Multicast and
  * Wi-Fi locks are accepted and tracked but hold nothing — a desktop host has no
@@ -76,7 +76,7 @@ public class WifiManager {
     }
 
     /**
-     * acl does not reconfigure host networking for an app. The platform likewise
+     * a4l does not reconfigure host networking for an app. The platform likewise
      * refuses for ordinary apps from API 29 onward, so returning false is the same
      * answer a modern device gives.
      */
@@ -90,10 +90,10 @@ public class WifiManager {
                             s[2], s[3], s[4]);
     }
 
-    /** No scan is initiated (acl does not drive the host's wireless device). */
+    /** No scan is initiated (a4l does not drive the host's wireless device). */
     public boolean startScan() { return false; }
 
-    /** acl surfaces no scan results; callers must tolerate an empty list. */
+    /** a4l surfaces no scan results; callers must tolerate an empty list. */
     public java.util.List<ScanResult> getScanResults() {
         return java.util.Collections.emptyList();
     }
@@ -164,7 +164,7 @@ public class WifiManager {
     /**
      * On a device this keeps the Wi-Fi radio out of power-save while held. The host's
      * wireless power management is the operating system's business, not an app's, so
-     * acl tracks the lock without changing host state. (A wake lock — which acl does
+     * a4l tracks the lock without changing host state. (A wake lock — which a4l does
      * honor — is the mechanism that actually keeps the machine awake; see svc/power.)
      */
     public static class WifiLock {

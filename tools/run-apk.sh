@@ -4,14 +4,14 @@
 # docs/art-host-spike.md (M3); AOSP host toolchain (d8, javac) + framework-minus-apex boot jars
 # (Apache-2.0). No GPL-3.0 sources.
 #
-# Run an unmodified APK on the real host-ART backend (--vm=art) with acl's vendored framework and
+# Run an unmodified APK on the real host-ART backend (--vm=art) with a4l's vendored framework and
 # the org.acl.internal.HostBootstrap runtime environment. This is the developer counterpart to the
 # tests/integration/run_*_art_test.py harnesses; unlike them it is interactive (--present) and takes
 # an arbitrary APK.
 #
 # THE KEY MECHANISM (docs/framework-bootstrap.md A3) — the boot-vs-app classpath split:
 #   framework-minus-apex sits on the ART BOOT classpath (-Xbootclasspath). A boot-classpath class
-#   can only resolve other boot-classpath classes, so acl's clean-room android.* shims (which the
+#   can only resolve other boot-classpath classes, so a4l's clean-room android.* shims (which the
 #   framework references — android.net.ConnectivityManager, android.bluetooth.*, ...) MUST also be
 #   on the boot classpath, not the app classpath, or every such reference is an Unresolved Reference
 #   that becomes a bare NoClassDefFoundError when called (this silently broke Dialog.setView). So we
@@ -22,7 +22,7 @@
 #                             reference app-bundled androidx/Compose)          -> ACL_ART_HOST_BOOTSTRAP
 #   HostBootstrap is still found by native FindClass because the system classloader delegates to boot.
 #
-# Usage:   tools/run-apk.sh <app.apk> [extra acl args, e.g. --present --main=...]
+# Usage:   tools/run-apk.sh <app.apk> [extra a4l args, e.g. --present --main=...]
 # Env:     ACL_ART_HOME   (required) host ART build out/host/linux-x86 (libart.so + apex/com.android.art)
 #          ACL_BIN        a4l binary            (default: <repo>/build/src/shell/a4l)
 #          ACL_RUN_TIMEOUT seconds              (default: 60; 0 disables the timeout)
@@ -98,9 +98,9 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/acl-run-apk-XXXXXX")
 trap 'rm -rf "$W"' EXIT
 
 # --- App-bundle input (.apkm / .apks / .xapk = a zip of split APKs) -----------------------------
-# An app-bundle install is base.apk + split_config.{abi,density,language}.apk. acl runs the base
-# directly, so: merge the host-abi split's lib/ into the run APK (acl's native-lib extractor reads
-# the run APK), and hand the density/language RESOURCE splits to acl via ACL_SPLIT_APKS — the
+# An app-bundle install is base.apk + split_config.{abi,density,language}.apk. a4l runs the base
+# directly, so: merge the host-abi split's lib/ into the run APK (a4l's native-lib extractor reads
+# the run APK), and hand the density/language RESOURCE splits to a4l via ACL_SPLIT_APKS — the
 # framework ResourcesManager stacks them onto base so split-only resources resolve (see
 # HostBootstrap.appResourcesViaSplits). Without this, bundle apps miss config-split resources
 # (a -xxhdpi drawable, a localized string) and throw Resources$NotFoundException.
@@ -120,7 +120,7 @@ case "$APK" in
     RUNAPK="$BASEAPK"
     HOSTABI=x86_64; case "$(uname -m)" in aarch64|arm64) HOSTABI=arm64_v8a;; esac
     ABISPLIT=$(first "$BDIR/split_config.$HOSTABI.apk" "$BDIR"/*"$HOSTABI"*.apk)
-    # Density resource split matching acl's advertised DPI (default mdpi=160), + the host-locale
+    # Density resource split matching a4l's advertised DPI (default mdpi=160), + the host-locale
     # language split. The base language/densities stay in base.apk; splits only supplement.
     DPI="${ACL_DENSITY_DPI:-160}"
     if   [ "$DPI" -le 140 ]; then DENS=ldpi
@@ -358,8 +358,8 @@ case "${ACL_AOT:-0}" in
 esac
 
 # The bionic bridge (ADR-5): an app's lib/<abi>/*.so are bionic-ABI, so they load only through
-# acl's in-process bionic linker. Stage the runtime (linker + sysroot incl. acl's libandroid.so +
-# libz + the PIE stub) and point ACL_BIONIC_* at it. acl's Runtime.nativeLoad hook is gated on
+# a4l's in-process bionic linker. Stage the runtime (linker + sysroot incl. a4l's libandroid.so +
+# libz + the PIE stub) and point ACL_BIONIC_* at it. a4l's Runtime.nativeLoad hook is gated on
 # ACL_BIONIC_LINKER, so without this a native app (React Native, Flutter, …) fails on the first
 # System.loadLibrary. Best-effort: if a bionic runtime can't be staged (no built bionic in $AOSP),
 # skip it — Java-only apps still run. See tools/stage-bionic-runtime.sh + docs/ndk-scope.md.
@@ -372,7 +372,7 @@ else
   printf 'run-apk: no bionic runtime staged (no built bionic in $AOSP?); native libs will not load\n' >&2
 fi
 
-# Provision a CA trust store so app HTTPS works: acl points ANDROID_ROOT at $HOME_DIR, and AOSP
+# Provision a CA trust store so app HTTPS works: a4l points ANDROID_ROOT at $HOME_DIR, and AOSP
 # conscrypt reads system CAs from $ANDROID_ROOT/etc/security/cacerts. Without it every TLS
 # handshake fails ("Trust anchor for certification path not found"). Idempotent + best-effort.
 "$ACLROOT/tools/gen-cacerts.sh" "$HOME_DIR/etc/security/cacerts" || \
@@ -384,7 +384,7 @@ RUNNER=(env
   ACL_ART_NATIVE=1
   "${BIONIC_ARGS[@]}"
   ACL_ART_HOST_BOOTSTRAP="$HOSTBOOT")
-# Where System.loadLibrary finds acl's supplemental native libs (libsoundpool.so etc.). ART's
+# Where System.loadLibrary finds a4l's supplemental native libs (libsoundpool.so etc.). ART's
 # boot-classloader loader resolves via both java.library.path (ACL_ART_LIBPATH) and the dynamic
 # linker path, so set both.
 if [ -f "$ACLROOT/build/src/audio/libsoundpool.so" ]; then
@@ -392,7 +392,7 @@ if [ -f "$ACLROOT/build/src/audio/libsoundpool.so" ]; then
            LD_LIBRARY_PATH="$ACLROOT/build/src/audio:${LD_LIBRARY_PATH:-}")
 fi
 [ -n "${FRES:-}" ] && RUNNER+=(ACL_ART_FRAMEWORK_RES="$FRES")
-# Config-split resource APKs (from an app-bundle input) -> acl loads base + these via the framework
+# Config-split resource APKs (from an app-bundle input) -> a4l loads base + these via the framework
 # ResourcesManager so split-only resources resolve. An explicit ACL_SPLIT_APKS in the environment
 # wins (manual override); otherwise use what the bundle extraction above found.
 [ -n "${ACL_SPLIT_APKS:-}" ] && SPLITS="$ACL_SPLIT_APKS"
@@ -418,8 +418,8 @@ fi
 [ "$TIMEOUT" != "0" ] && RUNNER+=(timeout "$TIMEOUT")
 
 # System fonts for the NATIVE (Flutter/Skia) engine. Skia's SkFontMgr_Android reads a HARDCODED
-# /system/etc/fonts.xml and loads faces from $ANDROID_ROOT/fonts -- acl has neither, so a real
-# app's default (sans-serif/Roboto) text renders blank. Provide both by running acl in a
+# /system/etc/fonts.xml and loads faces from $ANDROID_ROOT/fonts -- a4l has neither, so a real
+# app's default (sans-serif/Roboto) text renders blank. Provide both by running a4l in a
 # bubblewrap namespace that binds the AOSP target /system in place, plus the same fonts at
 # $ANDROID_ROOT/fonts (= $HOME_DIR/fonts). No privilege needed; opt out with ACL_NO_SYSTEM=1,
 # and it is skipped when bwrap or the font tree is absent (text then just falls back to missing).
@@ -476,10 +476,10 @@ if [ -z "${ACL_NO_SYSTEM:-}" ] && command -v bwrap >/dev/null 2>&1; then
     # /data/local/tmp/webview-command-line when the app is debuggable (HostBootstrap sets
     # FLAG_DEBUGGABLE under ACL_WEBVIEW_ARGS). The only way to pass Chromium flags (--disable-gpu,
     # --enable-logging=stderr) on the obfuscated release WebView APK. First token is argv[0] (ignored).
-    # ACL_WEBVIEW_VULKAN drives the hardware AwDrawFn Vulkan functor (viz + functor share acl's
+    # ACL_WEBVIEW_VULKAN drives the hardware AwDrawFn Vulkan functor (viz + functor share a4l's
     # Ganesh-Vulkan device, compositing straight into the present frame — no AHardwareBuffer copy).
     # That needs two Chromium switches: --webview-draw-functor-uses-vulkan (functor uses Vulkan) and
-    # --disable-vulkan-surface (viz's GPU-init Vulkan runs headless — acl has no Android WSI surface).
+    # --disable-vulkan-surface (viz's GPU-init Vulkan runs headless — a4l has no Android WSI surface).
     # Auto-append them so ACL_WEBVIEW_VULKAN=1 is sufficient. NOTE: on a host with several Vulkan ICDs
     # installed, a non-matching ICD (e.g. intel on an AMD box) can crash the loader during Chromium's
     # vkCreateInstance — pin the loader to the working ICD via VK_DRIVER_FILES (it propagates into the
@@ -501,7 +501,7 @@ if [ -z "${ACL_NO_SYSTEM:-}" ] && command -v bwrap >/dev/null 2>&1; then
       #   --enable-gpu-rasterization   force GPU raster even if a conservative host-GPU capability check
       #                                would leave it on the slower path.
       # These are cosmetic only: the ~2s map-zoom checkerboard is network tile-fetch latency (Blink
-      # resource load), NOT an acl throughput limit — proven by cc sitting fully idle (0 raster / 0
+      # resource load), NOT an a4l throughput limit — proven by cc sitting fully idle (0 raster / 0
       # decode) for the whole ~2s stall while present runs at 240fps, and by 640x480 (1/8 the tiles)
       # taking the identical time. A --force-gpu-mem-available-mb budget bump did NOT help (1024==2048,
       # 4096 broke rendering). Low-res tiling just makes the wait fill low-res -> sharp instead of blank.
@@ -519,7 +519,7 @@ if [ -z "${ACL_NO_SYSTEM:-}" ] && command -v bwrap >/dev/null 2>&1; then
   fi
 fi
 
-# Optional exec wrapper inserted just before the acl binary (inside the sandbox), e.g. for
+# Optional exec wrapper inserted just before the a4l binary (inside the sandbox), e.g. for
 # tracing: ACL_EXEC_WRAP="strace -f -e trace=openat -qq -o /tmp/x.strace". Unset in normal runs.
 read -r -a EXEC_WRAP <<< "${ACL_EXEC_WRAP:-}"
 "${SANDBOX[@]}" "${RUNNER[@]}" "${EXEC_WRAP[@]}" "$ACL_BIN" run "$APK" --vm=art "$@" 2>&1

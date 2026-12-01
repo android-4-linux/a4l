@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl notification seam. The INotificationManager translation (see
+// Provenance: a4l notification seam. The INotificationManager translation (see
 // HostBootstrap) calls post/cancel here, backed by svc/notify → the host
 // org.freedesktop.Notifications daemon. No GPL-3.0 sources.
 package org.acl.internal;

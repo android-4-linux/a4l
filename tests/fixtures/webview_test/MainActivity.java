@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl diagnostic fixture; android.webkit.WebView public API
+// Provenance: original a4l diagnostic fixture; android.webkit.WebView public API
 // (developer.android.com, Apache-2.0 docs). No GPL-3.0 sources.
 //
 // A minimal WebView test app that isolates each WebView rendering axis in ONE page so
@@ -8,7 +8,7 @@
 //   2. plain paragraph text (DOM raster)
 //   3. a REMOTE https <img> — a real OSM raster tile (remote image load + composite)
 //   4. a <canvas> painted via 2D context (accelerated canvas layer)
-// Used to tell whether the openmaps blank-map bug is acl WebView compositing vs
+// Used to tell whether the openmaps blank-map bug is a4l WebView compositing vs
 // Leaflet-specific. Load via run-apk.sh with the usual ACL_WEBVIEW_* env.
 package com.acl.webviewtest;
 
@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
       + "  .lbl{padding:12px}"
       // A continuously-running CSS animation forces the WebView to keep repainting/
       // presenting every frame (a STATIC page draws once before load then idles, so
-      // the content-ready invalidation never re-presents under acl's present loop).
+      // the content-ready invalidation never re-presents under a4l's present loop).
       + "  #spin{width:80px;height:80px;margin:12px;background:#008800;"
       + "        animation:sp 1.2s linear infinite}"
       + "  @keyframes sp{from{transform:rotate(0)}to{transform:rotate(360deg)}}"
@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
         // LOAD TARGET (edit + rebuild to switch): "" => inline test page (data:); http(s) => loadUrl.
         final String url = "";  // "" => inline animated test page; or an http(s) URL
         final WebView lwv = wv;
-        // Load AFTER the decor is attached to the window (acl attaches post-onCreate); a load issued
+        // Load AFTER the decor is attached to the window (a4l attaches post-onCreate); a load issued
         // on an unattached WebView may never dispatch its network request.
         new android.os.Handler(getMainLooper()).postDelayed(new Runnable() {
             @Override public void run() {
@@ -106,14 +106,14 @@ public class MainActivity extends Activity {
             }
         }, 1500);
 
-        // acl's resume path is androidx-only (getLifecycle); a plain Activity leaves the WebView
-        // compositor PAUSED, so it never animates/invalidates and acl presents ~4 blank frames.
-        // Resume it explicitly and pump wv.invalidate() every frame so acl's present loop keeps
+        // a4l's resume path is androidx-only (getLifecycle); a plain Activity leaves the WebView
+        // compositor PAUSED, so it never animates/invalidates and a4l presents ~4 blank frames.
+        // Resume it explicitly and pump wv.invalidate() every frame so a4l's present loop keeps
         // drawing (mirrors how a real animating app drives continuous presentation).
         wv.resumeTimers();
         wv.onResume();
         final WebView fwv = wv;
-        // Drive acl's Choreographer-based present loop directly (the WebView's native AChoreographer
+        // Drive a4l's Choreographer-based present loop directly (the WebView's native AChoreographer
         // vsync fails to load, so its RenderThread never posts frame callbacks). Post a self-rescheduling
         // frame callback that invalidates the WebView every vsync → nTraverse runs → functor composites.
         final android.view.Choreographer ch = android.view.Choreographer.getInstance();

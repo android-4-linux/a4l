@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.StorageBridge
+// Provenance: a4l native seam binding org.acl.internal.StorageBridge
 // (clean-room) to the svc/storage host UDisks2 backend
 // (Block/Filesystem/Drive). No GPL-3.0 sources.
 #include "svc/storage/storage_jni.h"

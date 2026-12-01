@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl host-integration seam; Intent.ACTION_SEND / chooser mapped to xdg-desktop-portal
+// Provenance: a4l host-integration seam; Intent.ACTION_SEND / chooser mapped to xdg-desktop-portal
 // OpenURI, and ACTION_SENDTO (mailto:) mapped to the Email portal ComposeEmail. Freedesktop portal
 // spec. No GPL-3.0 sources.
 package org.acl.internal;
 
 /**
- * Host-integration seam for sharing. acl runs a single app, so an {@code ACTION_SEND} chooser has
+ * Host-integration seam for sharing. a4l runs a single app, so an {@code ACTION_SEND} chooser has
  * no other app to target; for a shared URL the desktop-correct action is to hand it to the host's
  * xdg-desktop-portal ({@code org.freedesktop.portal.OpenURI}), which opens it in the user's default
  * handler (a browser). The native (svc/share, sdbus-c++) is bound at host-ART boot; when it is
@@ -34,7 +34,7 @@ public final class HostShare {
 
     /**
      * Ask the host portal to compose an email in the user's default mail client. The desktop-correct
-     * stand-in for an Android ACTION_SENDTO (mailto:) launch, which acl has no email Activity to host.
+     * stand-in for an Android ACTION_SENDTO (mailto:) launch, which a4l has no email Activity to host.
      * Any field may be empty. Returns false if the portal is unavailable (native unbound/threw).
      */
     public static boolean composeEmail(String address, String subject, String body) {

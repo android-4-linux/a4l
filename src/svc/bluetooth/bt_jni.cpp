@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.BluetoothBridge
+// Provenance: a4l native seam binding org.acl.internal.BluetoothBridge
 // (clean-room) to the svc/bluetooth host BlueZ backend (Adapter1/Device1). No
 // GPL-3.0 sources.
 #include "svc/bluetooth/bt_jni.h"

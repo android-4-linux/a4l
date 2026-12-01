@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl host-stub generator. Reflects an abstract framework class and emits a
-// concrete subclass defaulting every abstract method (for Managers acl can't back without
+// Provenance: a4l host-stub generator. Reflects an abstract framework class and emits a
+// concrete subclass defaulting every abstract method (for Managers a4l can't back without
 // Binder, ADR-3). Run on the host JVM against the framework classes.jar. No GPL-3.0 sources.
 import java.lang.reflect.*;
 import java.util.*;

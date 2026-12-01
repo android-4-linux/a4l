@@ -29,7 +29,7 @@
 #       Choreographer.getInstance().postFrameCallback(v);   // start the loop
 #     }
 #   }
-# `acl run anim.apk --present-frames=N` drives the ViewRoot/Choreographer loop:
+# `a4l run anim.apk --present-frames=N` drives the ViewRoot/Choreographer loop:
 # each Wayland frame tick fires doFrame (frame++/re-post) and re-draws, so the red
 # band moves and N distinct frames are presented.
 #

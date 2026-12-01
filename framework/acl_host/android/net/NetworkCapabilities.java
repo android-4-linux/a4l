@@ -49,7 +49,7 @@ public final class NetworkCapabilities {
     }
     // Link bandwidth estimates (Kbps). Apps read these for network-quality decisions -- Pandora's
     // PandoraApp.onCreate calls getLinkUpstreamBandwidthKbps(), and a missing method threw
-    // NoSuchMethodError that aborted onCreate. acl has no per-link bandwidth estimate from the host,
+    // NoSuchMethodError that aborted onCreate. a4l has no per-link bandwidth estimate from the host,
     // so report LINK_BANDWIDTH_UNSPECIFIED (0), which is exactly what AOSP returns when unknown.
     public int getLinkUpstreamBandwidthKbps() { return 0; }
     public int getLinkDownstreamBandwidthKbps() { return 0; }

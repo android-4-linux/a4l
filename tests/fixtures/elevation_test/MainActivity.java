@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl test fixture; Android SDK View elevation / ViewOutlineProvider /
+// Provenance: original a4l test fixture; Android SDK View elevation / ViewOutlineProvider /
 // ViewGroup Z-ordering docs. No GPL-3.0 sources.
 //
 // Minimum-viable repro of RenderNode elevation shadows + Z-ordering (Material). A white FrameLayout

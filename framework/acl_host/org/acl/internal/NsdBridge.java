@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: clean-room acl bridge exposing the host mDNS/DNS-SD daemon (Avahi, via
+// Provenance: clean-room a4l bridge exposing the host mDNS/DNS-SD daemon (Avahi, via
 // the svc/nsd native seam) to android.net.nsd.NsdManager (AOSP android.jar stubs,
 // Apache-2.0). No GPL-3.0 sources.
 package org.acl.internal;

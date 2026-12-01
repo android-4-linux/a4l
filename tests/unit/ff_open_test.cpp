@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: original a4l test. No GPL-3.0 sources.
 //
-// media::ff_open takes an FFmpeg library only at the major acl was built
+// media::ff_open takes an FFmpeg library only at the major a4l was built
 // against. Run against the host's own libavutil: the test asks for its real
 // major and for the next one, which has no runtime soname, so ff_open falls
 // back to the unversioned -dev symlink and must refuse what it finds there.

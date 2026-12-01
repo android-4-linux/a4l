@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl design (docs/split-process-art.md). Tier-A unit test
-// for the acl_ipc transport — the art-host <-> acl seam. No GPL-3.0 sources.
+// Provenance: original a4l design (docs/split-process-art.md). Tier-A unit test
+// for the acl_ipc transport — the art-host <-> a4l seam. No GPL-3.0 sources.
 //
 // The crux of the split-process design is that a buffer (dma-buf) fd can cross
 // the process boundary via SCM_RIGHTS. These tests prove: (1) header + trailing

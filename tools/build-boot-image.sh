@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl build tooling; AOSP host dex2oat (Apache-2.0) invoked as a
+# Provenance: original a4l build tooling; AOSP host dex2oat (Apache-2.0) invoked as a
 # black box per its documented --image/--dex-file/--dex-location interface. No GPL-3.0 sources.
 #
 # Build an ART boot image for EXACTLY the bootclasspath a4l runs with, so the framework runs
@@ -41,7 +41,7 @@ ACLSHIMS="$OUT/aclshims.jar"
 first() { for p in "$@"; do [ -e "$p" ] && { printf '%s\n' "$p"; return; }; done; }
 
 # The bootclasspath, in the SAME order jvm_vm.cpp assembles it: the apex core jars first,
-# then the framework jars, then acl's shims. Order is part of the image identity.
+# then the framework jars, then a4l's shims. Order is part of the image identity.
 BCP=()
 for spec in \
   com.android.art:core-oj com.android.art:core-libart com.android.art:okhttp \
@@ -78,7 +78,7 @@ if [ "${ACL_BOOT_IMAGE_FULL:-1}" != "0" ]; then
   BCP+=("$ACLSHIMS")
 fi
 
-# dex2oat wants each dex file and its location; acl runs from these same absolute paths, so
+# dex2oat wants each dex file and its location; a4l runs from these same absolute paths, so
 # location == file for every entry.
 ARGS=()
 for j in "${BCP[@]}"; do ARGS+=(--dex-file="$j" --dex-location="$j"); done

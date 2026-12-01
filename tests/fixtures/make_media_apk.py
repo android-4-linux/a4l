@@ -18,7 +18,7 @@
 #       result.sendResult(items);
 #     }
 #   }
-# `acl run media.apk --service=...` hosts it in-process (no Views, no Binder):
+# `a4l run media.apk --service=...` hosts it in-process (no Views, no Binder):
 # onCreate(), onGetRoot() -> root, then onLoadChildren() -> the browse items.
 # Independent of the C++ decoder.
 #

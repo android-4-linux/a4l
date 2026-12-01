@@ -6,7 +6,7 @@
 // confirms a real framework class is loaded by the BOOT classloader — i.e. the real
 // framework is on the bootclasspath (P2.1), as on device — and (2) calls a framework
 // native method (android.os.SystemProperties.get, backed by native_get in
-// libandroid_runtime) to confirm acl registered the real native floor (P2.2). Reached
+// libandroid_runtime) to confirm a4l registered the real native floor (P2.2). Reached
 // via reflection so it needs no compile-time framework dependency. run_native_floor_art
 // runs this on host ART with the real framework on the bootclasspath + ACL_ART_NATIVE.
 package com.acl.hello;
@@ -27,10 +27,10 @@ public class Main {
         Object v = get.invoke(null, "ro.build.version.sdk", "unknown");
         System.out.println("FRAMEWORK-FLOOR PROBE: SystemProperties.get(ro.build.version.sdk)=" + v);
         // android.os.Build.<clinit> reads ro.product.cpu.abilist* and crashes on an empty
-        // value — this succeeds only because acl seeded a build.prop before framework init.
+        // value — this succeeds only because a4l seeded a build.prop before framework init.
         Object abi = Class.forName("android.os.Build").getField("CPU_ABI").get(null);
         System.out.println("FRAMEWORK-FLOOR PROBE: Build.CPU_ABI=" + abi);
-        // Resolve a real framework resource — works only because acl registered the
+        // Resolve a real framework resource — works only because a4l registered the
         // AssetManager native (R1) and pre-loaded framework-res.apk (R3).
         Class<?> resC = Class.forName("android.content.res.Resources");
         Object sys = resC.getMethod("getSystem").invoke(null);

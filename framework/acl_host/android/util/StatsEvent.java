@@ -3,7 +3,7 @@
 // public method signatures, Apache-2.0). Clean-room boot-classpath shim: StatsEvent lives in the
 // statsd apex (framework-statsd), absent on this host, so framework-minus-apex's
 // com.android.internal.util.FrameworkStatsLog.buildStatsEvent(...) NoClassDefFoundErrors when a
-// UI interaction logs a metric. acl does no statsd telemetry — the builder accepts every field and
+// UI interaction logs a metric. a4l does no statsd telemetry — the builder accepts every field and
 // build() returns an empty event that StatsLog discards. No GPL-3.0 sources.
 package android.util;
 

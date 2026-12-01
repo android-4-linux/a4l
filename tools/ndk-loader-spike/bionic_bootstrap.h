@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl spike. See bionic_bootstrap.cpp. No GPL-3.0 sources.
+// Provenance: original a4l spike. See bionic_bootstrap.cpp. No GPL-3.0 sources.
 #pragma once
 
 namespace acl::ndk::spike {

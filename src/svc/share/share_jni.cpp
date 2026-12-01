@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.HostShare to
+// Provenance: a4l native seam binding org.acl.internal.HostShare to
 // xdg-desktop-portal's org.freedesktop.portal.OpenURI.OpenURI +
 // org.freedesktop.portal.Email.ComposeEmail (session bus). Freedesktop portal
 // spec. No GPL-3.0 sources.
@@ -141,7 +141,7 @@ jboolean JNICALL n_open_uri(JNIEnv* env, jclass, jstring juri) {
 // Ask the host's desktop portal to open a pre-filled email in the user's
 // default mail client, the sandbox-correct stand-in for an Android email-app
 // ACTION_SENDTO (mailto:). Apps' crash reporters (ACRA) and "email us" flows
-// fire such intents; on acl there is no email Activity, so route them to
+// fire such intents; on a4l there is no email Activity, so route them to
 // org.freedesktop.portal.Email.ComposeEmail. Only non-empty fields are passed
 // as options. `attachments` are adopted fds (ownership transferred by the
 // caller) forwarded as the portal's attachment_fds; the portal dups them into

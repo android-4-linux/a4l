@@ -72,7 +72,7 @@ class MemoryBackend final : public IKeystoreBackend {
 };
 
 #if ACL_HAVE_SECRET
-// The Secret Service schema for acl keystore entries. The secret value is the
+// The Secret Service schema for a4l keystore entries. The secret value is the
 // base64 of the Java provider's opaque key blob; (package, alias) are the
 // lookup attributes.
 const SecretSchema* acl_schema() {

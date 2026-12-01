@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding android.net.ConnectivityManager
+// Provenance: a4l native seam binding android.net.ConnectivityManager
 // (clean-room shim) to the svc/net host connectivity backend. No GPL-3.0
 // sources.
 #include "svc/net/connectivity_jni.h"

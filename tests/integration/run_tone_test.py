@@ -2,11 +2,11 @@
 # Provenance: original test harness; plan.md §A01.2 (audio slice), §5 (Tier B).
 # No GPL-3.0 sources.
 #
-# Smoke-test the `acl tone` manual audio-check command: generate a short sine and
+# Smoke-test the `a4l tone` manual audio-check command: generate a short sine and
 # push it through the audio backend. Run with ACL_AUDIO=null so it is silent and
 # deterministic (no device, no daemon) — this exercises tone generation, the write
 # loop, drain, and frame accounting, and asserts the command terminates promptly
-# (a hang trips the harness timeout). The audible PipeWire path is `acl tone` with a
+# (a hang trips the harness timeout). The audible PipeWire path is `a4l tone` with a
 # daemon present; that is a manual check, not asserted here.
 #
 # Usage: run_tone_test.py <acl_binary>

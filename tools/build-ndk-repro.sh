@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl tooling. Uses AOSP prebuilt clang + built bionic intermediates from a
+# Provenance: original a4l tooling. Uses AOSP prebuilt clang + built bionic intermediates from a
 # local AOSP checkout (paths overridable via env). Grounds docs/ndk-scope.md. No GPL-3.0 sources.
 #
 # Builds a real x86_64-linux-android (bionic-ABI) NDK-style .so and proves the host two-libc gap:
@@ -45,7 +45,7 @@ for f in "$CLANG" "$BIONIC_LIBC" "$BIONIC_LIBLOG" "$BIONIC_LIBDL" "$CRTBEGIN" "$
   [ -e "$f" ] || { echo "MISSING: $f  (build bionic in \$AOSP, or set AOSP=)" >&2; exit 1; }
 done
 
-# acl's libandroid.so, if a bionic runtime has been staged ($ACL_BIONIC_SYSROOT, or the sibling
+# a4l's libandroid.so, if a bionic runtime has been staged ($ACL_BIONIC_SYSROOT, or the sibling
 # stage a caller just built). Linking it makes the repro exercise the NDK API exactly as an app
 # does — DT_NEEDED libandroid.so — instead of only bionic libc.
 ACL_LIBANDROID=""
@@ -54,7 +54,7 @@ for cand in "${ACL_BIONIC_SYSROOT:-}/libandroid.so" "$OUT/../bionic/libandroid.s
   [ -f "$cand" ] && { ACL_LIBANDROID="$cand"; break; }
 done
 if [ -z "$ACL_LIBANDROID" ]; then
-  # The fixture calls ALooper, so it must link acl's libandroid.so — building without it yields a
+  # The fixture calls ALooper, so it must link a4l's libandroid.so — building without it yields a
   # .so with an unresolvable ALooper_prepare, which fails at dlopen rather than here.
   echo "MISSING: libandroid.so. Stage a bionic runtime first (tools/stage-bionic-runtime.sh)" >&2
   echo "         and point ACL_BIONIC_SYSROOT at its bionic/ dir." >&2

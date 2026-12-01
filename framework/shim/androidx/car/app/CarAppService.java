@@ -5,7 +5,7 @@
 //
 // A minimal source-compatible shim for androidx.car.app.CarAppService (Gate G1.5b) —
 // the CAL app's manifest entry point. The real class extends android Service and is
-// reached over the CAL AIDL host boundary; per ADR-3 the acl CAL host instantiates
+// reached over the CAL AIDL host boundary; per ADR-3 the a4l CAL host instantiates
 // it and calls onCreateSession() in-process (no Binder). NOT vendored androidx.
 package androidx.car.app;
 

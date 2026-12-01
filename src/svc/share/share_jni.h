@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.HostShare to the
+// Provenance: a4l native seam binding org.acl.internal.HostShare to the
 // xdg-desktop-portal OpenURI method (org.freedesktop.portal.Desktop, session
 // bus). Freedesktop portal spec. No GPL-3.0 sources.
 #ifndef ACL_SVC_SHARE_SHARE_JNI_H

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: android.app.usage.NetworkStats + NetworkStats.Bucket public surface (AOSP android.jar
 // api-33 stub; Android SDK docs). Like android.app.usage.NetworkStatsManager, the real class is in
-// the connectivity apex (absent from acl's bcp), so acl provides a clean-room boot-classpath shim.
-// acl has no traffic accounting, so a query yields an EMPTY result set (no buckets) rather than null,
+// the connectivity apex (absent from a4l's bcp), so a4l provides a clean-room boot-classpath shim.
+// a4l has no traffic accounting, so a query yields an EMPTY result set (no buckets) rather than null,
 // so a caller's iteration/aggregation loop terminates cleanly instead of NPEing. No GPL-3.0 sources.
 package android.app.usage;
 
 /**
  * Shim of {@link android.app.usage.NetworkStats}. Always empty — {@link #hasNextBucket()} is false —
- * because acl exposes no network-usage accounting. Returned by acl's NetworkStatsManager shim.
+ * because a4l exposes no network-usage accounting. Returned by a4l's NetworkStatsManager shim.
  */
 public class NetworkStats implements AutoCloseable {
     public NetworkStats() {}
@@ -17,7 +17,7 @@ public class NetworkStats implements AutoCloseable {
     public boolean getNextBucket(Bucket bucketOut) { return false; }
     @Override public void close() {}
 
-    /** A single usage bucket; acl only ever hands back a zeroed one. */
+    /** A single usage bucket; a4l only ever hands back a zeroed one. */
     public static class Bucket {
         public static final int STATE_ALL = -1;
         public static final int STATE_DEFAULT = 1;

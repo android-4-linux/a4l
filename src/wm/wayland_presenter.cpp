@@ -794,7 +794,7 @@ class Presenter : public wl::ime::TextInputListener {
 
   // The externally-rendered present loop: Mesa owns the wl_surface's
   // buffers/commit/vsync throttle (all inside the caller's eglSwapBuffers), so
-  // acl only hands over the wl_display + wl_surface, then dispatches input/xdg
+  // a4l only hands over the wl_display + wl_surface, then dispatches input/xdg
   // events and calls the render hook.
   bool RunGlLoop() {
     // Let the caller bind a Mesa GL window (EGL_PLATFORM_WAYLAND) to the
@@ -805,8 +805,8 @@ class Presenter : public wl::ime::TextInputListener {
       return false;
     }
     // External-render mode: no render hook -> the caller (an app's own
-    // GLThread) renders and eglSwapBuffers on ITS thread; acl only pumps
-    // input/xdg events here. (When render IS set, acl drives the frames itself
+    // GLThread) renders and eglSwapBuffers on ITS thread; a4l only pumps
+    // input/xdg events here. (When render IS set, a4l drives the frames itself
     // — the probe/self-contained path.)
     const bool external = !gl_hooks_->render;
     const int fd = wl_display_get_fd(display_.Get());
@@ -840,7 +840,7 @@ class Presenter : public wl::ime::TextInputListener {
       while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
       }
       // acl-render: eglSwapBuffers already paced us to vsync, so poll
-      // non-blocking for input. external: acl renders nothing, so block on the
+      // non-blocking for input. external: a4l renders nothing, so block on the
       // fd (the app GLThread paces itself).
       const int timeout = (!external && configured_ && have_budget) ? 0 : 200;
       const int rfd = keyboard_.IsNull() ? -1 : keyboard_.Get()->GetRepeatFd();

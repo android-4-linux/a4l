@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl test fixture; the public NDK android/native_window.h
+// Provenance: original a4l test fixture; the public NDK android/native_window.h
 // ABI (ANativeWindow_fromSurface/lock/unlockAndPost + ANativeWindow_Buffer
 // layout). No GPL-3.0 sources.
 //
 // A bionic-ABI (x86_64-linux-android) NDK library: the producer half of the
 // ANativeWindow end-to-end (tests/fixtures/art_ndk_anw/Main.java). It links
-// acl's staged libandroid.so and calls the real ANativeWindow C ABI on the
-// ImageReader producer Surface, so acl's ANativeWindow_* (which resolve the
+// a4l's staged libandroid.so and calls the real ANativeWindow C ABI on the
+// ImageReader producer Surface, so a4l's ANativeWindow_* (which resolve the
 // Surface -> BufferQueue and cross the bionic->host %fs boundary) are exercised
 // exactly as a MediaCodec/GL producer would exercise them.
 #include <android/log.h>

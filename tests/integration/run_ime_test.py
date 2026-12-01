@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Provenance: original test harness; plan.md §5 (Tier C), Addendum A02. No GPL-3.0 sources.
 #
-# Tier-C IME test: run `acl run ime.apk --present-frames=0` against the wm/ test
+# Tier-C IME test: run `a4l run ime.apk --present-frames=0` against the wm/ test
 # compositor, which acts as an IME (zwp_text_input_v3). ime.apk's ImeView returns an
 # InputConnection, so the presenter enables Wayland text input; once the window maps
 # the compositor sends commit_string "hello". That must flow zwp_text_input_v3 ->

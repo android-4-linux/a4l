@@ -20,7 +20,7 @@
 #       return new ListTemplate.Builder().setTitle("Media").setSingleList(list).build();
 #     }
 #   }
-# `acl run cal.apk --cal=com.acl.hello.CarApp` hosts it in-process (no Views, no
+# `a4l run cal.apk --cal=com.acl.hello.CarApp` hosts it in-process (no Views, no
 # Binder): onCreateSession() -> onCreateScreen() -> onGetTemplate(), and the native
 # CAL host renders the template. Independent of the C++ decoder.
 #

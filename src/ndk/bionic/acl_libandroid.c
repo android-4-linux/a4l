@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl. API surface + semantics from the public Android NDK
+// Provenance: original a4l. API surface + semantics from the public Android NDK
 // docs and AOSP's public headers (frameworks/native/include/android/looper.h,
 // Apache-2.0) — the contract only, no AOSP implementation copied. Behavior
 // cross-checked against a real Flutter engine's use of it (docs/ndk-scope.md).
 // No GPL-3.0 sources.
 //
-// acl's libandroid.so — TARGET code: this is cross-compiled for bionic and
+// a4l's libandroid.so — TARGET code: this is cross-compiled for bionic and
 // staged into the bionic sysroot by tools/stage-bionic-runtime.sh, NOT built by
 // meson into the host binary. An app's native code (Flutter's libflutter.so,
 // React Native's libfbjni.so, …) has DT_NEEDED on libandroid.so, so without it
@@ -18,12 +18,12 @@
 //
 // Why ALooper needs no bridge: it is epoll over real fds. bionic's own libc has
 // epoll, eventfd and pthreads, so this runs entirely on the bionic side of the
-// boundary — no %fs swap, no callback into acl, nothing to get wrong. Flutter's
+// boundary — no %fs swap, no callback into a4l, nothing to get wrong. Flutter's
 // engine threads each run their own ALooper over real fds (docs/ndk-scope.md),
 // and that is exactly what this serves. The MAIN thread's looper is a different
-// question: it must eventually be acl's own reactor, so an app's main-thread
-// callbacks and acl's Wayland/input fds share one epoll. Until that lands, a
-// main-thread ALooper here is a private loop that acl does not pump.
+// question: it must eventually be a4l's own reactor, so an app's main-thread
+// callbacks and a4l's Wayland/input fds share one epoll. Until that lands, a
+// main-thread ALooper here is a private loop that a4l does not pump.
 
 #include <errno.h>
 #include <fcntl.h>  // fcntl F_ADD_SEALS / F_SEAL_* (ASharedMemory_setProt)
@@ -60,11 +60,11 @@
 // ──────────────────────────────────────────────────────────────────────── A
 // native app's logs — libflutter's engine messages, Dart print(), the debug
 // VM-service URL, any liblog user — go through bionic liblog, whose default
-// logd sink acl doesn't run, so they vanish. Route them into acl's log stream
-// (stderr, the same fd acl's own log writes to) in a recognizable
-// "<level>/<tag>: <message>" form. acl calls acl_ndk_log_init() explicitly when
+// logd sink a4l doesn't run, so they vanish. Route them into a4l's log stream
+// (stderr, the same fd a4l's own log writes to) in a recognizable
+// "<level>/<tag>: <message>" form. a4l calls acl_ndk_log_init() explicitly when
 // the first bionic app lib loads (a .init_array constructor here would NOT run
-// under acl's in-process bionic loader).
+// under a4l's in-process bionic loader).
 static void acl_ndk_logger(const struct __android_log_message* m) {
   if (m == NULL || m->message == NULL)
     return;
@@ -468,13 +468,13 @@ ACL_EXPORT int ALooper_pollAll(int timeoutMillis,
 // ──────────────────────────────────────────────────────────── On a real device
 // the NDK ALooper and android.os.MessageQueue on a thread ARE the same native
 // Looper, so an app that adds an fd via ALooper_addFd is serviced by the same
-// loop the Java Handler runs on. acl reimplements the NDK ALooper here (epoll)
+// loop the Java Handler runs on. a4l reimplements the NDK ALooper here (epoll)
 // separately from the Java MessageQueue's native looper, so the two diverge: on
-// acl's main thread, code that posts to the NDK ALooper (notably Flutter's
+// a4l's main thread, code that posts to the NDK ALooper (notably Flutter's
 // merged platform+UI task runner — its MessageLoopAndroid registers a timerfd
-// via ALooper_addFd) is NOT serviced by acl's main Java Looper.loop(). Bridge
+// via ALooper_addFd) is NOT serviced by a4l's main Java Looper.loop(). Bridge
 // them: the ALooper's epoll set is itself pollable via its epoll_fd (readable
-// whenever any registered fd is ready), so acl's main Java Looper watches that
+// whenever any registered fd is ready), so a4l's main Java Looper watches that
 // fd (PresentDriver) and drains the ALooper when it signals. Without this,
 // Dart's warm-up-frame timer never fires and no frame is ever drawn.
 ACL_EXPORT int acl_looper_bridge_fd(void) {
@@ -510,9 +510,9 @@ ACL_EXPORT void acl_looper_bridge_pump(void) {
 // ~once per display frame on that thread's ALooper. Without it Chromium logs
 // "Unable to load function AChoreographer_postVsyncCallback" and its compositor
 // has no vsync source, so it never produces frames (a WebView paints nothing).
-// acl has no per-thread hardware vsync at this layer, so drive the callbacks
+// a4l has no per-thread hardware vsync at this layer, so drive the callbacks
 // from a 60 Hz timerfd registered on the thread's ALooper — enough to advance
-// the consumer's compositor; acl's present loop then composites the frames it
+// the consumer's compositor; a4l's present loop then composites the frames it
 // produces. Provenance: NDK android/choreographer.h public contract
 // (developer.android.com, Apache-2.0). No GPL-3.0 sources.
 typedef struct AChoreographer AChoreographer;
@@ -745,8 +745,8 @@ AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos(
 // calls it, instead of surfacing as a mystery crash. Each returns the API's
 // documented failure value.
 //
-// ANativeWindow_* belongs to acl's wm (a surface is acl's, on the glibc side,
-// so these must cross the %fs boundary); AAsset* belongs to acl's pkg (the APK
+// ANativeWindow_* belongs to a4l's wm (a surface is a4l's, on the glibc side,
+// so these must cross the %fs boundary); AAsset* belongs to a4l's pkg (the APK
 // is already open there). Both are the next slices — see docs/ndk-scope.md.
 #define ACL_TODO(fn)                                                           \
   ALOGE("%s is not implemented yet (acl libandroid slice; docs/ndk-scope.md)", \
@@ -778,30 +778,30 @@ typedef struct ARect ARect;
 struct _JNIEnv;
 struct _jobject;
 
-// Phase 3 surface binding: acl backs the app's native EGL with its own GL
-// device (the wl_surface is acl's, on the glibc side). So
+// Phase 3 surface binding: a4l backs the app's native EGL with its own GL
+// device (the wl_surface is a4l's, on the glibc side). So
 // ANativeWindow_fromSurface need not build a real window — the forwarded
-// eglCreateWindowSurface is overridden to make the surface on acl's session
+// eglCreateWindowSurface is overridden to make the surface on a4l's session
 // toplevel and ignores the ANativeWindow identity. We return one stable
 // non-null token so the engine's surface bookkeeping proceeds; the size getters
-// report acl's live session size via a callback acl installs after load
+// report a4l's live session size via a callback a4l installs after load
 // (acl_anw_size_hook; captureless + TLS-free, so it is safe to call from here
 // under bionic %fs).
 static int g_anw_token;  // a stable, non-null ANativeWindow handle (identity
                          // only; the GL-window path)
-// ANativeWindow producer over an acl ImageReader's BufferQueue. When a Surface
-// belongs to an acl ImageReader (its mNativeObject is a live ReaderCtx),
+// ANativeWindow producer over an a4l ImageReader's BufferQueue. When a Surface
+// belongs to an a4l ImageReader (its mNativeObject is a live ReaderCtx),
 // fromSurface returns that ctx as the window and lock/unlockAndPost cycle it.
 // These call the runtime's %fs-aware trampolines (bionic_runtime), which
 // resolve the Surface (host JNI), CPU-map a pooled buffer, and queue it. Set by
-// the loader; a plain global (this lib is -fvisibility=hidden, so acl resolves
+// the loader; a plain global (this lib is -fvisibility=hidden, so a4l resolves
 // them by name to install).
 ACL_EXPORT void* acl_anw_from_hook =
     0;  // void* (*)(void* surface) -> ctx or NULL
 ACL_EXPORT void* acl_anw_lock_hook = 0;  // int (*)(void* anw, AclAnwBuf* out)
 ACL_EXPORT void* acl_anw_unlock_post_hook = 0;  // int (*)(void* anw)
 ACL_EXPORT void* acl_anw_size_hook =
-    0;  // void (*)(void* user, int* w, int* h), set by acl
+    0;  // void (*)(void* user, int* w, int* h), set by a4l
 ACL_EXPORT void* acl_anw_size_user = 0;
 static void anw_size(int* w, int* h) {
   if (acl_anw_size_hook) {
@@ -816,11 +816,11 @@ static void anw_size(int* w, int* h) {
 ACL_EXPORT ANativeWindow* ANativeWindow_fromSurface(struct _JNIEnv* env,
                                                     struct _jobject* surface) {
   (void)env;
-  // If this Surface is an acl ImageReader producer (mNativeObject is a live
+  // If this Surface is an a4l ImageReader producer (mNativeObject is a live
   // ReaderCtx), back the window with that reader's BufferQueue — the host hook
   // reads mNativeObject (JNI) + validates. Any other surface (the app's GL
   // window) keeps the identity token: eglCreateWindowSurface is overridden to
-  // acl's session toplevel and ignores the ANativeWindow identity.
+  // a4l's session toplevel and ignores the ANativeWindow identity.
   if (acl_anw_from_hook != 0 && surface != NULL) {
     void* anw = ((void* (*)(void*))acl_anw_from_hook)(surface);
     if (anw != NULL)
@@ -891,12 +891,12 @@ ACL_EXPORT int32_t ANativeWindow_unlockAndPost(ANativeWindow* w) {
 // Flutter's engine reads its Dart kernel + snapshots + flutter_assets through
 // the NDK AAssetManager (AAssetManager_open + AAsset_getBuffer/getLength).
 // Those live in the APK, and the APK — with the zlib inflate needed for its
-// DEFLATE'd asset entries — is acl's pkg, on the glibc side of the %fs
+// DEFLATE'd asset entries — is a4l's pkg, on the glibc side of the %fs
 // boundary. So the read crosses: acl_asset_open_hook reads+inflates a whole
-// asset into a buffer on acl's side (the hook does the glibc %fs swap itself),
+// asset into a buffer on a4l's side (the hook does the glibc %fs swap itself),
 // and libandroid then serves getBuffer/getLength/read from that buffer with
-// plain, %fs-agnostic memory access. acl_asset_free_ hook releases it (acl's
-// allocator owns it). Both hooks are installed by acl right after this lib
+// plain, %fs-agnostic memory access. acl_asset_free_ hook releases it (a4l's
+// allocator owns it). Both hooks are installed by a4l right after this lib
 // loads (bionic_runtime.cpp), mirroring acl_anw_size_hook.
 //
 //   acl_asset_open_hook: int (*)(void* user, const char* name, void** out_buf,
@@ -906,7 +906,7 @@ ACL_EXPORT int32_t ANativeWindow_unlockAndPost(ANativeWindow* w) {
 //                        the APK's assets/ dir).
 //   acl_asset_free_hook: void (*)(void* user, void* buf)  — frees a buffer from
 //   the open hook.
-// Default visibility: acl resolves these by name (bionic dlsym) to install the
+// Default visibility: a4l resolves these by name (bionic dlsym) to install the
 // provider, and this lib is built -fvisibility=hidden, so a plain global would
 // be unreachable.
 ACL_EXPORT void* acl_asset_open_hook = 0;
@@ -985,9 +985,9 @@ ACL_EXPORT void AConfiguration_getCountry(AConfiguration* config,
 
 ACL_EXPORT AAssetManager* AAssetManager_fromJava(struct _JNIEnv* env,
                                                  struct _jobject* am) {
-  // acl has a single app APK; the Java AssetManager identity is irrelevant.
+  // a4l has a single app APK; the Java AssetManager identity is irrelevant.
   // Hand back one stable non-null token so the engine's bookkeeping proceeds —
-  // open() routes to acl's pkg regardless.
+  // open() routes to a4l's pkg regardless.
   (void)env;
   (void)am;
   return (AAssetManager*)&g_am_token;
@@ -1101,7 +1101,7 @@ ACL_EXPORT int AAsset_openFileDescriptor64(AAsset* a,
 
 // --- DNS resolver seeding
 // -----------------------------------------------------------------------
-// Android resolves DNS through netd's /dev/socket/dnsproxyd; acl runs no netd,
+// Android resolves DNS through netd's /dev/socket/dnsproxyd; a4l runs no netd,
 // so bionic's getaddrinfo tries that socket (ENOENT) and falls back to its
 // in-libc resolver — which has NO nameservers configured, so it queries 0.0.0.0
 // and every lookup fails. That is why an app's network image/HTTP fetches never
@@ -1109,8 +1109,8 @@ ACL_EXPORT int AAsset_openFileDescriptor64(AAsset* a,
 // _resolv_set_nameservers_for_net(); do the same, mirroring the host's
 // /etc/resolv.conf so the fallback resolver has real servers. netid 0
 // (NETID_UNSET) is the default context getaddrinfo() uses. Runs in bionic
-// context, driven explicitly by acl (like acl_ndk_log_init) because .init_array
-// constructors do not run under acl's in-process loader. Provenance: bionic
+// context, driven explicitly by a4l (like acl_ndk_log_init) because .init_array
+// constructors do not run under a4l's in-process loader. Provenance: bionic
 // public resolver contract (_resolv_set_nameservers_for_net is the same symbol
 // netd links, from bionic/libc/dns, Apache-2.0); resolv.conf format is
 // standard. No GPL-3.0 sources.
@@ -1180,7 +1180,7 @@ ACL_EXPORT void acl_seed_dns_resolv(void) {
 // ----------------------------------------------------------- The Flutter
 // engine dlopen("libandroid.so") + dlsym's these to import a Java
 // HardwareBuffer as a texture (see [[flutter-texture-bridge]] M3b). The Java
-// android.hardware.HardwareBuffer's nativePtr (aclNativePtr()) IS an acl gfx
+// android.hardware.HardwareBuffer's nativePtr (aclNativePtr()) IS an a4l gfx
 // AHardwareBuffer*, so fromHardwareBuffer just reads it back — pure JNI, no
 // host bridge. describe/acquire/release operate on that host object, so they
 // call through hooks the loader installs (bionic_runtime.cpp): describe/acquire
@@ -1215,7 +1215,7 @@ ACL_EXPORT AHardwareBuffer* AHardwareBuffer_fromHardwareBuffer(JNIEnv* env,
   return (AHardwareBuffer*)(intptr_t)ptr;
 }
 
-// Not on the consumer/texture path (acl producers allocate via
+// Not on the consumer/texture path (a4l producers allocate via
 // android.hardware.HardwareBuffer.create, which is JNI-backed). Exported so the
 // engine's dlsym succeeds; returns null.
 ACL_EXPORT jobject AHardwareBuffer_toHardwareBuffer(JNIEnv* env,
@@ -1252,7 +1252,7 @@ ACL_EXPORT int AHardwareBuffer_getId(const AHardwareBuffer* ahb,
   return 0;
 }
 
-// Producer-side NDK allocation is not used by acl (producers go through the JNI
+// Producer-side NDK allocation is not used by a4l (producers go through the JNI
 // HardwareBuffer.create path); exported so the engine's dlsym resolves. Returns
 // an error (non-zero).
 ACL_EXPORT int AHardwareBuffer_allocate(const AHardwareBuffer_Desc* desc,
@@ -1281,7 +1281,7 @@ ACL_EXPORT int AHardwareBuffer_unlock(AHardwareBuffer* ahb, int32_t* fence) {
     *fence = -1;
   return 0;
 }
-// Cross-process handle transfer over a unix socket. acl is single-process, so
+// Cross-process handle transfer over a unix socket. a4l is single-process, so
 // WebView's Vulkan compositor should never actually marshal a buffer across the
 // socket — but Chromium's AHardwareBuffer compat shim DCHECKs all eight
 // AHardwareBuffer_* pointers are non-null at load
@@ -1355,15 +1355,15 @@ ACL_EXPORT int ASharedMemory_setProt(int fd, int prot) {
   return 0;
 }
 
-// ── ASurfaceControl (NDK, API 29+) over acl's compositor
+// ── ASurfaceControl (NDK, API 29+) over a4l's compositor
 // ───────────────────────────────────────── Chromium WebView composites its
 // rendered content (an AHardwareBuffer per frame) through SurfaceControl: it
 // creates surface controls (a tree rooted at the app window) and, per frame,
 // batches setBuffer/setGeometry/... into a transaction and applies it; the
 // platform latches the buffers and fires an OnComplete callback with a present
-// fence. There is no SurfaceFlinger on acl, so this backs surface controls with
+// fence. There is no SurfaceFlinger on a4l, so this backs surface controls with
 // logical nodes and (Stage: wiring) presents each frame's AHardwareBuffer via
-// acl's dma-buf path. Chromium's SurfaceControl::IsSupported() CHECKs that
+// a4l's dma-buf path. Chromium's SurfaceControl::IsSupported() CHECKs that
 // these symbols resolve, so they MUST exist in libandroid; apply() must run the
 // OnComplete callback or Chromium blocks its render thread waiting for the
 // frame to latch.
@@ -1487,10 +1487,10 @@ ACL_EXPORT void ASurfaceTransaction_apply(struct ASurfaceTransaction* t) {
         stats.scs[stats.n++] = op->sc;
     }
     if (op->fence_fd >= 0)
-      close(op->fence_fd);  // acl "acquired" the buffer
+      close(op->fence_fd);  // a4l "acquired" the buffer
     // TODO(webview render bridge): import op->buffer (AHardwareBuffer ->
     // dma-buf) and composite it as a wl_subsurface at the surface control's
-    // geometry via acl's present loop.
+    // geometry via a4l's present loop.
     ALOGI("ASurfaceControl apply: setBuffer sc=%p buffer=%p (present TODO)",
           (void*)op->sc, (void*)op->buffer);
   }
@@ -1565,7 +1565,7 @@ ACL_EXPORT int ASurfaceTransactionStats_getPreviousReleaseFenceFd(
   return -1;
 }
 
-// Per-surface transaction ops acl does not yet act on
+// Per-surface transaction ops a4l does not yet act on
 // (geometry/z/visibility/color/…). The symbols must resolve
 // (SurfaceControl::IsSupported); bodies are no-ops until the compositor wiring
 // lands.
@@ -1723,7 +1723,7 @@ ACL_EXPORT void ASurfaceTransaction_setFrameTimeline(void* t, int64_t v) {
 }
 
 // ── AAssetDir listing (AAssetManager_openDir + AAssetDir iteration)
-// ───────────────────────────── acl's asset hook opens a single named asset,
+// ───────────────────────────── a4l's asset hook opens a single named asset,
 // not a directory, so openDir returns a valid but EMPTY AAssetDir
 // (getNextFileName -> NULL). YouTube's libgoogle3.so references these; without
 // the symbols its dlopen fails. An app enumerating an asset dir gets nothing
@@ -1752,7 +1752,7 @@ ACL_EXPORT void AAssetDir_close(AAssetDir* dir) {
 }
 
 // ── AImageDecoder (android/imagedecoder.h) ─ not backed: return "unsupported",
-// keep symbols present. acl decodes images via the Java/graphics_jni path; the
+// keep symbols present. a4l decodes images via the Java/graphics_jni path; the
 // NDK AImageDecoder is not wired. Return the unsupported-format result so
 // callers fall back instead of crashing; the symbols must exist so a lib that
 // references them (YouTube's libgoogle3.so) loads.
@@ -1807,7 +1807,7 @@ ACL_EXPORT int AHardwareBuffer_lockPlanes(AHardwareBuffer* ahb,
   return AHardwareBuffer_lock(ahb, usage, fence, rect, NULL);
 }
 
-// ── ANativeWindow buffer geometry ─ acl windows use their natural size/format;
+// ── ANativeWindow buffer geometry ─ a4l windows use their natural size/format;
 // accept and ignore. ─
 ACL_EXPORT int32_t ANativeWindow_setBuffersGeometry(ANativeWindow* w,
                                                     int32_t width,
@@ -1826,7 +1826,7 @@ ACL_EXPORT int32_t ANativeWindow_setBuffersDataSpace(ANativeWindow* w,
   return 0;
 }
 
-// ── ATrace (android/trace.h) ─ systrace markers; acl has no ftrace sink, so
+// ── ATrace (android/trace.h) ─ systrace markers; a4l has no ftrace sink, so
 // these are no-ops. ──────
 ACL_EXPORT void ATrace_beginSection(const char* name) {
   (void)name;
@@ -1836,7 +1836,7 @@ ACL_EXPORT unsigned char ATrace_isEnabled(void) {
   return 0;
 }
 
-// ── ASensor NDK (android/sensor.h) ─ acl exposes sensors via the Java
+// ── ASensor NDK (android/sensor.h) ─ a4l exposes sensors via the Java
 // SensorManager, not this C API, so the NDK path reports "no sensors":
 // getInstance returns a sentinel manager, getDefaultSensor is NULL, the event
 // queue drains empty. The symbols must exist (YouTube's libgoogle3.so
@@ -1954,7 +1954,7 @@ ACL_EXPORT float ASensor_getResolution(const ASensor* s) {
 
 // ── NDK multi-network API (android/multinetwork.h)
 // ───────────────────────────────────────────── On real Android these bind a
-// socket/process to a specific Network; acl has a single host network, so
+// socket/process to a specific Network; a4l has a single host network, so
 // per-socket/per-process binding and traffic tagging are no-ops (sockets
 // already use the one route). These MUST be exported: YouTube's libgoogle3.so
 // references android_setsocknetwork, and without the symbol its dlopen fails

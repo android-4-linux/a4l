@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam to the svc/storage host UDisks2 backend; builds the
+// Provenance: a4l native seam to the svc/storage host UDisks2 backend; builds the
 // android.os.storage.StorageVolume list an app's StorageManager/IStorageManager reads.
 // The primary (emulated) volume is synthesized from the app Context; removable volumes come
 // from UDisks2 via the natives. No GPL-3.0 sources.
@@ -12,12 +12,12 @@ import android.net.Uri;
 import java.io.File;
 
 /**
- * The native bridge from the host-ART StorageManager/IStorageManager path to the acl
+ * The native bridge from the host-ART StorageManager/IStorageManager path to the a4l
  * svc/storage host UDisks2 backend. {@link #getVolumeList} answers
  * {@code IStorageManager.getVolumeList(int, String, int)} (and, transitively,
  * {@code StorageManager.getStorageVolumes()} / {@code Environment.getExternalStorageState()}):
  * the app's primary emulated volume (rooted at its XDG external storage) plus any mounted
- * removable filesystems UDisks2 reports. Removable natives are bound by acl at host-ART boot
+ * removable filesystems UDisks2 reports. Removable natives are bound by a4l at host-ART boot
  * under ACL_HAVE_SDBUS; absent -> just the primary volume.
  */
 public final class StorageBridge {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl host-integration seam; Android runtime permissions (AOSP android.jar stubs,
+// Provenance: a4l host-integration seam; Android runtime permissions (AOSP android.jar stubs,
 // Apache-2.0) mapped to the XDG permission store's "devices" table. No GPL-3.0 sources.
 package org.acl.internal;
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl implementation. Public APIs only: Khronos EGL/GLES2
+// Provenance: original a4l implementation. Public APIs only: Khronos EGL/GLES2
 // (EGL_EXT_image_dma_buf_import, OES_EGL_image_external), gbm. No GPL-3.0
 // sources.
 //

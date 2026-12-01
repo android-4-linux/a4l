@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl; Android SDK behavioral reference (android.app.Service lifecycle,
+// Provenance: a4l; Android SDK behavioral reference (android.app.Service lifecycle,
 // Context.startService/bindService/stopService, Service.stopSelf/startForeground). No GPL-3.0
 // sources.
 package org.acl.internal;

@@ -4,7 +4,7 @@
 #
 # Prove the automotive media entry point: media.apk's MusicService extends
 # android.service.media.MediaBrowserService (a shim on the boot classpath). Hosted
-# via `acl run --service=...`, acl must instantiate it, onCreate(), onGetRoot()
+# via `a4l run --service=...`, a4l must instantiate it, onCreate(), onGetRoot()
 # for the browse root, then onLoadChildren() and enumerate the MediaItems the app
 # built (via MediaDescription.Builder) and sendResult'd — in-process, no Views, no
 # Binder. Exercises a null (const 0 -> aconst_null) argument and the Builder chain.

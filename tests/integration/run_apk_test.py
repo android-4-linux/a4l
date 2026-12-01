@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Provenance: original test harness; plan.md §5 (Tier B integration). No GPL-3.0 sources.
 #
-# End-to-end run-path test: exec the real `acl` binary on a hello-world APK and
+# End-to-end run-path test: exec the real `a4l` binary on a hello-world APK and
 # assert it (1) resolves the launcher activity from the binary manifest, (2)
 # converts the DEX to JVM classes, and (3) actually executes the translated
 # main(), printing the expected line. This exercises the whole vertical

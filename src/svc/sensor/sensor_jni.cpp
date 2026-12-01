@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl JNI seam (mirrors svc/battery/battery_jni.cpp).
+// Provenance: original a4l JNI seam (mirrors svc/battery/battery_jni.cpp).
 // Delivers acl::svc::sensor::SensorHub samples to
 // org.acl.internal.AclSensorManager. No GPL-3.0 sources.
 

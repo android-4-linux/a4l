@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: clean-room android.net.ConnectivityManager (+ NetworkCallback);
 // public method surface from AOSP android.jar (API 33) stubs (Apache-2.0). Backed
-// by acl's svc/net host D-Bus connectivity backend via the nGetState() native
+// by a4l's svc/net host D-Bus connectivity backend via the nGetState() native
 // (see src/svc/net/connectivity_jni.cpp). No GPL-3.0 sources.
 package android.net;
 
 import java.util.concurrent.CopyOnWriteArrayList;
 
-// acl connectivity manager: instead of transacting with a (missing) system
+// a4l connectivity manager: instead of transacting with a (missing) system
 // ConnectivityService over Binder, it reads the host connectivity daemon
 // (systemd-networkd / NetworkManager / ConnMan) that svc/net translates.
 public class ConnectivityManager {
@@ -21,7 +21,7 @@ public class ConnectivityManager {
     public static final int RESTRICT_BACKGROUND_STATUS_WHITELISTED = 2;
     public static final int RESTRICT_BACKGROUND_STATUS_ENABLED = 3;
 
-    // Registered callbacks; acl delivers the current state on registration and
+    // Registered callbacks; a4l delivers the current state on registration and
     // (future) live changes when the svc/net sink is wired to JNI dispatch.
     private final CopyOnWriteArrayList<NetworkCallback> callbacks = new CopyOnWriteArrayList<>();
 
@@ -54,7 +54,7 @@ public class ConnectivityManager {
         return RESTRICT_BACKGROUND_STATUS_DISABLED;
     }
 
-    // acl models a single default network; report its info for any live Network. Chromium's
+    // a4l models a single default network; report its info for any live Network. Chromium's
     // AndroidNetworkLibrary/NetworkChangeNotifier reads this for the WebView network state.
     public NetworkInfo getNetworkInfo(Network network) {
         if (network == null) return null;
@@ -79,7 +79,7 @@ public class ConnectivityManager {
     public void registerNetworkCallback(NetworkRequest req, NetworkCallback cb) { register(cb); }
     public void registerNetworkCallback(NetworkRequest req, NetworkCallback cb, android.os.Handler h) { register(cb); }
     // requestNetwork: the app asks for a network of a kind instead of watching the default
-    // one. acl has the host's one network and brings up no other, so the request is met at
+    // one. a4l has the host's one network and brings up no other, so the request is met at
     // once when that network is of a transport the request names (or it names none), and
     // otherwise never: with a timeout the callback gets onUnavailable when it runs out.
     public void requestNetwork(NetworkRequest req, NetworkCallback cb) {
@@ -95,7 +95,7 @@ public class ConnectivityManager {
             int timeoutMs) {
         request(req, cb, h, timeoutMs);
     }
-    // The best network for a request: of acl's one network, that one when it matches.
+    // The best network for a request: of a4l's one network, that one when it matches.
     public void registerBestMatchingNetworkCallback(NetworkRequest req, NetworkCallback cb,
             android.os.Handler h) {
         request(req, cb, h, 0);
@@ -105,7 +105,7 @@ public class ConnectivityManager {
     public void reportNetworkConnectivity(Network network, boolean hasConnectivity) {}
     public void unregisterNetworkCallback(NetworkCallback cb) { callbacks.remove(cb); }
 
-    // Default-network activity listener (chromium's NetworkActiveNotifier). acl has one always-on
+    // Default-network activity listener (chromium's NetworkActiveNotifier). a4l has one always-on
     // default network, so there is no idle/active transition to report — accept + drop.
     public interface OnNetworkActiveListener { void onNetworkActive(); }
     public void addDefaultNetworkActiveListener(OnNetworkActiveListener l) {}
@@ -170,7 +170,7 @@ public class ConnectivityManager {
         }
     }
 
-    // Concrete (empty) callback apps subclass; acl invokes the overrides it delivers.
+    // Concrete (empty) callback apps subclass; a4l invokes the overrides it delivers.
     public static class NetworkCallback {
         public NetworkCallback() {}
         public NetworkCallback(int flags) {}

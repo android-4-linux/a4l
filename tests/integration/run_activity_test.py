@@ -4,7 +4,7 @@
 #
 # Prove the Android Activity entry point: activity.apk's launcher is
 # com.acl.hello.MainActivity extends android.app.Activity (a shim on the boot
-# classpath). `acl run` must resolve the launcher from the manifest, recognize
+# classpath). `a4l run` must resolve the launcher from the manifest, recognize
 # it as an Activity subclass, instantiate it, and drive onCreate -> onStart ->
 # onResume — NOT fall back to a static main() (there is none). onCreate calls
 # super.onCreate() and android.util.Log.i(), so its line surfaces via acl::log.

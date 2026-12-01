@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl tooling. Compiles tools/bionic_offsets_probe.cpp against a local AOSP
+# Provenance: original a4l tooling. Compiles tools/bionic_offsets_probe.cpp against a local AOSP
 # bionic's private headers (Apache-2.0) with the AOSP prebuilt clang. Grounds docs/ndk-scope.md
 # (per-thread attach-as-bionic). No GPL-3.0 sources.
 #
-# Emit <out.h>: the struct offsets of the bionic acl stages, for the per-thread attach path
+# Emit <out.h>: the struct offsets of the bionic a4l stages, for the per-thread attach path
 # (src/ndk builds a bionic TCB by hand, which needs bionic's internal layout — see the probe).
 #
 # The offsets MUST describe the same bionic that tools/stage-bionic-runtime.sh stages at run time:
 # both read $AOSP. Building against one AOSP and staging another writes a TCB with the wrong field
 # offsets, which corrupts memory rather than failing — so keep them paired, and note that this is
-# why acl pins the bionic it ships.
+# why a4l pins the bionic it ships.
 #
 # Without a usable $AOSP this still succeeds, emitting a header that says so
 # (ACL_BIONIC_OFFSETS_AVAILABLE 0) — attach is then unavailable at run time and the loader keeps

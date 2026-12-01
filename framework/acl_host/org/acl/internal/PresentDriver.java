@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl P2.4 display pipeline; Android Looper/Choreographer/MessageQueue/
+// Provenance: a4l P2.4 display pipeline; Android Looper/Choreographer/MessageQueue/
 // DisplayEventReceiver behavior (AOSP docs). ivi-homescreen reactor discipline (Apache-2.0,
 // behavioral). No GPL-3.0 sources. See docs/looper-driven-present.md.
 package org.acl.internal;
@@ -121,14 +121,14 @@ public final class PresentDriver {
         if (s != 0L) nSetGlPlane(s, x, y, w, h, onTop, alpha);
     }
 
-    // GL present (Flutter / SurfaceView): Mesa renders + commits the toplevel; acl owns the Looper
+    // GL present (Flutter / SurfaceView): Mesa renders + commits the toplevel; a4l owns the Looper
     // and clocks the real Choreographer's vsync from a timerfd (armed with wp_presentation feedback).
     private static native long nGlOpen(View decor, int w, int h, String title, String appId);
     private static native int nGlVsyncFd(long s);         // vsync timerfd (~60Hz), or -1
     private static native void nGlVsync(long s);          // drain timer, arm feedback, tick Choreographer
     private static native void nGlClose(long s);          // tear down GL device + presenter + refs
     // NDK ALooper <-> Java Looper bridge (this thread): Flutter's merged platform+UI task runner
-    // registers its frame/microtask timerfd on this thread's NDK ALooper, which acl's Java
+    // registers its frame/microtask timerfd on this thread's NDK ALooper, which a4l's Java
     // Looper.loop() does not otherwise service. nGlAloopFd returns that ALooper's epoll fd (readable
     // when a UI task is due); nGlAloopPump drains it. -1 fd if unavailable.
     private static native int nGlAloopFd();
@@ -324,7 +324,7 @@ public final class PresentDriver {
 
         // Bridge the NDK ALooper into this Java Looper (same as runGl). A bionic library on the main
         // thread — notably Chromium WebView's MessagePumpForUI — schedules its tasks by writing an
-        // eventfd on the NDK ALooper, which acl reimplements SEPARATELY from the Java MessageQueue's
+        // eventfd on the NDK ALooper, which a4l reimplements SEPARATELY from the Java MessageQueue's
         // native looper, so Looper.loop() never wakes for those tasks. Without this, WebView main-
         // thread async completions (the ServiceWorker registration lookup, navigation URLLoader
         // callbacks) never run and every navigation hangs at progress=10. Watch the ALooper's epoll
@@ -401,7 +401,7 @@ public final class PresentDriver {
 
     /**
      * GL present (Flutter / SurfaceView): the app renders GL to the toplevel surface itself (Mesa
-     * commits), so there is no View-tree traversal here. acl still owns the main {@link Looper} —
+     * commits), so there is no View-tree traversal here. a4l still owns the main {@link Looper} —
      * Wayland dispatch and the real {@link Choreographer} run on it — and clocks vsync from a
      * timerfd (wp_presentation-aligned on the native side). Ticking the Choreographer is what makes
      * Flutter's VsyncWaiter schedule a frame; Mesa's eglSwapBuffers throttles the actual rendering.

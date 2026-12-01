@@ -6,14 +6,14 @@
 // a custom SkDrawable that, on Skia's GPU flush, pulls the current secondary
 // VkCommandBuffer + compatible render pass out of GrVkDrawableInfo and hands
 // them to the Chromium WebView AwDrawFn Vulkan functor's draw_vk so Chromium
-// records its compositing straight into acl's Ganesh-Vulkan present frame. No
+// records its compositing straight into a4l's Ganesh-Vulkan present frame. No
 // GPL-3.0 sources.
 //
 // The functor's init_vk/draw_vk/post_draw_vk callbacks live in the BIONIC
-// plat_support lib; acl's side (src/ndk/webview_functor_vk.cpp) wraps them with
+// plat_support lib; a4l's side (src/ndk/webview_functor_vk.cpp) wraps them with
 // a bionic-%fs RunScope. This file (glibc, libacl_graphics_jni) fills the
-// draw_fn.h param structs from acl's VkDevice (gpu_dmabuf.cpp) and Skia's
-// GrVkDrawableInfo, then calls those wrappers via function pointers acl
+// draw_fn.h param structs from a4l's VkDevice (gpu_dmabuf.cpp) and Skia's
+// GrVkDrawableInfo, then calls those wrappers via function pointers a4l
 // registers at boot.
 
 #include <cstdint>
@@ -87,7 +87,7 @@ struct AwDrawFn_PostDrawVkParams {
   int version;
 };
 
-// The acl bionic-%fs RunScope wrappers (src/ndk/webview_functor_vk.cpp),
+// The a4l bionic-%fs RunScope wrappers (src/ndk/webview_functor_vk.cpp),
 // registered at boot by jvm_vm via acl_graphics_set_webview_vk_hooks. Null
 // until then.
 void (*g_on_sync)(int, void*) = nullptr;
@@ -242,7 +242,7 @@ class AclVkFunctorHandler : public SkDrawable::GpuDrawHandler {
   bool drawn_ = false;
 };
 
-// The SkDrawable acl draws onto the present canvas for a WebView functor.
+// The SkDrawable a4l draws onto the present canvas for a WebView functor.
 class AclVkFunctorDrawable : public SkDrawable {
  public:
   AclVkFunctorDrawable(int functor, const SkRect& bounds)

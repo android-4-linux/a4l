@@ -2,7 +2,7 @@
 # Provenance: original test harness; plan.md §5 (Tier B), docs/ndk-scope.md (attach-as-bionic).
 # No GPL-3.0 sources.
 #
-# Per-thread attach-as-bionic: a thread glibc created, given a bionic TCB acl built by hand, must
+# Per-thread attach-as-bionic: a thread glibc created, given a bionic TCB a4l built by hand, must
 # be able to run real bionic code AS ITSELF.
 #
 # `acl-ndk-probe --thread` attaches a second thread and, on it, asserts:
@@ -14,7 +14,7 @@
 #     that field backs recursive/errorcheck mutex ownership, so sharing it would break mutual
 #     exclusion rather than fail loudly.
 #
-# Needs a staged bionic runtime + the repro .so, and acl built with the offsets header
+# Needs a staged bionic runtime + the repro .so, and a4l built with the offsets header
 # (ACL_BIONIC_OFFSETS_AVAILABLE, i.e. a built AOSP). SKIPs (exit 77) when absent.
 #
 # Usage: run_ndk_attach_test.py <acl-ndk-probe> <source_root>
@@ -47,7 +47,7 @@ def main() -> int:
         try:
             subprocess.run([os.path.join(tools, "stage-bionic-runtime.sh"), stage],
                            check=True, capture_output=True, text=True, env=env)
-            # Build the fixture against the runtime just staged: it links acl's libandroid.so.
+            # Build the fixture against the runtime just staged: it links a4l's libandroid.so.
             subprocess.run([os.path.join(tools, "build-ndk-repro.sh"), so_dir], check=True,
                            capture_output=True, text=True,
                            env=dict(env, ACL_BIONIC_SYSROOT=os.path.join(stage, "bionic")))

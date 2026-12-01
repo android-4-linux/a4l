@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl spike. See bionic_bootstrap.cpp / README.md. No
+// Provenance: original a4l spike. See bionic_bootstrap.cpp / README.md. No
 // GPL-3.0 sources.
 //
 // Harness for the in-process bionic-linker bootstrap: load a bionic .so and

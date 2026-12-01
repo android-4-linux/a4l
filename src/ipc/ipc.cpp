@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl design (docs/split-process-art.md). SOCK_SEQPACKET +
+// Provenance: original a4l design (docs/split-process-art.md). SOCK_SEQPACKET +
 // SCM_RIGHTS fd passing. Standard POSIX only (works under both glibc and
 // bionic). No GPL-3.0 sources.
 #include "ipc/ipc.h"

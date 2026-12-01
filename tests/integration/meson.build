@@ -2,7 +2,7 @@
 # Provenance: plan.md §5 (Tier B headless integration). No GPL-3.0 sources.
 #
 # Tier B run-path integration: build a self-contained hello-world APK and exec the
-# real `acl` binary on it, asserting the whole CLI -> pkg -> manifest -> dex ->
+# real `a4l` binary on it, asserting the whole CLI -> pkg -> manifest -> dex ->
 # DEX/JVM -> JVM -> app-output vertical runs. Needs python3 (fixture) and a JDK
 # (have_jni, so the jvm backend can execute); otherwise the test is skipped.
 py3 = find_program('python3', required : false)
@@ -61,7 +61,7 @@ if py3.found()
     timeout : 300,
   )
 
-  # acl's own libandroid.so: the ALooper family, driven from a bionic .so that links it exactly as
+  # a4l's own libandroid.so: the ALooper family, driven from a bionic .so that links it exactly as
   # a real engine does. Needs a staged bionic ($AOSP); SKIPs (exit 77) when absent.
   test(
     'ndk-libandroid',
@@ -141,7 +141,7 @@ if py3.found()
     )
   endif
 
-  # `acl tone` manual audio-check command: run silent (ACL_AUDIO=null) so it is
+  # `a4l tone` manual audio-check command: run silent (ACL_AUDIO=null) so it is
   # deterministic and device-independent; asserts generation + frame accounting and
   # that it never hangs. Needs only the binary.
   test(
@@ -320,7 +320,7 @@ if py3.found() and have_gl and have_ffmpeg
     timeout : 120,
   )
   # android.media.MediaCodec native underside end-to-end ([[flutter-texture-bridge]] M5): a real
-  # MediaCodec decodes H.264 into an ImageReader Surface via acl's zero-copy CodecDecoder (the path
+  # MediaCodec decodes H.264 into an ImageReader Surface via a4l's zero-copy CodecDecoder (the path
   # video_player_android drives). Needs the vendored framework (run-apk.sh) + the AOSP toolchain +
   # ffmpeg + VAAPI; SKIPs otherwise.
   if framework_android_jar != ''
@@ -1027,7 +1027,7 @@ if py3.found() and have_jni
 
     # Gate G2.b: the JNI native underside. log.apk's main() calls
     # android.util.Log.i(...); the framework Log shim's native write0() is bound by
-    # acl (RegisterNatives) and forwards to acl::log.
+    # a4l (RegisterNatives) and forwards to acl::log.
     log_apk = custom_target(
       'log-apk',
       input : files('../fixtures/make_hello_apk.py'),
@@ -1036,7 +1036,7 @@ if py3.found() and have_jni
       depend_files : files('../fixtures/make_axml.py'),
     )
     # The framework boot classpath (android.* shims + vendored AOSP), built once by
-    # framework/meson.build and shared here — the same artifact `acl run` uses by
+    # framework/meson.build and shared here — the same artifact `a4l run` uses by
     # default. (framework_classes is a real target under have_jni, which this block
     # requires.)
     framework_shim = framework_boot_classes
@@ -1049,7 +1049,7 @@ if py3.found() and have_jni
     )
 
     # Gate G2.d: the Android Activity entry point. activity.apk's launcher is
-    # MainActivity extends android.app.Activity; `acl run` instantiates it and
+    # MainActivity extends android.app.Activity; `a4l run` instantiates it and
     # drives onCreate/onStart/onResume against the shimmed framework — no main().
     activity_apk = custom_target(
       'activity-apk',
@@ -1082,7 +1082,7 @@ if py3.found() and have_jni
       )
     endif
 
-    # ADR-5 / R-6: an app's BIONIC-ABI lib/<abi>/*.so, loaded in-process by acl's bionic
+    # ADR-5 / R-6: an app's BIONIC-ABI lib/<abi>/*.so, loaded in-process by a4l's bionic
     # loader on the real ART path — System.loadLibrary from an Activity, routed through the
     # gated Runtime.nativeLoad hook, JNI_OnLoad + a full down/up-call round trip (=4250).
     # Needs a host ART build (ACL_ART_HOME) + the AOSP host toolchain + a built bionic
@@ -1227,7 +1227,7 @@ if py3.found() and have_jni
       )
       # ANativeWindow producer end-to-end ([[flutter-texture-bridge]] M3c): a bionic-ABI .so drives
       # one frame through the real NDK ANativeWindow C ABI (fromSurface -> lock -> unlockAndPost)
-      # into an acl android.media.ImageReader, and the consumer acquires it. Runs the app through
+      # into an a4l android.media.ImageReader, and the consumer acquires it. Runs the app through
       # run-apk.sh (the REAL vendored framework is needed for ImageReader), so it SKIPs when that or
       # the bionic toolchain is absent. The producer path a MediaCodec setVideoSurface would use.
       test(
@@ -1240,7 +1240,7 @@ if py3.found() and have_jni
       )
     endif
 
-    # P2.2 / ADR-0008: acl registers the REAL framework native floor from the host
+    # P2.2 / ADR-0008: a4l registers the REAL framework native floor from the host
     # libandroid_runtime (--vm=art + ACL_ART_NATIVE) and a framework native executes.
     # Needs a host ART build + the real framework DEX (m framework-minus-apex); SKIPs
     # (exit 77) when absent, so CI stays green without them.
@@ -1285,7 +1285,7 @@ if py3.found() and have_jni
 
     # Gate G2.e (automotive media path): host a MediaBrowserService (no Views).
     # media.apk's MusicService extends android.service.media.MediaBrowserService;
-    # `acl run --service=...` drives onCreate + onGetRoot in-process (no Binder).
+    # `a4l run --service=...` drives onCreate + onGetRoot in-process (no Binder).
     media_apk = custom_target(
       'media-apk',
       input : files('../fixtures/make_media_apk.py'),
@@ -1320,7 +1320,7 @@ if py3.found() and have_jni
     )
 
     # Gate G1.5b (automotive CAL path): host a CarAppService (no Views). cal.apk's
-    # CarApp -> Session -> Screen -> ListTemplate; `acl run --cal=...` walks it and
+    # CarApp -> Session -> Screen -> ListTemplate; `a4l run --cal=...` walks it and
     # the native CAL host (hosts/cal) renders + content-limits it. Automotive only.
     if profile_automotive
       cal_apk = custom_target(
@@ -1340,7 +1340,7 @@ if py3.found() and have_jni
     endif
 
     # Gate G2.e (media audio): an app writes PCM via android.media.AudioTrack; the
-    # acl native underside forwards it to acl::audio (counting sink here;
+    # a4l native underside forwards it to acl::audio (counting sink here;
     # ACL_AUDIO=pipewire actually plays it on the daemon).
     audio_apk = custom_target(
       'audio-apk',
@@ -1424,7 +1424,7 @@ if py3.found() and have_jni
 
     # Tier C (full vertical): the same app, but `--present` shows its rendered
     # content view in a real Wayland window. run_view_present_test.py launches a
-    # headless Weston and asserts acl reports the frame was shown. Only when the
+    # headless Weston and asserts a4l reports the frame was shown. Only when the
     # real wcs presenter is built and Weston is available; SKIPs otherwise.
     weston_prog = find_program('weston', required : false)
     if have_wcs and weston_prog.found()
@@ -1437,7 +1437,7 @@ if py3.found() and have_jni
       )
 
       # Tier C (continuous, JVM-driven): anim.apk's AnimView implements
-      # Choreographer.FrameCallback and re-posts itself each frame; `acl run
+      # Choreographer.FrameCallback and re-posts itself each frame; `a4l run
       # --present-frames=N` runs the Choreographer loop so the app redraws a moving
       # band and N distinct frames are presented to a headless Weston.
       anim_apk = custom_target(
@@ -1546,7 +1546,7 @@ if py3.found() and have_jni
       )
 
       # Display metrics: the compositor advertises a wl_output whose mode is 1280x720;
-      # acl must query it before onCreate and seed android.view.Display, so the
+      # a4l must query it before onCreate and seed android.view.Display, so the
       # app's getWindowManager()/getDefaultDisplay() reports 1280x720 (not the 1080p
       # default). Reuses touch.apk (any Activity queries the display on launch).
       test(

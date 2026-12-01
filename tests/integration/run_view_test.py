@@ -5,7 +5,7 @@
 # tree. view.apk's launcher MainActivity (an Activity) does, in onCreate:
 #   setContentView(new Panel(this));
 # where Panel extends android.view.ViewGroup and holds two Tiles (custom Views, each
-# a color). After driving onCreate->onStart->onResume, the acl ViewRoot driver
+# a color). After driving onCreate->onStart->onResume, the a4l ViewRoot driver
 # (jvm_vm render_content_view, standing in for ViewRootImpl.performTraversals):
 #   measure(EXACTLY W, EXACTLY H) -> layout(0,0,mw,mh) -> draw(canvas)
 # Panel.onLayout stacks the tiles vertically (top half / bottom half); each Tile.onDraw

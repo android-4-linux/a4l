@@ -4,7 +4,7 @@
 // list of items (Rows), built via addItem. No GPL-3.0 sources.
 //
 // A minimal source-compatible shim for androidx.car.app.model.ItemList (Gate G1.5b).
-// The acl CAL host reads the rows in-process via aclRows(). NOT vendored androidx.
+// The a4l CAL host reads the rows in-process via aclRows(). NOT vendored androidx.
 package androidx.car.app.model;
 
 import java.util.ArrayList;

@@ -5,7 +5,7 @@
 // A minimal source-compatible shim for androidx.media MediaDescriptionCompat + its
 // Builder — the support-library twin of android.media.MediaDescription, used by
 // MediaBrowserServiceCompat apps (the standard Android Auto base class). Media apps
-// build browse items through the Builder; the acl media host reads title/mediaId
+// build browse items through the Builder; the a4l media host reads title/mediaId
 // back. Docs-derived shim, NOT vendored androidx.
 package androidx.media;
 

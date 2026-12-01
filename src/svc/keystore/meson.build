@@ -2,7 +2,7 @@
 # Provenance: plan.md §2 (svc/ in-process hub), ADR-3; Android AndroidKeyStore mapped
 # onto the freedesktop Secret Service (libsecret). No GPL-3.0 sources.
 #
-# svc/keystore — the STORAGE half of acl's AndroidKeyStore. acl's AndroidKeyStore JCE
+# svc/keystore — the STORAGE half of a4l's AndroidKeyStore. a4l's AndroidKeyStore JCE
 # provider (Java) generates real keys with conscrypt and persists the key MATERIAL here:
 # in the login keyring via the Secret Service (libsecret -> gnome-keyring / KWallet),
 # encrypted at rest and gated on the keyring unlock. The libsecret half is gated inside

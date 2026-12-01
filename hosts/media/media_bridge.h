@@ -7,7 +7,7 @@
 #define ACL_HOSTS_MEDIA_MEDIA_BRIDGE_H
 
 // The headless media-app bridge (Gate G1.5a). MediaBrowserService/MediaSession
-// apps draw no UI — the OEM shell does — so acl hosts them in-process (no
+// apps draw no UI — the OEM shell does — so a4l hosts them in-process (no
 // Binder, ADR-3) and bridges their now-playing state + browse tree northbound,
 // while routing transport commands (from an MPRIS controller or the shell) back
 // to the app's MediaSession.Callback.

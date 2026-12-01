@@ -4,7 +4,7 @@
 #
 # Prove the androidx media entry point: media_compat.apk's MusicService extends
 # androidx.media.MediaBrowserServiceCompat (the support-library base most real Auto
-# media apps, e.g. Spotify, extend). `acl run --service=...` must recognize the
+# media apps, e.g. Spotify, extend). `a4l run --service=...` must recognize the
 # androidx base (not just the framework MediaBrowserService), instantiate it, and walk
 # onGetRoot -> onLoadChildren in-process (no Views, no Binder), enumerating the
 # MediaItems the app built via MediaDescriptionCompat.Builder.

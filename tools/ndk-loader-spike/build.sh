@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl tooling. Uses AOSP prebuilt clang + built bionic intermediates + the
+# Provenance: original a4l tooling. Uses AOSP prebuilt clang + built bionic intermediates + the
 # AOSP linker64 from a local checkout. Grounds docs/ndk-scope.md Stage 0b. No GPL-3.0 sources.
 #
 # Builds the in-process bionic-linker bootstrap spike:
@@ -32,9 +32,9 @@ for f in "$CLANG" "$LINKER" "$BLIBC" "$BLIBM" "$BLIBDL" "$BLIBLOG" "$LDANDROID" 
   [ -e "$f" ] || { echo "MISSING: $f  (build bionic in \$AOSP, or set AOSP=)" >&2; exit 1; }
 done
 
-# 1+2. bionic sysroot + PIE stub exe — the same runtime `acl` itself stages, so the spike and the
+# 1+2. bionic sysroot + PIE stub exe — the same runtime `a4l` itself stages, so the spike and the
 # real run path bootstrap identical bits (tools/stage-bionic-runtime.sh owns what that means).
-# Must come FIRST: the target .so links acl's libandroid.so out of this sysroot.
+# Must come FIRST: the target .so links a4l's libandroid.so out of this sysroot.
 echo "== [1/4] bionic sysroot + [2/4] stub exe =="
 AOSP="$AOSP" "$HERE/../stage-bionic-runtime.sh" "$OUT" >/dev/null
 SYS="$OUT/bionic"

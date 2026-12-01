@@ -3,7 +3,7 @@
 // reference/androidx/car/app/model/Row): title + text, built via Builder. No GPL-3.0 sources.
 //
 // A minimal source-compatible shim for androidx.car.app.model.Row (Gate G1.5b). A
-// CAL app builds rows for a list template; the acl CAL host reads them in-process
+// CAL app builds rows for a list template; the a4l CAL host reads them in-process
 // via the acl* accessors (not androidx API). NOT vendored androidx.
 package androidx.car.app.model;
 

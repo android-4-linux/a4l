@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl; promotes
+// Provenance: original a4l; promotes
 // tools/ndk-loader-spike/bionic_bootstrap.cpp (proven Stage 0b,
 // docs/ndk-scope.md) into src/. Bootstrap contract read from AOSP bionic linker
 // source (Apache-2.0): linker/linker_main.cpp (__linker_init standalone path),
@@ -21,7 +21,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-// Generated from the private headers of the bionic acl stages
+// Generated from the private headers of the bionic a4l stages
 // (tools/gen-bionic-offsets.sh) — attach_current_thread lays out a bionic TCB
 // with these. Defines ACL_BIONIC_OFFSETS_AVAILABLE 0 when no AOSP was present
 // at build time, and attach then compiles out.
@@ -106,7 +106,7 @@ __attribute__((constructor)) void enable_tagged_addresses() {
 bool is_bionic_elf(const char* path) {
   // Bionic libs DT_NEEDED "libc.so"; glibc libs DT_NEEDED "libc.so.6". That
   // soname is the reliable discriminator for routing app libs (bionic →
-  // BionicRuntime) vs acl's own glibc supplemental libs.
+  // BionicRuntime) vs a4l's own glibc supplemental libs.
   int fd = ::open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0)
     return false;
@@ -153,7 +153,7 @@ BionicConfig BionicConfig::from_env() {
     c.sysroot = v;
   if (const char* v = std::getenv("ACL_BIONIC_STUB"))
     c.stub = v;
-  // The app's own lib/<abi> dir, exported by `acl run` (and settable by hand
+  // The app's own lib/<abi> dir, exported by `a4l run` (and settable by hand
   // for the probe): a real app's libs mostly NEED each other — React Native's
   // libjsi.so needs the libc++_shared.so shipped beside it — so without this
   // the sysroot alone cannot resolve them.
@@ -504,13 +504,13 @@ bool bootstrap_linker(const BionicConfig& cfg,
   //   __init_additional_stacks ->
   //      __init_alternate_signal_stack (bionic/libc/bionic/pthread_create.cpp)
   //      mmaps a guarded SIGNAL_STACK_SIZE region and sigaltstack()s it in.
-  // acl must keep both. ART installs its own SIGSEGV handler (implicit null
+  // a4l must keep both. ART installs its own SIGSEGV handler (implicit null
   // checks are SEGVs it fixes up), and on host
   // art::Thread::TearDownAlternateSignalStack (art/runtime/thread_linux.cc)
   // reads back whatever sigaltstack is installed and `delete[]`s it — with
   // bionic's mmap there, ART shutdown free()s a bionic guard-page address and
   // SIGSEGVs. So snapshot the host's signal state, let the linker do as it
-  // likes, then put it back: acl stays the crash handler and the owner of its
+  // likes, then put it back: a4l stays the crash handler and the owner of its
   // own alt stack. Bionic's handlers/stack stay mapped, just unreferenced — a
   // bionic crash is then reported by the host, which is what we want from a
   // translation layer anyway.
@@ -739,7 +739,7 @@ void on_bionic_fs(std::uintptr_t bionic_fs, void (*fn)(void*), void* arg) {
 // The DTV every attached thread starts with: all-zero, so its generation is
 // kTlsGenerationNone. That makes the first dynamic-TLS access build the
 // thread's real DTV, and stops
-// __free_dynamic_tls's chain-walk here rather than passing acl's memory to
+// __free_dynamic_tls's chain-walk here rather than passing a4l's memory to
 // bionic's allocator. One process-wide instance, exactly as bionic's own
 // `static const TlsDtv zero_dtv`. Bytes, not a struct: the layout belongs to
 // bionic, and its size is measured, not assumed.
@@ -939,7 +939,7 @@ static_assert(kEglSymCount <= 512 && kGlesSymCount <= 512,
 // donor publishes its %fs then parks forever. Created AFTER host Mesa is
 // dlopen'd, so Mesa's initial-exec _glapi_tls_Current lands in each donor's
 // static TLS. The forwarders map caller-thread -> donor via acl_gl_pick_donor
-// (in libEGL.so); acl only fills the pool here.
+// (in libEGL.so); a4l only fills the pool here.
 constexpr int kGlDonorPool = 8;
 std::atomic<std::uintptr_t> g_gl_donor_pool[kGlDonorPool];
 std::atomic<int> g_gl_donor_published{0};
@@ -1194,7 +1194,7 @@ bool stack_region_for(std::uintptr_t sp,
 }
 
 // The current thread's glibc %fs, pairing an unpaired bionic-spawned thread
-// with an attach donor on demand so it can cross into acl's glibc code (ART
+// with an attach donor on demand so it can cross into a4l's glibc code (ART
 // attach, or a pkg asset read). Once paired the thread keeps its donor for the
 // process's life. Records the thread's real stack against the donor slot so
 // pthread_getattr_np reports it. Returns 0 only when the donor pool is
@@ -1554,11 +1554,11 @@ void* acl_egl_get_proc_address(const char* name) {
 
 // ── Vulkan forwarder (bionic libvulkan.so -> host Mesa)
 // ──────────────────────────────────────── Chromium's WebView Vulkan functor
-// uses acl's VkInstance/device (created by graphics_jni's gpu_dmabuf.cpp with
+// uses a4l's VkInstance/device (created by graphics_jni's gpu_dmabuf.cpp with
 // the HOST glibc Mesa libvulkan). Chromium resolves every Vulkan entrypoint via
 // vkGetInstanceProcAddr, so the staged bionic libvulkan.so forwards that ONE
 // call here (under a donor %fs) and we hand back each pointer WRAPPED in a
-// per-thread-donor trampoline — so Chromium and acl share the same host Mesa
+// per-thread-donor trampoline — so Chromium and a4l share the same host Mesa
 // loader (the instance handles match) and Chromium can call Vulkan directly
 // from bionic %fs. Same shape as acl_egl_get_proc_address; runs under the donor
 // %fs the forwarder set.
@@ -1576,7 +1576,7 @@ void* acl_vk_get_device_proc_addr(void* device, const char* name) {
 void* acl_vk_get_instance_proc_addr(void* instance, const char* name) {
   if (g_mesa_vk_gipa == nullptr || name == nullptr)
     return nullptr;
-  // Keep the proc-addr chain going through acl (each returns a %fs-wrapped acl
+  // Keep the proc-addr chain going through a4l (each returns a %fs-wrapped a4l
   // entry, not a raw host pointer) so every function Chromium later calls runs
   // under a donor %fs.
   if (std::strcmp(name, "vkGetInstanceProcAddr") == 0)
@@ -1594,7 +1594,7 @@ void* acl_vk_get_instance_proc_addr(void* instance, const char* name) {
   return w;
 }
 
-// Phase 3: acl-supplied hooks to back the app's NATIVE EGL with acl's GL device
+// Phase 3: acl-supplied hooks to back the app's NATIVE EGL with a4l's GL device
 // (see header). Set by the runtime; read by the two overrides below and by
 // install_gl_forwarders. Run under the donor %fs.
 NativeGlHooks g_native_gl_hooks;
@@ -1631,8 +1631,8 @@ void* acl_egl_create_image_khr(void* dpy,
   return mesa_create_image(dpy, ctx, target, buffer, attribs);
 }
 
-// eglGetDisplay override: hand back acl's EGLDisplay so the app's EGL shares
-// acl's one Wayland connection (its window surface will live on acl's
+// eglGetDisplay override: hand back a4l's EGLDisplay so the app's EGL shares
+// a4l's one Wayland connection (its window surface will live on a4l's
 // wl_surface). The display_id arg is ignored.
 void* acl_native_egl_get_display(void*) {
   void* d = g_native_gl_hooks.get_display != nullptr
@@ -1642,7 +1642,7 @@ void* acl_native_egl_get_display(void*) {
     g_acl_egl_display.store(d, std::memory_order_release);
   return d;
 }
-// eglCreateWindowSurface override: a wl_egl_window-backed EGLSurface on acl's
+// eglCreateWindowSurface override: a wl_egl_window-backed EGLSurface on a4l's
 // session wl_surface, matching the app's chosen config. Ignores the
 // ANativeWindow identity (one GL surface = the toplevel), exactly as the egl10
 // create_window_surface hook does. Args: dpy, config, win, attribs.
@@ -1957,8 +1957,8 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
   }
 
   // Phase 3: if the runtime supplied GL-session hooks, back the app's native
-  // EGL with acl's device — eglGetDisplay -> acl's EGLDisplay,
-  // eglCreateWindowSurface -> acl's wl_surface. Otherwise these slots stay
+  // EGL with a4l's device — eglGetDisplay -> a4l's EGLDisplay,
+  // eglCreateWindowSurface -> a4l's wl_surface. Otherwise these slots stay
   // pointed at host Mesa (the headless-probe path, which opens its own Wayland
   // connection).
   if (g_native_gl_hooks.get_display != nullptr) {
@@ -2209,7 +2209,7 @@ void acl_signal_trampoline(int sig, siginfo_t* info, void* uctx) {
   const std::uintptr_t cur = get_fs();
   // DIAG (ACL_FAULT_DEBUG): identify the faulting instruction's library — ART's
   // own backtrace fails when %fs is wrong, so this locates the fault (JIT/ART
-  // vs a bionic app lib vs acl) via a raw, signal-safe /proc/self/maps scan.
+  // vs a bionic app lib vs a4l) via a raw, signal-safe /proc/self/maps scan.
   // Bounded; no stdio/malloc. Env cached once (getenv is safe here).
   static const bool fault_dbg = std::getenv("ACL_FAULT_DEBUG") != nullptr;
   static std::atomic<int> fdbg{0};
@@ -2399,10 +2399,10 @@ void install_signal_shims() {
 // recover (a JIT implicit null-check on an ART/JIT thread — the exact
 // %fs-boundary case the shim exists for) then lands on crashpad instead, which
 // treats it as a crash and _exit()s the process. The app dies silently mid-init
-// — no core (crashpad consumed the signal), no acl fault log (the shim was
+// — no core (crashpad consumed the signal), no a4l fault log (the shim was
 // displaced). Empirically this is the openmaps "stall": without an incidental
 // background poker it renders ~0 frames; with one it renders thousands (the
-// ACL_WV_FAULT_CATCH correlation). Re-assert acl's trampoline over any handler
+// ACL_WV_FAULT_CATCH correlation). Re-assert a4l's trampoline over any handler
 // crashpad stole, chaining to ART's ORIGINAL handler (g_saved_sig, captured
 // before crashpad existed) — never to crashpad's. Leaves g_saved_sig untouched
 // so the chain target stays ART's. Returns how many taken back.
@@ -2419,7 +2419,7 @@ int reassert_fault_shims() {
   int retaken = 0;
   for (const int sig : sigs) {
     if (g_saved_sig[sig].handler == nullptr)
-      continue;  // acl never wrapped this one
+      continue;  // a4l never wrapped this one
     KSigaction cur{};
     if (raw_rt_sigaction(sig, nullptr, &cur) != 0)
       continue;
@@ -2481,8 +2481,8 @@ void maybe_install_crashpad_shim_keeper(const char* lib) {
 
 // ── Scoped, opt-in WebView fault interceptor (ACL_WV_FAULT_CATCH)
 // ────────────────────────────── Chromium's crashpad installs its OWN
-// SIGSEGV/SIGBUS handler during GPU-process init — AFTER acl's %fs shim — so
-// the kernel calls crashpad first for a chromium GPU-thread fault, acl's
+// SIGSEGV/SIGBUS handler during GPU-process init — AFTER a4l's %fs shim — so
+// the kernel calls crashpad first for a chromium GPU-thread fault, a4l's
 // ACL_FAULT_DEBUG never sees it, and crashpad itself faults while handling (the
 // core's top frame is crashpad, hiding the original PC). When
 // ACL_WV_FAULT_CATCH is set, a bounded background thread repeatedly re-installs
@@ -2719,9 +2719,9 @@ std::uintptr_t ndk_get_fs() {
 // Interpose pthread_getattr_np so ART sees a donor-attached bionic thread's
 // REAL stack, not the parked donor's. libart calls
 // pthread_getattr_np(pthread_self(), &attr) inside AttachCurrentThreadInternal,
-// under the donor %fs acl swapped to; for a %fs recorded as an attach donor we
+// under the donor %fs a4l swapped to; for a %fs recorded as an attach donor we
 // return the borrowing thread's stack (captured at pairing), otherwise delegate
-// to glibc's real implementation. The acl executable's definition interposes
+// to glibc's real implementation. The a4l executable's definition interposes
 // libart's undefined reference to pthread_getattr_np@GLIBC_2.2.5 (an
 // unversioned definition satisfies a versioned reference). Only touches globals
 // + the caller's (valid glibc) %fs; lives in this -fno-stack-protector TU.
@@ -2947,7 +2947,7 @@ std::uintptr_t BionicRuntime::current_thread_fs() noexcept {
 // rt.bionic_fs_ here would hand a second thread the main thread's TCB, which is
 // the whole hazard attach exists to remove (shared errno / pthread_self / TLS
 // keys / DTV). Attaching is explicit (attach_current_thread), so an unattached
-// thread here is a bug in acl, not something to paper over by borrowing another
+// thread here is a bug in a4l, not something to paper over by borrowing another
 // thread's TCB.
 BionicRuntime::RunScope::RunScope(BionicRuntime&) : saved_(ndk_get_fs()) {
   const std::uintptr_t fs = BionicRuntime::current_thread_fs();
@@ -3073,7 +3073,7 @@ std::uintptr_t BionicRuntime::attach_current_thread(std::string* error) {
     std::memcpy(blk + static_offset, init_ptr, init_size);
   }
 
-  // 4. The thread struct. Bionic carves this out of the stack it allocates; acl
+  // 4. The thread struct. Bionic carves this out of the stack it allocates; a4l
   // did not allocate
   //    this thread's stack, so give it its own mapping (zeroed, and never freed
   //    — see the thread-exit gap in docs/ndk-scope.md).
@@ -3091,7 +3091,7 @@ std::uintptr_t BionicRuntime::attach_current_thread(std::string* error) {
       blk + off_tls;
   // Describe the stack this code is REALLY on — the glibc thread's — so
   // bionic's unwinder and pthread_getattr_np see the truth rather than a stack
-  // acl never allocated.
+  // a4l never allocated.
   void* stack_base = nullptr;
   std::size_t stack_size = 0;
   pthread_attr_t gattr;
@@ -4280,7 +4280,7 @@ ARR_T(jfloat, jfloatArray, Float) ARR_T(jdouble, jdoubleArray, Double)
 // JavaVM (invoke interface) GetEnv: hand the bionic caller ITS OWN wrapped env.
 jint JNICALL w_GetEnv(JavaVM* vm, void** out, jint ver) {
   WrapVM* w = reinterpret_cast<WrapVM*>(vm);
-  // A thread acl never paired to a glibc %fs is, by definition, not attached to
+  // A thread a4l never paired to a glibc %fs is, by definition, not attached to
   // the VM — real JNI returns JNI_EDETACHED here (the caller then
   // AttachCurrentThread's or skips its JNI work). A bionic-spawned engine
   // thread (e.g. a Flutter worker/raster thread that has not received an ART
@@ -4323,9 +4323,9 @@ jint JNICALL w_GetEnv(JavaVM* vm, void** out, jint ver) {
 
 // JavaVM AttachCurrentThread[AsDaemon]. A thread already paired to a glibc %fs
 // (an ART thread that borrowed a bionic TCB via a down-call) can attach for
-// real. A bionic-spawned engine thread that acl never paired CANNOT yet: ART's
+// real. A bionic-spawned engine thread that a4l never paired CANNOT yet: ART's
 // AttachCurrentThreadInternal would run under bionic %fs and dereference a
-// garbage Thread (SEGV). acl has no per-thread glibc %fs+TLS+stack for such a
+// garbage Thread (SEGV). a4l has no per-thread glibc %fs+TLS+stack for such a
 // thread to host an ART Thread on (the reverse of attach_current_thread; a real
 // fix needs a glibc attach donor whose pthread stack bounds match this thread,
 // so ART's GC scans the right stack -- see docs/ndk-scope.md). Fail the attach
@@ -4598,16 +4598,16 @@ void set_native_gl_hooks(const NativeGlHooks& hooks) {
   g_native_gl_hooks = hooks;
 }
 
-// ── AAssetManager provider bridge (libandroid AAsset* -> acl's pkg)
+// ── AAssetManager provider bridge (libandroid AAsset* -> a4l's pkg)
 // ─────────────────────────── libandroid's AAssetManager_open (bionic side)
 // reads an app asset — Flutter's Dart kernel, snapshots, and flutter_assets —
-// through acl's pkg (glibc side), which owns the open APK and the zlib inflate
+// through a4l's pkg (glibc side), which owns the open APK and the zlib inflate
 // its DEFLATE'd entries need. The callback inflates the whole asset into a
 // glibc-owned buffer; libandroid serves getBuffer/getLength from it. libandroid
 // invokes the callback on the CALLER's bionic %fs, so restore this thread's
 // glibc %fs across the call (the same bionic->glibc hop ToGlibc does, but
-// reachable from a raw C hook pointer and without aborting on a thread acl
-// never paired — a bionic-spawned engine thread — where running acl's allocator
+// reachable from a raw C hook pointer and without aborting on a thread a4l
+// never paired — a bionic-spawned engine thread — where running a4l's allocator
 // would corrupt TLS).
 namespace {
 int (*g_asset_open_cb)(void*, const char*, void**, long*) = nullptr;
@@ -4863,7 +4863,7 @@ void set_anw_ops(void* (*from_native_obj)(void*),
 
 // ── ALooper <-> Java Looper bridge
 // ──────────────────────────────────────────────────────────── libandroid's
-// acl_looper_bridge_{fd,pump} expose the current thread's NDK ALooper so acl's
+// acl_looper_bridge_{fd,pump} expose the current thread's NDK ALooper so a4l's
 // main Java Looper can service it (see the libandroid side). These run the
 // bionic exports as this thread — the main thread, which
 // main_looper_bridge_fd attaches — under its bionic %fs.
@@ -4949,7 +4949,7 @@ void* BionicRuntime::load_library(const char* abs_path,
   // installed. Idempotent.
   install_signal_shims();
   maybe_install_crashpad_shim_keeper(
-      abs_path);  // re-assert acl's fault shim over chromium's crashpad
+      abs_path);  // re-assert a4l's fault shim over chromium's crashpad
   maybe_start_callprof_logger();   // ACL_NDK_CALLPROF: JNI down-call rate
                                    // profiler
   maybe_install_wv_fault_catch();  // ACL_WV_FAULT_CATCH: opt-in diagnostic to
@@ -4974,11 +4974,11 @@ void* BionicRuntime::load_library(const char* abs_path,
     }
   }
   // Route the app's native logs (libflutter engine, Dart print, the debug
-  // VM-service URL, any liblog user) into acl's stream: bionic liblog's default
+  // VM-service URL, any liblog user) into a4l's stream: bionic liblog's default
   // logd sink isn't running, so they otherwise vanish. Done via libandroid's
   // acl_ndk_log_init BEFORE loading `abs_path`, so its load-time constructor
   // logs are captured too. Once; best-effort. (A .init_array in libandroid
-  // would not run under this loader, so acl drives it explicitly.)
+  // would not run under this loader, so a4l drives it explicitly.)
   {
     static std::atomic<bool> log_routed{false};
     if (!log_routed.exchange(true)) {
@@ -5004,11 +5004,11 @@ void* BionicRuntime::load_library(const char* abs_path,
             RunScope scope(*this);
             reinterpret_cast<void (*)()>(seed)();
           }
-          // Point libandroid's AAssetManager at acl's pkg-backed provider.
+          // Point libandroid's AAssetManager at a4l's pkg-backed provider.
           // Installed unconditionally (this runs once, at first lib load,
           // possibly before set_asset_provider); the trampolines self-guard on
-          // g_asset_open_cb and miss until acl sets it. They restore glibc %fs
-          // before entering acl's asset reader — see set_asset_provider.
+          // g_asset_open_cb and miss until a4l sets it. They restore glibc %fs
+          // before entering a4l's asset reader — see set_asset_provider.
           if (void** o = static_cast<void**>(symbol(la, "acl_asset_open_hook")))
             *o = reinterpret_cast<void*>(&acl_asset_open_tramp);
           if (void** f = static_cast<void**>(symbol(la, "acl_asset_free_hook")))

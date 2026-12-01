@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl GLSurfaceView Stage 2b. Bundles AOSP's glgen android_opengl_GLES20.cpp /
+// Provenance: a4l GLSurfaceView Stage 2b. Bundles AOSP's glgen android_opengl_GLES20.cpp /
 // GLES30.cpp (frameworks/base/core/jni, Apache-2.0, copied verbatim — pure passthrough to
-// host libGLESv2) with three tiny acl shims (AndroidRuntime::registerNativeMethods, NELEM,
-// register_acl_gles). Mirrors libacl_graphics_jni: acl dlopens it and calls register_acl_gles.
+// host libGLESv2) with three tiny a4l shims (AndroidRuntime::registerNativeMethods, NELEM,
+// register_acl_gles). Mirrors libacl_graphics_jni: a4l dlopens it and calls register_acl_gles.
 // Host-only. No GPL-3.0 sources.
 
 cc_library_shared {
@@ -19,7 +19,7 @@ cc_library_shared {
         "acl_gles_route.c",                       // acl: generated GLES2 donor-%fs routing wrappers
     ],
     local_include_dirs: [
-        "shim",  // acl minimal android_runtime/AndroidRuntime.h + utils/misc.h stand-ins
+        "shim",  // a4l minimal android_runtime/AndroidRuntime.h + utils/misc.h stand-ins
     ],
     header_libs: [
         "jni_headers",
@@ -33,14 +33,14 @@ cc_library_shared {
         "-ldl",  // dlsym(acl_read_bitmap) in android_opengl_GLUtils.cpp
     ],
     // The gl* symbols the passthrough calls are left UNDEFINED here (the AOSP host sysroot
-    // has no Mesa libGLESv2) and bind at dlopen time to the system libGLESv2 that acl's own
+    // has no Mesa libGLESv2) and bind at dlopen time to the system libGLESv2 that a4l's own
     // process already loads RTLD_GLOBAL (via gfx/gl_egl's egl/glesv2 deps) — the same GL
     // context EGLImpl makes current, so the passthrough hits the right driver.
     allow_undefined_symbols: true,
     // Soong links host libs with -z now (eager) which would force EVERY gl* to resolve at
     // dlopen — including the GLES1 OES surface (glDrawTexfOES, glColorPointerBounds, …) that
     // desktop Mesa lacks. Force lazy binding so those unused GL10 calls stay unresolved unless
-    // actually invoked (a GL20 app never does); acl dlopens with RTLD_LAZY to match.
+    // actually invoked (a GL20 app never does); a4l dlopens with RTLD_LAZY to match.
     ldflags: [
         "-Wl,-z,lazy",
         // Bind this lib's OWN gl* references (the glgen call sites) to its LOCAL wrappers first,

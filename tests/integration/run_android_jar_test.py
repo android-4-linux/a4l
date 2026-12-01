@@ -3,7 +3,7 @@
 # docs/framework-bootstrap.md §B. No GPL-3.0 sources.
 #
 # ADR-0002 android.jar layer: an app references android.util.SparseArray — a class the
-# acl shims do NOT provide — via const-class + Class.getName(). With NO --framework it
+# a4l shims do NOT provide — via const-class + Class.getName(). With NO --framework it
 # must resolve from the staged android.jar stub layer (baked into the default boot
 # classpath beneath the shims) and print the class name. This proves the whole android.*
 # public surface is now on the boot classpath, not just the hand-written shims.

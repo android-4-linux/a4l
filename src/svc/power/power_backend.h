@@ -34,7 +34,7 @@ enum ThermalStatus : int {
   kThermalShutdown = 6,
 };
 
-// PowerManager wake-lock level bits acl distinguishes
+// PowerManager wake-lock level bits a4l distinguishes
 // (android.os.PowerManager). PARTIAL keeps the CPU alive only; the
 // SCREEN_*/FULL levels also keep the display on.
 constexpr int kPartialWakeLock = 0x00000001;

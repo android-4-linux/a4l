@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl design (docs/split-process-art.md). No GPL-3.0 sources.
+# Provenance: original a4l design (docs/split-process-art.md). No GPL-3.0 sources.
 #
-# ipc/ — the acl_ipc transport between the bionic art-host process and the glibc acl process
+# ipc/ — the acl_ipc transport between the bionic art-host process and the glibc a4l process
 # (SOCK_SEQPACKET + SCM_RIGHTS dma-buf/shm fd passing). Standard POSIX only, so the identical source
 # also compiles into the bionic art-host executable (built out-of-tree, linux_bionic-arm64).
 ipc_lib = static_library(

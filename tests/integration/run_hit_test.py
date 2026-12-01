@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Provenance: original test harness; plan.md §5 (Tier C), Addendum A02. No GPL-3.0 sources.
 #
-# Tier-C hit-testing test: run `acl run hit.apk --present-frames=0` against the
+# Tier-C hit-testing test: run `a4l run hit.apk --present-frames=0` against the
 # wm/ test compositor, which taps at (100,50). hit.apk's content view is a Panel
 # (ViewGroup) with two Tiles stacked vertically (top: y 0..540, bottom: 540..1080).
 # ViewGroup.dispatchTouchEvent must route the tap to the TOP tile (in its local

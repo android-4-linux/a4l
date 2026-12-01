@@ -74,14 +74,14 @@ public class WifiInfo implements android.net.TransportInfo {
     /** How the association is secured; the host's snapshot does not carry it. */
     public int getCurrentSecurityType() { return SECURITY_TYPE_UNKNOWN; }
 
-    /** acl exposes a single association; 0 when connected, -1 (NONE) otherwise. */
+    /** a4l exposes a single association; 0 when connected, -1 (NONE) otherwise. */
     public int getNetworkId() { return connected ? 0 : -1; }
 
     public boolean getHiddenSSID() { return false; }
 
     /**
      * Android returns this anonymised address to apps that lack location permission
-     * (the platform stopped handing out the real MAC in API 23); acl always does, since
+     * (the platform stopped handing out the real MAC in API 23); a4l always does, since
      * exposing the host's hardware address to an app would be worse than a device.
      */
     public String getMacAddress() { return "02:00:00:00:00:00"; }

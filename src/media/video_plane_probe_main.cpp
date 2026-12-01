@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl work. No GPL-3.0 sources.
+// Provenance: original a4l work. No GPL-3.0 sources.
 //
 // Dev tool: a hardware-decoded clip on the video plane of a real compositor,
 // with no app and no VM. An Annex B file with an access unit delimiter before

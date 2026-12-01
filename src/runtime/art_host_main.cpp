@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl design (docs/split-process-art.md, S1); AOSP JNI
+// Provenance: original a4l design (docs/split-process-art.md, S1); AOSP JNI
 // Invocation API docs (JNI_CreateJavaVM), ADR-0001. No GPL-3.0 sources.
 //
 // acl-art-host: the render/VM side of the split-process arm64 design. A small,
 // VM-agnostic executable that boots a Java runtime via the JNI Invocation API
 // (dlopen a libjvm.so / libart.so), runs `main`, and forwards the VM's
-// stdout/stderr to the acl process over acl_ipc. It links only standard POSIX +
+// stdout/stderr to the a4l process over acl_ipc. It links only standard POSIX +
 // jni.h + acl_ipc, so the *same source* builds as a glibc binary (x86 dev/CI,
 // using OpenJDK) and as a bionic linux_bionic-arm64 binary (the Pi, using the
 // stock bionic host ART) — where, being bionic itself, it boots libart.so
 // without the two-libc SIGTRAP that killed in-process dlopen (docs/pi-plan.md
 // §P-B/M3).
 //
-// Invoked by acl's split backend with an inherited SEQPACKET fd:
+// Invoked by a4l's split backend with an inherited SEQPACKET fd:
 //   acl-art-host --ipc-fd=N --vm-lib=<libjvm.so|libart.so> --main=<Class>
 //   [--opt=<jvm-option>]...
 
@@ -38,7 +38,7 @@ using acl::ipc::MsgType;
 
 // Forward everything written to `read_fd` (the captured stdout/stderr pipe) as
 // Log messages until EOF. Runs on its own thread so the VM's prints stream to
-// acl in real time.
+// a4l in real time.
 void pump_output(int read_fd, Channel* ch) {
   char buf[4096];
   for (;;) {
@@ -172,7 +172,7 @@ int main(int argc, char** argv) {
   if (vm_lib.empty() || main_class.empty())
     return fail(ch, "--vm-lib and --main required");
 
-  // Capture stdout+stderr to a pipe so the VM's System.out reaches acl over
+  // Capture stdout+stderr to a pipe so the VM's System.out reaches a4l over
   // IPC.
   int pipefd[2];
   if (::pipe(pipefd) != 0)

@@ -2,7 +2,7 @@
 # Provenance: original test harness; ADR-0002 (default boot classpath);
 # docs/framework-bootstrap.md §A1; plan.md §4. No GPL-3.0 sources.
 #
-# ADR-0002 default boot classpath: `acl run <apk>` with NO --framework and no
+# ADR-0002 default boot classpath: `a4l run <apk>` with NO --framework and no
 # $ACL_FRAMEWORK must still resolve android.* — the shell falls back to the staged
 # framework baked in at build time (ACL_DEFAULT_FRAMEWORK -> build/framework/classes).
 # Runs activity.apk (MainActivity extends android.app.Activity, so it needs the

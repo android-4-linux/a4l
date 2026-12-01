@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl diagnostic tool; AOSP host toolchain (javac/d8/zipalign, Apache-2.0) +
+# Provenance: original a4l diagnostic tool; AOSP host toolchain (javac/d8/zipalign, Apache-2.0) +
 # androidx prebuilts from AOSP prebuilts/maven_repo (Apache-2.0). No GPL-3.0 sources.
 #
 # Build the RecyclerView content-swap repro (tests/fixtures/rv_swap_test/MainActivity.java): a real

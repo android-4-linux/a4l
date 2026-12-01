@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl seam. The %fs bridge that lets acl's Ganesh-Vulkan
+// Provenance: original a4l seam. The %fs bridge that lets a4l's Ganesh-Vulkan
 // present (glibc side) drive the Chromium WebView AwDrawFn Vulkan functor,
 // whose init_vk/draw_vk/post_draw_vk callbacks live in the bionic
 // libwebviewchromium_plat_support.so. No GPL-3.0 sources.
@@ -11,7 +11,7 @@
 // These run the bionic functor callbacks under the calling thread's bionic %fs
 // (BionicRuntime:: RunScope), attaching the thread on first use. `params` is an
 // opaque pointer to the caller-owned AwDrawFn_{InitVk,DrawVk,PostDrawVk}Params
-// struct (graphics_jni owns the draw_fn.h layout and fills it from acl's
+// struct (graphics_jni owns the draw_fn.h layout and fills it from a4l's
 // VkDevice + Skia's GrVkDrawableInfo). No GL is involved (pure Vulkan), so no
 // GL donor.
 extern "C" {
@@ -29,7 +29,7 @@ void acl_webview_functor_vk_sync(int functor, void* on_sync_params);
 void acl_webview_functor_vk_init(int functor, void* init_vk_params);
 void acl_webview_functor_vk_draw(int functor, void* draw_vk_params);
 void acl_webview_functor_vk_post_draw(int functor, void* post_draw_vk_params);
-// Push acl's real wp_presentation feedback (present-clock ns, refresh interval
+// Push a4l's real wp_presentation feedback (present-clock ns, refresh interval
 // ns, KIND flags) into Chromium's Viz output device so WebView
 // presentation-time callbacks / pacing use true vsync timing instead of
 // draw-time TimeTicks::Now() + a zero interval. Call each frame before the

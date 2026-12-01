@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl test fixture; Android SDK docs (android.media.MediaCodec ASYNCHRONOUS
-// mode — setCallback + MediaCodec.Callback, HandlerThread). The async-path proof of acl's MediaCodec
+// Provenance: original a4l test fixture; Android SDK docs (android.media.MediaCodec ASYNCHRONOUS
+// mode — setCallback + MediaCodec.Callback, HandlerThread). The async-path proof of a4l's MediaCodec
 // native underside ([[flutter-texture-bridge]] M5): the codec's driver thread delivers
 // onInputBufferAvailable / onOutputFormatChanged / onOutputBufferAvailable, and H.264 decodes into an
 // ImageReader Surface via releaseOutputBuffer(render) — the async path media3/ExoPlayer uses on

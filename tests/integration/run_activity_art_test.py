@@ -2,21 +2,21 @@
 # Provenance: original test harness; plan.md §5 (Tier B), docs/art-host-spike.md
 # (M3 step 1); AOSP d8/zipalign host tooling. No GPL-3.0 sources.
 #
-# Gate G2.d on REAL host ART: prove acl runs a real Activity's lifecycle through the
+# Gate G2.d on REAL host ART: prove a4l runs a real Activity's lifecycle through the
 # --vm=art backend (host libart, DEX loaded natively), not just the JVM fallback.
 # This needs a host ART build ($ACL_ART_HOME) + the AOSP host toolchain (d8, zipalign,
 # jdk). When they are absent (normal CI) the test SKIPs (exit 77) rather than failing.
 #
 # What it does when ACL_ART_HOME is set:
-#   1. d8 the vendored framework -> DEX. acl's build compiles the shims with the host
+#   1. d8 the vendored framework -> DEX. a4l's build compiles the shims with the host
 #      javac (Java 25 / class v69), which android-13's d8 rejects, so recompile the
 #      shim SOURCES at --release 8, then d8 (shim dex) + d8 android.jar (stub dex).
 #   2. Compile the MainActivity fixture -> d8 -> zipalign into an APK (ART mmaps the
 #      dex and requires 4-byte alignment; it reuses activity.apk's binary manifest).
-#   3. Run `acl run <apk> --vm=art` with ACL_ART_FRAMEWORK=<shim.dex>:<stub.dex> and
+#   3. Run `a4l run <apk> --vm=art` with ACL_ART_FRAMEWORK=<shim.dex>:<stub.dex> and
 #      assert the Activity lifecycle ran on ART.
 #
-# Usage: run_activity_art_test.py <acl> <source_root> <android.jar> <activity.apk>
+# Usage: run_activity_art_test.py <a4l> <source_root> <android.jar> <activity.apk>
 import glob
 import os
 import subprocess

@@ -4,7 +4,7 @@
 // (native_getCodecCount / getCodecName / getCanonicalName / getAttributes /
 // getSupportedTypes / getCodecCapabilities / native_getGlobalSettings /
 // findCodecByName / native_init) and the MediaCodecInfo.CodecCapabilities /
-// CodecProfileLevel model (MediaCodecInfo.java). Advertises acl's zero-copy HW
+// CodecProfileLevel model (MediaCodecInfo.java). Advertises a4l's zero-copy HW
 // decoder so media3/ExoPlayer's MediaCodecUtil discovers it (the gate before it
 // creates a MediaCodec — see media_codec_jni.cpp). No GPL-3.0 sources.
 
@@ -47,7 +47,7 @@ struct ProfLev {
   jint profile, level;
 };
 
-// The codecs acl advertises — one zero-copy HW decoder per type. All map to the
+// The codecs a4l advertises — one zero-copy HW decoder per type. All map to the
 // same VAAPI/V4L2 CodecDecoder (the backend picks the driver); ExoPlayer
 // selects by MIME + profile/level.
 const ProfLev kAvcProfiles[] = {{AVCProfileBaseline, AVCLevel52},

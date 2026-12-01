@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl tooling. Compiled against the private headers of the
+// Provenance: original a4l tooling. Compiled against the private headers of the
 // AOSP bionic (Apache-2.0) that tools/stage-bionic-runtime.sh stages, to emit
 // that build's struct offsets. The marker technique is the Linux kernel's
 // asm-offsets.c trick. No GPL-3.0 sources.
@@ -8,7 +8,7 @@
 // hand, which means knowing bionic's INTERNAL layout (pthread_internal_t,
 // StaticTlsLayout, TlsModules, TlsDtv) — none of it exported, and all of it
 // free to change between bionic versions. Rather than hand-copying those
-// structs into acl (where they would silently drift out of sync and corrupt
+// structs into a4l (where they would silently drift out of sync and corrupt
 // memory), this probe asks the compiler for the real offsets of the very bionic
 // we stage.
 //
@@ -63,12 +63,12 @@ void acl_bionic_offsets() {
   DEF(OFF_TLSMODULE_SEG_INIT_SIZE,
       offsetof(TlsModule, segment) + offsetof(TlsSegment, init_size));
 
-  // TlsDtv: acl hands a new thread an all-zero one; bionic lazily builds the
+  // TlsDtv: a4l hands a new thread an all-zero one; bionic lazily builds the
   // real DTV.
   DEF(SIZEOF_TLSDTV, sizeof(TlsDtv));
   DEF(OFF_TLSDTV_GENERATION, offsetof(TlsDtv, generation));
 
-  // pthread_internal_t: acl allocates and fills the few fields a thread needs.
+  // pthread_internal_t: a4l allocates and fills the few fields a thread needs.
   DEF(SIZEOF_PTHREAD_INTERNAL, sizeof(pthread_internal_t));
   DEF(OFF_PTHREAD_TID, offsetof(pthread_internal_t, tid));
   DEF(OFF_PTHREAD_BIONIC_TLS, offsetof(pthread_internal_t, bionic_tls));
@@ -76,7 +76,7 @@ void acl_bionic_offsets() {
   DEF(OFF_PTHREAD_STACK_TOP, offsetof(pthread_internal_t, stack_top));
   DEF(SIZEOF_BIONIC_TLS, sizeof(bionic_tls));
 
-  // pthread_attr_t's stack fields (acl points them at the glibc thread's real
+  // pthread_attr_t's stack fields (a4l points them at the glibc thread's real
   // stack).
   DEF(OFF_ATTR_STACK_BASE, offsetof(pthread_attr_t, stack_base));
   DEF(OFF_ATTR_STACK_SIZE, offsetof(pthread_attr_t, stack_size));

@@ -7,7 +7,7 @@
 // optional high-level source — its GPL code is NOT used, only its public
 // interface. No GPL-3.0 sources.
 //
-// acl's sensor hub: the native underside of android.hardware.SensorManager. A
+// a4l's sensor hub: the native underside of android.hardware.SensorManager. A
 // pluggable SensorSource seam (same idea as the GL backend seam) so the
 // platform's sensors — raw Linux IIO, iio-sensor-proxy, or a synthetic default
 // — feed the one SensorManager shim above without it caring which. Sources are
@@ -25,7 +25,7 @@
 
 namespace acl::svc::sensor {
 
-// The android.hardware.Sensor.TYPE_* subset acl maps (SI-unit sensors).
+// The android.hardware.Sensor.TYPE_* subset a4l maps (SI-unit sensors).
 enum SensorType : int {
   kTypeAccelerometer = 1,  // m/s^2, 3 values
   kTypeMagneticField = 2,  // uT, 3 values

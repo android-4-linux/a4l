@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl dev tool. No GPL-3.0 sources.
+// Provenance: a4l dev tool. No GPL-3.0 sources.
 //
 // Asks the desktop for its color scheme the way a4l does while an app starts,
 // twice, and prints each answer with the time it took: `acl-appearance-probe`.

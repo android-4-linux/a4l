@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl spike. Bootstrap contract read from AOSP bionic
+// Provenance: original a4l spike. Bootstrap contract read from AOSP bionic
 // linker source (Apache-2.0): linker/linker_main.cpp (__linker_init, standalone
 // AT_ENTRY==&_start path), libc/bionic/__libc_init_main_thread.cpp (permanent
 // TCB migration), private/KernelArgumentBlock.h. The two-libc %fs save/restore

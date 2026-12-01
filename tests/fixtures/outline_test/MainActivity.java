@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl test fixture; Android SDK View / ViewOutlineProvider / setClipToOutline
+// Provenance: original a4l test fixture; Android SDK View / ViewOutlineProvider / setClipToOutline
 // docs. No GPL-3.0 sources.
 //
 // Minimum-viable repro of RenderNode clipToOutline (the Material rounded-corner path). A white

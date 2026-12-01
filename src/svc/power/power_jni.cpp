@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.PowerBridge (clean-room)
+// Provenance: a4l native seam binding org.acl.internal.PowerBridge (clean-room)
 // to the svc/power host backend (systemd-logind session state + inhibitor wake
 // locks, power-profiles battery-saver, kernel thermal zones →
 // android.os.PowerManager / IThermalService). No GPL-3.0 sources.

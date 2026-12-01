@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl. Name mangling per the public JNI spec (Oracle JNI
+// Provenance: original a4l. Name mangling per the public JNI spec (Oracle JNI
 // 6, "Resolving Native Method Names"); native-method discovery via public
 // java.lang.Class/java.lang.reflect.Method reflection (Android SDK docs). ART
 // binding contract read from AOSP art/runtime/jni/java_vm_ext.cc (Apache-2.0).
@@ -38,7 +38,7 @@ jclass loading_class(JNIEnv* env, jobject caller, jobject loader);
 // and that lookup can never succeed — it throws UnsatisfiedLinkError at the
 // first call. Nor can the lazy path be hooked: ClassLinker::RegisterNative
 // CHECKs a non-null address, so the JVMTI NativeMethodBind event only fires for
-// an address ART already found. So acl binds eagerly instead, at load time,
+// an address ART already found. So a4l binds eagerly instead, at load time,
 // resolving the names itself and handing ART down-call trampolines via
 // RegisterNatives.
 //

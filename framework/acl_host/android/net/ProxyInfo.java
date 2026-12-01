@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: clean-room android.net.ProxyInfo; public type surface from AOSP
 // android.jar (API 33) stubs (Apache-2.0). Real ProxyInfo lives in the
-// com.android.tethering mainline module (absent from $BOOT), so acl provides a
+// com.android.tethering mainline module (absent from $BOOT), so a4l provides a
 // minimal one, populated from the host's proxy configuration. No GPL-3.0 sources.
 package android.net;
 
 /**
  * An HTTP proxy configuration, as {@link LinkProperties#getHttpProxy()} reports it.
- * acl derives this from the host's proxy settings rather than inventing one, so an app
+ * a4l derives this from the host's proxy settings rather than inventing one, so an app
  * that honors the platform proxy reaches the network the same way host programs do.
  */
 public class ProxyInfo {
@@ -42,7 +42,7 @@ public class ProxyInfo {
         return exclusionList.split(",");
     }
 
-    /** acl derives proxies from host settings, which carry no PAC script. */
+    /** a4l derives proxies from host settings, which carry no PAC script. */
     public Uri getPacFileUrl() { return Uri.EMPTY; }
 
     public boolean isValid() { return host != null && !host.isEmpty() && port > 0; }

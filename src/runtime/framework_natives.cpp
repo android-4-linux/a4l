@@ -3,9 +3,9 @@
 // (RegisterNatives, GetStringUTFChars). android.util.Log priority model from
 // Android SDK docs (also mirrored by acl::log::Level). No GPL-3.0 sources.
 //
-// The JNI "native underside": acl C++ implementations of android.* native
+// The JNI "native underside": a4l C++ implementations of android.* native
 // methods, registered against the vendored framework classes on the boot
-// classpath. This is the seam by which the Java framework reaches the acl
+// classpath. This is the seam by which the Java framework reaches the a4l
 // native core (svc/, gfx/, wm/, log/). G2.b wires the first one:
 // android.util.Log
 // -> acl::log.
@@ -264,7 +264,7 @@ void JNICALL Canvas_nativeDrawRect(JNIEnv*,
 }
 
 // --- android.hardware.HardwareBuffer (the REAL vendored AOSP class) -> gfx
-// AHardwareBuffer ------- acl vendors the real android.hardware.HardwareBuffer
+// AHardwareBuffer ------- a4l vendors the real android.hardware.HardwareBuffer
 // (framework-graphics), so we implement its native underside, not a shim.
 // mNativeObject is a gfx::AHardwareBuffer* (a refcounted gbm dma-buf).
 // Signatures mirror
@@ -376,7 +376,7 @@ jlong JNICALL HardwareBuffer_nEstimateSize(jlong ptr) {
   return 0;
 #endif
 }
-// Not backed (no GraphicBuffer / Parcel marshalling on acl); exported so the
+// Not backed (no GraphicBuffer / Parcel marshalling on a4l); exported so the
 // class links.
 jlong JNICALL HardwareBuffer_nCreateFromGraphicBuffer(JNIEnv*,
                                                       jclass,
@@ -388,9 +388,9 @@ jlong JNICALL HardwareBuffer_nReadFromParcel(JNIEnv*, jclass, jobject) {
   return 0;
 }
 
-// --- android.hardware.SyncFence -> trivial (acl has no real GPU fences)
+// --- android.hardware.SyncFence -> trivial (a4l has no real GPU fences)
 // ------- The engine's ImageReader acquire path wraps each buffer's fence in a
-// SyncFence; acl's CPU-produced buffers are already signaled, so a fence is a
+// SyncFence; a4l's CPU-produced buffers are already signaled, so a fence is a
 // no-op. nGetDestructor is called from SyncFence's <clinit> (a
 // NativeAllocationRegistry), so these must be registered before it is used.
 void syncfence_noop_free(void*) {}
@@ -437,7 +437,7 @@ bool bind(JNIEnv* env,
 // nothing binds them, and the very first framework call an app makes tends to
 // be one of these: a real app died on "No implementation found for
 // android.os.SystemClock.uptimeMillis()" before it reached its own code. They
-// are pure clock reads with no device dependency, so acl can answer them
+// are pure clock reads with no device dependency, so a4l can answer them
 // honestly on the host.
 //
 // uptimeMillis is CLOCK_MONOTONIC — Android's contract is "milliseconds since
@@ -473,7 +473,7 @@ jlong JNICALL SystemClock_currentThreadTimeMillis(JNIEnv*, jclass) {
 // provide (its host build omits graphics-buffer/gralloc natives). Registered in
 // BOTH the shim-floor path and the ART-native path (after libandroid_runtime's
 // registrars), so classes like the vendored android.hardware. HardwareBuffer
-// get their native underside from acl (backed by gfx::ahb / a gbm dma-buf).
+// get their native underside from a4l (backed by gfx::ahb / a gbm dma-buf).
 void register_acl_supplemental_natives(JNIEnv* env) {
   if (env == nullptr)
     return;
@@ -609,7 +609,7 @@ void register_framework_natives(JNIEnv* env) {
     env->ExceptionClear();
   }
 
-  // android.util.Log — the first vendored framework class with an acl native.
+  // android.util.Log — the first vendored framework class with an a4l native.
   if (jclass log_cls = env->FindClass("android/util/Log"); log_cls != nullptr) {
     const std::array<JNINativeMethod, 1> methods{{
         {const_cast<char*>("write0"),

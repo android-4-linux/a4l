@@ -6,7 +6,7 @@
 // A minimal source-compatible shim for android.service.media.MediaBrowserService
 // (Gate G2.e, automotive media path). A media app subclasses it and implements
 // onGetRoot (browse-tree root) and onLoadChildren (children of a node). The real
-// class exposes these over a MediaSession/Binder connection; per ADR-3 the acl
+// class exposes these over a MediaSession/Binder connection; per ADR-3 the a4l
 // media host calls them in-process, no Binder — constructing a Result, calling
 // onLoadChildren, and reading back what the app sent. Docs-derived shim, NOT
 // vendored AOSP.
@@ -23,7 +23,7 @@ public abstract class MediaBrowserService extends android.app.Service {
 
   public MediaBrowserService() {}
 
-  // The app publishes its session token here; the acl host reads it to reach
+  // The app publishes its session token here; the a4l host reads it to reach
   // the MediaSession (metadata / playback state) in-process.
   public void setSessionToken(MediaSession.Token token) { this.sessionToken = token; }
   public MediaSession.Token getSessionToken() { return sessionToken; }
@@ -38,7 +38,7 @@ public abstract class MediaBrowserService extends android.app.Service {
 
   // The receiver an app calls sendResult() on. The real Result is delivered over a
   // MediaSession connection; here it holds the value so the in-process host reads it
-  // (aclValue/aclSent are acl accessors, not Android API).
+  // (aclValue/aclSent are a4l accessors, not Android API).
   public static class Result<T> {
     private T value;
     private boolean sent;

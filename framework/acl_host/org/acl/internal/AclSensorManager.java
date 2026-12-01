@@ -16,9 +16,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-// acl's concrete SensorManager: real android.hardware.SensorManager (abstract) implemented over
+// a4l's concrete SensorManager: real android.hardware.SensorManager (abstract) implemented over
 // the native acl::svc::sensor hub. AOSP's SystemSensorManager talks to sensorservice via Binder,
-// which acl has not — so this is the shim-at-Manager-boundary substitute (ADR-2). Enumeration
+// which a4l has not — so this is the shim-at-Manager-boundary substitute (ADR-2). Enumeration
 // and enable/disable are native; samples arrive via onSensorEvent (native poll thread) and are
 // posted to each listener's Handler as SensorEvents.
 public final class AclSensorManager extends SensorManager {
@@ -138,7 +138,7 @@ public final class AclSensorManager extends SensorManager {
 
     @Override protected boolean flushImpl(SensorEventListener listener) { return false; }
 
-    // The rest of the abstract surface is not backed by acl (no direct channels, dynamic sensors,
+    // The rest of the abstract surface is not backed by a4l (no direct channels, dynamic sensors,
     // trigger sensors, data injection) — safe no-ops so the class is concrete.
     @Override protected android.hardware.SensorDirectChannel createDirectChannelImpl(
             android.os.MemoryFile memoryFile, android.hardware.HardwareBuffer hardwareBuffer) { return null; }

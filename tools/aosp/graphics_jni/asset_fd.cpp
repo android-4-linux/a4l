@@ -133,7 +133,7 @@ const JNINativeMethod kMethods[] = {
 
 }  // namespace
 
-// acl entry: override the host/layoutlib stubs on
+// a4l entry: override the host/layoutlib stubs on
 // android.content.res.AssetManager. RegisterNatives replaces the two methods
 // the host libandroid_runtime bound at boot. 0 on success.
 extern "C" int register_acl_asset_fd(JNIEnv* env) {

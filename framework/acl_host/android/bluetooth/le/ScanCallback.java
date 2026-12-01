@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: android.bluetooth.le.ScanCallback public surface (AOSP android.jar api-33 stub;
 // Android SDK docs). The bluetooth LE classes live in the com.android.btservices apex, absent from
-// $BOOT, so — like android.bluetooth.BluetoothAdapter — acl provides a clean-room boot-classpath
-// shim. Apps subclass this to receive scan results; acl's scanner never delivers any. No GPL-3.0 sources.
+// $BOOT, so — like android.bluetooth.BluetoothAdapter — a4l provides a clean-room boot-classpath
+// shim. Apps subclass this to receive scan results; a4l's scanner never delivers any. No GPL-3.0 sources.
 package android.bluetooth.le;
 
 import java.util.List;
 
-/** Callback for BLE scan results. acl's BluetoothLeScanner is a no-op, so none of these fire. */
+/** Callback for BLE scan results. a4l's BluetoothLeScanner is a no-op, so none of these fire. */
 public abstract class ScanCallback {
     public static final int SCAN_FAILED_ALREADY_STARTED = 1;
     public static final int SCAN_FAILED_APPLICATION_REGISTRATION_FAILED = 2;

@@ -74,7 +74,7 @@ std::unique_ptr<Sink> make_null_sink();
 // clicks) and plays it through the PipeWire device sink so it is actually
 // audible — falling back to the silent null sink if PipeWire is unbuilt or no
 // daemon is reachable. Paces writes to real time when streaming so any duration
-// plays fully. Returns the number of frames written. Backs `acl tone`.
+// plays fully. Returns the number of frames written. Backs `a4l tone`.
 struct ToneSpec {
   int freq_hz = 440;  // A4
   double seconds = 2.0;

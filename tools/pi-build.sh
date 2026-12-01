@@ -3,8 +3,8 @@
 # Provenance: original bring-up helper; docs/pi-plan.md P-A / §2a M1. Debian apt package set
 # validated in a linux/arm64 Debian trixie container (the same toolchain a trixie Pi ships). No GPL-3.0 sources.
 #
-# M1 — build acl natively on a Raspberry Pi (arm64) running Debian/RPi-OS trixie (g++ 14, meson >=1.3).
-# Run from the acl repo root on the Pi:  tools/pi-build.sh
+# M1 — build a4l natively on a Raspberry Pi (arm64) running Debian/RPi-OS trixie (g++ 14, meson >=1.3).
+# Run from the a4l repo root on the Pi:  tools/pi-build.sh
 # Then run an app:  ACL_AUDIO=pipewire build/src/shell/a4l run app.apk --vm=jvm --present
 #
 # Bookworm (Debian 12) note: its meson is 1.0.1 < the required 1.3 — first

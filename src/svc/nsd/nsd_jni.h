@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.NsdBridge to the svc/nsd
+// Provenance: a4l native seam binding org.acl.internal.NsdBridge to the svc/nsd
 // host discovery backend (Avahi mDNS/DNS-SD). No GPL-3.0 sources.
 #ifndef ACL_SVC_NSD_NSD_JNI_H
 #define ACL_SVC_NSD_NSD_JNI_H

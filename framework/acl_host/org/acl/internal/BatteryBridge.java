@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: android.os.BatteryManager / Intent.ACTION_BATTERY_CHANGED extras (AOSP
-// android.jar stubs, Apache-2.0); values sourced from the acl svc/battery host UPower
+// android.jar stubs, Apache-2.0); values sourced from the a4l svc/battery host UPower
 // backend via the native seam. No GPL-3.0 sources.
 package org.acl.internal;
 
@@ -9,7 +9,7 @@ import android.os.BatteryManager;
 
 /**
  * Builds the sticky {@code ACTION_BATTERY_CHANGED} broadcast Intent from the host power
- * daemon (UPower), via the svc/battery native seam. acl's Context.registerReceiver returns
+ * daemon (UPower), via the svc/battery native seam. a4l's Context.registerReceiver returns
  * this for a battery filter, so apps that read battery level/temperature/status (e.g. via
  * {@code registerReceiver(null, filter).getIntExtra(EXTRA_TEMPERATURE, …)} or a receiver)
  * see real host values instead of stubbed defaults. No Binder, no BatteryService.
@@ -18,7 +18,7 @@ public final class BatteryBridge {
     private BatteryBridge() {}
 
     // svc/battery: [level, scale, temperature(dC), voltage(mV), status, health, plugged,
-    // present(0/1)] and the technology string. Bound by acl at host-ART boot (ACL_HAVE_SDBUS);
+    // present(0/1)] and the technology string. Bound by a4l at host-ART boot (ACL_HAVE_SDBUS);
     // absent → the defaults below.
     private static native int[] nSnapshot();
     private static native String nTechnology();

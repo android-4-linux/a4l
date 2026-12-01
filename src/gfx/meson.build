@@ -41,7 +41,7 @@ if have_gl
   gfx_sources += files('ahardware_buffer.cpp')
   # A SurfaceTexture's frame bound to the app's own external texture (updateTexImage).
   gfx_sources += files('surface_texture_gl.cpp')
-  # BufferQueue: the dma-buf pool under acl's real android.media.ImageReader (M3c).
+  # BufferQueue: the dma-buf pool under a4l's real android.media.ImageReader (M3c).
   gfx_sources += files('buffer_queue.cpp')
   gfx_deps += [egl_dep, glesv2_dep, gbm_dep, gl_libdrm_dep, wl_egl_dep]
   # GLSurfaceView Stage 2a: the com.google.android.gles_jni.EGLImpl natives (EGL10 on host

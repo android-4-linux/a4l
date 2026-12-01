@@ -24,7 +24,7 @@ if have_jni
     # not be gated here, because jvm_vm.cpp calls register_media_codec_natives under ACL_HAVE_GL
     # alone -- leaving the file out of a GL build without FFmpeg takes both definitions with it.
     runtime_sources += files('media_codec_jni.cpp')
-    # MediaCodecList: advertise acl's HW decoder to ExoPlayer's codec discovery (no FFmpeg dep).
+    # MediaCodecList: advertise a4l's HW decoder to ExoPlayer's codec discovery (no FFmpeg dep).
     runtime_sources += files('media_codec_list_jni.cpp')
     # MediaMetadataRetriever: a media file's duration, size and rotation (FFmpeg, guarded inside).
     runtime_sources += files('media_metadata_retriever_jni.cpp')

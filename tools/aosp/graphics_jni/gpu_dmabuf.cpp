@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl P2.4/S4a; ports acl gfx_vk render_to_modifier_dmabuf
+// Provenance: a4l P2.4/S4a; ports a4l gfx_vk render_to_modifier_dmabuf
 // (Apache-2.0, vulkan-hpp); Vulkan-Hpp dynamic-dispatcher pattern from
 // ivi-homescreen vulkan_drm_backend.cc (Apache-2.0); Skia public Ganesh Vulkan
 // API. No GPL-3.0 sources.
@@ -7,7 +7,7 @@
 // GPU-native render (S4a step 2): render the scene with Android's (now
 // Vulkan-enabled) host Skia Ganesh into a Skia-owned OPTIMAL surface, then
 // vkCmdCopyImage it into a modifier-tiled, dma-buf-exported VkImage (GPU->GPU,
-// no CPU upload). acl presents the exported fd via zwp_linux_dmabuf_v1 (V2b).
+// no CPU upload). a4l presents the exported fd via zwp_linux_dmabuf_v1 (V2b).
 //
 // Loader: Vulkan-Hpp's DEFAULT dynamic dispatcher — init() [internal
 // DynamicLoader], then init(instance), then init(device) — so EVERY Vulkan call
@@ -619,7 +619,7 @@ bool init_device() {
 // Hand the present VkDevice + enabled extensions/features to the WebView
 // AwDrawFn InitVk builder (webview_functor.cpp). Chromium renders its Skia into
 // a secondary command buffer on THIS device, so its device must be the same one
-// acl composites the frame with. Returns false until the device is up.
+// a4l composites the frame with. Returns false until the device is up.
 extern "C" bool acl_gpu_vk_handles(void** inst,
                                    void** phys,
                                    void** dev,
@@ -1260,7 +1260,7 @@ bool make_direct_surface() {
 
 }  // namespace
 
-// Render a scene GPU-native into a modifier-tiled dma-buf and export it; acl
+// Render a scene GPU-native into a modifier-tiled dma-buf and export it; a4l
 // presents the fd.
 extern "C" bool acl_graphics_gpu_render(int w,
                                         int h,

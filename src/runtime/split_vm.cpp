@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl design (docs/split-process-art.md, S1). No GPL-3.0
+// Provenance: original a4l design (docs/split-process-art.md, S1). No GPL-3.0
 // sources.
 //
-// The acl (glibc) side of the split: launch acl-art-host, feed it the
+// The a4l (glibc) side of the split: launch acl-art-host, feed it the
 // classpath/main, and stream its output back over acl_ipc. S1 runs a static
 // main() one-shot (art-host boots the VM, runs main, and exits); S2+ keeps
 // art-host long-lived to serve frames/input.

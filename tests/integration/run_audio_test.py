@@ -3,7 +3,7 @@
 # docs/framework-bootstrap.md Gate G2.e. No GPL-3.0 sources.
 #
 # Prove the audio output path: audio.apk's main() generates a 1s tone into a
-# short[] and writes it via android.media.AudioTrack; the acl native underside
+# short[] and writes it via android.media.AudioTrack; the a4l native underside
 # forwards the PCM to an acl::audio::Sink. Runs with the deterministic counting
 # sink (no ACL_AUDIO), so it asserts exactly 44100 frames independent of any
 # audio device. (The PipeWire backend — ACL_AUDIO=pipewire — actually plays it.)

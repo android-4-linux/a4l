@@ -7,7 +7,7 @@
 package android.net.nsd;
 
 /**
- * acl service-discovery shim, backed by the host's mDNS/DNS-SD daemon. Discovery is
+ * a4l service-discovery shim, backed by the host's mDNS/DNS-SD daemon. Discovery is
  * genuine: {@link #discoverServices} browses the real network, {@link #resolveService}
  * returns the host/port/TXT the daemon resolved, and {@link #registerService}
  * advertises on the LAN — so cast/DLNA/printer/IoT apps find the same devices host

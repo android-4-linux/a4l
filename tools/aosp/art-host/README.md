@@ -6,8 +6,8 @@
 
 `acl-art-host` (src/runtime/art_host_main.cpp + src/ipc/*) is the bionic side of the arm64 split-process
 design: it `dlopen`s the **stock** bionic host ART (`libart.so`) and runs the app, driven by the glibc
-`acl` process over `acl_ipc`. Being bionic itself, it boots `libart.so` cleanly — **no two-libc SIGTRAP**
-(the wall the in-process glibc `acl` hit; docs/pi-plan.md §P-B/M3). This needs **no B2 patch and no source
+`a4l` process over `acl_ipc`. Being bionic itself, it boots `libart.so` cleanly — **no two-libc SIGTRAP**
+(the wall the in-process glibc `a4l` hit; docs/pi-plan.md §P-B/M3). This needs **no B2 patch and no source
 changes** — it's the stock `linux_bionic-arm64` host toolchain that already builds ART.
 
 ## Build
@@ -42,9 +42,9 @@ closure. Build these for `linux_bionic_arm64` and add them (plus their own NEEDE
 export ACL_ART_HOME=/tmp/acl-art-arm64  ACL_ART_HOST=/tmp/acl-art-host
 export ACL_ART_SPLIT_VMLIB=$ACL_ART_HOME/lib64/libart.so
 export LD_LIBRARY_PATH=$ACL_ART_HOME/lib64:/usr/lib/jvm/java-21-openjdk-arm64/lib/server
-acl run app.apk --vm=art-split --main=<Class>
+a4l run app.apk --vm=art-split --main=<Class>
 ```
 
-`acl` (glibc) `posix_spawn`s `acl-art-host` (bionic) with an inherited SEQPACKET fd; art-host boots the
+`a4l` (glibc) `posix_spawn`s `acl-art-host` (bionic) with an inherited SEQPACKET fd; art-host boots the
 bionic ART and streams output back. `LD_LIBRARY_PATH` carries the tree's bionic libs (for art-host) and
 the JDK's `libjvm.so` (a4l's hard NEEDED) — no soname collision (bionic `libc.so` vs glibc `libc.so.6`).

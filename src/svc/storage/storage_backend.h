@@ -27,7 +27,7 @@
 namespace acl::storage {
 
 // One mounted removable filesystem (a UDisks2 Block+Filesystem whose Drive is
-// removable), reduced to the android.os.storage.StorageVolume slice acl
+// removable), reduced to the android.os.storage.StorageVolume slice a4l
 // exposes.
 struct StorageVol {
   std::string id;  // synthetic volume id ("public:<uuid>") → StorageVolume mId

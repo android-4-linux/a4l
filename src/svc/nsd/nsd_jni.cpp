@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.NsdBridge (clean-room)
+// Provenance: a4l native seam binding org.acl.internal.NsdBridge (clean-room)
 // to the svc/nsd host discovery backend (Avahi -> android.net.nsd.NsdManager).
 // Async delivery pattern mirrors svc/location/location_jni.cpp. No GPL-3.0
 // sources.

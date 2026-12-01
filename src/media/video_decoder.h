@@ -6,7 +6,7 @@
 // the Linux dma-buf plane layout. The zero-copy video-decode source under
 // MediaCodec setVideoSurface
 // ([[flutter-texture-bridge]] M5): a hardware decoder's output frame reaches
-// acl as a DmabufFrame (dma-buf fd + layout), which ahb_import routes to the
+// a4l as a DmabufFrame (dma-buf fd + layout), which ahb_import routes to the
 // ImageReader consumer with NO pixel copy. No GPL-3.0 sources.
 
 #ifndef ACL_MEDIA_VIDEO_DECODER_H

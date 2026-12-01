@@ -2,11 +2,11 @@
 # Provenance: original test harness; plan.md §5 (Tier C compositor matrix),
 # Addendum A02 (wcs windowing). No GPL-3.0 sources.
 #
-# Tier-C full-vertical test: run the real `acl run view.apk --present` against a
+# Tier-C full-vertical test: run the real `a4l run view.apk --present` against a
 # headless Weston. This exercises the WHOLE stack — APK open, manifest, DEX->JVM,
 # Activity lifecycle, the View measure/layout/draw traversal into a gfx::Surface,
 # and finally presentation of that surface to a real Wayland compositor via wm/wcs.
-# Passes iff acl reports the frame was shown (wl_surface.frame callback fired).
+# Passes iff a4l reports the frame was shown (wl_surface.frame callback fired).
 #
 # SKIPs (exit 77) if Weston can't start in this environment.
 #

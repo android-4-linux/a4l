@@ -16,7 +16,7 @@ bluetooth_lib = static_library(
 module_libs += bluetooth_lib
 
 # Dev tool: print the selected backend + derived adapter state. Handy on desktop to
-# see which daemon acl picks and verify the BlueZ -> BluetoothAdapter mapping.
+# see which daemon a4l picks and verify the BlueZ -> BluetoothAdapter mapping.
 executable(
   'acl-bluetooth-probe',
   files('bt_probe_main.cpp'),

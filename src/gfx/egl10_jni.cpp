@@ -4,7 +4,7 @@
 // behavioral: method set, signatures, and the EGL*Impl wrapper-object handle
 // model — each EGLDisplay/ EGLContext/EGLConfig/EGLSurface Java object holds a
 // `long` native handle). Re-authored (not copied) as thin passthroughs to host
-// Mesa libEGL, with two seams delegated to the acl runtime (_eglGetDisplay,
+// Mesa libEGL, with two seams delegated to the a4l runtime (_eglGetDisplay,
 // _eglCreateWindowSurface). No GPL-3.0 sources.
 
 #include "gfx/egl10_jni.h"
@@ -102,8 +102,8 @@ void nativeClassInit(JNIEnv* e, jclass) {
 // ── the two acl-delegated seams
 // ───────────────────────────────────────────────
 jlong _eglGetDisplay(JNIEnv*, jobject, jobject /*native_display*/) {
-  // The app asks for EGL_DEFAULT_DISPLAY; hand back acl's wl_display-bound
-  // EGLDisplay so its context + the wl_egl_window share acl's one Wayland
+  // The app asks for EGL_DEFAULT_DISPLAY; hand back a4l's wl_display-bound
+  // EGLDisplay so its context + the wl_egl_window share a4l's one Wayland
   // connection.
   EGLDisplay d = g_hooks.get_display != nullptr
                      ? g_hooks.get_display(g_hooks.user)
@@ -178,8 +178,8 @@ bool is_offscreen_surface(EGLSurface s) {
 }
 
 jboolean _eglTerminate(JNIEnv* e, jobject, jobject display) {
-  // acl owns the display's lifetime (the GlDevice) — the app terminating it
-  // would tear the device down under acl. Treat as a no-op success; the device
+  // a4l owns the display's lifetime (the GlDevice) — the app terminating it
+  // would tear the device down under a4l. Treat as a no-op success; the device
   // is released with the run.
   (void)e;
   (void)display;
@@ -393,7 +393,7 @@ jlong _eglCreateWindowSurfaceTexture(JNIEnv* e,
                                      jobject surface_texture,
                                      jintArray attrib_list) {
   // SurfaceTexture-backed EGL (TextureView): the app's GLThread renders into an
-  // offscreen, dma-buf-exporting GL window that acl owns; produced frames feed
+  // offscreen, dma-buf-exporting GL window that a4l owns; produced frames feed
   // the SurfaceTexture consumer.
   if (display == nullptr || config == nullptr) {
     throw_iae(e, "eglCreateWindowSurfaceTexture");
@@ -487,7 +487,7 @@ jboolean _eglSwapBuffers(JNIEnv* e, jobject, jobject display, jobject surface) {
         &a);
     return to_jbool(a.ok);
   }
-  // Mesa's Wayland WSI attaches/commits/throttles acl's wl_surface here.
+  // Mesa's Wayland WSI attaches/commits/throttles a4l's wl_surface here.
   return to_jbool(eglSwapBuffers(get_display(e, display), s));
 }
 jboolean _eglDestroyContext(JNIEnv* e,
@@ -540,7 +540,7 @@ jlong _eglGetCurrentSurface(JNIEnv*, jobject, jint readdraw) {
 }
 jint _getInitCount(JNIEnv*, jclass, jobject) {
   return 1;
-}  // acl keeps the display initialized
+}  // a4l keeps the display initialized
 
 #define DPY "Ljavax/microedition/khronos/egl/EGLDisplay;"
 #define CTX "Ljavax/microedition/khronos/egl/EGLContext;"

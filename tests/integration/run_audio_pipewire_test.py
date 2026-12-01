@@ -3,7 +3,7 @@
 # the media bridge / G1.5a), §4 Phase 3 (AudioTrack->PipeWire), §5 (Tier B). No GPL-3.0 sources.
 #
 # Prove the PipeWire audio backend end-to-end: audio.apk writes a 1s tone via
-# android.media.AudioTrack; with ACL_AUDIO=pipewire the acl native underside routes
+# android.media.AudioTrack; with ACL_AUDIO=pipewire the a4l native underside routes
 # the PCM to the PipeWire sink, which streams it to the running daemon. The path must
 # always terminate quickly and account for all 44100 frames:
 #   * when a PipeWire daemon socket is present -> it actually streams (sink=pipewire);

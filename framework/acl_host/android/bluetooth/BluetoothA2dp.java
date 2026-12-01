@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: android.bluetooth.BluetoothA2dp public surface (AOSP android.jar api-33 stubs,
-// Apache-2.0); backed by the acl svc/bluetooth host BlueZ backend (org.bluez Device1
+// Apache-2.0); backed by the a4l svc/bluetooth host BlueZ backend (org.bluez Device1
 // Connect/Disconnect + Connected + A2DP UUIDs) via org.acl.internal.BluetoothBridge. The
 // profile proxy handed out by BluetoothAdapter.getProfileProxy(A2DP). Clean-room boot-classpath
 // shim (the real one is an apex IBluetoothA2dp Binder proxy — ADR-3, no Binder). No GPL-3.0 sources.

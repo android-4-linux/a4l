@@ -19,7 +19,7 @@
 #       result.sendResult(items);
 #     }
 #   }
-# `acl run media_compat.apk --service=...` recognizes the androidx base and walks
+# `a4l run media_compat.apk --service=...` recognizes the androidx base and walks
 # onGetRoot -> onLoadChildren in-process (no Views, no Binder). Independent of the
 # C++ decoder.
 #

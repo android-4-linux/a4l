@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl dev tool. Posts a test notification through the svc/notify
+// Provenance: a4l dev tool. Posts a test notification through the svc/notify
 // host backend (org.freedesktop.Notifications). No GPL-3.0 sources.
 //
 // Run on a desktop to verify the notification bridge: `acl-notify-probe` pops a

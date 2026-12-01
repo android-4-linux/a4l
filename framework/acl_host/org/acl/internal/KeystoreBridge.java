@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam to svc/keystore (Secret Service). Method contracts are acl's own.
+// Provenance: a4l native seam to svc/keystore (Secret Service). Method contracts are a4l's own.
 // No GPL-3.0 sources.
 package org.acl.internal;
 
 /**
- * Native seam onto acl's svc/keystore: persists opaque AndroidKeyStore key blobs (keyed by
+ * Native seam onto a4l's svc/keystore: persists opaque AndroidKeyStore key blobs (keyed by
  * package + alias) in the login keyring via the freedesktop Secret Service. jvm_vm registers the
  * natives (acl.keystore.register_keystore_natives). {@link AclKeyStoreProvider} is the only caller;
  * it owns the blob format (a serialized JCA key), this layer just stores bytes.

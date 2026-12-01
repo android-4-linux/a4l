@@ -2,7 +2,7 @@
 // Provenance: plan.md §2, ADR-6, Addendum A02. No GPL-3.0 sources.
 //
 // Fallback wm/ presenter, compiled when wcs + wayland-client are NOT available
-// (ACL_HAVE_WCS off). Presentation reports as unavailable; the rest of acl
+// (ACL_HAVE_WCS off). Presentation reports as unavailable; the rest of a4l
 // (View traversal, gfx raster, headless pixel verification) is unaffected.
 
 #include "wm/present.h"

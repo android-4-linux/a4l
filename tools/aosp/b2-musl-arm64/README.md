@@ -11,7 +11,7 @@
 a4l runs the app's DEX on a real AOSP **host** ART, loaded in-process (`dlopen`) alongside the
 platform's glibc Wayland / Vulkan / PipeWire libraries. On x86 that host ART is `linux_glibc` — same
 libc as the rest of the process, no conflict. On **arm64 the only stock AOSP host is `linux_bionic`**,
-and a glibc `acl` process **cannot `dlopen` a bionic `libart.so`**: bionic `libc` cannot cold-load
+and a glibc `a4l` process **cannot `dlopen` a bionic `libart.so`**: bionic `libc` cannot cold-load
 under a foreign (glibc) loader — it SIGTRAPs at load (proven on a Pi 4; see `docs/pi-plan.md` P-B /
 §2a M3). Two libcs cannot coexist that way.
 
@@ -49,7 +49,7 @@ HOST_CROSS_OS=linux_musl HOST_CROSS_ARCH=arm64 m \
 
 Then assemble an `ACL_ART_HOME` from the `linux_musl_arm64` intermediates (adapt
 `tools/assemble-arm64-art.sh`, swapping the `linux_bionic_arm64` glob for `linux_musl_arm64`) and run
-`acl run app.apk --vm=art` on the Pi — this time the `dlopen` lands in a single-libc process.
+`a4l run app.apk --vm=art` on the Pi — this time the `dlopen` lands in a single-libc process.
 
 ## Status — spiked on the Android-13 tree (2026-07-15)
 
@@ -173,11 +173,11 @@ the staged artifacts (`/mnt/dev/aarch64-musl-runtimes`, `/mnt/dev/llvm-project-s
 `/mnt/dev/musl-sysroot-aarch64`). The AOSP tree is reverted after each session (the Soong changes fail
 bp2build golden tests on a normal `m`). Once ART links, `tools/assemble-arm64-art.sh` (swap the
 `linux_bionic_arm64` glob → `linux_musl_arm64`) yields the single-libc `ACL_ART_HOME` that
-`acl run --vm=art` can `dlopen` on the Pi without the two-libc SIGTRAP.
+`a4l run --vm=art` can `dlopen` on the Pi without the two-libc SIGTRAP.
 
 **The alternative that skips this entire tail — split-process** — remains available: the **bionic** arm64
 ART already builds and runs natively on the Pi (P-B/M2); running it in its own all-bionic process with IPC
-to the glibc `acl` process avoids the whole musl-arm64 host-graph port at the cost of a process boundary.
+to the glibc `a4l` process avoids the whole musl-arm64 host-graph port at the cost of a process boundary.
 
 **Strategic fork this exposes:** B2's remaining cost is an **LLVM-runtime port** (llvm sync + a
 runtimes cross-build for a host triple no one has shipped). Meanwhile the **bionic** arm64 ART

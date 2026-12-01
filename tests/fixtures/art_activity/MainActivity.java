@@ -6,7 +6,7 @@
 // extends the vendored android.app.Activity shim and overrides onCreate, which
 // runs super.onCreate() + android.util.Log.i(getPackageName()). run_activity_art
 // compiles this, d8s it into a zipaligned APK (ART mmaps the dex), and asserts
-// acl drives the lifecycle on real host ART. Mirrors make_activity_apk.py's
+// a4l drives the lifecycle on real host ART. Mirrors make_activity_apk.py's
 // hand-built MainActivity, but from source so d8 produces an ART-loadable dex.
 package com.acl.hello;
 

@@ -420,7 +420,7 @@ jboolean JNICALL EGL14_eglReleaseThread(JNIEnv*, jclass) {
 }
 
 // A window surface from a Java Surface/SurfaceTexture needs an ANativeWindow
-// bridge into acl's surface system; not wired here. Return EGL_NO_SURFACE (apps
+// bridge into a4l's surface system; not wired here. Return EGL_NO_SURFACE (apps
 // that only need an off-screen pbuffer — ExoPlayer's PlaceholderSurface — never
 // call this). TODO: back with image_reader's ANativeWindow.
 jobject JNICALL EGL14_eglCreateWindowSurface(JNIEnv*,

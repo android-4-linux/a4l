@@ -487,7 +487,7 @@ void crop_hw_frame(const AVFrame* f, gfx::DmabufFrame* out) {
   out->mem_size = total;
 }
 
-// MediaCodec MIME -> AVCodecID (the video codecs acl targets). AV_CODEC_ID_NONE
+// MediaCodec MIME -> AVCodecID (the video codecs a4l targets). AV_CODEC_ID_NONE
 // if unmapped.
 enum AVCodecID codec_id_for_mime(const std::string& mime) {
   if (mime == "video/avc")

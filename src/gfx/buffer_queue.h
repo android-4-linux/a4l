@@ -4,7 +4,7 @@
 // the consumer, close() to recycle) and the Android BufferQueue
 // producer/consumer model (conceptual, from public docs — NOT the AOSP
 // gralloc/IGraphicBufferProducer implementation). The BufferQueue-equivalent
-// under acl's real android.media.ImageReader ([[flutter-texture-bridge]] M3c):
+// under a4l's real android.media.ImageReader ([[flutter-texture-bridge]] M3c):
 // a ring of gfx::AHardwareBuffer (dma-buf) buffers cycled producer -> consumer,
 // so the engine's ImageExternalTexture can pull the latest frame as a
 // HardwareBuffer. No SurfaceFlinger, no gralloc, no the predecessor.
@@ -66,7 +66,7 @@ class BufferQueue {
   // not reused: once acquired-and-released (or superseded by a newer frame) the
   // queue drops its ref and removes the slot. Fires the frame-available
   // callback. This is how MediaCodec setVideoSurface feeds decoded frames — the
-  // decoder owns the buffer pool, acl just routes each frame's dma-buf to the
+  // decoder owns the buffer pool, a4l just routes each frame's dma-buf to the
   // consumer with no copy.
   void queue_imported(AHardwareBuffer* imported);
 
