@@ -1948,18 +1948,25 @@ public class Main extends Activity {
                                 new android.view.ViewGroup.LayoutParams(200, 100));
                         hidden.show();
                         hidden.hide();
+                        // A PopupWindow 0 wide and the screen high: no window to show or touch.
+                        final android.widget.PopupWindow zero = new android.widget.PopupWindow(
+                                new android.view.View(Main.this), 0,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT);
                         main.postDelayed(new Runnable() {
                             @Override public void run() {
                                 tip.showAtLocation(decor, android.view.Gravity.NO_GRAVITY, 300, 200);
+                                zero.showAtLocation(decor, android.view.Gravity.NO_GRAVITY, 0, 0);
                                 main.postDelayed(new Runnable() {
                                     @Override public void run() {
                                         String beside;
                                         try {
+                                            // On the screen (1024x640 under test), in
+                                            // none of the windows that take touches.
                                             final boolean down = routeTouch(
-                                                    android.view.MotionEvent.ACTION_DOWN, 900, 900);
-                                            routeTouch(android.view.MotionEvent.ACTION_UP, 900, 900);
-                                            beside = "beside a tooltip and a hidden dialog taken "
-                                                    + down;
+                                                    android.view.MotionEvent.ACTION_DOWN, 900, 500);
+                                            routeTouch(android.view.MotionEvent.ACTION_UP, 900, 500);
+                                            beside = "beside a tooltip, a hidden dialog and a"
+                                                    + " 0-wide popup taken " + down;
                                         } catch (Throwable t) {
                                             beside = t.toString();
                                         }
@@ -1970,6 +1977,7 @@ public class Main extends Activity {
                                         if (menu.isShowing()) menu.dismiss();
                                         if (tip.isShowing()) tip.dismiss();
                                         hidden.dismiss();
+                                        zero.dismiss();
                                         next();
                                     }
                                 }, 300);
