@@ -5,6 +5,9 @@
 
 # Split-process host ART for arm64 (B1-split)
 
+> **Binary name.** The executable was `acl` until 2026-11-13 and is **`a4l`** now. Command
+> transcripts below are kept exactly as they were run; read `acl run ...` as `a4l run ...`.
+
 ## Why (the decision)
 
 a4l runs the app's DEX on a real AOSP **host** ART loaded in-process (ADR-0001), and reimplements the
@@ -12,14 +15,14 @@ native underside (JNI) in C++ as the a4l core — a **single process, no Binder*
 host ART is `linux_glibc`, same libc as the rest of a4l, so single-process is trivial.
 
 On **arm64 the only stock AOSP host ART is bionic**, and — proven on a Pi 4 (`docs/pi-plan.md` §P-B/M3)
-— a glibc `acl` process **cannot `dlopen` a bionic `libart.so`** (bionic libc can't cold-load under
+— a glibc `a4l` process **cannot `dlopen` a bionic `libart.so`** (bionic libc can't cold-load under
 glibc's loader → SIGTRAP). The two clean fixes were:
 
 - **B2** — build a single-libc (musl) arm64 host ART. The toolchain + full LLVM-runtime port are done
   and proven, but consuming them means porting the *entire* AOSP host module graph to a new
   `linux_musl_arm64` host — a **multi-week** effort (`tools/aosp/b2-musl-arm64/README.md`).
 - **B1-split (this doc)** — keep the **stock bionic** arm64 host ART, but run it in **its own
-  all-bionic process**, and IPC to the glibc `acl` process that owns the platform (Wayland, Vulkan
+  all-bionic process**, and IPC to the glibc `a4l` process that owns the platform (Wayland, Vulkan
   present, PipeWire, input). **The bionic ART already builds (stock `linux_bionic-arm64`) and runs
   natively on the Pi** (P-B/M2) — no toolchain work at all. The cost is a process boundary.
 
@@ -55,7 +58,7 @@ small, well-defined surface precisely because the boundary is a buffer, not an A
 
 ```
   ┌─────────────────────────────┐         ┌──────────────────────────────────┐
-  │  art-host   (BIONIC, arm64) │         │  acl        (glibc, arm64)       │
+  │  art-host   (BIONIC, arm64) │         │  a4l        (glibc, arm64)       │
   │                             │         │                                  │
   │  libart.so + libandroid_    │  Unix   │  wm/ present_dmabuf_loop         │
   │    runtime.so  (bionic)     │ socket  │    (wl_surface + zwp_linux_      │

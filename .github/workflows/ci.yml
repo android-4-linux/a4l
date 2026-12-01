@@ -207,7 +207,7 @@ jobs:
       - name: Compile
         shell: bash          # pipefail, so a failed compile still fails the step through tee
         run: meson compile -C build 2>&1 | tee compile-automotive.log
-      - name: Zero warnings in acl's own code (Gate G0.e)
+      - name: Zero warnings in a4l's own code (Gate G0.e)
         run: ./scripts/check-warnings.sh compile-automotive.log
       - name: Run the stub
         run: ./build/src/shell/a4l
@@ -312,7 +312,7 @@ jobs:
         # what the Ganesh present path needs, and pugixml is wcs's own parser (installing it
         # saves the subproject a download). freetype and fontconfig are needed twice over: the
         # GN args build Skia's bundled png/jpeg/webp/zlib/icu/harfbuzz but leave
-        # skia_use_system_freetype2 and skia_use_fontconfig at their defaults, and acl's own
+        # skia_use_system_freetype2 and skia_use_fontconfig at their defaults, and a4l's own
         # skia_dep then links both through pkg-config.
         # clang and its runtime are for the fuzz steps at the end of the job: libFuzzer and
         # the sanitizers live in libclang-rt, which the image's clang does not promise.
@@ -353,7 +353,7 @@ jobs:
       - name: Save the Skia prefix
         # Saved here rather than at the end of the job. The combined cache action only writes on
         # a job that succeeds, and two runs in a row built Skia for 25 minutes, failed later in
-        # acl's own compile and test steps, and threw the prefix away. Splitting restore from save
+        # a4l's own compile and test steps, and threw the prefix away. Splitting restore from save
         # banks the expensive artifact the moment it exists, so a failure after this point costs
         # one run instead of one run plus the next rebuild.
         if: steps.skia-cache.outputs.cache-hit != 'true'

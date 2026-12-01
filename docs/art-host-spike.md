@@ -9,7 +9,7 @@
 ## The question this spike answers
 
 > Can we stand up an **embeddable host ART** (`libart.so` + a boot image) at the api-33
-> pin and run a DEX through it from `acl`, **in budget**?
+> pin and run a DEX through it from `a4l`, **in budget**?
 
 `--vm=art` (`Backend::Art`) is the plan's *target*; the DEX→JVM translator (`--vm=jvm`,
 ADR-0001) is the *fallback*. Session evidence tipped the decision: the translator loads
@@ -67,7 +67,7 @@ on the same 8 MB dex (android.jar as `--class-loader-context`, boot image loaded
 0 errors / 0 verification failures / 0 skipped-compile.** ART's resolver + register allocator +
 codegen handle the whole obfuscated app. Artifacts in scratchpad/spotify/.
 
-### M2 DONE (2026-07-12) — `Backend::Art` embeds host ART in `acl`
+### M2 DONE (2026-07-12) — `Backend::Art` embeds host ART in `a4l`
 
 `src/runtime/jvm_vm.cpp` refactored: `JvmVm` → base `JniVm` (holds the VM/JNIEnv + all
 JNI logic) with a virtual `create_java_vm()`; `JvmVm` and new `ArtVm` are thin subclasses.
@@ -188,7 +188,7 @@ artifacts with distinct purposes:
   team's coherent standalone-build tree. Used ONLY to answer M1/M2 (does host ART boot + run
   a DEX; does the `Backend::Art` embedding seam work). Version-independent questions, so the
   fastest coherent tree wins. Its `libart.so`/core image are **never shipped and never used
-  by `acl` in any real run** — throwaway once the seam is proven.
+  by `a4l` in any real run** — throwaway once the seam is proven.
 - **Production track (version-locked):** a **release-tag** build. The lock is
   **`android-13.0.0_r84` (API 33 / Tiramisu)** — matches `plan.md`'s target API and the tag
   already synced at `/mnt/dev/aosp`. The production host ART is built from the **full,
@@ -199,7 +199,7 @@ artifacts with distinct purposes:
   Re-pin only by a deliberate ADR update (e.g. moving to a newer LTS), never by drift.
 
 Sequencing: master-art proves the approach cheaply → then the full android-13.0.0_r84 build
-is the thing `acl` actually links/ships against. M2 embedding code is version-independent and
+is the thing `a4l` actually links/ships against. M2 embedding code is version-independent and
 carries over unchanged.
 
 ## Budget & decision criteria
