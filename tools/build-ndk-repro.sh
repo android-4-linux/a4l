@@ -673,6 +673,30 @@ Java_com_acl_ndktest_Main_sensorTest(JNIEnv* e, jclass c) {
     return -6;
   return 66;
 }
+// acl's AConfiguration, as SDL2 reads the user's locale: a new one is empty, and one filled from
+// the asset manager carries the host locale's language and country. Returns the four letters
+// packed into an int (language, then country), or a negative number for the step that failed.
+typedef struct AConfiguration AConfiguration;
+extern AConfiguration* AConfiguration_new(void);
+extern void AConfiguration_delete(AConfiguration* c);
+extern void AConfiguration_fromAssetManager(AConfiguration* c, void* am);
+extern void AConfiguration_getLanguage(AConfiguration* c, char* out);
+extern void AConfiguration_getCountry(AConfiguration* c, char* out);
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_configTest(JNIEnv* e, jclass c) {
+  AConfiguration* cfg = AConfiguration_new();
+  if (!cfg) return -1;
+  char lang[2] = {'?', '?'}, country[2] = {'?', '?'};
+  AConfiguration_getLanguage(cfg, lang);
+  AConfiguration_getCountry(cfg, country);
+  if (lang[0] || lang[1] || country[0] || country[1]) return -2;
+  AConfiguration_fromAssetManager(cfg, 0);
+  AConfiguration_getLanguage(cfg, lang);
+  AConfiguration_getCountry(cfg, country);
+  AConfiguration_delete(cfg);
+  return (jint)(((unsigned)(unsigned char)lang[0] << 24) | ((unsigned)(unsigned char)lang[1] << 16) |
+                ((unsigned)(unsigned char)country[0] << 8) | (unsigned char)country[1]);
+}
 // Exercises the JNIEnv/JavaVM boundary: GetEnv (VM up-call) then GetVersion/FindClass/
 // RegisterNatives (Env up-calls), each crossing bionic->glibc. Returns JNI_VERSION_1_6.
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {

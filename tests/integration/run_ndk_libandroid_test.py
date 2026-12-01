@@ -64,20 +64,30 @@ def main() -> int:
             "ACL_BIONIC_STUB": os.path.join(stage, "stub"),
         })
         runs = {}
-        for mode in ("--looper", "--sensor"):
+        for mode in ("--looper", "--sensor", "--config"):
+            # --config: the host locale, as glibc reads it, is what AConfiguration carries.
+            menv = dict(env, LANG="de_AT.UTF-8") if mode == "--config" else env
+            if mode == "--config":
+                menv.pop("LC_ALL", None)
+                menv.pop("LC_MESSAGES", None)
             p = subprocess.run(wrapper + [probe, os.path.join(so_dir, "libndktest.so"), mode],
-                               env=env, capture_output=True, text=True, timeout=120)
+                               env=menv, capture_output=True, text=True, timeout=120)
             runs[mode] = (p.returncode, p.stdout + p.stderr)
     finally:
         subprocess.run(["rm", "-rf", work], check=False)
 
+    if "AConfiguration locale de-AT (PASS)" not in runs["--config"][1]:
+        sys.stderr.write(f"FAIL: --config did not carry LANG=de_AT.UTF-8 as de-AT\n"
+                         f"--- output ---\n{runs['--config'][1]}\n")
+        return 1
     for mode, (rc, out) in runs.items():
         if rc != 0 or "(PASS)" not in out:
             sys.stderr.write(f"FAIL: {mode} exit {rc}\n--- output ---\n{out}\n")
             return 1
     sys.stdout.write("OK: acl's libandroid.so ALooper drives a real epoll round trip "
                      "(prepare/addFd/wake/pollOnce) from a bionic .so, and its NDK sensor calls "
-                     "(the list, each sensor, a queue's events) answer as having no sensors\n")
+                     "(the list, each sensor, a queue's events) answer as having no sensors, and its "
+                     "AConfiguration carries the host locale (LANG=de_AT.UTF-8 is de-AT)\n")
     return 0
 
 

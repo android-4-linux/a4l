@@ -385,6 +385,11 @@ char g_env[std::size(kBionicEnv)][4096 + 32];
 // points here. The last byte is never written, so it stays the terminator.
 char g_tz_env[128];
 std::atomic<bool> g_tz_placed{false};
+// The host's locale, which libandroid's AConfiguration reports as the user's
+// language and country (SDL2 reads it there). Passed only when set; a value
+// too long for its slot ("de_AT.UTF-8" is 11) is left out.
+constexpr const char* kLocaleEnv[] = {"LC_ALL", "LC_MESSAGES", "LANG"};
+char g_locale_env[std::size(kLocaleEnv)][96];
 
 void* build_kab(const Mapped& lk,
                 const char* stub_path,
@@ -411,6 +416,16 @@ void* build_kab(const Mapped& lk,
     std::snprintf(g_tz_env, sizeof(g_tz_env), "TZ=%s", tz);
     g_block[k++] = reinterpret_cast<std::uintptr_t>(g_tz_env);
     g_tz_placed = true;
+  }
+  for (std::size_t i = 0; i < std::size(kLocaleEnv); ++i) {
+    const char* v = std::getenv(kLocaleEnv[i]);
+    if (v == nullptr || *v == '\0' ||
+        std::strlen(kLocaleEnv[i]) + std::strlen(v) + 2 >
+            sizeof(g_locale_env[i]))
+      continue;
+    std::snprintf(g_locale_env[i], sizeof(g_locale_env[i]), "%s=%s",
+                  kLocaleEnv[i], v);
+    g_block[k++] = reinterpret_cast<std::uintptr_t>(g_locale_env[i]);
   }
   g_block[k++] = 0;
   auto aux = [&](std::uint64_t t, std::uint64_t v) {
