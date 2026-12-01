@@ -213,6 +213,11 @@ public class Main extends Activity {
                     final long now = android.os.SystemClock.uptimeMillis();
                     log("touch times: down is event=" + (e.getDownTime() == e.getEventTime())
                             + " near uptimeMillis=" + (Math.abs(now - e.getEventTime()) < 5000));
+                    // A touch comes from a touchscreen, as on a phone: a game engine that
+                    // reads the event (Unity) takes no other source as a touch.
+                    log("touch source touchscreen="
+                            + (e.getSource() == android.view.InputDevice.SOURCE_TOUCHSCREEN)
+                            + " (0x" + Integer.toHexString(e.getSource()) + ")");
                     if (onMovedTouched != null) onMovedTouched.run();
                     return true;
                 }
