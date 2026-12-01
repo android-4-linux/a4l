@@ -43,11 +43,14 @@
 // - The interface IDs' values. This library compares an ID by address; the 16
 //   bytes behind each are distinct and are not the ones Khronos assigned.
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <SLES/OpenSLES.h>
 #include <SLES/OpenSLES_Android.h>
@@ -61,6 +64,28 @@
 // audio (a build without it).
 extern const struct acl_audio_in_ops* acl_audio_in_ops;
 extern const struct acl_audio_out_ops* acl_audio_out_ops;
+
+// What the app asks of the engine, on stderr: each object it makes and
+// realizes, and each request refused, with the result. An app that gets
+// nothing it can use falls silent, and a run is otherwise left with no trace
+// of what it asked for: Teams' calls set up no audio at all.
+static void acl_sles_say(const char* fmt, ...) {
+  char line[256];
+  int n = snprintf(line, sizeof line, "acl.opensles: ");
+  va_list ap;
+  va_start(ap, fmt);
+  n += vsnprintf(line + n, sizeof line - (size_t)n - 1, fmt, ap);
+  va_end(ap);
+  if (n > (int)sizeof line - 2)
+    n = (int)sizeof line - 2;
+  line[n++] = '\n';
+  (void)!write(2, line, (size_t)n);
+}
+
+// An interface ID as the first field of its GUID: the table below names it.
+static unsigned long acl_iid_tag(SLInterfaceID iid) {
+  return iid != NULL ? (unsigned long)iid->time_low : 0;
+}
 
 // ---- interface IDs ----------------------------------------------------------
 
@@ -1106,11 +1131,48 @@ static SLresult acl_set_loss_of_control(SLObjectItf self,
                                  : SL_RESULT_PARAMETER_INVALID;
 }
 
+static const char* acl_kind_name(enum AclKind kind) {
+  switch (kind) {
+    case kEngine:
+      return "engine";
+    case kOutputMix:
+      return "output mix";
+    case kRecorder:
+      return "recorder";
+    case kPlayer:
+      return "player";
+  }
+  return "object";
+}
+
+static SLresult acl_realize_logged(SLObjectItf self, SLboolean async) {
+  const SLresult r = acl_realize(self, async);
+  const struct AclObject* o = acl_owner(self);
+  acl_sles_say("Realize %s (%u Hz, %u ch) -> 0x%x",
+               o != NULL ? acl_kind_name(o->kind) : "?",
+               o != NULL ? (unsigned)o->rate : 0u,
+               o != NULL ? (unsigned)o->channels : 0u, (unsigned)r);
+  return r;
+}
+
+static SLresult acl_get_interface_logged(SLObjectItf self,
+                                         const SLInterfaceID iid,
+                                         void* out) {
+  const SLresult r = acl_get_interface(self, iid, out);
+  if (r != SL_RESULT_SUCCESS) {
+    const struct AclObject* o = acl_owner(self);
+    acl_sles_say("GetInterface %s iid %08lx -> 0x%x",
+                 o != NULL ? acl_kind_name(o->kind) : "?", acl_iid_tag(iid),
+                 (unsigned)r);
+  }
+  return r;
+}
+
 static const struct SLObjectItf_ kObjectVt = {
-    .Realize = acl_realize,
+    .Realize = acl_realize_logged,
     .Resume = acl_resume,
     .GetState = acl_object_state,
-    .GetInterface = acl_get_interface,
+    .GetInterface = acl_get_interface_logged,
     .RegisterCallback = acl_object_register_callback,
     .AbortAsyncOperation = acl_abort_async,
     .Destroy = acl_destroy,
@@ -1517,15 +1579,73 @@ static SLresult acl_is_extension_supported(SLEngineItf self,
   return SL_RESULT_SUCCESS;
 }
 
+// The interfaces an object is asked for at creation, each with whether it is
+// required: an object refused for one it cannot give says which.
+static void acl_say_create(const char* what,
+                           SLresult r,
+                           SLuint32 count,
+                           const SLInterfaceID* ids,
+                           const SLboolean* required) {
+  char asked[160] = "";
+  size_t used = 0;
+  for (SLuint32 i = 0; ids != NULL && i < count && used + 12 < sizeof asked;
+       i++) {
+    int n = snprintf(asked + used, sizeof asked - used, " %08lx%s",
+                     acl_iid_tag(ids[i]),
+                     required != NULL && required[i] ? "!" : "");
+    if (n < 0)
+      break;
+    used += (size_t)n;
+  }
+  acl_sles_say("%s, interfaces%s -> 0x%x", what, used ? asked : " none",
+               (unsigned)r);
+}
+
+static SLresult acl_create_audio_player_logged(SLEngineItf self,
+                                               SLObjectItf* player,
+                                               SLDataSource* source,
+                                               SLDataSink* sink,
+                                               SLuint32 count,
+                                               const SLInterfaceID* ids,
+                                               const SLboolean* required) {
+  const SLresult r =
+      acl_create_audio_player(self, player, source, sink, count, ids, required);
+  acl_say_create("CreateAudioPlayer", r, count, ids, required);
+  return r;
+}
+
+static SLresult acl_create_audio_recorder_logged(SLEngineItf self,
+                                                 SLObjectItf* recorder,
+                                                 SLDataSource* source,
+                                                 SLDataSink* sink,
+                                                 SLuint32 count,
+                                                 const SLInterfaceID* ids,
+                                                 const SLboolean* required) {
+  const SLresult r = acl_create_audio_recorder(self, recorder, source, sink,
+                                               count, ids, required);
+  acl_say_create("CreateAudioRecorder", r, count, ids, required);
+  return r;
+}
+
+static SLresult acl_create_output_mix_logged(SLEngineItf self,
+                                             SLObjectItf* mix,
+                                             SLuint32 count,
+                                             const SLInterfaceID* ids,
+                                             const SLboolean* required) {
+  const SLresult r = acl_create_output_mix(self, mix, count, ids, required);
+  acl_say_create("CreateOutputMix", r, count, ids, required);
+  return r;
+}
+
 static const struct SLEngineItf_ kEngineVt = {
     .CreateLEDDevice = acl_no_device,
     .CreateVibraDevice = acl_no_device,
-    .CreateAudioPlayer = acl_create_audio_player,
-    .CreateAudioRecorder = acl_create_audio_recorder,
+    .CreateAudioPlayer = acl_create_audio_player_logged,
+    .CreateAudioRecorder = acl_create_audio_recorder_logged,
     .CreateMidiPlayer = acl_no_midi_player,
     .CreateListener = acl_no_listener,
     .Create3DGroup = acl_no_listener,
-    .CreateOutputMix = acl_create_output_mix,
+    .CreateOutputMix = acl_create_output_mix_logged,
     .CreateMetadataExtractor = acl_no_metadata_extractor,
     .CreateExtensionObject = acl_no_extension_object,
     .QueryNumSupportedInterfaces = acl_query_num_interfaces,
@@ -1558,10 +1678,13 @@ ACL_EXPORT SLresult SLAPIENTRY slCreateEngine(SLObjectItf* engine,
   for (SLuint32 i = 0; i < count; i++) {
     if (ids[i] != SL_IID_OBJECT && ids[i] != SL_IID_ENGINE && required[i]) {
       acl_destroy((SLObjectItf)&o->object.vt);
+      acl_say_create("slCreateEngine", SL_RESULT_FEATURE_UNSUPPORTED, count,
+                     ids, required);
       return SL_RESULT_FEATURE_UNSUPPORTED;
     }
   }
   *engine = (SLObjectItf)&o->object.vt;
+  acl_say_create("slCreateEngine", SL_RESULT_SUCCESS, count, ids, required);
   return SL_RESULT_SUCCESS;
 }
 
