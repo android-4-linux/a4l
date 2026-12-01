@@ -71,8 +71,8 @@ if py3.found()
     timeout : 300,
   )
 
-  # a4l's own libmediandk.so: AMediaFormat, the AMEDIAFORMAT_KEY_* names and an AMediaCodec
-  # with no codec behind it yet, driven from a bionic .so that links it. Needs a staged bionic
+  # a4l's own libmediandk.so: AMediaFormat, the AMEDIAFORMAT_KEY_* names, and an AMediaCodec
+  # and an AMediaExtractor with no codec or container reader behind them yet, driven from a bionic .so that links it. Needs a staged bionic
   # ($AOSP); SKIPs (exit 77) when absent.
   test(
     'ndk-mediandk',

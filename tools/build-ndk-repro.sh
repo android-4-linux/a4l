@@ -694,6 +694,17 @@ int32_t AMediaCodecCryptoInfo_getIV(AMediaCodecCryptoInfo*, uint8_t*);
 int AMediaCodecCryptoInfo_getMode(AMediaCodecCryptoInfo*);
 int32_t AMediaCodecCryptoInfo_getClearBytes(AMediaCodecCryptoInfo*, size_t*);
 int32_t AMediaCodecCryptoInfo_getEncryptedBytes(AMediaCodecCryptoInfo*, size_t*);
+typedef struct AMediaExtractor AMediaExtractor;
+AMediaExtractor* AMediaExtractor_new(void);
+int32_t AMediaExtractor_delete(AMediaExtractor*);
+int32_t AMediaExtractor_setDataSourceFd(AMediaExtractor*, int, int64_t, int64_t);
+size_t AMediaExtractor_getTrackCount(AMediaExtractor*);
+AMediaFormat* AMediaExtractor_getTrackFormat(AMediaExtractor*, size_t);
+int32_t AMediaExtractor_selectTrack(AMediaExtractor*, size_t);
+long AMediaExtractor_readSampleData(AMediaExtractor*, uint8_t*, size_t);
+int64_t AMediaExtractor_getSampleTime(AMediaExtractor*);
+bool AMediaExtractor_advance(AMediaExtractor*);
+int32_t AMediaExtractor_seekTo(AMediaExtractor*, int64_t, int);
 
 // 77 when every step holds; a negative number names the step that did not.
 __attribute__((visibility("default")))
@@ -759,6 +770,16 @@ int Java_com_acl_ndktest_Main_mediaFormatTest(void* e, void* c) {
   if (AMediaCodecCryptoInfo_getEncryptedBytes(info, sizes) != 0 || sizes[0] != 16 ||
       sizes[1] != 32) return -23;
   if (AMediaCodecCryptoInfo_delete(info) != 0) return -24;
+  // An extractor is made but reads no container yet: unsupported, no tracks, no samples.
+  AMediaExtractor* x = AMediaExtractor_new();
+  if (!x) return -25;
+  if (AMediaExtractor_setDataSourceFd(x, 0, 0, 0) != -10002) return -26;
+  if (AMediaExtractor_getTrackCount(x) != 0 || AMediaExtractor_getTrackFormat(x, 0) != NULL)
+    return -27;
+  if (AMediaExtractor_selectTrack(x, 0) == 0 || AMediaExtractor_readSampleData(x, got, 16) >= 0 ||
+      AMediaExtractor_getSampleTime(x) != -1 || AMediaExtractor_advance(x) ||
+      AMediaExtractor_seekTo(x, 0, 0) == 0) return -28;
+  if (AMediaExtractor_delete(x) != 0) return -29;
   return 77;
 }
 EOF
