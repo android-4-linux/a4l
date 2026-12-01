@@ -9176,7 +9176,11 @@ class ArtVm final : public JniVm {
                "view's -> an offscreen window, not shown");
         return egl;
       };
-      if (image_reader_queue_from_surface(env, surface) != nullptr) {
+      // A Surface made on a SurfaceTexture is known by what it holds, whether
+      // or not an ImageReader has been made yet (the reader's own lookup
+      // needs its natives registered, which an app with no ImageReader never
+      // does).
+      {
         jlong handle = 0;
         {
           std::lock_guard<std::mutex> lk(g_st_gl_mtx);
@@ -9187,8 +9191,9 @@ class ArtVm final : public JniVm {
         }
         if (handle != 0)
           return make_st_producer_surface(handle, config);
-        return unshown();
       }
+      if (image_reader_queue_from_surface(env, surface) != nullptr)
+        return unshown();
       // Route (a): the app's GLThread asks for a window surface on its
       // GLSurfaceView's Surface; for the fullscreen first cut there is one GL
       // surface = the toplevel wl_surface. Ignore the native_window jobject
