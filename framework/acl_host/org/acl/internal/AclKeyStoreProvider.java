@@ -72,6 +72,13 @@ public final class AclKeyStoreProvider extends Provider {
         // returns the private key (Signature/KeyAgreement use it), getCertificate the public cert.
         put("KeyPairGenerator.EC", EcKeyPairGenSpi.class.getName());
         put("KeyPairGenerator.RSA", RsaKeyPairGenSpi.class.getName());
+        // What a key is: KeyFactory.getKeySpec(key, KeyInfo.class), as Android answers it.
+        // Microsoft's sign-in library asks it of its RSA key for the encryption paddings the
+        // key allows, before it wraps its token cache's key; with no KeyFactory.RSA here it
+        // failed ("no such algorithm: RSA for provider AndroidKeyStore"), and the token cache
+        // was not kept from one run to the next.
+        put("KeyFactory.RSA", RsaKeyFactorySpi.class.getName());
+        put("KeyFactory.EC", EcKeyFactorySpi.class.getName());
     }
 
     // The provider that makes the keys this one stores: the first that has the algorithm and
@@ -309,6 +316,111 @@ public final class AclKeyStoreProvider extends Provider {
                 return key;
             } catch (NoSuchAlgorithmException e) {
                 throw new IllegalStateException("acl keystore: no KeyGenerator for " + algorithm, e);
+            }
+        }
+    }
+
+    // --- KeyFactory.{EC,RSA} under provider "AndroidKeyStore" ---------------------------------
+    // getKeySpec(key, KeyInfo.class) describes a key of this store: made here, in software, of
+    // its size, and usable for every purpose, padding and digest, since a4l keeps it as an
+    // ordinary JCA key that the platform's Cipher and Signature take whatever they are asked
+    // to do. Every other spec, and generatePublic/generatePrivate, is the platform's.
+    public static final class RsaKeyFactorySpi extends KeyFactorySpiBase {
+        public RsaKeyFactorySpi() { super("RSA"); }
+    }
+    public static final class EcKeyFactorySpi extends KeyFactorySpiBase {
+        public EcKeyFactorySpi() { super("EC"); }
+    }
+
+    public static class KeyFactorySpiBase extends java.security.KeyFactorySpi {
+        private final String keyAlgo;
+
+        KeyFactorySpiBase(String keyAlgo) { this.keyAlgo = keyAlgo; }
+
+        private KeyFactory platform() throws java.security.GeneralSecurityException {
+            return KeyFactory.getInstance(keyAlgo, implementer("KeyFactory", keyAlgo));
+        }
+
+        @Override protected PublicKey engineGeneratePublic(java.security.spec.KeySpec spec)
+                throws java.security.spec.InvalidKeySpecException {
+            try {
+                return platform().generatePublic(spec);
+            } catch (java.security.spec.InvalidKeySpecException e) {
+                throw e;
+            } catch (java.security.GeneralSecurityException e) {
+                throw new java.security.spec.InvalidKeySpecException(e);
+            }
+        }
+
+        @Override protected PrivateKey engineGeneratePrivate(java.security.spec.KeySpec spec)
+                throws java.security.spec.InvalidKeySpecException {
+            try {
+                return platform().generatePrivate(spec);
+            } catch (java.security.spec.InvalidKeySpecException e) {
+                throw e;
+            } catch (java.security.GeneralSecurityException e) {
+                throw new java.security.spec.InvalidKeySpecException(e);
+            }
+        }
+
+        @Override protected <T extends java.security.spec.KeySpec> T engineGetKeySpec(Key key,
+                Class<T> spec) throws java.security.spec.InvalidKeySpecException {
+            if (key == null || spec == null)
+                throw new java.security.spec.InvalidKeySpecException("key and spec are needed");
+            if (spec.getName().equals("android.security.keystore.KeyInfo")) {
+                return spec.cast(keyInfo(key));
+            }
+            try {
+                return platform().getKeySpec(key, spec);
+            } catch (java.security.spec.InvalidKeySpecException e) {
+                throw e;
+            } catch (java.security.GeneralSecurityException e) {
+                throw new java.security.spec.InvalidKeySpecException(e);
+            }
+        }
+
+        @Override protected Key engineTranslateKey(Key key)
+                throws java.security.InvalidKeyException {
+            try {
+                return platform().translateKey(key);
+            } catch (java.security.InvalidKeyException e) {
+                throw e;
+            } catch (java.security.GeneralSecurityException e) {
+                throw new java.security.InvalidKeyException(e);
+            }
+        }
+
+        private Object keyInfo(Key key) throws java.security.spec.InvalidKeySpecException {
+            int size = -1;
+            if (key instanceof java.security.interfaces.RSAKey) {
+                size = ((java.security.interfaces.RSAKey) key).getModulus().bitLength();
+            } else if (key instanceof java.security.interfaces.ECKey) {
+                size = ((java.security.interfaces.ECKey) key).getParams().getCurve().getField()
+                        .getFieldSize();
+            }
+            final boolean rsa = "RSA".equals(keyAlgo);
+            try {
+                // KeyInfo's constructor is the platform's own (hidden from apps); its arguments
+                // are those of AOSP's android.security.keystore.KeyInfo.
+                java.lang.reflect.Constructor<?> c = Class.forName(
+                        "android.security.keystore.KeyInfo").getConstructor(String.class,
+                        boolean.class, int.class, int.class, java.util.Date.class,
+                        java.util.Date.class, java.util.Date.class, int.class, String[].class,
+                        String[].class, String[].class, String[].class, boolean.class, int.class,
+                        int.class, boolean.class, boolean.class, boolean.class, boolean.class,
+                        boolean.class, int.class, int.class);
+                return c.newInstance(null, false, 1 /* ORIGIN_GENERATED */, size, null, null,
+                        null, rsa ? 15 : 12 /* encrypt|decrypt|sign|verify, or sign|verify */,
+                        rsa ? new String[] {"PKCS1Padding", "OAEPPadding", "NoPadding"}
+                            : new String[0],
+                        rsa ? new String[] {"PKCS1", "PSS"} : new String[0],
+                        new String[] {"NONE", "SHA-1", "SHA-224", "SHA-256", "SHA-384",
+                            "SHA-512"},
+                        new String[0], false, 0, 0, false, false, false, false, false,
+                        0 /* SECURITY_LEVEL_SOFTWARE */, -1 /* UNRESTRICTED_USAGE_COUNT */);
+            } catch (Throwable t) {
+                throw new java.security.spec.InvalidKeySpecException(
+                        "acl keystore: no KeyInfo: " + t);
             }
         }
     }

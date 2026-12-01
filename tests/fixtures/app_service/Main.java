@@ -1061,6 +1061,7 @@ public class Main extends Activity {
             case 35: managedAndPower(); break;
             case 36: componentFactory(); break;
             case 37: webViewPackage(); break;
+            case 38: keyInfo(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1553,6 +1554,40 @@ public class Main extends Activity {
                 + " the launcher=" + launcher + " a started activity=" + started;
         log(line);
         expect(app && launcher && started, "component factory");
+        next();
+    }
+
+    // 38. What an RSA key of the AndroidKeyStore is, through its KeyFactory, as Microsoft's
+    //     sign-in library asks before it wraps its token cache's key: there was no
+    //     KeyFactory.RSA, and Teams lost its account at each restart.
+    void keyInfo() {
+        String line;
+        final String alias = "acl-test-keyinfo";
+        try {
+            final java.security.KeyPairGenerator g =
+                    java.security.KeyPairGenerator.getInstance("RSA", "AndroidKeyStore");
+            g.initialize(new android.security.keystore.KeyGenParameterSpec.Builder(alias,
+                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT
+                            | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                    .setEncryptionPaddings(
+                            android.security.keystore.KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1)
+                    .build());
+            g.generateKeyPair();
+            final java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            final java.security.Key key = ks.getKey(alias, null);
+            final android.security.keystore.KeyInfo info = java.security.KeyFactory
+                    .getInstance(key.getAlgorithm(), "AndroidKeyStore")
+                    .getKeySpec(key, android.security.keystore.KeyInfo.class);
+            line = "size=" + info.getKeySize() + " pkcs1="
+                    + java.util.Arrays.asList(info.getEncryptionPaddings()).contains(
+                            android.security.keystore.KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1);
+            ks.deleteEntry(alias);
+        } catch (Throwable t) {
+            line = t.getClass().getSimpleName() + ": " + t.getMessage();
+        }
+        log("key info " + line);
+        expect(line.equals("size=2048 pkcs1=true"), "key info");
         next();
     }
 
