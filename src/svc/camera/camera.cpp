@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l; libcamera's public C++ API (CameraManager,
+// Camera::properties, properties::Location, Rotation, Model). No GPL-3.0
+// sources.
+
+#include "svc/camera/camera.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <utility>
+
+#include "acl_config.h"
+#include "log/log.h"
+
+#if ACL_HAVE_LIBCAMERA
+#include <libcamera/camera.h>
+#include <libcamera/camera_manager.h>
+#include <libcamera/control_ids.h>
+#include <libcamera/formats.h>
+#include <libcamera/property_ids.h>
+#include <libcamera/stream.h>
+#endif
+
+namespace acl::svc::camera {
+namespace {
+
+constexpr const char* kTag = "acl.svc.camera";
+
+struct List {
+  std::vector<CameraDesc> cameras;
+  std::string source;
+#if ACL_HAVE_LIBCAMERA
+  std::vector<std::shared_ptr<libcamera::Camera>> handles;  // as cameras
+#endif
+};
+
+List find() {
+  List out;
+#if ACL_HAVE_LIBCAMERA
+  // One CameraManager per process, started here, the first time an app asks,
+  // and kept to the end with the cameras it found: never destroyed, since a
+  // camera let go after its manager posts to a thread that is gone.
+  auto* manager = new libcamera::CameraManager();
+  if (const int rc = manager->start(); rc != 0) {
+    out.source = "libcamera did not start (" + std::to_string(rc) + ")";
+    delete manager;
+    return out;
+  }
+  out.source = "libcamera " + manager->version();
+  for (const auto& cam : manager->cameras()) {
+    CameraDesc d;
+    d.id = cam->id();
+    const libcamera::ControlList& p = cam->properties();
+    if (const auto model = p.get(libcamera::properties::Model))
+      d.model = *model;
+    if (const auto loc = p.get(libcamera::properties::Location)) {
+      d.facing = *loc == libcamera::properties::CameraLocationBack
+                     ? kFacingBack
+                     : kFacingFront;
+      d.external = *loc == libcamera::properties::CameraLocationExternal;
+    } else {
+      d.external = true;
+    }
+    if (const auto rot = p.get(libcamera::properties::Rotation))
+      d.orientation = ((*rot % 360) + 360) % 360;
+    out.cameras.push_back(std::move(d));
+    out.handles.push_back(cam);
+  }
+#else
+  out.source = "built without libcamera";
+#endif
+  return out;
+}
+
+const List& list() {
+  static std::once_flag once;
+  static List& l = *new List();  // kept to the end, as the manager is
+  std::call_once(once, [] {
+    l = find();
+    log::i(kTag, "{} camera(s) from {}", l.cameras.size(), l.source);
+    for (const auto& c : l.cameras)
+      log::i(kTag, "  '{}' {}{} rotated {}", c.model.empty() ? c.id : c.model,
+             c.facing == kFacingBack ? "back" : "front",
+             c.external ? " (external)" : "", c.orientation);
+  });
+  return l;
+}
+
+}  // namespace
+
+const std::vector<CameraDesc>& cameras() {
+  return list().cameras;
+}
+
+const std::string& source() {
+  return list().source;
+}
+
+std::map<std::string, std::string> unflatten(const std::string& flat) {
+  std::map<std::string, std::string> out;
+  std::size_t at = 0;
+  while (at < flat.size()) {
+    std::size_t end = flat.find(';', at);
+    if (end == std::string::npos)
+      end = flat.size();
+    const std::string item = flat.substr(at, end - at);
+    if (const std::size_t eq = item.find('='); eq != std::string::npos)
+      out[item.substr(0, eq)] = item.substr(eq + 1);
+    at = end + 1;
+  }
+  return out;
+}
+
+std::string flatten(const std::map<std::string, std::string>& params) {
+  std::string out;
+  for (const auto& [k, v] : params) {
+    if (!out.empty())
+      out += ';';
+    out += k + '=' + v;
+  }
+  return out;
+}
+
+#if ACL_HAVE_LIBCAMERA
+// What a camera opened through libcamera says it can do; nothing without it.
+namespace {
+
+std::string size_text(unsigned w, unsigned h) {
+  return std::to_string(w) + "x" + std::to_string(h);
+}
+
+std::string join(const std::vector<std::string>& v) {
+  std::string out;
+  for (const auto& s : v) {
+    if (!out.empty())
+      out += ',';
+    out += s;
+  }
+  return out;
+}
+
+// What a camera can do, as Camera.Parameters says it: sizes largest first,
+// frame rates in frames per second.
+struct Caps {
+  std::vector<std::pair<unsigned, unsigned>> sizes;
+  int min_fps = 15;
+  int max_fps = 30;
+};
+
+// The largest preview a4l offers: a YUYV frame past 1920x1080 comes at a few
+// frames a second over USB 2, too slow to be a preview.
+constexpr unsigned kMaxPreviewW = 1920;
+constexpr unsigned kMaxPreviewH = 1080;
+
+std::map<std::string, std::string> defaults(const Caps& c) {
+  std::vector<std::string> sizes;
+  for (const auto& [w, h] : c.sizes)
+    sizes.push_back(size_text(w, h));
+  // 640x480 if there is one, the size every app and every camera knows.
+  std::string preview = sizes.empty() ? "640x480" : sizes.back();
+  for (const auto& s : sizes)
+    if (s == "640x480")
+      preview = s;
+  std::vector<std::string> rates;
+  for (int r : {5, 10, 15, 20, 24, 25, 30, 60})
+    if (r >= c.min_fps && r <= c.max_fps)
+      rates.push_back(std::to_string(r));
+  if (rates.empty())
+    rates.push_back(std::to_string(c.max_fps));
+  const std::string range = "(" + std::to_string(c.min_fps * 1000) + "," +
+                            std::to_string(c.max_fps * 1000) + ")";
+  std::map<std::string, std::string> p = {
+      {"preview-size", preview},
+      {"preview-size-values", join(sizes)},
+      {"preview-format", "yuv420sp"},
+      {"preview-format-values", "yuv420sp,yuv420p"},
+      {"preview-frame-rate", rates.back()},
+      {"preview-frame-rate-values", join(rates)},
+      {"preview-fps-range", range},
+      {"preview-fps-range-values", range},
+      {"picture-size", sizes.empty() ? preview : sizes.front()},
+      {"picture-size-values", join(sizes)},
+      {"picture-format", "jpeg"},
+      {"picture-format-values", "jpeg"},
+      {"jpeg-quality", "90"},
+      {"jpeg-thumbnail-width", "160"},
+      {"jpeg-thumbnail-height", "120"},
+      {"jpeg-thumbnail-size-values", "0x0,160x120"},
+      {"jpeg-thumbnail-quality", "90"},
+      {"video-size", preview},
+      {"video-size-values", join(sizes)},
+      {"preferred-preview-size-for-video", preview},
+      {"video-frame-format", "yuv420sp"},
+      {"focus-mode", "fixed"},
+      {"focus-mode-values", "fixed"},
+      {"focus-distances", "Infinity,Infinity,Infinity"},
+      {"max-num-focus-areas", "0"},
+      {"max-num-metering-areas", "0"},
+      // Not known for a camera libcamera does not describe: a webcam's
+      // typical field, which an app uses for nothing but a guess at scale.
+      {"focal-length", "4.0"},
+      {"horizontal-view-angle", "60"},
+      {"vertical-view-angle", "45"},
+      {"exposure-compensation", "0"},
+      {"max-exposure-compensation", "0"},
+      {"min-exposure-compensation", "0"},
+      {"exposure-compensation-step", "0"},
+      {"auto-exposure-lock-supported", "false"},
+      {"auto-whitebalance-lock-supported", "false"},
+      {"whitebalance", "auto"},
+      {"whitebalance-values", "auto"},
+      {"antibanding", "auto"},
+      {"antibanding-values", "auto"},
+      {"effect", "none"},
+      {"effect-values", "none"},
+      {"scene-mode", "auto"},
+      {"scene-mode-values", "auto"},
+      {"zoom", "0"},
+      {"max-zoom", "0"},
+      {"zoom-ratios", "100"},
+      {"zoom-supported", "false"},
+      {"smooth-zoom-supported", "false"},
+      {"max-num-detected-faces-hw", "0"},
+      {"max-num-detected-faces-sw", "0"},
+      {"recording-hint", "false"},
+      {"video-snapshot-supported", "false"},
+      {"video-stabilization-supported", "false"},
+      {"rotation", "0"},
+  };
+  return p;
+}
+
+}  // namespace
+#endif  // ACL_HAVE_LIBCAMERA
+
+struct Session::Impl {
+#if ACL_HAVE_LIBCAMERA
+  std::shared_ptr<libcamera::Camera> camera;
+#endif
+  std::map<std::string, std::string> params;
+  std::set<std::string> sizes;  // preview-size-values, for setParameters
+};
+
+Session::Session() : d_(std::make_unique<Impl>()) {}
+
+Session::~Session() {
+#if ACL_HAVE_LIBCAMERA
+  if (d_->camera)
+    d_->camera->release();
+#endif
+}
+
+std::unique_ptr<Session> Session::open(int index, int* error) {
+  *error = -ENODEV;
+  const List& l = list();
+  if (index < 0 || static_cast<std::size_t>(index) >= l.cameras.size())
+    return nullptr;
+#if ACL_HAVE_LIBCAMERA
+  std::shared_ptr<libcamera::Camera> cam =
+      l.handles[static_cast<std::size_t>(index)];
+  if (cam->acquire() != 0) {
+    *error = -EBUSY;
+    log::w(kTag, "camera {} is in use", index);
+    return nullptr;
+  }
+  std::unique_ptr<Session> s(new Session());
+  s->d_->camera = cam;
+  Caps caps;
+  std::set<std::pair<unsigned, unsigned>> seen;
+  if (auto config =
+          cam->generateConfiguration({libcamera::StreamRole::Viewfinder})) {
+    const libcamera::StreamFormats& formats = config->at(0).formats();
+    for (const libcamera::PixelFormat& pf : formats.pixelformats()) {
+      if (pf != libcamera::formats::YUYV && pf != libcamera::formats::NV12)
+        continue;
+      for (const libcamera::Size& sz : formats.sizes(pf))
+        if (sz.width <= kMaxPreviewW && sz.height <= kMaxPreviewH)
+          seen.insert({sz.width, sz.height});
+    }
+  }
+  caps.sizes.assign(seen.begin(), seen.end());
+  std::sort(caps.sizes.begin(), caps.sizes.end(),
+            [](const auto& a, const auto& b) {
+              return a.first * a.second > b.first * b.second;
+            });
+  const auto& controls = cam->controls();
+  if (auto it = controls.find(&libcamera::controls::FrameDurationLimits);
+      it != controls.end()) {
+    const int64_t shortest = it->second.min().get<int64_t>();
+    const int64_t longest = it->second.max().get<int64_t>();
+    if (shortest > 0)
+      caps.max_fps = static_cast<int>(1000000 / shortest);
+    if (longest > 0)
+      caps.min_fps = std::max(1, static_cast<int>(1000000 / longest));
+    caps.min_fps = std::min(caps.min_fps, caps.max_fps);
+  }
+  s->d_->params = defaults(caps);
+  for (const auto& [w, h] : caps.sizes)
+    s->d_->sizes.insert(size_text(w, h));
+  log::i(kTag, "camera {} opened: {} preview size(s), {}-{} fps", index,
+         caps.sizes.size(), caps.min_fps, caps.max_fps);
+  *error = 0;
+  return s;
+#else
+  return nullptr;
+#endif
+}
+
+std::string Session::parameters() const {
+  return flatten(d_->params);
+}
+
+bool Session::set_parameters(const std::string& flat) {
+  auto next = unflatten(flat);
+  if (auto it = next.find("preview-size");
+      it != next.end() && !d_->sizes.count(it->second)) {
+    log::w(kTag, "setParameters: no preview size {}", it->second);
+    return false;
+  }
+  if (auto it = next.find("preview-format");
+      it != next.end() && it->second != "yuv420sp" && it->second != "yuv420p") {
+    log::w(kTag, "setParameters: no preview format {}", it->second);
+    return false;
+  }
+  for (auto& [k, v] : next)
+    d_->params[k] = v;
+  return true;
+}
+
+}  // namespace acl::svc::camera

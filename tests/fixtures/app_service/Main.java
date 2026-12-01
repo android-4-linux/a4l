@@ -1062,6 +1062,7 @@ public class Main extends Activity {
             case 36: componentFactory(); break;
             case 37: webViewPackage(); break;
             case 38: keyInfo(); break;
+            case 39: cameras(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1554,6 +1555,68 @@ public class Main extends Activity {
                 + " the launcher=" + launcher + " a started activity=" + started;
         log(line);
         expect(app && launcher && started, "component factory");
+        next();
+    }
+
+    // 39. The cameras, through android.hardware.Camera: how many, and what each is. a4l had no
+    //     native side for them, and Zoom, asking from its native code, ended. On any host
+    //     (none, a webcam, a camera module) each listed camera describes itself, and an id
+    //     past the last is refused as getCameraInfo documents.
+    @SuppressWarnings("deprecation")
+    void cameras() {
+        String line;
+        try {
+            final int n = android.hardware.Camera.getNumberOfCameras();
+            boolean described = n >= 0;
+            for (int i = 0; i < n; i++) {
+                final android.hardware.Camera.CameraInfo info =
+                        new android.hardware.Camera.CameraInfo();
+                info.facing = -1;
+                info.orientation = -1;
+                android.hardware.Camera.getCameraInfo(i, info);
+                described &= (info.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_BACK
+                        || info.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT)
+                        && info.orientation >= 0 && info.orientation < 360
+                        && info.orientation % 90 == 0;
+                // Opened, it says what it can do, takes a size it has, refuses one it has
+                // not, and is let go.
+                final android.hardware.Camera c = android.hardware.Camera.open(i);
+                try {
+                    final android.hardware.Camera.Parameters p = c.getParameters();
+                    final java.util.List<android.hardware.Camera.Size> sizes =
+                            p.getSupportedPreviewSizes();
+                    described &= sizes != null && !sizes.isEmpty()
+                            && p.getPreviewFormat() == android.graphics.ImageFormat.NV21;
+                    if (sizes != null && !sizes.isEmpty()) {
+                        p.setPreviewSize(sizes.get(0).width, sizes.get(0).height);
+                        c.setParameters(p);
+                        boolean odd = false;
+                        try {
+                            final android.hardware.Camera.Parameters q = c.getParameters();
+                            q.setPreviewSize(7, 3);
+                            c.setParameters(q);
+                        } catch (RuntimeException e) {
+                            odd = true;
+                        }
+                        described &= odd;
+                    }
+                } finally {
+                    c.release();
+                }
+            }
+            boolean refused = false;
+            try {
+                android.hardware.Camera.getCameraInfo(n, new android.hardware.Camera.CameraInfo());
+            } catch (RuntimeException e) {
+                refused = true;
+            }
+            line = "described=" + described + " past the last refused=" + refused;
+            android.util.Log.i("acl", "SERVICE: cameras listed " + n);
+        } catch (Throwable t) {
+            line = t.getClass().getSimpleName() + ": " + t.getMessage();
+        }
+        log("cameras " + line);
+        expect(line.equals("described=true past the last refused=true"), "cameras");
         next();
     }
 
