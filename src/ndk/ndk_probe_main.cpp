@@ -14,7 +14,9 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -413,13 +415,24 @@ static bool run_thread_selftest(acl::ndk::BionicRuntime& rt, void* h) {
   auto* bionic_pthread_self =
       rt.symbol(h, "pthread_self");  // resolves through the .so to libc
   auto* bionic_gettid = rt.symbol(h, "gettid");
-  if (!native_answer || !bionic_pthread_self || !bionic_gettid) {
+  // Both look the handle up in bionic's thread list, which an attached thread
+  // must be on (IL2CPP's collector signals the threads it knows of).
+  auto* bionic_pthread_kill = rt.symbol(h, "pthread_kill");
+  auto* bionic_gettid_np = rt.symbol(h, "pthread_gettid_np");
+  if (!native_answer || !bionic_pthread_self || !bionic_gettid ||
+      !bionic_pthread_kill || !bionic_gettid_np) {
     std::fprintf(stderr,
                  "thread selftest: missing symbol(s) in the target/libc\n");
     return false;
   }
 
   bool ok = false;
+  // The worker's handle, looked up from another thread while the worker waits:
+  // bionic finds a handle of the calling thread without its thread list, and
+  // only another thread's is looked up there.
+  std::atomic<void*> worker_self{nullptr};
+  std::atomic<long> worker_tid{0};
+  std::atomic<bool> looked_up{false};
   std::thread worker([&] {
     std::string why;
     const std::uintptr_t fs = rt.attach_current_thread(&why);
@@ -436,13 +449,29 @@ static bool run_thread_selftest(acl::ndk::BionicRuntime& rt, void* h) {
     int answer = -1;
     long tid = -1;
     void* self = nullptr;
+    int kill_rc = -1;
+    long np_tid = -1;
     {
       acl::ndk::BionicRuntime::RunScope scope(rt);  // this thread's bionic %fs
       answer = reinterpret_cast<int (*)(void*, void*)>(native_answer)(nullptr,
                                                                       nullptr);
       self = reinterpret_cast<void* (*)()>(bionic_pthread_self)();
       tid = reinterpret_cast<long (*)()>(bionic_gettid)();
+      kill_rc =
+          reinterpret_cast<int (*)(void*, int)>(bionic_pthread_kill)(self, 0);
+      np_tid = reinterpret_cast<int (*)(void*)>(bionic_gettid_np)(self);
     }
+    std::printf(
+        "acl-ndk-probe: worker's own handle: pthread_kill(self, 0)=%d "
+        "pthread_gettid_np=%ld %s\n",
+        kill_rc, np_tid,
+        (kill_rc == 0 && np_tid == kernel_tid) ? "(PASS)" : "(FAIL)");
+    if (kill_rc != 0 || np_tid != kernel_tid)
+      return;
+    worker_tid = kernel_tid;
+    worker_self = self;
+    while (!looked_up)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
     const bool self_ok =
         self != nullptr && self != rt.bootstrap_thread_struct();
     std::printf(
@@ -453,8 +482,28 @@ static bool run_thread_selftest(acl::ndk::BionicRuntime& rt, void* h) {
         (answer == 42 && tid == kernel_tid && self_ok) ? "(PASS)" : "(FAIL)");
     ok = answer == 42 && tid == kernel_tid && self_ok;
   });
+  // The worker publishes its handle once its own checks pass, or ends without.
+  for (int i = 0; i < 5000 && worker_self == nullptr && !ok; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  bool other_ok = false;
+  if (void* other = worker_self.load()) {
+    int kill_rc = -1;
+    long np_tid = -1;
+    {
+      acl::ndk::BionicRuntime::RunScope scope(rt);  // the main thread's
+      kill_rc =
+          reinterpret_cast<int (*)(void*, int)>(bionic_pthread_kill)(other, 0);
+      np_tid = reinterpret_cast<int (*)(void*)>(bionic_gettid_np)(other);
+    }
+    other_ok = kill_rc == 0 && np_tid == worker_tid;
+    std::printf(
+        "acl-ndk-probe: the worker's handle from another thread: "
+        "pthread_kill=%d pthread_gettid_np=%ld (worker %ld) %s\n",
+        kill_rc, np_tid, worker_tid.load(), other_ok ? "(PASS)" : "(FAIL)");
+  }
+  looked_up = true;
   worker.join();
-  if (!ok)
+  if (!ok || !other_ok)
     return false;
 
   // Churn: attach and exit more threads than the fs-pair table has slots, and
