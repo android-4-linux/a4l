@@ -13,7 +13,7 @@
 ## Corpus re-run — 2026-12-01
 
 The 18 apps of the 2026-07-18 run, fetched again from F-Droid at the version F-Droid suggests
-today, on a4l at `0a2abf1` (x86-64), each run headless:
+today, on an x86-64 build of `a89e9c9` (main at `0a2abf1` less one log line), each run headless:
 
 ```sh
 ACL_RUN_TIMEOUT=90 tools/run-apk.sh <app.apk> --present-frames=0
