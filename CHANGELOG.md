@@ -11,14 +11,20 @@ The first release. a4l runs an unmodified Android app as a native Wayland client
 real ART, in one glibc process with a4l's native core and the app's own NDK libraries, on the
 compositor the system already runs. No emulator, no Android image, no binder.
 
-Built from 362 merged pull requests since 2026-07-09. The test suite is 135 tests.
+Built from 364 merged pull requests since 2026-07-09. The test suite is 135 tests.
 
 ### Hosts
 
-- x86-64, on a desktop compositor (GNOME's, or Weston).
-- arm64, with the glibc host ART from `tools/aosp/glibc-arm64`: Raspberry Pi 4 and 5, under
-  Weston or cage.
-- An ivi-shell compositor, with `--ivi-surface-id`.
+- x86-64, on a desktop.
+- arm64, with the glibc host ART from `tools/aosp/glibc-arm64`: Raspberry Pi 4 and 5.
+
+### Compositors
+
+Run on each of these:
+
+- Mutter (GNOME), on an x86-64 desktop.
+- Weston: its desktop and kiosk shells, headless, and ivi-shell with `--ivi-surface-id`.
+- The wlroots family: sway and tinywl on x86-64, and cage on a Raspberry Pi 5.
 
 ### What runs
 
