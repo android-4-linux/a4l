@@ -86,10 +86,12 @@ older path that keeps ART in its own bionic process.
 ![a4l layer stack: APK, ART, AOSP framework and a4l core in one glibc process](docs/a4l-stack.svg)
 
 Figure 1 draws the boundary the rest of the design follows. Everything inside the dashed
-enclosure is one glibc process on x86-64; everything below it is the stack the product already
-ships, unchanged. No Android compositor, no binder and no second graphics driver appear in the
-drawing because none of them is in the process. arm64 is the stated exception, noted on the
-sheet. The accent marks what sits on a zero-copy path.
+enclosure is one glibc process, on x86-64 and on arm64; everything below it is the stack the
+product already ships, unchanged. No Android compositor, no binder and no second graphics driver
+appear in the drawing because none of them is in the process. On arm64 that takes the glibc host
+ART from [`tools/aosp/glibc-arm64`](tools/aosp/glibc-arm64/README.md). With only the stock bionic
+host ART, ART runs in a second process ([`docs/split-process-art.md`](docs/split-process-art.md)),
+as the note on the sheet says. The accent marks what sits on a zero-copy path.
 
 ![a4l present paths: GPU, native GL, video, and the wl_shm fallback](docs/a4l-present-paths.svg)
 
