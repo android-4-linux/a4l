@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl issue form. No GPL-3.0 sources.
+# Provenance: original a4l issue form. No GPL-3.0 sources.
 name: Build, CI or toolchain defect
-description: Something in acl itself — configuring, compiling, testing, or a gate.
+description: Something in a4l itself — configuring, compiling, testing, or a gate.
 title: "<one line>"
 labels: ["bug"]
 body:
