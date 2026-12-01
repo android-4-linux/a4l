@@ -12,16 +12,19 @@
 // return for success and called through the engine it did not get.
 //
 // What there is:
-// - An engine object, with SL_IID_ENGINE.
+// - An engine object, with SL_IID_ENGINE and SL_IID_ANDROIDEFFECTCAPABILITIES,
+//   which lists no effects.
 // - An audio recorder: 16-bit PCM from the default audio input into an Android
 //   simple buffer queue, with SL_IID_RECORD, the buffer queue under either of
-//   its two names, and SL_IID_ANDROIDCONFIGURATION. A thread of the recorder's
-//   own fills the app's buffers in the order they were queued and calls the
-//   queue's callback after each. The PCM comes from the host through
+//   its two names, and SL_IID_ANDROIDCONFIGURATION (there before Realize, as
+//   on Android; the settings are taken and not acted on). A thread of the
+//   recorder's own fills the app's buffers in the order they were queued and
+//   calls the queue's callback after each. The PCM comes from the host through
 //   acl_audio_in_ops (libandroid.so).
 // - An audio player: 16-bit or float PCM from a buffer queue to an output
-//   mix, with SL_IID_PLAY, the buffer queue under either name, SL_IID_VOLUME
-//   and SL_IID_ANDROIDCONFIGURATION. A thread of the player's own takes the
+//   mix, with SL_IID_PLAY, the buffer queue under either name, SL_IID_VOLUME,
+//   SL_IID_ANDROIDCONFIGURATION and SL_IID_EFFECTSEND (no effect to send to;
+//   its direct level is applied). A thread of the player's own takes the
 //   app's buffers in the order queued, hands them to the host through
 //   acl_audio_out_ops (libandroid.so) as 16-bit at the player's volume, and
 //   calls the queue's callback after each. The host's output blocks while it
@@ -43,11 +46,14 @@
 // - The interface IDs' values. This library compares an ID by address; the 16
 //   bytes behind each are distinct and are not the ones Khronos assigned.
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <SLES/OpenSLES.h>
 #include <SLES/OpenSLES_Android.h>
@@ -61,6 +67,28 @@
 // audio (a build without it).
 extern const struct acl_audio_in_ops* acl_audio_in_ops;
 extern const struct acl_audio_out_ops* acl_audio_out_ops;
+
+// What the app asks of the engine, on stderr: each object it makes and
+// realizes, and each request refused, with the result. An app that gets
+// nothing it can use falls silent, and a run is otherwise left with no trace
+// of what it asked for: Teams' calls set up no audio at all.
+static void acl_sles_say(const char* fmt, ...) {
+  char line[256];
+  int n = snprintf(line, sizeof line, "acl.opensles: ");
+  va_list ap;
+  va_start(ap, fmt);
+  n += vsnprintf(line + n, sizeof line - (size_t)n - 1, fmt, ap);
+  va_end(ap);
+  if (n > (int)sizeof line - 2)
+    n = (int)sizeof line - 2;
+  line[n++] = '\n';
+  (void)!write(2, line, (size_t)n);
+}
+
+// An interface ID as the first field of its GUID: the table below names it.
+static unsigned long acl_iid_tag(SLInterfaceID iid) {
+  return iid != NULL ? (unsigned long)iid->time_low : 0;
+}
 
 // ---- interface IDs ----------------------------------------------------------
 
@@ -169,7 +197,10 @@ struct AclObject {
   struct AclItf volume;
   struct AclItf queue;
   struct AclItf config;
+  struct AclItf effects;      // an engine's SL_IID_ANDROIDEFFECTCAPABILITIES
+  struct AclItf effect_send;  // a player's SL_IID_EFFECTSEND
   bool has_queue;
+  bool has_effect_send;
   bool has_config;
   bool has_volume;
 
@@ -188,6 +219,7 @@ struct AclObject {
   SLuint32 record_state;  // SL_RECORDSTATE_*
   SLuint32 play_state;    // SL_PLAYSTATE_*
   SLmillibel level;       // a player's volume, 0 or less
+  SLmillibel direct;  // a player's direct level (SL_IID_EFFECTSEND), 0 or less
   bool mute;
   bool thread_running;
   bool thread_stop;
@@ -495,7 +527,12 @@ static void* acl_play_thread(void* arg) {
     int want = (int)((buf.bytes - at) / frame_bytes);
     if (want > max_frames)
       want = max_frames;
-    const int32_t gain = o->mute ? 0 : acl_gain_q15(o->level);
+    // The direct level is the part of the sound sent straight to the mix: with
+    // no effects to send any to, all of it, at the volume and this level both.
+    int both = (int)o->level + (int)o->direct;
+    if (both < kSilentMillibel)
+      both = kSilentMillibel;
+    const int32_t gain = o->mute ? 0 : acl_gain_q15((SLmillibel)both);
     pthread_mutex_unlock(&o->lock);
 
     // The buffer is the app's until its callback, and Clear does not wait for
@@ -758,6 +795,70 @@ static SLresult acl_get_stereo_position(SLVolumeItf self, SLpermille* at) {
   return SL_RESULT_SUCCESS;
 }
 
+// ---- SLEffectSendItf --------------------------------------------------------
+// A player's sends to the output mix's auxiliary effects. The mix has none,
+// so no effect can be named, and the player's sound all goes straight to the
+// mix at its direct level. Teams' calling engine requires the interface of
+// each player it makes; refused, it made none and played no call audio.
+
+static SLresult acl_enable_effect_send(SLEffectSendItf self,
+                                       const void* effect,
+                                       SLboolean enable,
+                                       SLmillibel level) {
+  (void)effect, (void)enable, (void)level;
+  return SL_RESULT_PARAMETER_INVALID;  // no effect of the mix's to name
+}
+
+static SLresult acl_is_effect_send_enabled(SLEffectSendItf self,
+                                           const void* effect,
+                                           SLboolean* enabled) {
+  (void)self, (void)effect, (void)enabled;
+  return SL_RESULT_PARAMETER_INVALID;
+}
+
+static SLresult acl_set_direct_level(SLEffectSendItf self, SLmillibel level) {
+  struct AclObject* o = acl_of_kind(self, kPlayer);
+  if (o == NULL || level > 0 || level < kSilentMillibel)
+    return SL_RESULT_PARAMETER_INVALID;
+  pthread_mutex_lock(&o->lock);
+  o->direct = level;
+  pthread_mutex_unlock(&o->lock);
+  return SL_RESULT_SUCCESS;
+}
+
+static SLresult acl_get_direct_level(SLEffectSendItf self, SLmillibel* level) {
+  struct AclObject* o = acl_of_kind(self, kPlayer);
+  if (o == NULL || level == NULL)
+    return SL_RESULT_PARAMETER_INVALID;
+  pthread_mutex_lock(&o->lock);
+  *level = o->direct;
+  pthread_mutex_unlock(&o->lock);
+  return SL_RESULT_SUCCESS;
+}
+
+static SLresult acl_set_send_level(SLEffectSendItf self,
+                                   const void* effect,
+                                   SLmillibel level) {
+  (void)self, (void)effect, (void)level;
+  return SL_RESULT_PARAMETER_INVALID;
+}
+
+static SLresult acl_get_send_level(SLEffectSendItf self,
+                                   const void* effect,
+                                   SLmillibel* level) {
+  (void)self, (void)effect, (void)level;
+  return SL_RESULT_PARAMETER_INVALID;
+}
+
+static const struct SLEffectSendItf_ kEffectSendVt = {
+    .EnableEffectSend = acl_enable_effect_send,
+    .IsEnabled = acl_is_effect_send_enabled,
+    .SetDirectLevel = acl_set_direct_level,
+    .GetDirectLevel = acl_get_direct_level,
+    .SetSendLevel = acl_set_send_level,
+    .GetSendLevel = acl_get_send_level,
+};
+
 static const struct SLVolumeItf_ kVolumeVt = {
     .SetVolumeLevel = acl_set_volume,
     .GetVolumeLevel = acl_get_volume,
@@ -883,6 +984,37 @@ static SLresult acl_release_java_proxy(SLAndroidConfigurationItf self,
   return SL_RESULT_FEATURE_UNSUPPORTED;
 }
 
+// ---- SLAndroidEffectCapabilitiesItf -----------------------------------------
+// The engine's list of the platform's audio effects (echo cancellation, noise
+// suppression and the like, which an app may put on a recorder or a player).
+// There are none here, and the list says so. Teams' calling engine requires
+// the interface of slCreateEngine; refused, it made no engine and set up no
+// audio for a call.
+
+static SLresult acl_query_num_effects(SLAndroidEffectCapabilitiesItf self,
+                                      SLuint32* count) {
+  if (acl_of_kind(self, kEngine) == NULL || count == NULL)
+    return SL_RESULT_PARAMETER_INVALID;
+  *count = 0;
+  return SL_RESULT_SUCCESS;
+}
+
+static SLresult acl_query_effect(SLAndroidEffectCapabilitiesItf self,
+                                 SLuint32 index,
+                                 SLInterfaceID* type,
+                                 SLInterfaceID* implementation,
+                                 SLchar* name,
+                                 SLuint16* name_size) {
+  (void)index, (void)type, (void)implementation, (void)name, (void)name_size;
+  // No index names an effect when there are none.
+  return SL_RESULT_PARAMETER_INVALID;
+}
+
+static const struct SLAndroidEffectCapabilitiesItf_ kEffectsVt = {
+    .QueryNumEffects = acl_query_num_effects,
+    .QueryEffect = acl_query_effect,
+};
+
 static const struct SLAndroidConfigurationItf_ kConfigVt = {
     .SetConfiguration = acl_set_configuration,
     .GetConfiguration = acl_get_configuration,
@@ -1000,13 +1132,20 @@ static SLresult acl_get_interface(SLObjectItf self,
   if (o == NULL || iid == NULL || out == NULL)
     return SL_RESULT_PARAMETER_INVALID;
   *(void**)out = NULL;
-  if (o->state != SL_OBJECT_STATE_REALIZED)
+  // SL_IID_ANDROIDCONFIGURATION is there before Realize, as on Android: it is
+  // where an app sets a recorder's preset (voice communication) or a player's
+  // stream type, which only take effect if set before. Refused, Teams' call
+  // recorder was made without them.
+  const bool early = o->has_config && iid == SL_IID_ANDROIDCONFIGURATION;
+  if (o->state != SL_OBJECT_STATE_REALIZED && !early)
     return SL_RESULT_PRECONDITIONS_VIOLATED;
   const struct AclItf* itf = NULL;
   if (iid == SL_IID_OBJECT)
     itf = &o->object;
   else if (o->kind == kEngine && iid == SL_IID_ENGINE)
     itf = &o->engine;
+  else if (o->kind == kEngine && iid == SL_IID_ANDROIDEFFECTCAPABILITIES)
+    itf = &o->effects;
   else if (o->kind == kOutputMix && iid == SL_IID_OUTPUTMIX)
     itf = &o->output_mix;
   else if (o->kind == kRecorder && iid == SL_IID_RECORD)
@@ -1015,6 +1154,8 @@ static SLresult acl_get_interface(SLObjectItf self,
     itf = &o->play;
   else if (o->kind == kPlayer && o->has_volume && iid == SL_IID_VOLUME)
     itf = &o->volume;
+  else if (o->kind == kPlayer && o->has_effect_send && iid == SL_IID_EFFECTSEND)
+    itf = &o->effect_send;
   else if (o->has_queue && acl_is_queue_iid(iid))
     itf = &o->queue;
   else if (o->has_config && iid == SL_IID_ANDROIDCONFIGURATION)
@@ -1106,11 +1247,48 @@ static SLresult acl_set_loss_of_control(SLObjectItf self,
                                  : SL_RESULT_PARAMETER_INVALID;
 }
 
+static const char* acl_kind_name(enum AclKind kind) {
+  switch (kind) {
+    case kEngine:
+      return "engine";
+    case kOutputMix:
+      return "output mix";
+    case kRecorder:
+      return "recorder";
+    case kPlayer:
+      return "player";
+  }
+  return "object";
+}
+
+static SLresult acl_realize_logged(SLObjectItf self, SLboolean async) {
+  const SLresult r = acl_realize(self, async);
+  const struct AclObject* o = acl_owner(self);
+  acl_sles_say("Realize %s (%u Hz, %u ch) -> 0x%x",
+               o != NULL ? acl_kind_name(o->kind) : "?",
+               o != NULL ? (unsigned)o->rate : 0u,
+               o != NULL ? (unsigned)o->channels : 0u, (unsigned)r);
+  return r;
+}
+
+static SLresult acl_get_interface_logged(SLObjectItf self,
+                                         const SLInterfaceID iid,
+                                         void* out) {
+  const SLresult r = acl_get_interface(self, iid, out);
+  if (r != SL_RESULT_SUCCESS) {
+    const struct AclObject* o = acl_owner(self);
+    acl_sles_say("GetInterface %s iid %08lx -> 0x%x",
+                 o != NULL ? acl_kind_name(o->kind) : "?", acl_iid_tag(iid),
+                 (unsigned)r);
+  }
+  return r;
+}
+
 static const struct SLObjectItf_ kObjectVt = {
-    .Realize = acl_realize,
+    .Realize = acl_realize_logged,
     .Resume = acl_resume,
     .GetState = acl_object_state,
-    .GetInterface = acl_get_interface,
+    .GetInterface = acl_get_interface_logged,
     .RegisterCallback = acl_object_register_callback,
     .AbortAsyncOperation = acl_abort_async,
     .Destroy = acl_destroy,
@@ -1135,9 +1313,12 @@ static struct AclObject* acl_new_object(enum AclKind kind) {
   o->volume.vt = &kVolumeVt;
   o->queue.vt = &kQueueVt;
   o->config.vt = &kConfigVt;
+  o->effects.vt = &kEffectsVt;
+  o->effect_send.vt = &kEffectSendVt;
   o->object.owner = o->engine.owner = o->output_mix.owner = o;
   o->record.owner = o->queue.owner = o->config.owner = o;
-  o->play.owner = o->volume.owner = o;
+  o->play.owner = o->volume.owner = o->effects.owner = o;
+  o->effect_send.owner = o;
   o->record_state = SL_RECORDSTATE_STOPPED;
   o->play_state = SL_PLAYSTATE_STOPPED;
   o->marker = SL_TIME_UNKNOWN;
@@ -1179,6 +1360,8 @@ static SLresult acl_take_interfaces(struct AclObject* o,
         known = o->has_queue = true;
       } else if (iid == SL_IID_VOLUME) {
         known = o->has_volume = true;
+      } else if (iid == SL_IID_EFFECTSEND) {
+        known = o->has_effect_send = true;
       } else if (iid == SL_IID_ANDROIDCONFIGURATION) {
         known = o->has_config = true;
       }
@@ -1436,12 +1619,13 @@ static SLresult acl_no_extension_object(SLEngineItf self,
 }
 
 // The interfaces of each kind of object, for the two Query calls.
-static SLuint32 acl_supported(SLuint32 object_id, SLInterfaceID out[5]) {
+static SLuint32 acl_supported(SLuint32 object_id, SLInterfaceID out[6]) {
   switch (object_id) {
     case SL_OBJECTID_ENGINE:
       out[0] = SL_IID_OBJECT;
       out[1] = SL_IID_ENGINE;
-      return 2;
+      out[2] = SL_IID_ANDROIDEFFECTCAPABILITIES;
+      return 3;
     case SL_OBJECTID_OUTPUTMIX:
       out[0] = SL_IID_OBJECT;
       out[1] = SL_IID_OUTPUTMIX;
@@ -1458,7 +1642,8 @@ static SLuint32 acl_supported(SLuint32 object_id, SLInterfaceID out[5]) {
       out[2] = SL_IID_ANDROIDSIMPLEBUFFERQUEUE;
       out[3] = SL_IID_VOLUME;
       out[4] = SL_IID_ANDROIDCONFIGURATION;
-      return 5;
+      out[5] = SL_IID_EFFECTSEND;
+      return 6;
     default:
       return 0;
   }
@@ -1467,7 +1652,7 @@ static SLuint32 acl_supported(SLuint32 object_id, SLInterfaceID out[5]) {
 static SLresult acl_query_num_interfaces(SLEngineItf self,
                                          SLuint32 object_id,
                                          SLuint32* count) {
-  SLInterfaceID ids[5];
+  SLInterfaceID ids[6];
   if (acl_of_kind(self, kEngine) == NULL || count == NULL)
     return SL_RESULT_PARAMETER_INVALID;
   *count = acl_supported(object_id, ids);
@@ -1478,7 +1663,7 @@ static SLresult acl_query_interface(SLEngineItf self,
                                     SLuint32 object_id,
                                     SLuint32 index,
                                     SLInterfaceID* iid) {
-  SLInterfaceID ids[5];
+  SLInterfaceID ids[6];
   if (acl_of_kind(self, kEngine) == NULL || iid == NULL)
     return SL_RESULT_PARAMETER_INVALID;
   const SLuint32 n = acl_supported(object_id, ids);
@@ -1517,15 +1702,73 @@ static SLresult acl_is_extension_supported(SLEngineItf self,
   return SL_RESULT_SUCCESS;
 }
 
+// The interfaces an object is asked for at creation, each with whether it is
+// required: an object refused for one it cannot give says which.
+static void acl_say_create(const char* what,
+                           SLresult r,
+                           SLuint32 count,
+                           const SLInterfaceID* ids,
+                           const SLboolean* required) {
+  char asked[160] = "";
+  size_t used = 0;
+  for (SLuint32 i = 0; ids != NULL && i < count && used + 12 < sizeof asked;
+       i++) {
+    int n = snprintf(asked + used, sizeof asked - used, " %08lx%s",
+                     acl_iid_tag(ids[i]),
+                     required != NULL && required[i] ? "!" : "");
+    if (n < 0)
+      break;
+    used += (size_t)n;
+  }
+  acl_sles_say("%s, interfaces%s -> 0x%x", what, used ? asked : " none",
+               (unsigned)r);
+}
+
+static SLresult acl_create_audio_player_logged(SLEngineItf self,
+                                               SLObjectItf* player,
+                                               SLDataSource* source,
+                                               SLDataSink* sink,
+                                               SLuint32 count,
+                                               const SLInterfaceID* ids,
+                                               const SLboolean* required) {
+  const SLresult r =
+      acl_create_audio_player(self, player, source, sink, count, ids, required);
+  acl_say_create("CreateAudioPlayer", r, count, ids, required);
+  return r;
+}
+
+static SLresult acl_create_audio_recorder_logged(SLEngineItf self,
+                                                 SLObjectItf* recorder,
+                                                 SLDataSource* source,
+                                                 SLDataSink* sink,
+                                                 SLuint32 count,
+                                                 const SLInterfaceID* ids,
+                                                 const SLboolean* required) {
+  const SLresult r = acl_create_audio_recorder(self, recorder, source, sink,
+                                               count, ids, required);
+  acl_say_create("CreateAudioRecorder", r, count, ids, required);
+  return r;
+}
+
+static SLresult acl_create_output_mix_logged(SLEngineItf self,
+                                             SLObjectItf* mix,
+                                             SLuint32 count,
+                                             const SLInterfaceID* ids,
+                                             const SLboolean* required) {
+  const SLresult r = acl_create_output_mix(self, mix, count, ids, required);
+  acl_say_create("CreateOutputMix", r, count, ids, required);
+  return r;
+}
+
 static const struct SLEngineItf_ kEngineVt = {
     .CreateLEDDevice = acl_no_device,
     .CreateVibraDevice = acl_no_device,
-    .CreateAudioPlayer = acl_create_audio_player,
-    .CreateAudioRecorder = acl_create_audio_recorder,
+    .CreateAudioPlayer = acl_create_audio_player_logged,
+    .CreateAudioRecorder = acl_create_audio_recorder_logged,
     .CreateMidiPlayer = acl_no_midi_player,
     .CreateListener = acl_no_listener,
     .Create3DGroup = acl_no_listener,
-    .CreateOutputMix = acl_create_output_mix,
+    .CreateOutputMix = acl_create_output_mix_logged,
     .CreateMetadataExtractor = acl_no_metadata_extractor,
     .CreateExtensionObject = acl_no_extension_object,
     .QueryNumSupportedInterfaces = acl_query_num_interfaces,
@@ -1556,12 +1799,16 @@ ACL_EXPORT SLresult SLAPIENTRY slCreateEngine(SLObjectItf* engine,
     return SL_RESULT_PARAMETER_INVALID;
   }
   for (SLuint32 i = 0; i < count; i++) {
-    if (ids[i] != SL_IID_OBJECT && ids[i] != SL_IID_ENGINE && required[i]) {
+    if (ids[i] != SL_IID_OBJECT && ids[i] != SL_IID_ENGINE &&
+        ids[i] != SL_IID_ANDROIDEFFECTCAPABILITIES && required[i]) {
       acl_destroy((SLObjectItf)&o->object.vt);
+      acl_say_create("slCreateEngine", SL_RESULT_FEATURE_UNSUPPORTED, count,
+                     ids, required);
       return SL_RESULT_FEATURE_UNSUPPORTED;
     }
   }
   *engine = (SLObjectItf)&o->object.vt;
+  acl_say_create("slCreateEngine", SL_RESULT_SUCCESS, count, ids, required);
   return SL_RESULT_SUCCESS;
 }
 
@@ -1569,14 +1816,16 @@ ACL_EXPORT SLresult SLAPIENTRY
 slQueryNumSupportedEngineInterfaces(SLuint32* count) {
   if (count == NULL)
     return SL_RESULT_PARAMETER_INVALID;
-  *count = 2;
+  *count = 3;
   return SL_RESULT_SUCCESS;
 }
 
 ACL_EXPORT SLresult SLAPIENTRY
 slQuerySupportedEngineInterfaces(SLuint32 index, SLInterfaceID* iid) {
-  if (iid == NULL || index >= 2)
+  const SLInterfaceID ids[3] = {SL_IID_OBJECT, SL_IID_ENGINE,
+                                SL_IID_ANDROIDEFFECTCAPABILITIES};
+  if (iid == NULL || index >= 3)
     return SL_RESULT_PARAMETER_INVALID;
-  *iid = index == 0 ? SL_IID_OBJECT : SL_IID_ENGINE;
+  *iid = ids[index];
   return SL_RESULT_SUCCESS;
 }
