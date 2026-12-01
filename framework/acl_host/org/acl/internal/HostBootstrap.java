@@ -3535,6 +3535,28 @@ public final class HostBootstrap {
                 android.content.pm.PackageManager.ApplicationInfoFlags flags) {
             return getApplicationInfo(p, 0);  // API 33 typed-flags overload (StubPackageManager throws)
         }
+        // The app's Resources for the app's own package, the system's for "android" and
+        // "system", and NameNotFoundException for a package that is not installed, as
+        // Android answers. The base class answered null. AppCompat reads the Configuration
+        // from these in attachBaseContext, for an Activity that sets a night mode or a
+        // locale, and its NullPointerException there left the Activity without the
+        // delegate's wrapped context.
+        @Override public Resources getResourcesForApplication(String p)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            final AppContext c = sAppContext;
+            if (c != null && pkg.equals(p)) return c.getResources();
+            if ("android".equals(p) || "system".equals(p)) return Resources.getSystem();
+            throw new android.content.pm.PackageManager.NameNotFoundException(String.valueOf(p));
+        }
+        @Override public Resources getResourcesForApplication(
+                android.content.pm.ApplicationInfo app)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getResourcesForApplication(app == null ? null : app.packageName);
+        }
+        @Override public Resources getResourcesForApplicationAsUser(String p, int userId)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getResourcesForApplication(p);
+        }
         // WebView support gate (WebViewFactory.isWebViewSupported): acl provides a vendored Chromium
         // WebView provider (installWebViewProvider), so advertise the feature when it is configured.
         // The hardware a4l has a host service behind is reported when the host has it. An

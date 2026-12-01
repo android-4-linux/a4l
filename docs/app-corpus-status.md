@@ -33,13 +33,13 @@ nothing was looked at on screen in this run.
 | `app.crossword.yourealwaysbe.forkyz` | 8700000 | reached layout |
 | `app.crossword.yourealwaysbe.forkyzscanner` | 8 | **fails**: `ExceptionInInitializerError` in the app's own protobuf class (`dynamicColors_`), as on 2026-07-18; noted then as failing on stock ART too |
 | `app.fedilab.castlab` | 16 | reached layout |
-| `app.fedilab.openmaps` | 13 | reached layout; the same `NullPointerException` in `Activity.attachBaseContext` as `app.weatheroverview` |
+| `app.fedilab.openmaps` | 13 | reached layout; the `NullPointerException` in `Activity.attachBaseContext` it logged is fixed (below) |
 | `app.flicky` | 1040 | reached layout |
 | `app.floatdeck` | 10 | reached layout |
 | `app.halma` | 15 | reached layout |
 | `app.smarzaro.foss4g2024.schedule` | 105 | reached layout |
 | `app.sterna` | 190 | reached layout |
-| `app.weatheroverview` | 1 | reached layout; `Activity.attachBaseContext` threw a `NullPointerException` (`Resources.getConfiguration()` on a null `Resources`) and a4l went on |
+| `app.weatheroverview` | 1 | reached layout; the same exception, fixed (below) |
 | `ardash.doodledudette` | 1000008 | reached layout |
 | `at.manuelbichler.octalsuntime` | 6 | reached layout |
 | `barilyuk.batterytemperature` | 5 | reached layout |
@@ -47,6 +47,11 @@ nothing was looked at on screen in this run.
 Against 2026-07-18: `app.smarzaro.foss4g2024.schedule` and `app.fedilab.openmaps` now reach
 layout, and `forkyzscanner` fails as it did. No app that reached layout then fails now. Two apps
 log an exception that a4l caught and went past; their content may be incomplete.
+
+That exception was a4l's: `PackageManager.getResourcesForApplication` answered null, and AppCompat
+reads a `Configuration` from the answer in `attachBaseContext`. It now gives the app's own
+`Resources` for the app's package. Run again with the fix on the same day, both apps reach layout
+with no exception logged.
 
 Unmodified F-Droid APKs on `a4l run --vm=art`, with the real framework floor and a4l's
 android.graphics natives on Android's host Skia. What follows was observed on screen, on a Wayland

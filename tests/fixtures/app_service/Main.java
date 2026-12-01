@@ -1072,6 +1072,7 @@ public class Main extends Activity {
             case 38: keyInfo(); break;
             case 39: cameras(); break;
             case 40: windowFocus(); break;
+            case 41: resourcesForApplication(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1570,6 +1571,39 @@ public class Main extends Activity {
     // 40. Window focus: Main's window has it while it is on screen, loses it while another
     //     Activity covers it (Cover, earlier), and has it again after. a4l gave no window
     //     focus, and a Unity game, which waits for it, drew nothing.
+    // 41. PackageManager.getResourcesForApplication: the app's own Resources for its own
+    //     package, by name and by ApplicationInfo, and NameNotFoundException for a package
+    //     that is not installed. a4l answered null, and AppCompatDelegate.attachBaseContext2
+    //     reads a Configuration from the answer.
+    void resourcesForApplication() {
+        final android.content.pm.PackageManager pm = getPackageManager();
+        boolean byName = false, byInfo = false, system = false, unknown = false;
+        try {
+            final android.content.res.Resources r = pm.getResourcesForApplication(getPackageName());
+            byName = r != null && r.getConfiguration() != null
+                    && r.getConfiguration().equals(getResources().getConfiguration());
+            final android.content.res.Resources ri =
+                    pm.getResourcesForApplication(getApplicationInfo());
+            byInfo = ri != null && ri.getConfiguration() != null;
+            system = pm.getResourcesForApplication("android") != null;
+        } catch (Throwable t) {
+            log("resources for application: " + t);
+        }
+        try {
+            pm.getResourcesForApplication("com.acl.not.installed");
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            unknown = true;
+        } catch (Throwable t) {
+            log("resources for application: " + t);
+        }
+        final String line = "resources for application own " + byName + " by info " + byInfo
+                + " system " + system + " unknown refused " + unknown;
+        log(line);
+        expect(line.equals("resources for application own true by info true system true"
+                + " unknown refused true"), "resources for application");
+        next();
+    }
+
     void windowFocus() {
         final String seen = sFocus.toString();
         final boolean now = getWindow().getDecorView().hasWindowFocus();
