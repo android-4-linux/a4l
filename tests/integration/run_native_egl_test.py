@@ -153,7 +153,16 @@ def main() -> int:
             why = failed.group(1) if failed else "the engine did not draw 120 frames"
             sys.stderr.write(f"FAIL: {why}\n{out[-6000:]}\n")
             return 1
-        for said in ("NATIVEEGL: pbuffer current", "NATIVEEGL: window surface made again"):
+        # Where the driver has EGL_KHR_debug, the error is reported to the callback.
+        if "NATIVEEGL: debug callback not tested: no EGL_KHR_debug" not in out:
+            if "NATIVEEGL: debug callback ran on the app's thread" not in out:
+                said = re.search(r"NATIVEEGL: (debug callback .*)", out)
+                sys.stderr.write("FAIL: the EGL debug callback did not run on the app's "
+                                 f"thread ({said.group(1) if said else 'no word'})\n"
+                                 f"{out[-6000:]}\n")
+                return 1
+        for said in ("NATIVEEGL: another user let go of the display",
+                     "NATIVEEGL: pbuffer current", "NATIVEEGL: window surface made again"):
             if said not in out:
                 sys.stderr.write(f"FAIL: missing '{said}'\n{out[-4000:]}\n")
                 return 1
