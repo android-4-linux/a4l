@@ -414,13 +414,20 @@ Java_com_acl_ndktest_Main_openslesPlay(JNIEnv* e, jclass c) {
   SLInterfaceID* p##name = dlsym(lib, "SL_IID_" #name); if (!p##name || !*p##name) return -2; \
   const SLInterfaceID name = *p##name
   NDKTEST_IID(ENGINE); NDKTEST_IID(PLAY); NDKTEST_IID(BUFFERQUEUE); NDKTEST_IID(VOLUME);
-  NDKTEST_IID(EFFECTSEND); NDKTEST_IID(RECORD);
+  NDKTEST_IID(EFFECTSEND); NDKTEST_IID(RECORD); NDKTEST_IID(ANDROIDEFFECTCAPABILITIES);
 #undef NDKTEST_IID
   if (!create) return -2;
   SLObjectItf eng = 0, mix = 0, pl = 0; SLEngineItf engine = 0;
-  if (create(&eng, 0, 0, 0, 0, 0) != SL_RESULT_SUCCESS || !eng) return -3;
+  // The engine is made with its effect list required, as Teams' calling engine makes it.
+  const SLInterfaceID eng_ids[1] = {ANDROIDEFFECTCAPABILITIES};
+  const SLboolean eng_need[1] = {SL_BOOLEAN_TRUE};
+  if (create(&eng, 0, 0, 1, eng_ids, eng_need) != SL_RESULT_SUCCESS || !eng) return -3;
   if ((*eng)->Realize(eng, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS ||
       (*eng)->GetInterface(eng, ENGINE, &engine) != SL_RESULT_SUCCESS) return -4;
+  SLAndroidEffectCapabilitiesItf fx = 0;
+  SLuint32 effects = 99;
+  if ((*eng)->GetInterface(eng, ANDROIDEFFECTCAPABILITIES, &fx) != SL_RESULT_SUCCESS || !fx ||
+      (*fx)->QueryNumEffects(fx, &effects) != SL_RESULT_SUCCESS || effects != 0) return -40;
   if ((*engine)->CreateOutputMix(engine, &mix, 0, 0, 0) != SL_RESULT_SUCCESS ||
       (*mix)->Realize(mix, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS) return -5;
 

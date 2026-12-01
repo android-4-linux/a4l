@@ -12,7 +12,8 @@
 // return for success and called through the engine it did not get.
 //
 // What there is:
-// - An engine object, with SL_IID_ENGINE.
+// - An engine object, with SL_IID_ENGINE and SL_IID_ANDROIDEFFECTCAPABILITIES,
+//   which lists no effects.
 // - An audio recorder: 16-bit PCM from the default audio input into an Android
 //   simple buffer queue, with SL_IID_RECORD, the buffer queue under either of
 //   its two names, and SL_IID_ANDROIDCONFIGURATION. A thread of the recorder's
@@ -194,6 +195,7 @@ struct AclObject {
   struct AclItf volume;
   struct AclItf queue;
   struct AclItf config;
+  struct AclItf effects;  // an engine's SL_IID_ANDROIDEFFECTCAPABILITIES
   bool has_queue;
   bool has_config;
   bool has_volume;
@@ -908,6 +910,37 @@ static SLresult acl_release_java_proxy(SLAndroidConfigurationItf self,
   return SL_RESULT_FEATURE_UNSUPPORTED;
 }
 
+// ---- SLAndroidEffectCapabilitiesItf -----------------------------------------
+// The engine's list of the platform's audio effects (echo cancellation, noise
+// suppression and the like, which an app may put on a recorder or a player).
+// There are none here, and the list says so. Teams' calling engine requires
+// the interface of slCreateEngine; refused, it made no engine and set up no
+// audio for a call.
+
+static SLresult acl_query_num_effects(SLAndroidEffectCapabilitiesItf self,
+                                      SLuint32* count) {
+  if (acl_of_kind(self, kEngine) == NULL || count == NULL)
+    return SL_RESULT_PARAMETER_INVALID;
+  *count = 0;
+  return SL_RESULT_SUCCESS;
+}
+
+static SLresult acl_query_effect(SLAndroidEffectCapabilitiesItf self,
+                                 SLuint32 index,
+                                 SLInterfaceID* type,
+                                 SLInterfaceID* implementation,
+                                 SLchar* name,
+                                 SLuint16* name_size) {
+  (void)index, (void)type, (void)implementation, (void)name, (void)name_size;
+  // No index names an effect when there are none.
+  return SL_RESULT_PARAMETER_INVALID;
+}
+
+static const struct SLAndroidEffectCapabilitiesItf_ kEffectsVt = {
+    .QueryNumEffects = acl_query_num_effects,
+    .QueryEffect = acl_query_effect,
+};
+
 static const struct SLAndroidConfigurationItf_ kConfigVt = {
     .SetConfiguration = acl_set_configuration,
     .GetConfiguration = acl_get_configuration,
@@ -1032,6 +1065,8 @@ static SLresult acl_get_interface(SLObjectItf self,
     itf = &o->object;
   else if (o->kind == kEngine && iid == SL_IID_ENGINE)
     itf = &o->engine;
+  else if (o->kind == kEngine && iid == SL_IID_ANDROIDEFFECTCAPABILITIES)
+    itf = &o->effects;
   else if (o->kind == kOutputMix && iid == SL_IID_OUTPUTMIX)
     itf = &o->output_mix;
   else if (o->kind == kRecorder && iid == SL_IID_RECORD)
@@ -1197,9 +1232,10 @@ static struct AclObject* acl_new_object(enum AclKind kind) {
   o->volume.vt = &kVolumeVt;
   o->queue.vt = &kQueueVt;
   o->config.vt = &kConfigVt;
+  o->effects.vt = &kEffectsVt;
   o->object.owner = o->engine.owner = o->output_mix.owner = o;
   o->record.owner = o->queue.owner = o->config.owner = o;
-  o->play.owner = o->volume.owner = o;
+  o->play.owner = o->volume.owner = o->effects.owner = o;
   o->record_state = SL_RECORDSTATE_STOPPED;
   o->play_state = SL_PLAYSTATE_STOPPED;
   o->marker = SL_TIME_UNKNOWN;
@@ -1503,7 +1539,8 @@ static SLuint32 acl_supported(SLuint32 object_id, SLInterfaceID out[5]) {
     case SL_OBJECTID_ENGINE:
       out[0] = SL_IID_OBJECT;
       out[1] = SL_IID_ENGINE;
-      return 2;
+      out[2] = SL_IID_ANDROIDEFFECTCAPABILITIES;
+      return 3;
     case SL_OBJECTID_OUTPUTMIX:
       out[0] = SL_IID_OBJECT;
       out[1] = SL_IID_OUTPUTMIX;
@@ -1676,7 +1713,8 @@ ACL_EXPORT SLresult SLAPIENTRY slCreateEngine(SLObjectItf* engine,
     return SL_RESULT_PARAMETER_INVALID;
   }
   for (SLuint32 i = 0; i < count; i++) {
-    if (ids[i] != SL_IID_OBJECT && ids[i] != SL_IID_ENGINE && required[i]) {
+    if (ids[i] != SL_IID_OBJECT && ids[i] != SL_IID_ENGINE &&
+        ids[i] != SL_IID_ANDROIDEFFECTCAPABILITIES && required[i]) {
       acl_destroy((SLObjectItf)&o->object.vt);
       acl_say_create("slCreateEngine", SL_RESULT_FEATURE_UNSUPPORTED, count,
                      ids, required);
@@ -1692,14 +1730,16 @@ ACL_EXPORT SLresult SLAPIENTRY
 slQueryNumSupportedEngineInterfaces(SLuint32* count) {
   if (count == NULL)
     return SL_RESULT_PARAMETER_INVALID;
-  *count = 2;
+  *count = 3;
   return SL_RESULT_SUCCESS;
 }
 
 ACL_EXPORT SLresult SLAPIENTRY
 slQuerySupportedEngineInterfaces(SLuint32 index, SLInterfaceID* iid) {
-  if (iid == NULL || index >= 2)
+  const SLInterfaceID ids[3] = {SL_IID_OBJECT, SL_IID_ENGINE,
+                                SL_IID_ANDROIDEFFECTCAPABILITIES};
+  if (iid == NULL || index >= 3)
     return SL_RESULT_PARAMETER_INVALID;
-  *iid = index == 0 ? SL_IID_OBJECT : SL_IID_ENGINE;
+  *iid = ids[index];
   return SL_RESULT_SUCCESS;
 }
