@@ -1941,6 +1941,13 @@ public class Main extends Activity {
                         // a tooltip over Zoom's home screen took all of them.
                         final android.widget.PopupWindow tip =
                                 new android.widget.PopupWindow(new android.view.View(Main.this), 120, 40);
+                        // A Dialog shown and then hidden: its window stays added, its views GONE.
+                        // It is not on the screen and takes no touch.
+                        final android.app.Dialog hidden = new android.app.Dialog(Main.this);
+                        hidden.setContentView(new android.view.View(Main.this),
+                                new android.view.ViewGroup.LayoutParams(200, 100));
+                        hidden.show();
+                        hidden.hide();
                         main.postDelayed(new Runnable() {
                             @Override public void run() {
                                 tip.showAtLocation(decor, android.view.Gravity.NO_GRAVITY, 300, 200);
@@ -1951,7 +1958,8 @@ public class Main extends Activity {
                                             final boolean down = routeTouch(
                                                     android.view.MotionEvent.ACTION_DOWN, 900, 900);
                                             routeTouch(android.view.MotionEvent.ACTION_UP, 900, 900);
-                                            beside = "beside a tooltip taken " + down;
+                                            beside = "beside a tooltip and a hidden dialog taken "
+                                                    + down;
                                         } catch (Throwable t) {
                                             beside = t.toString();
                                         }
@@ -1961,6 +1969,7 @@ public class Main extends Activity {
                                         if (submenu.isShowing()) submenu.dismiss();
                                         if (menu.isShowing()) menu.dismiss();
                                         if (tip.isShowing()) tip.dismiss();
+                                        hidden.dismiss();
                                         next();
                                     }
                                 }, 300);

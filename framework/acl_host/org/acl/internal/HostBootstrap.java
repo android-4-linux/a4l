@@ -5687,6 +5687,11 @@ public final class HostBootstrap {
                 // Another Activity's window: under the top Activity, so not drawn and not touched.
                 final android.app.Activity owner = overlayOwner(v, lp);
                 if (owner != null && owner != topActivity) continue;
+                // A window whose views are hidden (Dialog.hide() leaves the window added and its
+                // decor GONE) is not shown, as the window manager does not show it, and takes no
+                // touch or key. Drawn as nothing and counted as there, two dialogs Zoom had hidden
+                // took every click on its home screen.
+                if (v.getVisibility() != android.view.View.VISIBLE) continue;
                 if (i < roots.size()) neuterViewRoot(roots.get(i));
                 if (!Boolean.TRUE.equals(sOverlayAttached.get(v))) {
                     if (!v.isAttachedToWindow()) attachDecorToWindow(v);
