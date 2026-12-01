@@ -124,6 +124,26 @@ def main() -> int:
                 sys.stderr.write(f"FAIL: at scale {tag}: {err}\n{note[-5000:]}\n")
                 return 1
             summary.append(f"{tag}: {note}")
+        # The output's scale changed while the app is up: 1 to 1.5.
+        os.makedirs(os.path.join(work, "moved"))
+        sway, display, ipc = start_sway(runtime_dir, os.path.join(work, "moved"))
+        if sway is None:
+            return skip(display)
+        try:
+            err, note = one_scale(acl, src_root, apk, work, keep, display, ipc,
+                                  "1", "1.00", 160, "1280x800", [], "moved", then="1.5")
+        finally:
+            try:
+                os.killpg(sway.pid, 15)
+                sway.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                sway.kill()
+        if err == SKIP:
+            return skip(note)
+        if err:
+            sys.stderr.write(f"FAIL: scale changed while up: {err}\n{note[-6000:]}\n")
+            return 1
+        summary.append(f"1 then 1.5 while up: {note}")
         sys.stdout.write("OK: " + "; ".join(summary) + "\n")
         return 0
     except subprocess.CalledProcessError as e:
@@ -134,8 +154,13 @@ def main() -> int:
 
 
 def one_scale(acl, src_root, apk, work, keep, display, ipc, sway_scale, said, dpi, dp,
-              args, tag):
-    """(None, summary), or (what was wrong, the run's output), or (SKIP, why)."""
+              args, tag, then=None):
+    """(None, summary), or (what was wrong, the run's output), or (SKIP, why).
+
+    `then`: a scale to give the output once the app's view has its size. The app is to
+    be told the density of that scale, with its screen in dp of the output's new logical
+    size, and its view is to stay as many pixels wide.
+    """
     msg = [shutil.which("swaymsg"), "-s", ipc]
     subprocess.run(msg + ["output", "HEADLESS-1", "scale", sway_scale], capture_output=True,
                    check=True)
@@ -163,6 +188,9 @@ def one_scale(acl, src_root, apk, work, keep, display, ipc, sway_scale, said, dp
         for line in p.stdout:
             lines.append(line)
             if shooter is None and "VR: size" in line:
+                if then is not None:
+                    subprocess.run(msg + ["output", "HEADLESS-1", "scale", then],
+                                   capture_output=True, check=True)
                 shooter = threading.Thread(target=shoot)
                 shooter.start()
         p.wait()
@@ -180,7 +208,22 @@ def one_scale(acl, src_root, apk, work, keep, display, ipc, sway_scale, said, dp
         return SKIP, "the app process cannot be confined here"
     if f"display from wl_output: 1280x800 scale {said} ({dpi} dpi)" not in out:
         return f"a4l did not read the output's scale as {said} ({dpi} dpi)", out
-    if f"dmabuf present: drawn at scale {said}" not in out:
+    if then is not None:
+        # 1280x800 pixels at 1.5 is 853x533 of the compositor's units, and 240 dpi.
+        if "dmabuf present: scale 1.00 -> 1.50" not in out:
+            return "the presenter did not take the output's new scale", out
+        if "display scale now 1.50 (240 dpi)" not in out:
+            return "a4l did not set the density of the new scale", out
+        if "VR: density now 240 / 240" not in out:
+            return "the app was not told 240 dpi, in its callback and its resources", out
+        if not re.search(r"VR: activity onConfigurationChanged 853x533 resources 853x533 "
+                         r"metrics 1280x(799|800)\b", out):
+            return "the app was not told an 853x533 dp screen of 1280 pixels across", out
+        sizes = [(int(w), int(h)) for w, h in re.findall(r"VR: size (\d+)x(\d+)", out)]
+        if not sizes or any(w != 1280 for w, _ in sizes):
+            return f"the app's view was laid out at {sizes}, not 1280 pixels wide", out
+        return None, "160 then 240 dpi, 853x533 dp, view 1280 pixels wide throughout"
+    if f"dmabuf present: drawn at scale {said}" not in out and said != "1.00":
         return f"the window was not drawn at scale {said}", out
     if not re.search(rf"VR: created resources {dp} metrics 1280x800 density {dpi}\b", out):
         return f"the app was not told a {dp} dp screen of 1280x800 pixels at {dpi} dpi", out

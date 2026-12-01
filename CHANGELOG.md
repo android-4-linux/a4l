@@ -5,6 +5,13 @@
 
 Releases are source only. Each is a tag on `main`.
 
+## Unreleased
+
+- The app's density follows the window's scale while it runs: a window moved to an output
+  of another scale, or an output whose scale is changed, gives the app a configuration
+  change with the new density (#397). Views built before the change keep their pixel sizes;
+  `ACL_DENSITY_DPI` still sets the density over the output's.
+
 ## 0.1.0 - 2026-12-01
 
 The first release. a4l runs an unmodified Android app as a native Wayland client: its DEX on

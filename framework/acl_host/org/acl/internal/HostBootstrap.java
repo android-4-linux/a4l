@@ -671,6 +671,10 @@ public final class HostBootstrap {
         if (h > 0) DISPLAY_H = h;
         if (densityDpi > 0) DISPLAY_DPI = densityDpi;
     }
+    // The density the app's Resources were last given: DISPLAY_DPI as it was when they were
+    // built, or at the last resizeWindow. 0: none yet. resizeWindow gives them the density
+    // again when the two differ (the window's output has another scale now).
+    private static int sResourcesDpi;
 
     // Configuration.uiMode night bits, from the desktop's color-scheme preference (jvm_vm pushes the
     // XDG Settings-portal value via setColorScheme before any Resources is built). 0 = leave unset
@@ -784,6 +788,7 @@ public final class HostBootstrap {
     }
 
     private static Resources appResources(String apkPath, String frameworkResPath) {
+        sResourcesDpi = DISPLAY_DPI;  // what these Resources are built with
         final Resources r = buildAppResources(apkPath, frameworkResPath);
         if (r != Resources.getSystem()) {
             synchronized (sAppAssets) {
@@ -840,7 +845,16 @@ public final class HostBootstrap {
     // (locale, font scale, an activity's own override) and changes only what the size decides.
     private static void applyDisplaySize(Resources r, android.content.res.Configuration cfg,
             android.util.DisplayMetrics dm) {
+        applyDisplaySize(r, cfg, dm, false);
+    }
+
+    // The same, with the display's density when it has changed (`density`): the window is on
+    // an output of another scale now. Not otherwise: an app may have set a density of its
+    // own on a Resources, and a resize is not to take it away.
+    private static void applyDisplaySize(Resources r, android.content.res.Configuration cfg,
+            android.util.DisplayMetrics dm, boolean density) {
         android.content.res.Configuration c = new android.content.res.Configuration(r.getConfiguration());
+        if (density) c.densityDpi = cfg.densityDpi;
         c.screenWidthDp = cfg.screenWidthDp;
         c.screenHeightDp = cfg.screenHeightDp;
         c.smallestScreenWidthDp = cfg.smallestScreenWidthDp;
@@ -853,6 +867,14 @@ public final class HostBootstrap {
         m.setTo(r.getDisplayMetrics());
         m.widthPixels = m.noncompatWidthPixels = dm.widthPixels;
         m.heightPixels = m.noncompatHeightPixels = dm.heightPixels;
+        if (density) {
+            m.densityDpi = m.noncompatDensityDpi = dm.densityDpi;
+            m.density = m.noncompatDensity = dm.density;
+            // The user's font scale is the Resources' own.
+            m.scaledDensity = m.noncompatScaledDensity = dm.density * c.fontScale;
+            m.xdpi = m.noncompatXdpi = dm.xdpi;
+            m.ydpi = m.noncompatYdpi = dm.ydpi;
+        }
         r.updateConfiguration(c, m);
     }
 
@@ -8119,6 +8141,8 @@ public final class HostBootstrap {
             DISPLAY_H = h;
             final android.content.res.Configuration cfg = appConfiguration();
             final android.util.DisplayMetrics dm = appMetrics();
+            final boolean density = sResourcesDpi != 0 && sResourcesDpi != DISPLAY_DPI;
+            sResourcesDpi = DISPLAY_DPI;
             // Every Resources an app can reach, once each. They may share one implementation.
             java.util.Set<Resources> seen =
                     java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Resources, Boolean>());
@@ -8127,7 +8151,7 @@ public final class HostBootstrap {
             for (ActivityRecord r : sTask) seen.add(r.activity.getResources());
             seen.add(Resources.getSystem());
             seen.remove(null);
-            for (Resources r : seen) applyDisplaySize(r, cfg, dm);
+            for (Resources r : seen) applyDisplaySize(r, cfg, dm, density);
             // ViewConfiguration keeps one instance a density, with the software layer limit
             // it took from the display's bounds when it was made. The next one made takes
             // the new bounds: a View larger than the old display is still drawn.
@@ -8168,7 +8192,8 @@ public final class HostBootstrap {
                 d.requestLayout();
             }
             android.util.Log.i("acl", "resizeWindow: " + w + "x" + h + " (" + cfg.screenWidthDp + "x"
-                    + cfg.screenHeightDp + " dp), " + sTask.size() + " activity(ies) told");
+                    + cfg.screenHeightDp + " dp" + (density ? ", now " + DISPLAY_DPI + " dpi" : "")
+                    + "), " + sTask.size() + " activity(ies) told");
         } catch (Throwable t) {
             android.util.Log.w("acl", "resizeWindow failed: " + t);
         }

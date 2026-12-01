@@ -1862,6 +1862,9 @@ struct RenderThread;  // per-window GPU render thread (deferred-present split);
                       // defined below
 
 struct PresentSession {
+  // The display's scale changed and the app has not been told its density
+  // yet (take_display_scale, view_session_resize). Present thread.
+  bool density_changed = false;
   std::unique_ptr<wm::IPresenter> presenter;
   std::unique_ptr<RenderThread>
       rthread;  // owns all GrContext work when deferred (ACL_PRESENT_RT)
@@ -3315,8 +3318,11 @@ void gl_session_resize(JNIEnv* env, PresentSession* s, int w, int h) {
 // thread. Deferred present only: the immediate path's Canvas wraps the one
 // SkCanvas the render target had when the session opened.
 void view_session_resize(JNIEnv* env, PresentSession* s, int w, int h) {
-  if (!s->deferred || (w == s->w && h == s->h))
+  // A new density is told with the size, changed or not: at another scale the
+  // same pixels are another size in dp.
+  if (!s->deferred || (w == s->w && h == s->h && !s->density_changed))
     return;
+  s->density_changed = false;
   s->w = w;
   s->h = h;
   const jint ms_exactly = 1 << 30;  // MeasureSpec.EXACTLY
@@ -3340,6 +3346,32 @@ void view_session_resize(JNIEnv* env, PresentSession* s, int w, int h) {
   log::i(kTag, "View session: resized to {}x{}", w, h);
 }
 
+// The compositor wants the window drawn at another scale: it was moved to an
+// output of another scale, or the output's scale was changed. The presenter
+// draws at it already (take_scale). The app is given the density of the new
+// scale, as it was given the first at start; the resize that follows tells it
+// (HostBootstrap.resizeWindow builds the Configuration again). ACL_DENSITY_DPI
+// still sets the density over the output's.
+void take_display_scale(JNIEnv* env, PresentSession* s) {
+  int scale = 0;
+  if (!s->presenter->take_scale(&scale))
+    return;
+  svc::window().set_display(0, 0, scale);
+  wm::set_display_scale(scale);
+  const int dpi = acl_density_dpi();
+  log::i(kTag, "display scale now {:.2f} ({} dpi)", scale / 120.0, dpi);
+  if (s->hostbootstrap_cls != nullptr) {
+    if (jmethodID m = env->GetStaticMethodID(s->hostbootstrap_cls, "setDisplay",
+                                             "(III)V"))
+      env->CallStaticVoidMethod(s->hostbootstrap_cls, m, 0, 0,
+                                static_cast<jint>(dpi));
+    if (env->ExceptionCheck() == JNI_TRUE)
+      env->ExceptionClear();
+  }
+  acl::ndk::set_display_config(0, 0, dpi);
+  s->density_changed = true;
+}
+
 // The compositor's first configure has arrived by the time a session is open.
 // When it names a size other than the one opened at (a tile, an embedded
 // shell's view), take it now, before the app draws: left to the first
@@ -3347,6 +3379,7 @@ void view_session_resize(JNIEnv* env, PresentSession* s, int w, int h) {
 void take_first_size(JNIEnv* env, PresentSession* s) {
   if (s->view == nullptr || !(s->is_gl || s->deferred))
     return;
+  take_display_scale(env, s);
   int rw = 0, rh = 0;
   if (!s->presenter->take_resize(&rw, &rh))
     return;
@@ -3364,6 +3397,7 @@ jboolean JNICALL PresentDriver_nDispatch(JNIEnv* env, jclass, jlong sp) {
       s->presenter->dispatch();  // runs input callbacks; wp_presentation
                                  // OnPresented lands here
   if (s->view != nullptr && (s->is_gl || s->deferred)) {
+    take_display_scale(env, s);
     int rw = 0, rh = 0;
     if (s->presenter->take_resize(&rw, &rh)) {
       if (s->is_gl)

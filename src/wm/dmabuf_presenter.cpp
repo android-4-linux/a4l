@@ -48,6 +48,7 @@
 // framework.
 #include "agl_shell_client.hpp"  // ACL_WL_SHELL=agl (AGL agl_shell)
 #include "color_representation_v1_client.hpp"  // the video plane's YUV matrix and range
+#include "fractional_scale_v1_client.hpp"  // the scale the compositor wants the window drawn at
 #include "fullscreen_shell_client.hpp"  // ACL_WL_SHELL=simple (zwp_fullscreen_shell_v1)
 #include "ivi_application_client.hpp"  // ACL_WL_SHELL=ivi (ivi-shell)
 #include "linux_dmabuf_client.hpp"
@@ -83,6 +84,7 @@ using namespace wayland::client;
 using namespace xdg_shell::client;
 namespace dmabuf = linux_dmabuf_unstable_v1::client;
 namespace vp = viewporter::client;
+namespace fs = fractional_scale_v1::client;
 namespace cr = color_representation_v1::client;
 
 constexpr const char* kTag = "acl.wm.dmabuf";
@@ -139,6 +141,19 @@ class SubsurfaceH : public CWlSubsurface<SubsurfaceH> {};
 class ViewporterH : public vp::CWpViewporter<ViewporterH> {
 };  // event-less -> Attach
 class ViewportH : public vp::CWpViewport<ViewportH> {};
+// wp_fractional_scale_v1: the scale the compositor wants this surface drawn
+// at, in 120ths. It says so when the surface is made and again whenever the
+// answer changes: the window was moved to an output of another scale, or the
+// output's scale was changed.
+class FracScaleMgrH : public fs::CWpFractionalScaleManagerV1<FracScaleMgrH> {};
+class FracScaleH : public fs::CWpFractionalScaleV1<FracScaleH> {
+ public:
+  int* preferred_120 = nullptr;  // -> the presenter's preferred_120_
+  void OnPreferredScale(uint32_t scale) override {
+    if (preferred_120 != nullptr)
+      *preferred_120 = static_cast<int>(scale);
+  }
+};
 class RegionH : public CWlRegion<RegionH> {
 };  // wl_region for the toplevel opaque region (video hole)
 // wp_color_representation_manager_v1: the compositor lists the matrix and
@@ -1146,20 +1161,39 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // stretched by the compositor, and its interface, laid out for the density
   // of the scale, came out half again too large on top. With no viewporter a
   // scale cannot be said, and the window is drawn one pixel a unit.
+  // The wp_viewport that says the surface's size apart from its buffer's.
+  // Made when the window is first drawn at a scale other than one.
+  bool make_surface_viewport() noexcept {
+    if (!surface_viewport_.IsNull())
+      return true;
+    if (viewporter_.IsNull())
+      return false;
+    wl_proxy* raw = wl::construct<vp::wp_viewport_traits,
+                                  vp::wp_viewporter_traits::Op::GetViewport>(
+        *viewporter_.Get(), surface_.Get()->GetProxy());
+    if (raw == nullptr)
+      return false;
+    surface_viewport_.Attach(raw);
+    return true;
+  }
+
   void setup_scale() noexcept {
     scale_120_ = display_scale();
+    // Hear of the scale the compositor wants from here on (take_scale).
+    if (!frac_scale_mgr_.IsNull() && !viewporter_.IsNull()) {
+      if (wl::SetupHandler(
+              frac_scale_,
+              wl::construct<fs::wp_fractional_scale_v1_traits,
+                            fs::wp_fractional_scale_manager_v1_traits::Op::
+                                GetFractionalScale>(
+                  *frac_scale_mgr_.Get(), surface_.Get()->GetProxy())))
+        frac_scale_.Get()->preferred_120 = &preferred_120_;
+    }
     if (scale_120_ == 120)
       return;
-    if (viewporter_.Get() != nullptr) {
-      if (wl_proxy* raw =
-              wl::construct<vp::wp_viewport_traits,
-                            vp::wp_viewporter_traits::Op::GetViewport>(
-                  *viewporter_.Get(), surface_.Get()->GetProxy())) {
-        surface_viewport_.Attach(raw);
-        log::i(kTag, "dmabuf present: drawn at scale {:.2f}",
-               scale_120_ / 120.0);
-        return;
-      }
+    if (make_surface_viewport()) {
+      log::i(kTag, "dmabuf present: drawn at scale {:.2f}", scale_120_ / 120.0);
+      return;
     }
     log::w(kTag,
            "dmabuf present: no wp_viewporter; drawn at one pixel a unit, not "
@@ -1549,6 +1583,43 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     *height = h_;
     return true;
   }
+  // The compositor wants the window drawn at another scale than it is: a
+  // window moved to an output of another scale, or an output whose scale was
+  // changed. The window keeps its size in the compositor's units and its
+  // buffer changes: the next take_resize reports the buffer's new size.
+  bool take_scale(int* scale_120) noexcept override {
+    int want = preferred_120_;
+    // A compositor with no wp_fractional_scale_manager_v1 (cage) does not say.
+    // There the output's scale is read again, as it was at start, when the
+    // compositor gives the window another size: a kiosk's or a tile's window
+    // is resized with its output's scale. Once per size, as take_resize takes
+    // the size next.
+    if (frac_scale_.IsNull() && asked_w_ > 0 && asked_h_ > 0 &&
+        (asked_w_ != taken_w_ || asked_h_ != taken_h_)) {
+      int ow = 0, oh = 0, os = 0;
+      if (query_display(ow, oh, os))
+        want = os;
+    }
+    if (want < 60 || want > 1200 || want == scale_120_)
+      return false;
+    if (!make_surface_viewport()) {
+      preferred_120_ = 0;  // no viewporter: a scale cannot be said
+      return false;
+    }
+    // The size in units is the compositor's latest, which comes with the
+    // scale when it resizes the window for it; else the one drawn at.
+    const int uw = asked_w_ > 0 ? asked_w_ : to_surface(w_);
+    const int uh = asked_h_ > 0 ? asked_h_ : to_surface(h_);
+    log::i(kTag, "dmabuf present: scale {:.2f} -> {:.2f} ({}x{} units)",
+           scale_120_ / 120.0, want / 120.0, uw, uh);
+    scale_120_ = want;
+    asked_w_ = uw;
+    asked_h_ = uh;
+    taken_w_ = 0;
+    taken_h_ = 0;
+    *scale_120 = want;
+    return true;
+  }
   void* gl_display() noexcept override { return display_.Get(); }
   void* gl_surface() noexcept override {
     return surface_.IsNull() ? nullptr
@@ -1602,6 +1673,10 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       } else if (iface == vp::wp_viewporter_traits::interface_name) {
         vpr_name_ = name;
         vpr_ver_ = ver;
+      } else if (iface ==
+                 fs::wp_fractional_scale_manager_v1_traits::interface_name) {
+        fsm_name_ = name;
+        fsm_ver_ = ver;
       } else if (iface == cr::wp_color_representation_manager_v1_traits::
                               interface_name) {
         color_name_ = name;
@@ -1678,6 +1753,16 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       if (wl_proxy* raw = registry_.Bind<vp::wp_viewporter_traits>(
               vpr_name_, std::min(vpr_ver_, vp::wp_viewporter_traits::version)))
         viewporter_.Attach(raw);
+    }
+    // wp_fractional_scale_manager_v1 is optional: with it the window follows
+    // a change of scale while it is up (take_scale).
+    if (fsm_name_ != 0) {
+      if (wl_proxy* raw =
+              registry_.Bind<fs::wp_fractional_scale_manager_v1_traits>(
+                  fsm_name_,
+                  std::min(fsm_ver_,
+                           fs::wp_fractional_scale_manager_v1_traits::version)))
+        frac_scale_mgr_.Attach(raw);
     }
     // wp_color_representation is optional as well: where it is, the video
     // plane says which matrix its frames want. What the compositor supports
@@ -2539,6 +2624,11 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   int scale_120_ = 120;
   std::uint32_t comp_bound_ver_ = 0;  // wl_compositor, as bound
   wl::WlPtr<ViewportH> surface_viewport_;
+  // The scale the compositor last said it wants, in 120ths; 0: not said.
+  wl::WlPtr<FracScaleMgrH> frac_scale_mgr_;
+  wl::WlPtr<FracScaleH> frac_scale_;
+  int preferred_120_ = 0;
+  std::uint32_t fsm_name_ = 0, fsm_ver_ = 0;
   int vp_w_ = 0, vp_h_ = 0;  // the destination last set; 0: never
   bool busy_ = false;
   std::uint64_t last_present_ns_ = 0,
