@@ -147,6 +147,8 @@ CHECKS = [
     "SERVICE: key info size=2048 pkcs1=true",
     "SERVICE: cameras described=true past the last refused=true",
     "SERVICE: window focus first true lost and back true now true",
+    "SERVICE: resources for application own true by info true system true"
+    " unknown refused true",
     # a4l says it took a barrier away, and that no window it saw had posted it.
     "acl HostBootstrap: took away a sync barrier left on the main thread",
     "posted by no window a4l saw); 1 so far",
