@@ -1395,6 +1395,38 @@ unsigned acl_egl_query_debug_khr(int attribute, std::intptr_t* value) {
   return g_mesa_egl_query_debug(attribute, value);
 }
 
+// eglCreateContext, through the bridge: Mesa's, and on a refusal the
+// attributes asked for and Mesa's error, which the app cannot read back if it
+// makes another EGL call first (Chromium logs "failed with error EGL_SUCCESS").
+// The first refusals are logged in full; after that, a count every 1000.
+void* (*g_mesa_egl_create_context)(void*, void*, void*, const int*) = nullptr;
+int (*g_mesa_egl_get_error)() = nullptr;
+std::atomic<int> g_egl_context_refusals{0};
+
+void* acl_egl_create_context(void* dpy,
+                             void* config,
+                             void* share,
+                             const int* attribs) {
+  void* ctx = g_mesa_egl_create_context(dpy, config, share, attribs);
+  if (ctx != nullptr)
+    return ctx;
+  const int n = g_egl_context_refusals.fetch_add(1) + 1;
+  if (n > 8 && n % 1000 != 0)
+    return ctx;
+  const int error =
+      g_mesa_egl_get_error != nullptr ? g_mesa_egl_get_error() : 0;
+  std::string list;
+  for (int i = 0;
+       attribs != nullptr && attribs[i] != 0x3038 /* EGL_NONE */ && i < 64;
+       i += 2)
+    list += fmt::format(" 0x{:x}=0x{:x}", attribs[i], attribs[i + 1]);
+  log::w(kTag,
+         "eglCreateContext refused ({} so far): error 0x{:x}, config {}, share "
+         "{}, attributes:{}",
+         n, error, config, share, list.empty() ? " none" : list);
+  return ctx;
+}
+
 void* acl_egl_get_proc_address(const char* name) {
   if (g_mesa_egl_gpa == nullptr || name == nullptr)
     return nullptr;
@@ -1806,6 +1838,15 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
     // forwards other targets to Mesa.
     else if (std::strcmp(kEglForwardSyms[i], "eglCreateImageKHR") == 0)
       egl_b.fns[i] = reinterpret_cast<void*>(&acl_egl_create_image_khr);
+    // A refused context is logged with what was asked for (see above).
+    else if (std::strcmp(kEglForwardSyms[i], "eglCreateContext") == 0 &&
+             egl_b.fns[i] != nullptr) {
+      g_mesa_egl_create_context =
+          reinterpret_cast<decltype(g_mesa_egl_create_context)>(egl_b.fns[i]);
+      g_mesa_egl_get_error =
+          reinterpret_cast<int (*)()>(dlsym(megl, "eglGetError"));
+      egl_b.fns[i] = reinterpret_cast<void*>(&acl_egl_create_context);
+    }
   }
 
   // Phase 3: if the runtime supplied GL-session hooks, back the app's native
