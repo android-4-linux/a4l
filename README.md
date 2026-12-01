@@ -36,6 +36,8 @@ corpus row is a headless count from 2026-11-15.
 | Gems of War | Runs to its age check, which needs the Play Store |
 | F-Droid corpus (18 apps) | 15 reach layout |
 
+Sign-in by QR code or by email works. Sign-in through Google or Facebook has not been tested.
+
 By toolkit:
 
 - **Compose and Views** draw through Skia (Ganesh Vulkan) into a dma-buf, with no copy.
