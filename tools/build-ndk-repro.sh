@@ -352,6 +352,12 @@ Java_com_acl_ndktest_Main_openslesRecord(JNIEnv* e, jclass c) {
   fmt.bitsPerSample = fmt.containerSize = SL_PCMSAMPLEFORMAT_FIXED_16;
   if ((*engine)->CreateAudioRecorder(engine, &rec, &src, &snk, 3, ids, want_play)
       != SL_RESULT_SUCCESS || !rec) return -13;
+  // The configuration is there before Realize, where a voice app sets its preset.
+  SLAndroidConfigurationItf early = 0;
+  const SLuint32 voice = SL_ANDROID_RECORDING_PRESET_VOICE_COMMUNICATION;
+  if ((*rec)->GetInterface(rec, ANDROIDCONFIGURATION, &early) != SL_RESULT_SUCCESS || !early ||
+      (*early)->SetConfiguration(early, SL_ANDROID_KEY_RECORDING_PRESET, &voice, sizeof voice)
+      != SL_RESULT_SUCCESS) return -50;
   if ((*rec)->Realize(rec, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS) return -14;
   SLRecordItf record = 0; SLAndroidSimpleBufferQueueItf q = 0; SLAndroidConfigurationItf cfg = 0;
   if ((*rec)->GetInterface(rec, RECORD, &record) != SL_RESULT_SUCCESS ||
@@ -415,6 +421,7 @@ Java_com_acl_ndktest_Main_openslesPlay(JNIEnv* e, jclass c) {
   const SLInterfaceID name = *p##name
   NDKTEST_IID(ENGINE); NDKTEST_IID(PLAY); NDKTEST_IID(BUFFERQUEUE); NDKTEST_IID(VOLUME);
   NDKTEST_IID(EFFECTSEND); NDKTEST_IID(RECORD); NDKTEST_IID(ANDROIDEFFECTCAPABILITIES);
+  NDKTEST_IID(PLAYBACKRATE);
 #undef NDKTEST_IID
   if (!create) return -2;
   SLObjectItf eng = 0, mix = 0, pl = 0; SLEngineItf engine = 0;
@@ -439,7 +446,7 @@ Java_com_acl_ndktest_Main_openslesPlay(JNIEnv* e, jclass c) {
   SLDataSource src = {&loc, &fmt};
   SLDataLocator_OutputMix out = {SL_DATALOCATOR_OUTPUTMIX, mix};
   SLDataSink snk = {&out, 0};
-  const SLInterfaceID ids[3] = {BUFFERQUEUE, VOLUME, EFFECTSEND};
+  const SLInterfaceID ids[3] = {BUFFERQUEUE, VOLUME, PLAYBACKRATE};
   const SLboolean need_fx[3] = {SL_BOOLEAN_TRUE, SL_BOOLEAN_TRUE, SL_BOOLEAN_TRUE};
   const SLboolean want_fx[3] = {SL_BOOLEAN_TRUE, SL_BOOLEAN_TRUE, SL_BOOLEAN_FALSE};
   // An interface a player does not have: fatal when required, left out when not.
@@ -467,7 +474,24 @@ Java_com_acl_ndktest_Main_openslesPlay(JNIEnv* e, jclass c) {
       (*pl)->GetInterface(pl, BUFFERQUEUE, &q) != SL_RESULT_SUCCESS ||
       (*pl)->GetInterface(pl, VOLUME, &vol) != SL_RESULT_SUCCESS) return -12;
   if ((*pl)->GetInterface(pl, RECORD, &none) != SL_RESULT_FEATURE_UNSUPPORTED ||
-      (*pl)->GetInterface(pl, EFFECTSEND, &none) != SL_RESULT_FEATURE_UNSUPPORTED) return -13;
+      (*pl)->GetInterface(pl, EFFECTSEND, &none) != SL_RESULT_FEATURE_UNSUPPORTED ||
+      (*pl)->GetInterface(pl, PLAYBACKRATE, &none) != SL_RESULT_FEATURE_UNSUPPORTED) return -13;
+  // A player made with its effect send required, as Teams' calling engine makes each one:
+  // there is no effect to send to, and the direct level is kept.
+  {
+    SLObjectItf sp = 0; SLEffectSendItf send = 0; SLmillibel direct = 0;
+    const SLInterfaceID sids[2] = {BUFFERQUEUE, EFFECTSEND};
+    const SLboolean sneed[2] = {SL_BOOLEAN_TRUE, SL_BOOLEAN_TRUE};
+    if ((*engine)->CreateAudioPlayer(engine, &sp, &src, &snk, 2, sids, sneed)
+        != SL_RESULT_SUCCESS || !sp) return -51;
+    if ((*sp)->Realize(sp, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS ||
+        (*sp)->GetInterface(sp, EFFECTSEND, &send) != SL_RESULT_SUCCESS || !send) return -52;
+    if ((*send)->SetDirectLevel(send, -600) != SL_RESULT_SUCCESS ||
+        (*send)->GetDirectLevel(send, &direct) != SL_RESULT_SUCCESS || direct != -600 ||
+        (*send)->EnableEffectSend(send, mix, SL_BOOLEAN_TRUE, 0)
+        != SL_RESULT_PARAMETER_INVALID) return -53;
+    (*sp)->Destroy(sp);
+  }
 
   SLmillibel mb = 1; SLboolean muted = SL_BOOLEAN_TRUE;
   if ((*vol)->GetMaxVolumeLevel(vol, &mb) != SL_RESULT_SUCCESS || mb != 0) return -14;
