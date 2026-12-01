@@ -119,7 +119,7 @@ CHECKS = [
     " disconnected=true taken out=true",
     "SERVICE: window ids dialog true same true activity true other false",
     "SERVICE: overlay touch taken true/true at 0@10,12 1@10,12 above dismissed true"
-    " outside taken true dismissed true",
+    " outside taken true dismissed true beside a tooltip taken false",
     "SERVICE: popup at 300,200 dropdown at 300,250",
     "SERVICE: start-up window metrics=true session tokens=2/true router=1/true"
     " prefs applied, at on main",

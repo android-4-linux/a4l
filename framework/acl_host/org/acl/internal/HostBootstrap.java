@@ -5712,13 +5712,16 @@ public final class HostBootstrap {
         final android.view.View view;
         final android.graphics.Rect rect;
         final boolean touchable;     // not FLAG_NOT_TOUCHABLE
-        final boolean modal;         // not FLAG_NOT_TOUCH_MODAL: takes touches outside itself too
+        // Takes touches outside itself too: neither FLAG_NOT_TOUCH_MODAL nor FLAG_NOT_FOCUSABLE,
+        // which turns FLAG_NOT_TOUCH_MODAL on whether or not it is set. A PopupWindow is not
+        // focusable unless told to be; taken as modal, a tooltip took every touch on the screen.
+        final boolean modal;
         final boolean watchOutside;  // FLAG_WATCH_OUTSIDE_TOUCH: told of a touch that lands elsewhere
         final boolean focusable;     // not FLAG_NOT_FOCUSABLE: takes keys and typed text
         ShownOverlay(android.view.View v, android.graphics.Rect r, int flags) {
             view = v; rect = r;
             touchable = (flags & 0x10) == 0;
-            modal = (flags & 0x20) == 0;
+            modal = (flags & 0x20) == 0 && (flags & 0x8) == 0;
             watchOutside = (flags & 0x40000) != 0;
             focusable = (flags & 0x8) == 0;
         }

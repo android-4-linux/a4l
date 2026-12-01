@@ -1895,8 +1895,10 @@ public class Main extends Activity {
                 return true;
             }
         };
-        // Modal, as a PopupWindow is unless told otherwise, and dismissed by an outside touch.
+        // Modal, as a focusable PopupWindow is unless told otherwise, and dismissed by an
+        // outside touch.
         final android.widget.PopupWindow menu = new android.widget.PopupWindow(under, 100, 50);
+        menu.setFocusable(true);
         menu.setOutsideTouchable(true);
         menu.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
         // Above it and beside it: not modal, and watching for touches outside itself.
@@ -1933,13 +1935,35 @@ public class Main extends Activity {
                             rest = t.toString();
                         }
                         final String outside = rest;
+                        // A PopupWindow left as it comes is not focusable, and so not modal
+                        // either (FLAG_NOT_FOCUSABLE turns FLAG_NOT_TOUCH_MODAL on): a touch
+                        // beside it goes to the window under it. a4l gave it every touch, and
+                        // a tooltip over Zoom's home screen took all of them.
+                        final android.widget.PopupWindow tip =
+                                new android.widget.PopupWindow(new android.view.View(Main.this), 120, 40);
                         main.postDelayed(new Runnable() {
                             @Override public void run() {
-                                log("overlay touch " + lower + " above dismissed " + aboveGone
-                                        + " " + outside + " dismissed " + !menu.isShowing());
-                                if (submenu.isShowing()) submenu.dismiss();
-                                if (menu.isShowing()) menu.dismiss();
-                                next();
+                                tip.showAtLocation(decor, android.view.Gravity.NO_GRAVITY, 300, 200);
+                                main.postDelayed(new Runnable() {
+                                    @Override public void run() {
+                                        String beside;
+                                        try {
+                                            final boolean down = routeTouch(
+                                                    android.view.MotionEvent.ACTION_DOWN, 900, 900);
+                                            routeTouch(android.view.MotionEvent.ACTION_UP, 900, 900);
+                                            beside = "beside a tooltip taken " + down;
+                                        } catch (Throwable t) {
+                                            beside = t.toString();
+                                        }
+                                        log("overlay touch " + lower + " above dismissed " + aboveGone
+                                                + " " + outside + " dismissed " + !menu.isShowing()
+                                                + " " + beside);
+                                        if (submenu.isShowing()) submenu.dismiss();
+                                        if (menu.isShowing()) menu.dismiss();
+                                        if (tip.isShowing()) tip.dismiss();
+                                        next();
+                                    }
+                                }, 300);
                             }
                         }, 300);
                     }
