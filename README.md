@@ -80,6 +80,7 @@ allocates no buffer at all -- Mesa renders and commits a4l's own `wl_surface` in
   (AOSP-down, not GPL-across).
 - [`docs/clean-room.md`](docs/clean-room.md) — the clean-room protocol and current posture.
 - [`docs/adr/`](docs/adr/) — architecture decision records.
+- [`docs/README.md`](docs/README.md) — an index of everything else under `docs/`.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — SPDX + provenance + DCO requirements.
 
 ## Build
