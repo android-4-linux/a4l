@@ -5075,6 +5075,10 @@ void* BionicRuntime::load_library(const char* abs_path,
       ver = reinterpret_cast<jint (*)(JavaVM*, void*)>(onload)(wvm, nullptr);
     }
     if (ver == JNI_ERR || ver < JNI_VERSION_1_2) {
+      // The app sees only an UnsatisfiedLinkError; name the library and what
+      // its JNI_OnLoad returned here.
+      log::w(kTag, "{}: JNI_OnLoad returned {:#x}, which rejects the VM",
+             abs_path, static_cast<unsigned>(ver));
       if (error)
         *error = "JNI_OnLoad rejected the VM";
       return nullptr;
