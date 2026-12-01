@@ -124,6 +124,8 @@ std::string flatten(const std::map<std::string, std::string>& params) {
   return out;
 }
 
+#if ACL_HAVE_LIBCAMERA
+// What a camera opened through libcamera says it can do; nothing without it.
 namespace {
 
 std::string size_text(unsigned w, unsigned h) {
@@ -232,6 +234,7 @@ std::map<std::string, std::string> defaults(const Caps& c) {
 }
 
 }  // namespace
+#endif  // ACL_HAVE_LIBCAMERA
 
 struct Session::Impl {
 #if ACL_HAVE_LIBCAMERA
