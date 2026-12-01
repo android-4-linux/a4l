@@ -1,0 +1,67 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Provenance: original a4l release notes. No GPL-3.0 sources. -->
+
+# Changelog
+
+Releases are source only. Each is a tag on `main`.
+
+## 0.1.0 - 2026-12-01
+
+The first release. a4l runs an unmodified Android app as a native Wayland client: its DEX on
+real ART, in one glibc process with a4l's native core and the app's own NDK libraries, on the
+compositor the system already runs. No emulator, no Android image, no binder.
+
+Built from 362 merged pull requests since 2026-07-09. The test suite is 135 tests.
+
+### Hosts
+
+- x86-64, on a desktop compositor (GNOME's, or Weston).
+- arm64, with the glibc host ART from `tools/aosp/glibc-arm64`: Raspberry Pi 4 and 5, under
+  Weston or cage.
+- An ivi-shell compositor, with `--ivi-surface-id`.
+
+### What runs
+
+The README's table is the record, with the date each was seen. In short: Sonos, Pandora,
+Spotify and its Android Automotive build, WhatsApp, Telegram, Microsoft Teams, Waze, Zwift,
+Trailforks and SuperTuxKart 1.5 run; of 18 F-Droid apps run headless, 17 reach layout.
+
+### What an app gets
+
+- **Drawing.** Compose and Views through Skia (Ganesh Vulkan) into a dma-buf with no copy.
+  Flutter on an unmodified engine. Chromium WebView. Video in a `SurfaceView` on a subsurface.
+  Native GL (`GLSurfaceView`, SDL2, Unity, libGDX) through Mesa, and a GL view under an app's
+  other views.
+- **Native code.** The app's bionic libraries load in process through AOSP's linker, against
+  a4l's own `libandroid.so`, EGL, GLES, OpenSL ES, AAudio and media NDK.
+- **The desktop.** Notifications, media controls (MPRIS), links and sign-in pages, the
+  clipboard, the keyring, the host's time zone, locale and color scheme.
+- **Devices.** Audio through PipeWire or ALSA, hardware video decode (V4L2, VA-API), cameras
+  through libcamera, location through GeoClue or gpsd, networking, Bluetooth through BlueZ.
+- **Packages.** APKs and app bundles (`.apkm`, `.apks`, `.xapk`), signature checks (v2, v3,
+  v3.1), a boot image for the framework, and an app's code compiled with its baseline profile.
+
+### Not in this release
+
+- Google Play services and the Play Store. An app that needs them stops where it asks.
+- More than one app at a time, with Binder between them.
+- Confinement of an app's native code. APK signatures are checked, and required only with
+  `--verify=require` or `--signer`. See `SECURITY.md`.
+- An on-screen keyboard. Typing needs a keyboard.
+- Sign-in through Google or Facebook has not been tested; QR code and email sign-in work.
+
+### Known limits
+
+- A real app needs `ACL_PRESENT_GPU=1`; the default `wl_shm` path shows only a4l's own bitmap.
+- The app's density is read once at start and does not follow a window moved to an output with
+  another scale (#397). `ACL_DENSITY_DPI` sets it.
+- A plain `SurfaceView` is taken for a video view. An app that draws GL into one (a Mapbox
+  map) needs `ACL_SURFACEVIEW=plane`.
+- An app laid out for a phone looks wrong in a window that is not phone shaped. Size the
+  window, or the output, to the shape the app expects.
+- An app that checks its own integrity will usually refuse to start.
+
+### Building
+
+Meson, C++23. Needs a host ART build from an AOSP tree at the tag in
+`third_party/aosp/METADATA` (android-13.0.0_r84); the README's quick start has the steps.

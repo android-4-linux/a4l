@@ -14,9 +14,10 @@ out not to be, you will get the reasoning rather than silence.
 
 ## What is supported
 
-`main`. There are no tagged releases and no published binaries yet, so there is nothing older to
-patch and no backport branch. A report against a commit that is no longer in `main` will be
-assessed against `main`.
+`main` and the latest tagged release. Releases are source only: there are no published binaries.
+A fix lands on `main` and goes out in the next release; there is no backport branch. A report
+against an older release, or a commit that is no longer in `main`, will be assessed against
+`main`.
 
 ## Posture you should know before reporting
 

@@ -4,7 +4,7 @@ project(
   'a4l',
   'cpp',
   'c',   # only for scanner-generated protocol glue in the wm/ test compositor
-  version : '0.0.0',
+  version : '0.1.0',
   license : 'Apache-2.0',
   meson_version : '>= 1.3.0',
   default_options : [
