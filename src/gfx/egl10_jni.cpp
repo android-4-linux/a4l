@@ -126,15 +126,9 @@ jlong _eglCreateWindowSurface(JNIEnv* e,
     throw_iae(e, "eglCreateWindowSurface: null Surface");
     return 0;
   }
-  if (g_hooks.create_window_surface == nullptr) {
-    log::w(kTag,
-           "eglCreateWindowSurface: no acl Surface->wl_surface hook (Stage 3)");
-    return reinterpret_cast<jlong>(EGL_NO_SURFACE);
-  }
   const std::vector<EGLint> a = attribs_of(e, attrib_list);
-  EGLSurface s = g_hooks.create_window_surface(
-      e, native_window, get_config(e, config), a.data(), g_hooks.user);
-  return reinterpret_cast<jlong>(s);
+  return reinterpret_cast<jlong>(egl_app_create_window_surface(
+      e, native_window, get_config(e, config), a.data()));
 }
 
 // ── passthroughs to host Mesa libEGL
@@ -198,43 +192,14 @@ jboolean _eglChooseConfig(JNIEnv* e,
   }
   const std::vector<EGLint> a = attribs_of(e, attrib_list);
   const jint want = configs != nullptr && config_size > 0 ? config_size : 0;
-  // Mesa is asked for more configs than the app wants, so that the ordering
-  // below can put one a gbm window can be made for first even for an app
-  // that asks for a single config.
-  constexpr EGLint kAskAtLeast = 128;
-  const EGLint ask = want > 0 ? std::max<EGLint>(want, kAskAtLeast) : 0;
-  std::vector<EGLConfig> native(static_cast<std::size_t>(ask));
+  std::vector<EGLConfig> native(static_cast<std::size_t>(want));
   EGLint num = 0;
-  EGLBoolean ok = eglChooseConfig(get_display(e, display), a.data(),
-                                  ask > 0 ? native.data() : nullptr, ask, &num);
-  // An engine that renders offscreen first (Godot's, which Waze draws its map
-  // with) asks for a pbuffer config. On Android one config serves a window
-  // and a pbuffer; Mesa's gbm platform has window configs only. Where nothing
-  // matched and a pbuffer was asked for, ask again for a window config: the
-  // pbuffer the app goes on to make is an offscreen window (see
-  // _eglCreatePbufferSurface).
-  if (ok == EGL_TRUE && num == 0 &&
-      g_hooks.create_offscreen_surface != nullptr) {
-    const std::vector<int> retry =
-        egl_surface_type_swapped(a.data(), EGL_PBUFFER_BIT, EGL_WINDOW_BIT);
-    if (!retry.empty()) {
-      ok = eglChooseConfig(get_display(e, display), retry.data(),
-                           ask > 0 ? native.data() : nullptr, ask, &num);
-      static std::once_flag logged;
-      if (ok == EGL_TRUE && num > 0) {
-        std::call_once(logged, [] {
-          log::i(kTag,
-                 "eglChooseConfig: no pbuffer configs on this display; "
-                 "answering with a window config");
-        });
-      }
-    }
-  }
-  if (ok == EGL_TRUE && configs != nullptr) {
-    order_window_configs(get_display(e, display), native.data(),
-                         std::min(num, ask));
-    num = std::min<EGLint>(num, want);  // what the app is handed
-  }
+  const EGLBoolean ok =
+      egl_app_choose_config(get_display(e, display), a.data(),
+                            want > 0 ? native.data() : nullptr, want, &num);
+  // An array with no room is handed nothing.
+  if (ok == EGL_TRUE && configs != nullptr && want == 0)
+    num = 0;
   if (num_config != nullptr)
     e->SetIntArrayRegion(num_config, 0, 1, &num);
   if (ok == EGL_TRUE && configs != nullptr) {
@@ -350,30 +315,8 @@ jlong _eglCreatePbufferSurface(JNIEnv* e,
     return 0;
   }
   const std::vector<EGLint> a = attribs_of(e, attrib_list);
-  // A config that cannot make a pbuffer is one eglChooseConfig answered a
-  // pbuffer request with (above): the surface is an offscreen window.
-  EGLint surface_type = 0;
-  if (g_hooks.create_offscreen_surface != nullptr &&
-      eglGetConfigAttrib(get_display(e, display), get_config(e, config),
-                         EGL_SURFACE_TYPE, &surface_type) == EGL_TRUE &&
-      (surface_type & EGL_PBUFFER_BIT) == 0) {
-    // A pbuffer's size defaults to 0 x 0; a window has to have some.
-    int width = 1, height = 1;
-    for (std::size_t i = 0; i + 1 < a.size() && a[i] != EGL_NONE; i += 2) {
-      if (a[i] == EGL_WIDTH && a[i + 1] > 0)
-        width = a[i + 1];
-      else if (a[i] == EGL_HEIGHT && a[i + 1] > 0)
-        height = a[i + 1];
-    }
-    const EGLSurface offscreen = g_hooks.create_offscreen_surface(
-        get_display(e, display), get_config(e, config), width, height,
-        g_hooks.user);
-    remember_offscreen_surface(offscreen);
-    return reinterpret_cast<jlong>(offscreen);
-  }
-  EGLSurface s = eglCreatePbufferSurface(get_display(e, display),
-                                         get_config(e, config), a.data());
-  return reinterpret_cast<jlong>(s);
+  return reinterpret_cast<jlong>(egl_app_create_pbuffer(
+      get_display(e, display), get_config(e, config), a.data()));
 }
 void _eglCreatePixmapSurface(JNIEnv* e,
                              jobject,
@@ -441,54 +384,11 @@ jboolean _eglMakeCurrent(JNIEnv* e,
   EGLSurface d = get_surface(e, draw);
   EGLSurface r = get_surface(e, read);
   EGLContext c = get_context(e, context);
-  // A SurfaceTexture producer surface: the app renders it in NATIVE GL (on the
-  // bionic-%fs donor), so bind the context on THAT donor %fs — else the native
-  // GL has no current context. Mark the thread donor-routed so GLUtils uploads
-  // textures on the same donor. The same for an offscreen surface made for a
-  // pbuffer: an engine that sets EGL up here and then draws in native code
-  // (Godot in Waze) otherwise compiles its shaders with no context. And a
-  // thread that is routed stays routed, so that a later bind or unbind
-  // replaces the context where native GL looks for it.
-  const bool st_surface = g_hooks.is_surfacetexture_surface != nullptr &&
-                          d != EGL_NO_SURFACE &&
-                          g_hooks.is_surfacetexture_surface(d, g_hooks.user);
-  if (st_surface || is_offscreen_surface(d) || acl_gl_donor_route_get() != 0) {
-    AclMakeCurrentArgs a{dpy, d, r, c, EGL_FALSE};
-    acl_gl_run_on_donor(
-        +[](void* p) {
-          auto* a = static_cast<AclMakeCurrentArgs*>(p);
-          a->ok = eglMakeCurrent(a->dpy, a->draw, a->read, a->ctx);
-        },
-        &a);
-    // Once per thread: each call that sets it takes a slot of the table.
-    if (a.ok == EGL_TRUE && acl_gl_donor_route_get() == 0)
-      acl_gl_donor_route_set(1);
-    return to_jbool(a.ok);
-  }
-  return to_jbool(eglMakeCurrent(dpy, d, r, c));
+  return to_jbool(egl_app_make_current(dpy, d, r, c));
 }
 jboolean _eglSwapBuffers(JNIEnv* e, jobject, jobject display, jobject surface) {
-  EGLSurface s = get_surface(e, surface);
-  // A TextureView SurfaceTexture producer window: read back + route the frame
-  // to the consumer + swap, inside the hook (the hook runs the eglSwapBuffers
-  // itself on the app's native-GL donor %fs).
-  if (g_hooks.swap_surfacetexture != nullptr &&
-      g_hooks.swap_surfacetexture(s, g_hooks.user))
-    return JNI_TRUE;
-  // On a thread whose context is bound on the donor, the swap has to be made
-  // there too: Mesa swaps the surface that is current where it is called.
-  if (acl_gl_donor_route_get() != 0) {
-    AclSwapArgs a{get_display(e, display), s, EGL_FALSE};
-    acl_gl_run_on_donor(
-        +[](void* p) {
-          auto* a = static_cast<AclSwapArgs*>(p);
-          a->ok = eglSwapBuffers(a->dpy, a->surface);
-        },
-        &a);
-    return to_jbool(a.ok);
-  }
-  // Mesa's Wayland WSI attaches/commits/throttles a4l's wl_surface here.
-  return to_jbool(eglSwapBuffers(get_display(e, display), s));
+  return to_jbool(
+      egl_app_swap_buffers(get_display(e, display), get_surface(e, surface)));
 }
 jboolean _eglDestroyContext(JNIEnv* e,
                             jobject,
@@ -501,11 +401,8 @@ jboolean _eglDestroySurface(JNIEnv* e,
                             jobject,
                             jobject display,
                             jobject surface) {
-  forget_offscreen_surface(get_surface(e, surface));
-  if (g_hooks.surface_destroyed != nullptr)
-    g_hooks.surface_destroyed(get_surface(e, surface), g_hooks.user);
-  return to_jbool(
-      eglDestroySurface(get_display(e, display), get_surface(e, surface)));
+  return to_jbool(egl_app_destroy_surface(get_display(e, display),
+                                          get_surface(e, surface)));
 }
 jstring _eglQueryString(JNIEnv* e, jobject, jobject display, jint name) {
   const char* s = eglQueryString(get_display(e, display), name);
@@ -598,6 +495,182 @@ const JNINativeMethod kMethods[] = {
      reinterpret_cast<void*>(_eglGetCurrentSurface)},
 };
 }  // namespace
+
+namespace {
+// The displays egl_app_peek_display has handed out: one or two in a run.
+std::mutex g_app_display_mutex;
+std::vector<EGLDisplay> g_app_displays;
+}  // namespace
+
+EGLDisplay egl_app_peek_display() {
+  const EGLDisplay d = g_hooks.peek_display != nullptr
+                           ? g_hooks.peek_display(g_hooks.user)
+                           : EGL_NO_DISPLAY;
+  if (d != EGL_NO_DISPLAY) {
+    const std::lock_guard<std::mutex> lock(g_app_display_mutex);
+    if (std::find(g_app_displays.begin(), g_app_displays.end(), d) ==
+        g_app_displays.end())
+      g_app_displays.push_back(d);
+  }
+  return d;
+}
+
+bool egl_app_owns_display(EGLDisplay display) {
+  if (display == EGL_NO_DISPLAY)
+    return false;
+  const std::lock_guard<std::mutex> lock(g_app_display_mutex);
+  return std::find(g_app_displays.begin(), g_app_displays.end(), display) !=
+         g_app_displays.end();
+}
+
+EGLBoolean egl_app_choose_config(EGLDisplay display,
+                                 const EGLint* attribs,
+                                 EGLConfig* out,
+                                 EGLint want,
+                                 EGLint* num_out) {
+  if (out == nullptr || want < 0)
+    want = 0;
+  // Mesa is asked for more configs than the app wants, so that the ordering
+  // below can put one a gbm window can be made for first even for an app
+  // that asks for a single config.
+  constexpr EGLint kAskAtLeast = 128;
+  const EGLint ask = want > 0 ? std::max<EGLint>(want, kAskAtLeast) : 0;
+  std::vector<EGLConfig> native(static_cast<std::size_t>(ask));
+  EGLint num = 0;
+  EGLBoolean ok = eglChooseConfig(display, attribs,
+                                  ask > 0 ? native.data() : nullptr, ask, &num);
+  // An engine that renders offscreen first (Godot's, which Waze draws its map
+  // with) asks for a pbuffer config. On Android one config serves a window
+  // and a pbuffer; Mesa's gbm platform has window configs only. Where nothing
+  // matched and a pbuffer was asked for, ask again for a window config: the
+  // pbuffer the app goes on to make is an offscreen window (see
+  // egl_app_create_pbuffer).
+  if (ok == EGL_TRUE && num == 0 && attribs != nullptr &&
+      g_hooks.create_offscreen_surface != nullptr) {
+    const std::vector<int> retry =
+        egl_surface_type_swapped(attribs, EGL_PBUFFER_BIT, EGL_WINDOW_BIT);
+    if (!retry.empty()) {
+      ok = eglChooseConfig(display, retry.data(),
+                           ask > 0 ? native.data() : nullptr, ask, &num);
+      static std::once_flag logged;
+      if (ok == EGL_TRUE && num > 0) {
+        std::call_once(logged, [] {
+          log::i(kTag,
+                 "eglChooseConfig: no pbuffer configs on this display; "
+                 "answering with a window config");
+        });
+      }
+    }
+  }
+  if (ok == EGL_TRUE && want > 0) {
+    order_window_configs(display, native.data(), std::min(num, ask));
+    num = std::min<EGLint>(num, want);  // what the app is handed
+    std::copy_n(native.begin(), num, out);
+  }
+  if (num_out != nullptr)
+    *num_out = num;
+  return ok;
+}
+
+EGLSurface egl_app_create_pbuffer(EGLDisplay display,
+                                  EGLConfig config,
+                                  const EGLint* attribs) {
+  // A config that cannot make a pbuffer is one eglChooseConfig answered a
+  // pbuffer request with (above): the surface is an offscreen window.
+  EGLint surface_type = 0;
+  if (g_hooks.create_offscreen_surface != nullptr &&
+      eglGetConfigAttrib(display, config, EGL_SURFACE_TYPE, &surface_type) ==
+          EGL_TRUE &&
+      (surface_type & EGL_PBUFFER_BIT) == 0) {
+    // A pbuffer's size defaults to 0 x 0; a window has to have some.
+    int width = 1, height = 1;
+    for (const EGLint* a = attribs; a != nullptr && a[0] != EGL_NONE; a += 2) {
+      if (a[0] == EGL_WIDTH && a[1] > 0)
+        width = a[1];
+      else if (a[0] == EGL_HEIGHT && a[1] > 0)
+        height = a[1];
+    }
+    const EGLSurface offscreen = g_hooks.create_offscreen_surface(
+        display, config, width, height, g_hooks.user);
+    remember_offscreen_surface(offscreen);
+    return offscreen;
+  }
+  return eglCreatePbufferSurface(display, config, attribs);
+}
+
+EGLSurface egl_app_create_window_surface(JNIEnv* env,
+                                         jobject surface,
+                                         EGLConfig config,
+                                         const EGLint* attribs) {
+  if (g_hooks.create_window_surface == nullptr) {
+    log::w(kTag,
+           "eglCreateWindowSurface: no acl Surface->wl_surface hook (Stage 3)");
+    return EGL_NO_SURFACE;
+  }
+  return g_hooks.create_window_surface(env, surface, config, attribs,
+                                       g_hooks.user);
+}
+
+EGLBoolean egl_app_make_current(EGLDisplay dpy,
+                                EGLSurface d,
+                                EGLSurface r,
+                                EGLContext c) {
+  // A SurfaceTexture producer surface: the app renders it in NATIVE GL (on the
+  // bionic-%fs donor), so bind the context on THAT donor %fs — else the native
+  // GL has no current context. Mark the thread donor-routed so GLUtils uploads
+  // textures on the same donor. The same for an offscreen surface made for a
+  // pbuffer: an engine that sets EGL up here and then draws in native code
+  // (Godot in Waze) otherwise compiles its shaders with no context. And a
+  // thread that is routed stays routed, so that a later bind or unbind
+  // replaces the context where native GL looks for it.
+  const bool st_surface = g_hooks.is_surfacetexture_surface != nullptr &&
+                          d != EGL_NO_SURFACE &&
+                          g_hooks.is_surfacetexture_surface(d, g_hooks.user);
+  if (st_surface || is_offscreen_surface(d) || acl_gl_donor_route_get() != 0) {
+    AclMakeCurrentArgs a{dpy, d, r, c, EGL_FALSE};
+    acl_gl_run_on_donor(
+        +[](void* p) {
+          auto* a = static_cast<AclMakeCurrentArgs*>(p);
+          a->ok = eglMakeCurrent(a->dpy, a->draw, a->read, a->ctx);
+        },
+        &a);
+    // Once per thread: each call that sets it takes a slot of the table.
+    if (a.ok == EGL_TRUE && acl_gl_donor_route_get() == 0)
+      acl_gl_donor_route_set(1);
+    return a.ok;
+  }
+  return eglMakeCurrent(dpy, d, r, c);
+}
+
+EGLBoolean egl_app_swap_buffers(EGLDisplay display, EGLSurface s) {
+  // A TextureView SurfaceTexture producer window: read back + route the frame
+  // to the consumer + swap, inside the hook (the hook runs the eglSwapBuffers
+  // itself on the app's native-GL donor %fs).
+  if (g_hooks.swap_surfacetexture != nullptr &&
+      g_hooks.swap_surfacetexture(s, g_hooks.user))
+    return EGL_TRUE;
+  // On a thread whose context is bound on the donor, the swap has to be made
+  // there too: Mesa swaps the surface that is current where it is called.
+  if (acl_gl_donor_route_get() != 0) {
+    AclSwapArgs a{display, s, EGL_FALSE};
+    acl_gl_run_on_donor(
+        +[](void* p) {
+          auto* a = static_cast<AclSwapArgs*>(p);
+          a->ok = eglSwapBuffers(a->dpy, a->surface);
+        },
+        &a);
+    return a.ok;
+  }
+  // Mesa's Wayland WSI attaches/commits/throttles a4l's wl_surface here.
+  return eglSwapBuffers(display, s);
+}
+
+EGLBoolean egl_app_destroy_surface(EGLDisplay display, EGLSurface surface) {
+  forget_offscreen_surface(surface);
+  if (g_hooks.surface_destroyed != nullptr)
+    g_hooks.surface_destroyed(surface, g_hooks.user);
+  return eglDestroySurface(display, surface);
+}
 
 jint register_egl10(JNIEnv* env, const AclEgl10Hooks& hooks) {
   g_hooks = hooks;

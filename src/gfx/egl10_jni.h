@@ -79,8 +79,49 @@ struct AclEgl10Hooks {
   // next. A window a4l made for the app gives the handle up here (see
   // GlWindow::surrender_egl_surface).
   void (*surface_destroyed)(void* egl_surface, void* user) = nullptr;
+  // The display an app's window surface can be made on, without waiting for
+  // one: the GL present session's when it is up, or the fallback device's
+  // when the app has a GL view on the plane under its view tree.
+  // EGL_NO_DISPLAY when the app has neither. android.opengl.EGL14 asks this
+  // for EGL_DEFAULT_DISPLAY; it is used offscreen too, by code that must not
+  // be held up or moved to a4l's device when there is no window to draw.
+  EGLDisplay (*peek_display)(void* user) = nullptr;
   void* user = nullptr;
 };
+
+// What both of Java's EGL interfaces need of a4l: EGLImpl (EGL10) and
+// android.opengl.EGL14 call these with the handles their wrapper objects
+// hold. Each passes through to Mesa except where a4l's own surfaces come in.
+
+// peek_display's answer, remembered so egl_app_owns_display knows it later.
+EGLDisplay egl_app_peek_display();
+// Whether `display` is one egl_app_peek_display handed out.
+bool egl_app_owns_display(EGLDisplay display);
+// eglChooseConfig into `out` (room for `want`; null or 0 only counts). On a
+// display with no pbuffer configs a pbuffer request is answered with window
+// configs, and the configs a4l can make a window for come first.
+EGLBoolean egl_app_choose_config(EGLDisplay display,
+                                 const EGLint* attribs,
+                                 EGLConfig* out,
+                                 EGLint want,
+                                 EGLint* num);
+// eglCreatePbufferSurface; an offscreen window where `config` has no pbuffer.
+EGLSurface egl_app_create_pbuffer(EGLDisplay display,
+                                  EGLConfig config,
+                                  const EGLint* attribs);
+// eglCreateWindowSurface on an android.view.Surface.
+EGLSurface egl_app_create_window_surface(JNIEnv* env,
+                                         jobject surface,
+                                         EGLConfig config,
+                                         const EGLint* attribs);
+// eglMakeCurrent, eglSwapBuffers and eglDestroySurface, each made where the
+// app's native GL looks for the context when the surface is one a4l made.
+EGLBoolean egl_app_make_current(EGLDisplay display,
+                                EGLSurface draw,
+                                EGLSurface read,
+                                EGLContext context);
+EGLBoolean egl_app_swap_buffers(EGLDisplay display, EGLSurface surface);
+EGLBoolean egl_app_destroy_surface(EGLDisplay display, EGLSurface surface);
 
 // Register the EGLImpl natives on com.google.android.gles_jni.EGLImpl, storing
 // `hooks`. Returns JNI_OK on success. Called from the runtime at VM boot once

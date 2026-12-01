@@ -212,6 +212,16 @@ struct GlPresentSession {
   std::mutex split_swap_mtx;
 };
 GlPresentSession g_gl_session;
+
+// Whether the app is on the View-tree present: its views are drawn to the
+// toplevel, and a GL view of its own is a plane under them (GlPlane). Set
+// when that present opens. A GL session can exist all the same: native EGL
+// that starts before the present is chosen, a WebView's, gets one made in
+// place (see nhooks.get_display).
+bool acl_view_tree_present() {
+  std::lock_guard<std::mutex> lk(g_gl_session.mtx);
+  return g_gl_session.no_gl_session;
+}
 // The headless gbm GL device: a4l's fallback for GL that isn't a GLSurfaceView
 // on the toplevel wl_surface — the checkGL20 probe, and the offscreen producer
 // for a TextureView's SurfaceTexture. Lazily created on first use (non-GL apps
@@ -8975,7 +8985,11 @@ class ArtVm final : public JniVm {
       // created on the SAME device as its window surface (else eglMakeCurrent
       // EGL_BAD_MATCH). The main thread's checkGL20 probe never blocks (present
       // only runs after onCreate) — it takes the headless gbm fallback below.
-      if (std::this_thread::get_id() != g_gl_main_thread) {
+      if (acl_view_tree_present()) {
+        // The app's views are what is on the toplevel. A session a library's
+        // own EGL made in place before the present was chosen (a WebView's
+        // start-up does) is not where this app's GL view draws.
+      } else if (std::this_thread::get_id() != g_gl_main_thread) {
         std::unique_lock<std::mutex> lk(g_gl_session.mtx);
         // Wake as soon as EITHER a GLSurfaceView session is published (ready)
         // OR a4l commits to Skia present (no_gl_session) — the latter means no
@@ -8994,6 +9008,24 @@ class ArtVm final : public JniVm {
       gfx::GlDevice* gbm = acl_fallback_gbm_device();
       return gbm ? static_cast<EGLDisplay>(gbm->egl_display()) : EGL_NO_DISPLAY;
     };
+    hooks.peek_display = [](void*) -> EGLDisplay {
+      {
+        // An app on the View-tree present has no GL window on its toplevel,
+        // whatever session a library's own EGL set up before the present was
+        // chosen (acl_view_tree_present).
+        std::lock_guard<std::mutex> lk(g_gl_session.mtx);
+        if (!g_gl_session.no_gl_session && g_gl_session.ready &&
+            g_gl_session.device != nullptr)
+          return static_cast<EGLDisplay>(g_gl_session.device->egl_display());
+      }
+      // A GL view under the view tree: its window is made on the fallback
+      // device (make_gl_plane_surface).
+      if (g_gl_plane.w.load() > 0 && g_gl_plane.h.load() > 0) {
+        if (gfx::GlDevice* gbm = acl_fallback_gbm_device())
+          return static_cast<EGLDisplay>(gbm->egl_display());
+      }
+      return EGL_NO_DISPLAY;
+    };
     hooks.create_window_surface = [](JNIEnv*, jobject, EGLConfig config,
                                      const EGLint*, void*) -> EGLSurface {
       // Route (a): the app's GLThread asks for a window surface on its
@@ -9001,7 +9033,7 @@ class ArtVm final : public JniVm {
       // surface = the toplevel wl_surface. Ignore the native_window jobject
       // identity and back it with the session's toplevel. Pass the app's chosen
       // `config` so the surface matches its context (eglMakeCurrent).
-      if (g_gl_session.device == nullptr ||
+      if (acl_view_tree_present() || g_gl_session.device == nullptr ||
           (g_gl_session.wl_surface == nullptr && !g_gl_session.split)) {
         // No GL present session: the app is on the View-tree present, and
         // the surface is a SurfaceView's that sits under its other views.

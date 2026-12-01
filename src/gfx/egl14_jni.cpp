@@ -19,6 +19,7 @@
 #include <cstring>
 #include <mutex>
 #include <vector>
+#include "gfx/egl10_jni.h"  // egl_app_*: a4l's side of an app's EGL
 #include "log/log.h"
 
 namespace acl::gfx {
@@ -165,9 +166,17 @@ EGLDisplay default_display() {
   return chosen;
 }
 
+// EGL_DEFAULT_DISPLAY for an app that has somewhere to draw a window, a GL
+// present session or a GL view under its view tree, is the display that
+// window can be made on: a map view's renderer (Mapbox) sets its context up
+// here and then asks for a window surface on the view's Surface. An app with
+// neither keeps default_display, as before.
 EGLDisplay display_for(intptr_t id) {
-  return id == 0 ? default_display()
-                 : eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(id));
+  if (id != 0)
+    return eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(id));
+  if (const EGLDisplay app = egl_app_peek_display(); app != EGL_NO_DISPLAY)
+    return app;
+  return default_display();
 }
 
 jobject JNICALL EGL14_eglGetDisplayInt(JNIEnv* e, jclass, jint id) {
@@ -195,6 +204,9 @@ jboolean JNICALL EGL14_eglInitialize(JNIEnv* e,
   return r == EGL_TRUE;
 }
 jboolean JNICALL EGL14_eglTerminate(JNIEnv* e, jclass, jobject dpy) {
+  // a4l's device owns its display; the app's terminate does not end it.
+  if (egl_app_owns_display(from_handle(e, g_dpy_get, dpy)))
+    return JNI_TRUE;
   return eglTerminate(from_handle(e, g_dpy_get, dpy)) == EGL_TRUE;
 }
 jstring JNICALL EGL14_eglQueryString(JNIEnv* e,
@@ -217,11 +229,18 @@ jboolean JNICALL EGL14_eglChooseConfig(JNIEnv* e,
                                        jint no) {
   EGLint* a =
       attribs != nullptr ? e->GetIntArrayElements(attribs, nullptr) : nullptr;
+  if (configSize < 0)
+    configSize = 0;
   EGLConfig* c = configs != nullptr ? new EGLConfig[configSize] : nullptr;
   EGLint n = 0;
+  // On a4l's display the configs are chosen and ordered as EGL10's are.
   EGLBoolean r =
-      eglChooseConfig(from_handle(e, g_dpy_get, dpy),
-                      a != nullptr ? a + ao : nullptr, c, configSize, &n);
+      egl_app_owns_display(from_handle(e, g_dpy_get, dpy))
+          ? egl_app_choose_config(from_handle(e, g_dpy_get, dpy),
+                                  a != nullptr ? a + ao : nullptr, c,
+                                  configSize, &n)
+          : eglChooseConfig(from_handle(e, g_dpy_get, dpy),
+                            a != nullptr ? a + ao : nullptr, c, configSize, &n);
   // An app asks for a window config and then makes a pbuffer on it (media3's
   // placeholder surface does): on Android one config serves both. Mesa's
   // surfaceless platform has no window configs. Where nothing matched and a
@@ -309,10 +328,12 @@ jobject JNICALL EGL14_eglCreatePbufferSurface(JNIEnv* e,
                                               jint ao) {
   EGLint* a =
       attribs != nullptr ? e->GetIntArrayElements(attribs, nullptr) : nullptr;
-  EGLSurface s = eglCreatePbufferSurface(
-      from_handle(e, g_dpy_get, dpy),
-      static_cast<EGLConfig>(from_handle(e, g_cfg_get, cfg)),
-      a != nullptr ? a + ao : nullptr);
+  const EGLDisplay d = from_handle(e, g_dpy_get, dpy);
+  const auto config = static_cast<EGLConfig>(from_handle(e, g_cfg_get, cfg));
+  const EGLint* list = a != nullptr ? a + ao : nullptr;
+  EGLSurface s = egl_app_owns_display(d)
+                     ? egl_app_create_pbuffer(d, config, list)
+                     : eglCreatePbufferSurface(d, config, list);
   if (a != nullptr)
     e->ReleaseIntArrayElements(attribs, a, JNI_ABORT);
   return to_handle(e, g_sur_cls, g_sur_ctor, s);
@@ -321,9 +342,10 @@ jboolean JNICALL EGL14_eglDestroySurface(JNIEnv* e,
                                          jclass,
                                          jobject dpy,
                                          jobject sur) {
-  return eglDestroySurface(from_handle(e, g_dpy_get, dpy),
-                           static_cast<EGLSurface>(
-                               from_handle(e, g_sur_get, sur))) == EGL_TRUE;
+  const EGLDisplay d = from_handle(e, g_dpy_get, dpy);
+  const auto s = static_cast<EGLSurface>(from_handle(e, g_sur_get, sur));
+  return (egl_app_owns_display(d) ? egl_app_destroy_surface(d, s)
+                                  : eglDestroySurface(d, s)) == EGL_TRUE;
 }
 jboolean JNICALL EGL14_eglQuerySurface(JNIEnv* e,
                                        jclass,
@@ -347,12 +369,13 @@ jboolean JNICALL EGL14_eglMakeCurrent(JNIEnv* e,
                                       jobject draw,
                                       jobject read,
                                       jobject ctx) {
-  return eglMakeCurrent(
-             from_handle(e, g_dpy_get, dpy),
-             static_cast<EGLSurface>(from_handle(e, g_sur_get, draw)),
-             static_cast<EGLSurface>(from_handle(e, g_sur_get, read)),
-             static_cast<EGLContext>(from_handle(e, g_ctx_get, ctx))) ==
-         EGL_TRUE;
+  const EGLDisplay d = from_handle(e, g_dpy_get, dpy);
+  const auto dr = static_cast<EGLSurface>(from_handle(e, g_sur_get, draw));
+  const auto rd = static_cast<EGLSurface>(from_handle(e, g_sur_get, read));
+  const auto c = static_cast<EGLContext>(from_handle(e, g_ctx_get, ctx));
+  // On a4l's display the context is bound where the app's native GL looks.
+  return (egl_app_owns_display(d) ? egl_app_make_current(d, dr, rd, c)
+                                  : eglMakeCurrent(d, dr, rd, c)) == EGL_TRUE;
 }
 jobject JNICALL EGL14_eglGetCurrentContext(JNIEnv* e, jclass) {
   return to_handle(e, g_ctx_cls, g_ctx_ctor, eglGetCurrentContext());
@@ -382,9 +405,10 @@ jboolean JNICALL EGL14_eglSwapBuffers(JNIEnv* e,
                                       jclass,
                                       jobject dpy,
                                       jobject sur) {
-  return eglSwapBuffers(from_handle(e, g_dpy_get, dpy),
-                        static_cast<EGLSurface>(
-                            from_handle(e, g_sur_get, sur))) == EGL_TRUE;
+  const EGLDisplay d = from_handle(e, g_dpy_get, dpy);
+  const auto s = static_cast<EGLSurface>(from_handle(e, g_sur_get, sur));
+  return (egl_app_owns_display(d) ? egl_app_swap_buffers(d, s)
+                                  : eglSwapBuffers(d, s)) == EGL_TRUE;
 }
 jboolean JNICALL EGL14_eglSwapInterval(JNIEnv* e, jclass, jobject dpy, jint n) {
   return eglSwapInterval(from_handle(e, g_dpy_get, dpy), n) == EGL_TRUE;
@@ -419,20 +443,46 @@ jboolean JNICALL EGL14_eglReleaseThread(JNIEnv*, jclass) {
   return eglReleaseThread() == EGL_TRUE;
 }
 
-// A window surface from a Java Surface/SurfaceTexture needs an ANativeWindow
-// bridge into a4l's surface system; not wired here. Return EGL_NO_SURFACE (apps
-// that only need an off-screen pbuffer — ExoPlayer's PlaceholderSurface — never
-// call this). TODO: back with image_reader's ANativeWindow.
-jobject JNICALL EGL14_eglCreateWindowSurface(JNIEnv*,
+// A window surface on an android.view.Surface (EGL14.java hands a
+// SurfaceView's or a SurfaceHolder's Surface on). On the display a4l gave the
+// app it is the window a4l makes for that view, as for EGL10. On any other
+// display there is no window to make: that display is Mesa's own, on a
+// connection a4l's surfaces are not part of.
+jobject JNICALL EGL14_eglCreateWindowSurface(JNIEnv* e,
                                              jclass,
-                                             jobject,
-                                             jobject,
-                                             jobject,
-                                             jintArray,
-                                             jint) {
+                                             jobject dpy,
+                                             jobject cfg,
+                                             jobject win,
+                                             jintArray attribs,
+                                             jint ao) {
+  const EGLDisplay d = from_handle(e, g_dpy_get, dpy);
+  if (win == nullptr || !egl_app_owns_display(d)) {
+    log::w(kTag, "eglCreateWindowSurface: {} -> EGL_NO_SURFACE",
+           win == nullptr ? "null Surface"
+                          : "the display is not one a4l can make a window on");
+    return g_no_sur;
+  }
+  EGLint* a =
+      attribs != nullptr ? e->GetIntArrayElements(attribs, nullptr) : nullptr;
+  const EGLSurface s = egl_app_create_window_surface(
+      e, win, static_cast<EGLConfig>(from_handle(e, g_cfg_get, cfg)),
+      a != nullptr ? a + ao : nullptr);
+  if (a != nullptr)
+    e->ReleaseIntArrayElements(attribs, a, JNI_ABORT);
+  return to_handle(e, g_sur_cls, g_sur_ctor, s);
+}
+// A window surface on a SurfaceTexture, the producer end of a TextureView.
+// Not made through EGL14 yet.
+jobject JNICALL EGL14_eglCreateWindowSurfaceTexture(JNIEnv*,
+                                                    jclass,
+                                                    jobject,
+                                                    jobject,
+                                                    jobject,
+                                                    jintArray,
+                                                    jint) {
   log::w(kTag,
-         "eglCreateWindowSurface: window surfaces via EGL14 not supported yet "
-         "-> EGL_NO_SURFACE");
+         "eglCreateWindowSurface: a SurfaceTexture's window via EGL14 is not "
+         "supported yet -> EGL_NO_SURFACE");
   return g_no_sur;
 }
 
@@ -507,7 +557,7 @@ const JNINativeMethod kMethods[] = {
     {"_eglCreateWindowSurfaceTexture",
      "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLConfig;Ljava/lang/"
      "Object;[II)Landroid/opengl/EGLSurface;",
-     reinterpret_cast<void*>(EGL14_eglCreateWindowSurface)},
+     reinterpret_cast<void*>(EGL14_eglCreateWindowSurfaceTexture)},
 };
 
 }  // namespace
