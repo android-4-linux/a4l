@@ -596,6 +596,30 @@ gfx::BufferQueue* image_reader_queue_from_surface(JNIEnv* env,
   return reader_live(ctx) ? ctx->queue.get() : nullptr;
 }
 
+jlong image_reader_surface_native_object(JNIEnv* env, jobject surface) {
+  if (env == nullptr || surface == nullptr)
+    return 0;
+  // The field's id is looked up here when no reader has been made yet: an app
+  // with a GL view and no ImageReader asks before the natives are registered.
+  jfieldID fid = g_surface_ctx_fid;
+  if (fid == nullptr) {
+    if (jclass cls = env->GetObjectClass(surface)) {
+      fid = env->GetFieldID(cls, "mNativeObject", "J");
+      env->DeleteLocalRef(cls);
+    }
+    if (env->ExceptionCheck())
+      env->ExceptionClear();
+    if (fid == nullptr)
+      return 0;
+  }
+  const jlong no = env->GetLongField(surface, fid);
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return 0;
+  }
+  return no;
+}
+
 jlong image_reader_texture_from_surface(JNIEnv* env, jobject surface) {
   if (env == nullptr || surface == nullptr || g_surface_ctx_fid == nullptr)
     return 0;

@@ -251,6 +251,10 @@ struct StProducer {
 };
 std::mutex g_st_gl_mtx;
 std::map<void*, StProducer> g_st_gl_producers;  // EGLSurface -> producer
+// A SurfaceTexture's handle by the native object of a Surface made on it (new
+// Surface(surfaceTexture)): a GL window made on that Surface feeds the texture
+// by its handle. Under g_st_gl_mtx.
+std::map<jlong, jlong> g_st_handle_by_surface;
 // graphics_jni feed seam (dlsym'd once; the graphics lib is dlopen'd, resolved
 // via RTLD_DEFAULT).
 using StSetPixelsFn = void (*)(jlong, const void*, int, int, int);
@@ -360,6 +364,48 @@ bool st_readback_and_swap(void* egl_surface) {
   }
   return true;
 }
+// eglCreateWindowSurface on a SurfaceTexture, or on a Surface made on one.
+// `st` is the texture's handle. EGL_NO_SURFACE on failure.
+EGLSurface make_st_producer_surface(jlong st, EGLConfig config) {
+  // A TextureView's SurfaceTexture producer: an OFFSCREEN gbm GL window on
+  // the fallback device — the SAME device the app's GLThread got its
+  // EGLDisplay/context from, so eglMakeCurrent matches. Sized to the
+  // SurfaceTexture's default buffer size (= the TextureView's WxH, so no
+  // aspect distortion), falling back to the toplevel. The app's GLThread
+  // renders + swaps into it; the swap hook reads each frame back and feeds
+  // the SurfaceTexture consumer.
+  gfx::GlDevice* dev = acl_fallback_gbm_device();
+  if (dev == nullptr) {
+    log::w(kTag, "egl10: SurfaceTexture GL surface: no gbm device");
+    return EGL_NO_SURFACE;
+  }
+  int w = g_gl_session.w > 0 ? g_gl_session.w : 1080;
+  int h = g_gl_session.h > 0 ? g_gl_session.h : 1920;
+  if (auto sz = st_default_size(); sz != nullptr && st != 0) {
+    int dw = 0, dh = 0;
+    if (sz(st, &dw, &dh) && dw > 0 && dh > 0) {
+      w = dw;
+      h = dh;
+    }
+  }
+  std::string err;
+  auto win = dev->make_window(w, h, nullptr, {}, &err, config);
+  if (!win) {
+    log::w(kTag, "egl10: SurfaceTexture GL make_window failed: {}", err);
+    return EGL_NO_SURFACE;
+  }
+  auto* egl = static_cast<EGLSurface>(win->egl_surface());
+  {
+    std::lock_guard<std::mutex> lk(g_st_gl_mtx);
+    g_st_gl_producers[egl] = StProducer{std::move(win), st, {}};
+  }
+  log::i(kTag,
+         "egl10: eglCreateWindowSurfaceTexture -> offscreen gbm GL window "
+         "{}x{} (st={:#x} egl={})",
+         w, h, static_cast<std::uintptr_t>(st), egl);
+  return egl;
+}
+
 // ── A GL SurfaceView under the view tree ────────────────────────────────────
 // An app on the View-tree present whose engine draws GL into a SurfaceView
 // that sits under its other views: a map (Waze), a game board. The window is
@@ -387,10 +433,29 @@ struct GlPlane {
   // not destroyed when the view goes, since the app's render thread may be
   // drawing into it then.
   std::unique_ptr<gfx::GlWindow> window;
+  // Windows drawn into and not shown: one another took the plane from while
+  // its surface was still held, and one made for a Surface that is no view's.
+  // Each goes when its surface has been destroyed and the next window is
+  // made.
+  std::vector<std::unique_ptr<gfx::GlWindow>> retired;
   std::chrono::steady_clock::time_point last_swap{};
   bool told_live = false;
 };
 GlPlane g_gl_plane;
+
+// The window `egl_surface` is, on the plane or retired; null if neither.
+// Under g_gl_plane.mtx.
+gfx::GlWindow* gl_plane_window_of(void* egl_surface) {
+  if (egl_surface == nullptr)
+    return nullptr;
+  if (g_gl_plane.window != nullptr &&
+      g_gl_plane.window->egl_surface() == egl_surface)
+    return g_gl_plane.window.get();
+  for (const auto& w : g_gl_plane.retired)
+    if (w->egl_surface() == egl_surface)
+      return w.get();
+  return nullptr;
+}
 
 // eglCreateWindowSurface for the view. EGL_NO_SURFACE when there is no such
 // view, or the window cannot be made.
@@ -409,6 +474,19 @@ EGLSurface make_gl_plane_surface(EGLConfig config) {
   // view's window again when the view is given its size, and has destroyed the
   // first by then: kept until the new one existed, the old window still named
   // a handle that the driver had by then given to the new surface.
+  // One whose surface the engine still holds is not that: it is drawn into
+  // still. It is kept, off the plane, until its owner destroys the surface.
+  // Destroyed here, its owner went on swapping a surface that was gone, an
+  // error a frame with no wait between them.
+  std::erase_if(g_gl_plane.retired,
+                [](const auto& w) { return w->egl_surface() == nullptr; });
+  if (g_gl_plane.window != nullptr &&
+      g_gl_plane.window->egl_surface() != nullptr) {
+    log::w(kTag,
+           "egl10: a second window for the SurfaceView while the first is "
+           "still drawn into; the first is kept off the plane");
+    g_gl_plane.retired.push_back(std::move(g_gl_plane.window));
+  }
   g_gl_plane.window.reset();
   std::string err;
   auto win = dev->make_window(
@@ -437,9 +515,8 @@ EGLSurface make_gl_plane_surface(EGLConfig config) {
 // a destroyed surface while a context is still bound to it.
 void gl_plane_surface_destroyed(void* egl_surface) {
   std::lock_guard<std::mutex> lk(g_gl_plane.mtx);
-  if (egl_surface != nullptr && g_gl_plane.window != nullptr &&
-      g_gl_plane.window->egl_surface() == egl_surface)
-    g_gl_plane.window->surrender_egl_surface();
+  if (gfx::GlWindow* w = gl_plane_window_of(egl_surface))
+    w->surrender_egl_surface();
 }
 
 // The GL present session's window (a GLSurfaceView's, on the toplevel) in an
@@ -460,8 +537,7 @@ bool is_gl_present_native_surface(void* egl_surface) {
 
 bool is_gl_plane_surface(void* egl_surface) {
   std::lock_guard<std::mutex> lk(g_gl_plane.mtx);
-  return egl_surface != nullptr && g_gl_plane.window != nullptr &&
-         g_gl_plane.window->egl_surface() == egl_surface;
+  return gl_plane_window_of(egl_surface) != nullptr;
 }
 
 // eglSwapBuffers for the view's window. False if `egl_surface` is not it.
@@ -477,10 +553,11 @@ bool gl_plane_swap(void* egl_surface, bool on_donor) {
   Clock::time_point due;
   {
     std::lock_guard<std::mutex> lk(g_gl_plane.mtx);
-    gfx::GlWindow* win = g_gl_plane.window.get();
-    if (win == nullptr || egl_surface == nullptr ||
-        win->egl_surface() != egl_surface)
+    gfx::GlWindow* win = gl_plane_window_of(egl_surface);
+    if (win == nullptr)
       return false;
+    // A retired window is drawn into and not shown.
+    const bool shown = win == g_gl_plane.window.get();
     gfx::DmabufFrame frame{};
     std::string err;
     struct SwapArg {
@@ -504,7 +581,7 @@ bool gl_plane_swap(void* egl_surface, bool on_donor) {
       if (!told.exchange(true))
         log::w(kTag, "egl10: the SurfaceView's swap failed: {}", err);
     } else if (const int w = g_gl_plane.w.load(), h = g_gl_plane.h.load();
-               w > 0 && h > 0) {
+               shown && w > 0 && h > 0) {
       // A window's frames are opaque (GlWindow::has_alpha). Over the app's
       // surface, a view that asked for alpha shows the app's views where it
       // is clear, as a surface over its window does on Android.
@@ -8174,8 +8251,14 @@ class ArtVm final : public JniVm {
            reinterpret_cast<void*>(
                +[](JNIEnv* e, jclass, jobject surfaceTexture) -> jlong {
 #if ACL_HAVE_GL
-                 return image_reader_make_producer(
-                     e, 0, 0, st_id_of(st_handle_of(e, surfaceTexture)));
+                 const jlong handle = st_handle_of(e, surfaceTexture);
+                 const jlong producer =
+                     image_reader_make_producer(e, 0, 0, st_id_of(handle));
+                 if (handle != 0 && producer != 0) {
+                   std::lock_guard<std::mutex> lk(g_st_gl_mtx);
+                   g_st_handle_by_surface[producer] = handle;
+                 }
+                 return producer;
 #else
              (void)e; (void)surfaceTexture; return 0;
 #endif
@@ -9060,8 +9143,52 @@ class ArtVm final : public JniVm {
       }
       return EGL_NO_DISPLAY;
     };
-    hooks.create_window_surface = [](JNIEnv*, jobject, EGLConfig config,
-                                     const EGLint*, void*) -> EGLSurface {
+    hooks.create_window_surface = [](JNIEnv* env, jobject surface,
+                                     EGLConfig config, const EGLint*,
+                                     void*) -> EGLSurface {
+      // A Surface made on a SurfaceTexture (a TextureView's, or one an engine
+      // draws a small picture into) is that texture's producer. It is not the
+      // view under the view tree: given that view's window, a second map an
+      // app made on a TextureView took the first map's window from under it.
+      // A window that is drawn into and not shown, for a Surface that is no
+      // view's: a detached SurfaceTexture's, an ImageReader's.
+      const auto unshown = [config]() -> EGLSurface {
+        gfx::GlDevice* dev = acl_fallback_gbm_device();
+        if (dev == nullptr)
+          return EGL_NO_SURFACE;
+        std::string err;
+        auto win = dev->make_window(64, 64, nullptr, {}, &err, config);
+        if (!win) {
+          log::w(kTag, "egl10: a window for a Surface with no view failed: {}",
+                 err);
+          return EGL_NO_SURFACE;
+        }
+        auto* egl = static_cast<EGLSurface>(win->egl_surface());
+        // With the windows off the plane: its context is bound where the
+        // app's native GL looks, as the view's is (an engine asks GL for its
+        // strings first, and a null one ends it), and its swaps are paced.
+        {
+          std::lock_guard<std::mutex> lk(g_gl_plane.mtx);
+          g_gl_plane.retired.push_back(std::move(win));
+        }
+        log::i(kTag,
+               "egl10: eglCreateWindowSurface on a Surface that is not a "
+               "view's -> an offscreen window, not shown");
+        return egl;
+      };
+      if (image_reader_queue_from_surface(env, surface) != nullptr) {
+        jlong handle = 0;
+        {
+          std::lock_guard<std::mutex> lk(g_st_gl_mtx);
+          if (const auto it = g_st_handle_by_surface.find(
+                  image_reader_surface_native_object(env, surface));
+              it != g_st_handle_by_surface.end())
+            handle = it->second;
+        }
+        if (handle != 0)
+          return make_st_producer_surface(handle, config);
+        return unshown();
+      }
       // Route (a): the app's GLThread asks for a window surface on its
       // GLSurfaceView's Surface; for the fullscreen first cut there is one GL
       // surface = the toplevel wl_surface. Ignore the native_window jobject
@@ -9071,6 +9198,12 @@ class ArtVm final : public JniVm {
           (g_gl_session.wl_surface == nullptr && !g_gl_session.split)) {
         // No GL present session: the app is on the View-tree present, and
         // the surface is a SurfaceView's that sits under its other views.
+        // That view's Surface holds a4l's token (HostBootstrap
+        // .GL_PLANE_SURFACE). Any other is not the view's, and is not given
+        // the view's window.
+        constexpr jlong kGlPlaneSurface = 1;
+        if (image_reader_surface_native_object(env, surface) != kGlPlaneSurface)
+          return unshown();
         if (EGLSurface plane = make_gl_plane_surface(config);
             plane != EGL_NO_SURFACE)
           return plane;
@@ -9105,44 +9238,8 @@ class ArtVm final : public JniVm {
     hooks.create_surfacetexture_surface =
         [](JNIEnv* env, jobject surface_texture, EGLConfig config,
            const EGLint*, void*) -> EGLSurface {
-      // A TextureView's SurfaceTexture producer: an OFFSCREEN gbm GL window on
-      // the fallback device — the SAME device the app's GLThread got its
-      // EGLDisplay/context from, so eglMakeCurrent matches. Sized to the
-      // SurfaceTexture's default buffer size (= the TextureView's WxH, so no
-      // aspect distortion), falling back to the toplevel. The app's GLThread
-      // renders + swaps into it; the swap hook reads each frame back and feeds
-      // the SurfaceTexture consumer.
-      gfx::GlDevice* dev = acl_fallback_gbm_device();
-      if (dev == nullptr) {
-        log::w(kTag, "egl10: SurfaceTexture GL surface: no gbm device");
-        return EGL_NO_SURFACE;
-      }
-      const jlong st = st_handle_of(env, surface_texture);
-      int w = g_gl_session.w > 0 ? g_gl_session.w : 1080;
-      int h = g_gl_session.h > 0 ? g_gl_session.h : 1920;
-      if (auto sz = st_default_size(); sz != nullptr && st != 0) {
-        int dw = 0, dh = 0;
-        if (sz(st, &dw, &dh) && dw > 0 && dh > 0) {
-          w = dw;
-          h = dh;
-        }
-      }
-      std::string err;
-      auto win = dev->make_window(w, h, nullptr, {}, &err, config);
-      if (!win) {
-        log::w(kTag, "egl10: SurfaceTexture GL make_window failed: {}", err);
-        return EGL_NO_SURFACE;
-      }
-      auto* egl = static_cast<EGLSurface>(win->egl_surface());
-      {
-        std::lock_guard<std::mutex> lk(g_st_gl_mtx);
-        g_st_gl_producers[egl] = StProducer{std::move(win), st, {}};
-      }
-      log::i(kTag,
-             "egl10: eglCreateWindowSurfaceTexture -> offscreen gbm GL window "
-             "{}x{} (st={:#x} egl={})",
-             w, h, static_cast<std::uintptr_t>(st), egl);
-      return egl;
+      return make_st_producer_surface(st_handle_of(env, surface_texture),
+                                      config);
     };
     hooks.swap_surfacetexture = [](void* egl_surface, void*) -> bool {
       // Java EGL10 swap path: the split child's window, a SurfaceView's

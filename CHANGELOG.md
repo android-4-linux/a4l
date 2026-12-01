@@ -11,6 +11,8 @@ Releases are source only. Each is a tag on `main`.
   of another scale, or an output whose scale is changed, gives the app a configuration
   change with the new density (#397). Views built before the change keep their pixel sizes;
   `ACL_DENSITY_DPI` still sets the density over the output's.
+- A GL view under an app's views keeps its window when the app makes another GL window:
+  a second map on a `SurfaceTexture` took the first map's window and ended the app.
 
 ## 0.1.0 - 2026-12-01
 
