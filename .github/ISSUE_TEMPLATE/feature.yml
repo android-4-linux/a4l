@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: original a4l issue form. No GPL-3.0 sources.
+name: Missing Android API or feature
+description: Something Android provides that a4l does not yet, or a change to a4l itself.
+title: "<area>: <one line>"
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If an app led you here, file an app report instead and name what it was missing; the log
+        is what makes the gap findable. Use this form when you already know what is missing.
+
+        Do not paste source from the GPL-3.0 project that preceded a4l. See `PROVENANCE.md`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What is missing
+      description: >-
+        The Android class, method, NDK function or behavior, with a link to its AOSP or
+        developer.android.com documentation if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: who
+    attributes:
+      label: What needs it
+      description: The app, library or product that calls it, and what happens today without it.
+    validations:
+      required: true
+  - type: textarea
+    id: host
+    attributes:
+      label: What it maps to on Linux
+      description: >-
+        Optional. The host service or protocol it would sit on (a Wayland protocol, a D-Bus
+        service, a kernel interface), if you know.
