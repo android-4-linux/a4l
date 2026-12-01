@@ -28,6 +28,14 @@ import android.os.RemoteException;
 import android.util.Log;
 
 public class Main extends Activity {
+    // Window focus as Main is told of it (case 40): T gained, F lost.
+    static final StringBuilder sFocus = new StringBuilder();
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        sFocus.append(hasFocus ? 'T' : 'F');
+    }
+
     /** The manifest's Application: records that attachBaseContext came before onCreate. */
     // The app's AppComponentFactory (the manifest names it): what Android was asked to make
     // through it, for case 36.
@@ -1063,6 +1071,7 @@ public class Main extends Activity {
             case 37: webViewPackage(); break;
             case 38: keyInfo(); break;
             case 39: cameras(); break;
+            case 40: windowFocus(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1555,6 +1564,19 @@ public class Main extends Activity {
                 + " the launcher=" + launcher + " a started activity=" + started;
         log(line);
         expect(app && launcher && started, "component factory");
+        next();
+    }
+
+    // 40. Window focus: Main's window has it while it is on screen, loses it while another
+    //     Activity covers it (Cover, earlier), and has it again after. a4l gave no window
+    //     focus, and a Unity game, which waits for it, drew nothing.
+    void windowFocus() {
+        final String seen = sFocus.toString();
+        final boolean now = getWindow().getDecorView().hasWindowFocus();
+        final String line = "window focus first " + (seen.startsWith("T"))
+                + " lost and back " + seen.contains("TFT") + " now " + now;
+        log(line);
+        expect(line.equals("window focus first true lost and back true now true"), "window focus");
         next();
     }
 

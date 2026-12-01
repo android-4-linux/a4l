@@ -5787,6 +5787,33 @@ public final class HostBootstrap {
             new java.util.WeakHashMap<>();
     private static volatile String sOverlayRosterSig = "";
 
+    // The Activity window that has window focus: the one on screen. As the window manager does,
+    // a window shown gets focus (its views see hasWindowFocus(), and its Activity is told,
+    // onWindowFocusChanged(true)) and the one it replaces loses it. a4l told no window: a Unity
+    // game's player resumes only once its Activity has focus as well as being resumed, and Gems
+    // of War drew nothing. Main thread.
+    private static android.view.View sFocusedDecor;
+
+    static void giveWindowFocus(android.view.View decor) {
+        if (decor == null || decor == sFocusedDecor) return;
+        final android.view.View old = sFocusedDecor;
+        sFocusedDecor = decor;
+        if (old != null) setWindowFocus(old, false);
+        setWindowFocus(decor, true);
+    }
+
+    private static void setWindowFocus(android.view.View decor, boolean focused) {
+        try {
+            final Object info = getField(android.view.View.class, decor, "mAttachInfo");
+            if (info != null) setField(info.getClass(), info, "mHasWindowFocus", focused);
+        } catch (Throwable ignored) {}
+        try {
+            decor.dispatchWindowFocusChanged(focused);
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: window focus " + focused + ": " + t);
+        }
+    }
+
     // Route a pointer event to the Dialog/PopupWindow windows over the Activity, as the window
     // manager does. A touch goes to the topmost window it lands in; failing that, to the topmost
     // modal window, which takes touches outside itself (that is how a touch beside a PopupWindow
