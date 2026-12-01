@@ -678,8 +678,32 @@ struct AttachedThread {
 // maybe_unused: armed by pthread_key_create only in the x86_64 path that also
 // has the bionic struct offsets (`#elif !ACL_BIONIC_OFFSETS_AVAILABLE` selects
 // a different attach), so a build without those offsets never references it.
+// bionic's __pthread_internal_add and __pthread_internal_remove: the list of
+// threads pthread_kill, pthread_gettid_np and pthread_getcpuclockid look a
+// handle up in. Not exported; found in the staged libc's symbol table at
+// bootstrap, and null where it has none (a stripped libc). bionic puts a thread
+// on the list in pthread_create, and its startup puts the bootstrapping
+// thread; a thread a4l attached was on no list, and a handle to one was
+// "invalid pthread_t" there, which aborts: IL2CPP's collector signals every
+// thread it knows of when it stops the world, and Gems of War's ended.
+// Called on the thread's own bionic thread pointer: the list's lock is
+// bionic's.
+void (*g_bionic_thread_add)(void*) = nullptr;
+void (*g_bionic_thread_remove)(void*) = nullptr;
+
+void on_bionic_fs(std::uintptr_t bionic_fs, void (*fn)(void*), void* arg) {
+  const std::uintptr_t glibc = tp_get();
+  tp_set(bionic_fs);
+  fn(arg);
+  tp_set(glibc);
+}
+
 [[maybe_unused]] void release_attached_thread(void* p) {
   auto* a = static_cast<AttachedThread*>(p);
+  // Off bionic's thread list before the struct it links is unmapped.
+  if (g_bionic_thread_remove != nullptr && a->thread_struct != nullptr &&
+      a->bionic_fs != 0)
+    on_bionic_fs(a->bionic_fs, g_bionic_thread_remove, a->thread_struct);
   // Order matters: drop the pairing first, so no up-call can be routed to a TCB
   // that is about to be unmapped — and so a later mmap reusing the address
   // cannot collide with a stale entry.
@@ -2727,6 +2751,31 @@ BionicRuntime* BionicRuntime::instance(const BionicConfig& cfg,
       fs,
       rt.glibc_fs_);  // so this thread's up-calls find their way back to glibc
 #endif
+  // bionic's thread list calls (see g_bionic_thread_add): libc's load base from
+  // an exported function's address, and the two local symbols from its table.
+  {
+    const std::string libc = cfg.sysroot + "/libc.so";
+    std::string err;
+    void* h = rt.load(libc.c_str(), &err);
+    const auto kill_at = reinterpret_cast<std::uintptr_t>(
+        h ? rt.symbol(h, "pthread_kill") : nullptr);
+    const std::uintptr_t kill_off = find_sym(libc.c_str(), 0, "pthread_kill");
+    const std::uintptr_t add_off = find_sym(
+        libc.c_str(), 0, "_Z22__pthread_internal_addP18pthread_internal_t");
+    const std::uintptr_t remove_off = find_sym(
+        libc.c_str(), 0, "_Z25__pthread_internal_removeP18pthread_internal_t");
+    if (kill_at != 0 && kill_off != 0 && add_off != 0 && remove_off != 0) {
+      const std::uintptr_t base = kill_at - kill_off;
+      g_bionic_thread_add = reinterpret_cast<void (*)(void*)>(base + add_off);
+      g_bionic_thread_remove =
+          reinterpret_cast<void (*)(void*)>(base + remove_off);
+    } else {
+      log::w(kTag,
+             "bionic's thread list not found in {} (a stripped libc?): an "
+             "attached thread's pthread_t is unknown to pthread_kill",
+             libc);
+    }
+  }
 #if defined(__aarch64__) && ACL_BIONIC_OFFSETS_AVAILABLE
   acl_ndk_tls_disp = static_cast<std::int64_t>(
                          reinterpret_cast<std::uintptr_t>(&t_bionic_fs)) -
@@ -2965,6 +3014,10 @@ std::uintptr_t BionicRuntime::attach_current_thread(std::string* error) {
   // unreachable, so the pairing has to be looked up by bionic %fs — register it
   // before any native can up-call.
   register_fs_pair(t_bionic_fs, ndk_get_fs());
+  // On bionic's thread list, as a thread of bionic's own is (see
+  // g_bionic_thread_add).
+  if (g_bionic_thread_add != nullptr)
+    on_bionic_fs(t_bionic_fs, g_bionic_thread_add, thread);
 
   // Hand everything this thread owns to a glibc key destructor, which runs on
   // this thread when it exits (see release_attached_thread). Failing to arm
