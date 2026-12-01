@@ -53,6 +53,7 @@ public final class PresentDriver {
         // The old screen's SurfaceView is gone, and the next one is given its own surface:
         // unless its Activity is still on screen, under a translucent one or after it.
         nSetContentView(s, decor, HostBootstrap.dropHiddenPlanes());
+        HostBootstrap.giveWindowFocus(decor);
         return true;
     }
 
@@ -240,6 +241,7 @@ public final class PresentDriver {
         sSession = s;  // expose to setImeVisible (InputMethodManager show/hide)
         final Looper looper = Looper.myLooper();
         if (looper == null) { nClose(s); return; }
+        HostBootstrap.giveWindowFocus(decor);
         final MessageQueue mq = looper.getQueue();
         final Choreographer choreo = Choreographer.getInstance();
         nSetVsyncDelivered(s);  // frames are paced by the compositor's wp_presentation from here
@@ -414,6 +416,7 @@ public final class PresentDriver {
         }
         final Looper looper = Looper.myLooper();
         if (looper == null) { nGlClose(s); return; }
+        HostBootstrap.giveWindowFocus(decor);
         final MessageQueue mq = looper.getQueue();
 
         // Wayland fd: drain input / xdg / wp_presentation events (false once the toplevel closes).
