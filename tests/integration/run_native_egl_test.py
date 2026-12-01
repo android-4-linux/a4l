@@ -153,7 +153,8 @@ def main() -> int:
             why = failed.group(1) if failed else "the engine did not draw 120 frames"
             sys.stderr.write(f"FAIL: {why}\n{out[-6000:]}\n")
             return 1
-        for said in ("NATIVEEGL: pbuffer current", "NATIVEEGL: window surface made again"):
+        for said in ("NATIVEEGL: another user let go of the display",
+                     "NATIVEEGL: pbuffer current", "NATIVEEGL: window surface made again"):
             if said not in out:
                 sys.stderr.write(f"FAIL: missing '{said}'\n{out[-4000:]}\n")
                 return 1

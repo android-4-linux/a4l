@@ -909,6 +909,10 @@ void* g_gl_pick_donor =
 // libEGL.so's acl_gl_donor_map: {bionic thread pointer, donor} pairs, the
 // thread each GL donor is lent to.
 const std::uintptr_t* g_gl_donor_map = nullptr;
+// a4l's own display, handed to the app for eglGetDisplay
+// (acl_native_egl_get_display): a4l draws on it, so no eglTerminate of the
+// app's takes it down.
+std::atomic<void*> g_acl_egl_display{nullptr};
 #if defined(__aarch64__)
 // libEGL.so's acl_gl_call_x15: calls the function in x15 on the calling
 // thread's donor thread pointer. The arm64 JIT stubs end there.
@@ -1395,6 +1399,50 @@ unsigned acl_egl_query_debug_khr(int attribute, std::intptr_t* value) {
   return g_mesa_egl_query_debug(attribute, value);
 }
 
+// eglInitialize and eglTerminate, counted per display as Android's EGL counts
+// them: a display is terminated in Mesa only when the last of those who
+// initialized it lets go. Mesa has one EGLDisplay for a native display in the
+// process, and its eglTerminate takes it from everyone: Zoom's own GL library,
+// done, terminated the display Chromium's WebView was drawing with, and every
+// context the WebView asked for after was refused (EGL_NOT_INITIALIZED); its
+// pages were white. a4l's own display is never terminated by the app.
+int (*g_mesa_egl_initialize)(void*, int*, int*) = nullptr;
+int (*g_mesa_egl_terminate)(void*) = nullptr;
+std::mutex g_egl_display_users_mu;
+std::unordered_map<void*, int> g_egl_display_users;
+
+int acl_egl_initialize(void* dpy, int* major, int* minor) {
+  const int ok = g_mesa_egl_initialize(dpy, major, minor);
+  if (ok != 0) {
+    std::lock_guard<std::mutex> lk(g_egl_display_users_mu);
+    ++g_egl_display_users[dpy];
+  }
+  return ok;
+}
+
+int acl_egl_terminate(void* dpy) {
+  int left = 0;
+  {
+    std::lock_guard<std::mutex> lk(g_egl_display_users_mu);
+    auto it = g_egl_display_users.find(dpy);
+    if (it != g_egl_display_users.end()) {
+      left = --it->second;
+      if (left <= 0)
+        g_egl_display_users.erase(it);
+    }
+  }
+  if (left > 0) {
+    log::i(kTag, "eglTerminate({}): {} user(s) of the display left; kept", dpy,
+           left);
+    return 1;  // EGL_TRUE
+  }
+  if (dpy == g_acl_egl_display.load(std::memory_order_acquire)) {
+    log::i(kTag, "eglTerminate({}): a4l's own display; kept", dpy);
+    return 1;
+  }
+  return g_mesa_egl_terminate(dpy);
+}
+
 // eglCreateContext, through the bridge: Mesa's, and on a refusal the
 // attributes asked for and Mesa's error, which the app cannot read back if it
 // makes another EGL call first (Chromium logs "failed with error EGL_SUCCESS").
@@ -1439,6 +1487,11 @@ void* acl_egl_get_proc_address(const char* name) {
                : gl_jit_wrap(reinterpret_cast<void*>(
                      &acl_egl_debug_message_control_khr));
   }
+  // The same counting for an app that resolves these by name.
+  if (std::strcmp(name, "eglInitialize") == 0 && g_mesa_egl_initialize)
+    return gl_jit_wrap(reinterpret_cast<void*>(&acl_egl_initialize));
+  if (std::strcmp(name, "eglTerminate") == 0 && g_mesa_egl_terminate)
+    return gl_jit_wrap(reinterpret_cast<void*>(&acl_egl_terminate));
   if (std::strcmp(name, "eglQueryDebugKHR") == 0) {
     g_mesa_egl_query_debug = reinterpret_cast<decltype(g_mesa_egl_query_debug)>(
         g_mesa_egl_gpa(name));
@@ -1543,9 +1596,12 @@ void* acl_egl_create_image_khr(void* dpy,
 // acl's one Wayland connection (its window surface will live on acl's
 // wl_surface). The display_id arg is ignored.
 void* acl_native_egl_get_display(void*) {
-  return g_native_gl_hooks.get_display != nullptr
-             ? g_native_gl_hooks.get_display(g_native_gl_hooks.user)
-             : nullptr;
+  void* d = g_native_gl_hooks.get_display != nullptr
+                ? g_native_gl_hooks.get_display(g_native_gl_hooks.user)
+                : nullptr;
+  if (d != nullptr)
+    g_acl_egl_display.store(d, std::memory_order_release);
+  return d;
 }
 // eglCreateWindowSurface override: a wl_egl_window-backed EGLSurface on acl's
 // session wl_surface, matching the app's chosen config. Ignores the
@@ -1838,6 +1894,18 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
     // forwards other targets to Mesa.
     else if (std::strcmp(kEglForwardSyms[i], "eglCreateImageKHR") == 0)
       egl_b.fns[i] = reinterpret_cast<void*>(&acl_egl_create_image_khr);
+    // Displays counted as Android counts them (see above).
+    else if (std::strcmp(kEglForwardSyms[i], "eglInitialize") == 0 &&
+             egl_b.fns[i] != nullptr) {
+      g_mesa_egl_initialize =
+          reinterpret_cast<decltype(g_mesa_egl_initialize)>(egl_b.fns[i]);
+      egl_b.fns[i] = reinterpret_cast<void*>(&acl_egl_initialize);
+    } else if (std::strcmp(kEglForwardSyms[i], "eglTerminate") == 0 &&
+               egl_b.fns[i] != nullptr) {
+      g_mesa_egl_terminate =
+          reinterpret_cast<decltype(g_mesa_egl_terminate)>(egl_b.fns[i]);
+      egl_b.fns[i] = reinterpret_cast<void*>(&acl_egl_terminate);
+    }
     // A refused context is logged with what was asked for (see above).
     else if (std::strcmp(kEglForwardSyms[i], "eglCreateContext") == 0 &&
              egl_b.fns[i] != nullptr) {

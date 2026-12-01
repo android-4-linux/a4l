@@ -26,6 +26,7 @@ typedef struct ANativeWindow ANativeWindow;
 extern ANativeWindow* ANativeWindow_fromSurface(JNIEnv*, jobject);
 extern EGLDisplay eglGetDisplay(void*);
 extern EGLBoolean eglInitialize(EGLDisplay, EGLint*, EGLint*);
+extern EGLBoolean eglTerminate(EGLDisplay);
 extern EGLBoolean eglChooseConfig(EGLDisplay,
                                   const EGLint*,
                                   EGLConfig*,
@@ -99,6 +100,12 @@ static void* render(void* unused) {
     return failed("eglGetDisplay");
   if (!eglInitialize(d, 0, 0))
     return failed("eglInitialize");
+  // Another library of the app's on the same display: it initializes it, and
+  // terminates it when it is done. On Android a display counts those, and
+  // goes only when the last user lets go; the engine's display stays up.
+  if (!eglInitialize(d, 0, 0) || !eglTerminate(d))
+    return failed("a second user's eglInitialize and eglTerminate");
+  say("another user let go of the display");
 
   // The offscreen surface an engine keeps a context current on while it has
   // no window.
