@@ -32,7 +32,7 @@ Looper.loop()  (main thread)
  │
  ├─ Choreographer.doFrame(frameTimeNanos)   (fired by the delivered vsync)
  │      CALLBACK_ANIMATION  → Compose recomposition (completes: Handler is being run)
- │      CALLBACK_TRAVERSAL  → acl traversal: beginFrame → measure → layout → View.draw
+ │      CALLBACK_TRAVERSAL  → a4l traversal: beginFrame → measure → layout → View.draw
  │                             → endFrame(dma-buf) → presenter.submit (attach+damage+commit,
  │                             arm next wl_surface.frame) → re-post the traversal
  │

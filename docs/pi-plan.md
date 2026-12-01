@@ -24,7 +24,7 @@ plus a4l's `libacl_graphics_jni.so` / `libsoundpool.so` and the framework jars �
 cache) is available or tractable on a Pi; the ART lift is the critical path.
 
 **RESULT (Pi 4 / trixie, all artifacts host-built, nothing compiled on the device):** the arm64 ART
-*builds* and *runs natively* — but the only stock arm64 host ART is **bionic**, and **a glibc `acl`
+*builds* and *runs natively* — but the only stock arm64 host ART is **bionic**, and **a glibc `a4l`
 cannot `dlopen` a bionic `libart.so`** in-process (SIGTRAP at load; two libcs can't coexist). Two ways
 out: **B2** (a single-libc musl arm64 host ART — toolchain + full LLVM-runtime port done, but consuming
 it is a multi-week host-graph port; `tools/aosp/b2-musl-arm64/`), and **B1-split** (run the stock
@@ -62,7 +62,7 @@ app. General View/Compose apps will run but be slow on Pi 4.
 Each phase is independently landable; later ones depend on earlier ones only where noted.
 
 ### P-A. Core cross-build (low risk, do first) — ✅ DONE (2026-07-15)
-**Result:** a full arm64 `acl` **compiles, links, and runs** (under qemu-aarch64 emulation) in a
+**Result:** a full arm64 `a4l` **compiles, links, and runs** (under qemu-aarch64 emulation) in a
 Debian **trixie** (g++ 14.2, full C++23) container with the stock arm64 dev packages — PipeWire,
 FFmpeg/SoundPool, Wayland, xkbcommon, sdbus-c++/net, fmt, zlib all found; the JVM backend also
 enabled (OpenJDK 21 arm64). Only non-code fix needed: install a JDK for `jni.h` (meson's `java
@@ -77,7 +77,7 @@ failure (`run-apk-default-framework`) is environmental — it wants a host-built
 absent in the fresh container (fails identically on x86 without that step), not an arm64 bug. So the
 arm64 build is verified correct, not merely compilable.
 
-**Pi-4 target compiler — characterized (Bookworm, arm64 container):** a full arm64 `acl` also
+**Pi-4 target compiler — characterized (Bookworm, arm64 container):** a full arm64 `a4l` also
 **builds and runs with stock Bookworm's g++ 12.2 and fmt 9.1** (rc=0) — so a4l's C++23 usage does
 NOT need g++13+. The ONE stock-Bookworm blocker is **meson 1.0.1 < the required 1.3.0**: install a
 newer meson (`pip3 install --break-system-packages 'meson>=1.3'`, or bookworm-backports) and the
@@ -92,8 +92,8 @@ Original task (now satisfied by the above): confirm the a4l C++ core compiles cl
   present; `--vm=null`/`--vm=jvm` codepaths and pkg (APK/zip/manifest), wm, gfx, svc all build.
 - Sysroot needs the arm64 dev packages a4l links: `wayland-client`, `libpipewire-0.3`, Vulkan
   loader/headers, `fmt`, `sdbus-c++` (optional), `libavcodec/format/util/swresample` (SoundPool is
-  dlopen'd, but headers are needed to compile). **Exit criterion:** an arm64 `acl` binary that runs
-  `acl` (version + module roster) on the Pi.
+  dlopen'd, but headers are needed to compile). **Exit criterion:** an arm64 `a4l` binary that runs
+  `a4l` (version + module roster) on the Pi.
 - **Gap:** verify no x86-only intrinsics/`-m` flags leaked into any module's `meson.build`
   (none expected — the code is portable C++23).
 
@@ -101,7 +101,7 @@ Original task (now satisfied by the above): confirm the a4l C++ core compiles cl
 Produce an AOSP host runtime that runs *on the Pi* (arm64), mirroring today's glibc
 `out/host/linux-x86`. **Feasibility spike (2026-07-15) — the shape is harder than first assumed,
 and the coexistence question is now settled on hardware (see the two 2026-07-15 findings at the end
-of this section): the stock `linux_bionic-arm64` ART builds and runs, but a glibc `acl` cannot load
+of this section): the stock `linux_bionic-arm64` ART builds and runs, but a glibc `a4l` cannot load
 it in-process — B2 (single-libc arm64 host ART) is the required end-state.**
 
 AOSP registers host toolchains for these OS/arch pairs only
@@ -174,7 +174,7 @@ change fails golden tests on a normal `m`); `tools/aosp/b2-musl-arm64/` preserve
 **Decision point (B2 LLVM-runtime port vs. split-process).** The spike reframes P-B as a fork, because
 the **bionic** arm64 ART *already builds and runs natively on the Pi* (M2):
 - **Finish B2** — pay the LLVM-runtime port (llvm sync + a runtimes cross-build for a host triple no one
-  ships) once; get the clean single-process end-state (`acl` + ART share one libc, like x86 today).
+  ships) once; get the clean single-process end-state (`a4l` + ART share one libc, like x86 today).
 - **Split-process** — run the working bionic ART in its own all-bionic process and IPC to the glibc
   render/audio process; no toolchain port, but a persistent IPC/architecture layer (and it re-introduces
   a process boundary the no-Binder single-process design avoided).
@@ -242,7 +242,7 @@ crash symbols; stripped is far smaller.)
   qemu)** — same ART-runtime init + usage as under emulation, exit 0. The emulation-only caveat is
   retired: the `linux_bionic-arm64` ART executes on real Pi hardware.
 - **COEXISTENCE ANSWERED (2026-07-15) — B1 fails at load; the arm64 host ART must be single-libc
-  (B2).** A host-built arm64 `acl` (Debian trixie arm64 container, glibc — the same build that runs
+  (B2).** A host-built arm64 `a4l` (Debian trixie arm64 container, glibc — the same build that runs
   on the Pi) was run on the Pi as `acl run hello.apk --vm=art`. It parsed the APK/manifest, then
   **SIGTRAP (exit 133)** the instant `ArtVm::create_java_vm` called `dlopen(libart.so)`
   (`jvm_vm.cpp:2128`). gdb backtrace: **glibc's** `ld-linux-aarch64.so.1` cold-loads the bionic
@@ -251,7 +251,7 @@ crash symbols; stripped is far smaller.)
   loader (no bionic TLS/linker rendezvous). `info sharedlibrary` shows the root cause directly:
   **two libcs mapped in one process** — glibc `libc.so.6` (acl/Wayland/PipeWire) *and* bionic
   `libc.so` (ART). This is the crux the whole Pi exercise targeted, now settled on real hardware:
-  **you cannot `dlopen` the bionic host ART into a glibc `acl` process.** So:
+  **you cannot `dlopen` the bionic host ART into a glibc `a4l` process.** So:
   - **B1 (stock `linux_bionic-arm64` in-process) is ruled out** for the single-process model. It could
     only work split-process (ART in its own all-bionic process, IPC to a glibc render/audio process)
     — a large architectural change.
@@ -296,12 +296,12 @@ painfully slow to start.
 ## 2a. Pi bring-up runbook (hardware in hand)
 
 **Build discipline: everything is built *host-side*; the Pi only runs pre-built artifacts** (no
-compiler is invoked on the device). The arm64 `acl` binary is produced in a Debian trixie arm64
+compiler is invoked on the device). The arm64 `a4l` binary is produced in a Debian trixie arm64
 container on the x86 host (emulated) — trixie-in-container == trixie-on-Pi, so the binary links
 against the same glibc lib versions the Pi carries; scp it over and run. The three milestones below
 are all **DONE (2026-07-15)** on a real Pi 4 (trixie), executed exactly this way.
 
-**M1 — a4l on the Pi via OpenJDK (`--vm=jvm`) — ✅ DONE.** Host-built arm64 `acl` (11 MB, trixie
+**M1 — a4l on the Pi via OpenJDK (`--vm=jvm`) — ✅ DONE.** Host-built arm64 `a4l` (11 MB, trixie
 container) scp'd to the Pi; `acl run hello.apk --vm=jvm --main=Hello` ran end-to-end: DEX→JVM
 translation (2 methods, 0 stubbed), OpenJDK-21 arm64 booted, static `main()` executed, exit 0. The
 binary's `NEEDED` set (`libfmt.so.10`, `libjvm.so`, `libpipewire-0.3`, `libsdbus-c++`, …) all resolve

@@ -70,7 +70,7 @@ The framework is vendored as **Java source** (ADR-0002), so it is compiled with 
 framework is already Java.) The staging layout:
 ```
 third_party/aosp/frameworks/  # unmodified vendored AOSP .java (Apache-2.0, per-file provenance)
-framework/shim/               # acl source-compatible shims (from SDK docs; never the predecessor)
+framework/shim/               # a4l source-compatible shims (from SDK docs; never the predecessor)
 build/framework/classes/      # javac output -> boot_classpath
 ```
 
