@@ -906,6 +906,9 @@ std::atomic<std::uintptr_t> g_gl_donor_pool[kGlDonorPool];
 std::atomic<int> g_gl_donor_published{0};
 void* g_gl_pick_donor =
     nullptr;  // address of libEGL.so's acl_gl_pick_donor, for the JIT stubs
+// libEGL.so's acl_gl_donor_map: {bionic thread pointer, donor} pairs, the
+// thread each GL donor is lent to.
+const std::uintptr_t* g_gl_donor_map = nullptr;
 #if defined(__aarch64__)
 // libEGL.so's acl_gl_call_x15: calls the function in x15 on the calling
 // thread's donor thread pointer. The arm64 JIT stubs end there.
@@ -1317,9 +1320,100 @@ void* acl_egl_create_image_khr(void* dpy,
                                void* buffer,
                                const int* attribs);
 
+// EGL_KHR_debug. The callback an app gives eglDebugMessageControlKHR is its
+// own code, and Mesa calls it on whichever thread an EGL call failed on, under
+// the GL donor thread pointer that call was made on. Handed to Mesa as it is,
+// it ran on glibc's thread pointer: Chromium's WebView registers one, Zoom's
+// own GL library made an EGL call that failed, and Chromium's callback faulted
+// in bionic's pthread_getspecific. Mesa is given a4l's callback instead, which
+// finds the bionic thread the donor is lent to, calls the app's on it, and
+// comes back. A message on a thread with no bionic side is dropped: there is
+// no thread pointer to run the app's code under. (glDebugMessageCallback, GL's
+// own, is not forwarded at all; see tools/gen-gl-forwarders.py.)
+using EglDebugProc = void (*)(unsigned error,
+                              const char* command,
+                              int type,
+                              void* thread_label,
+                              void* object_label,
+                              const char* message);
+std::atomic<EglDebugProc> g_app_egl_debug{nullptr};
+int (*g_mesa_egl_debug_control)(EglDebugProc, const std::intptr_t*) = nullptr;
+unsigned (*g_mesa_egl_query_debug)(int, std::intptr_t*) = nullptr;
+constexpr int kEglDebugCallbackKhr = 0x33B8;  // EGL_DEBUG_CALLBACK_KHR
+
+// The bionic thread pointer the GL donor `donor` is lent to, or 0.
+std::uintptr_t bionic_fs_for_gl_donor(std::uintptr_t donor) {
+  if (g_gl_donor_map == nullptr || donor == 0)
+    return 0;
+  for (int i = 0; i < kGlDonorPool; ++i) {
+    const std::uintptr_t b =
+        __atomic_load_n(&g_gl_donor_map[2 * i], __ATOMIC_ACQUIRE);
+    const std::uintptr_t d =
+        __atomic_load_n(&g_gl_donor_map[2 * i + 1], __ATOMIC_ACQUIRE);
+    if (b != 0 && d == donor)
+      return b;
+  }
+  return 0;
+}
+
+// Mesa's callback, on the donor. Nothing between the two set_fs calls touches
+// glibc's thread-local storage.
+void acl_egl_debug_callback(unsigned error,
+                            const char* command,
+                            int type,
+                            void* thread_label,
+                            void* object_label,
+                            const char* message) {
+  const EglDebugProc app = g_app_egl_debug.load(std::memory_order_acquire);
+  if (app == nullptr)
+    return;
+  const std::uintptr_t donor = get_fs();
+  const std::uintptr_t bionic = bionic_fs_for_gl_donor(donor);
+  if (bionic == 0)
+    return;
+  set_fs(bionic);
+  app(error, command, type, thread_label, object_label, message);
+  set_fs(donor);
+}
+
+// The app's eglDebugMessageControlKHR, reached through a JIT stub, so on the
+// donor thread pointer.
+int acl_egl_debug_message_control_khr(EglDebugProc callback,
+                                      const std::intptr_t* attribs) {
+  g_app_egl_debug.store(callback, std::memory_order_release);
+  return g_mesa_egl_debug_control(
+      callback != nullptr ? &acl_egl_debug_callback : nullptr, attribs);
+}
+
+// eglQueryDebugKHR: the app asking for its callback is given its own.
+unsigned acl_egl_query_debug_khr(int attribute, std::intptr_t* value) {
+  if (attribute == kEglDebugCallbackKhr && value != nullptr) {
+    *value = reinterpret_cast<std::intptr_t>(
+        g_app_egl_debug.load(std::memory_order_acquire));
+    return 1;  // EGL_TRUE
+  }
+  return g_mesa_egl_query_debug(attribute, value);
+}
+
 void* acl_egl_get_proc_address(const char* name) {
   if (g_mesa_egl_gpa == nullptr || name == nullptr)
     return nullptr;
+  if (std::strcmp(name, "eglDebugMessageControlKHR") == 0) {
+    g_mesa_egl_debug_control =
+        reinterpret_cast<decltype(g_mesa_egl_debug_control)>(
+            g_mesa_egl_gpa(name));
+    return g_mesa_egl_debug_control == nullptr
+               ? nullptr
+               : gl_jit_wrap(reinterpret_cast<void*>(
+                     &acl_egl_debug_message_control_khr));
+  }
+  if (std::strcmp(name, "eglQueryDebugKHR") == 0) {
+    g_mesa_egl_query_debug = reinterpret_cast<decltype(g_mesa_egl_query_debug)>(
+        g_mesa_egl_gpa(name));
+    return g_mesa_egl_query_debug == nullptr
+               ? nullptr
+               : gl_jit_wrap(reinterpret_cast<void*>(&acl_egl_query_debug_khr));
+  }
   // The engine imports an AHardwareBuffer as an EGLImage via these two;
   // translate to a dma-buf import.
   if (std::strcmp(name, "eglGetNativeClientBufferANDROID") == 0)
@@ -1681,6 +1775,8 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
     void* he = rt->load((std::string(sysroot) + "/libEGL.so").c_str(), &err);
     if (he != nullptr) {
       g_gl_pick_donor = rt->symbol(he, "acl_gl_pick_donor");
+      g_gl_donor_map = static_cast<const std::uintptr_t*>(
+          rt->symbol(he, "acl_gl_donor_map"));
 #if defined(__aarch64__)
       g_gl_call_x15 = rt->symbol(he, "acl_gl_call_x15");
 #endif
