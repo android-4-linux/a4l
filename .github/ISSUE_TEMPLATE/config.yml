@@ -8,6 +8,11 @@ contact_links:
       Report privately through a GitHub security advisory, never as a public issue.
       See SECURITY.md for what is in scope. APK signatures are checked but required
       only when asked for, and app native code is not confined, both by design today.
+  - name: Questions and ideas
+    url: https://github.com/android-4-linux/a4l/discussions
+    about: >-
+      Ask how to build or run a4l, or float an idea, in Discussions. Use an app
+      report when you have a specific app and a log.
   - name: Design, scope and roadmap
     url: https://github.com/android-4-linux/a4l/blob/main/plan.md
     about: >-

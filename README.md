@@ -99,6 +99,11 @@ allocates no buffer at all -- Mesa renders and commits a4l's own `wl_surface` in
 `eglSwapBuffers`. The fourth is the default, and it is the usual reason a first run without
 `ACL_PRESENT_GPU=1` looks empty.
 
+## Questions and reports
+
+Ask in [Discussions](https://github.com/android-4-linux/a4l/discussions). To report how an app
+runs, working or not, use the [app report form](https://github.com/android-4-linux/a4l/issues/new/choose).
+
 ## Read these first
 
 - [`plan.md`](plan.md) — full design, ADRs, phases, risk register (source of truth).
