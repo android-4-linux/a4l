@@ -1895,6 +1895,7 @@ struct PresentSession {
   bool committed_nothing = false;  // the last traversal committed no frame
   jclass motionevent_cls = nullptr, keyevent_cls = nullptr;  // global refs
   jmethodID me_obtain = nullptr, me_recycle = nullptr, ke_obtain = nullptr;
+  jmethodID me_set_source = nullptr;  // MotionEvent.setSource(int)
   jmethodID ke_obtain_meta =
       nullptr;  // KeyEvent(downTime,eventTime,action,code,repeat,metaState)
   jint meta_state = 0;  // live modifier bitmask (META_SHIFT_ON|META_CTRL_ON|…)
@@ -2499,6 +2500,16 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
         s->motionevent_cls, s->me_obtain, static_cast<jlong>(s->down_time),
         static_cast<jlong>(input_now_ms()), action, static_cast<jfloat>(p->x),
         static_cast<jfloat>(p->y), 0);
+    if (me != nullptr && s->me_set_source != nullptr) {
+      // A touch, as Android's touchscreen reports it. obtain() leaves the
+      // source SOURCE_CLASS_POINTER, which no device reports: views do not
+      // look, but a game engine reading the event (Unity) drops a touch that
+      // came from neither a touchscreen nor a mouse.
+      constexpr jint kSourceTouchscreen = 0x00001002;
+      env->CallVoidMethod(me, s->me_set_source, kSourceTouchscreen);
+      if (env->ExceptionCheck() == JNI_TRUE)
+        env->ExceptionClear();
+    }
     if (me != nullptr) {
       // A Dialog/PopupWindow overlay, when present, takes input first (it is
       // drawn on top and, if modal, blocks the Activity behind).
@@ -2896,6 +2907,11 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
     s->me_obtain = env->GetStaticMethodID(mecls, "obtain",
                                           "(JJIFFI)Landroid/view/MotionEvent;");
     s->me_recycle = env->GetMethodID(mecls, "recycle", "()V");
+    s->me_set_source = env->GetMethodID(mecls, "setSource", "(I)V");
+    if (env->ExceptionCheck() == JNI_TRUE) {
+      env->ExceptionClear();
+      s->me_set_source = nullptr;
+    }
     s->motionevent_cls = static_cast<jclass>(env->NewGlobalRef(mecls));
     env->DeleteLocalRef(mecls);
   } else {
@@ -4513,6 +4529,11 @@ void attach_view_to_gl_session(JNIEnv* env,
     s->me_obtain = env->GetStaticMethodID(mecls, "obtain",
                                           "(JJIFFI)Landroid/view/MotionEvent;");
     s->me_recycle = env->GetMethodID(mecls, "recycle", "()V");
+    s->me_set_source = env->GetMethodID(mecls, "setSource", "(I)V");
+    if (env->ExceptionCheck() == JNI_TRUE) {
+      env->ExceptionClear();
+      s->me_set_source = nullptr;
+    }
     s->motionevent_cls = static_cast<jclass>(env->NewGlobalRef(mecls));
     env->DeleteLocalRef(mecls);
   } else {
