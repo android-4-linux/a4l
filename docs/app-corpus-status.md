@@ -6,8 +6,47 @@
 
 # App corpus — what runs today
 
-> The corpus was last run on 2026-11-15. Work since then has been on larger apps, which the
-> [README](../README.md) lists. The other documents here are indexed in [README.md](README.md).
+> The corpus was last run on 2026-12-01 (the next section). The sections after it are the record
+> of earlier runs and are dated. The larger apps are listed in the [README](../README.md), and
+> the other documents here are indexed in [README.md](README.md).
+
+## Corpus re-run — 2026-12-01
+
+The 18 apps of the 2026-07-18 run, fetched again from F-Droid at the version F-Droid suggests
+today, on a4l at `0a2abf1` (x86-64), each run headless:
+
+```sh
+ACL_RUN_TIMEOUT=90 tools/run-apk.sh <app.apk> --present-frames=0
+```
+
+The classification is the one used on 2026-07-18: the log shows `ViewRoot: performTraversals` and
+no failed `onCreate`. **17 of 18 reach layout; 1 fails.** It is a log check, not a pixel check, and
+nothing was looked at on screen in this run.
+
+| App | Version code | Result |
+| --- | --- | --- |
+| `a2dp.Vol` | 169 | reached layout |
+| `agrigolo.opendrummer` | 3 | reached layout |
+| `allen.town.focus.podcast` | 70 | reached layout |
+| `alt.nainapps.aer` | 1735160000 | reached layout |
+| `app.areada` | 15 | reached layout |
+| `app.crossword.yourealwaysbe.forkyz` | 8700000 | reached layout |
+| `app.crossword.yourealwaysbe.forkyzscanner` | 8 | **fails**: `ExceptionInInitializerError` in the app's own protobuf class (`dynamicColors_`), as on 2026-07-18; noted then as failing on stock ART too |
+| `app.fedilab.castlab` | 16 | reached layout |
+| `app.fedilab.openmaps` | 13 | reached layout; the same `NullPointerException` in `Activity.attachBaseContext` as `app.weatheroverview` |
+| `app.flicky` | 1040 | reached layout |
+| `app.floatdeck` | 10 | reached layout |
+| `app.halma` | 15 | reached layout |
+| `app.smarzaro.foss4g2024.schedule` | 105 | reached layout |
+| `app.sterna` | 190 | reached layout |
+| `app.weatheroverview` | 1 | reached layout; `Activity.attachBaseContext` threw a `NullPointerException` (`Resources.getConfiguration()` on a null `Resources`) and a4l went on |
+| `ardash.doodledudette` | 1000008 | reached layout |
+| `at.manuelbichler.octalsuntime` | 6 | reached layout |
+| `barilyuk.batterytemperature` | 5 | reached layout |
+
+Against 2026-07-18: `app.smarzaro.foss4g2024.schedule` and `app.fedilab.openmaps` now reach
+layout, and `forkyzscanner` fails as it did. No app that reached layout then fails now. Two apps
+log an exception that a4l caught and went past; their content may be incomplete.
 
 Unmodified F-Droid APKs on `a4l run --vm=art`, with the real framework floor and a4l's
 android.graphics natives on Android's host Skia. What follows was observed on screen, on a Wayland

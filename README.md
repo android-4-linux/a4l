@@ -20,7 +20,7 @@ kiosk, a panel, a workstation. It runs on x86-64 and arm64.
 ## What runs
 
 Seen on screen on an x86-64 desktop and on Raspberry Pi 4 and 5 boards, as of 2026-12-01. The
-corpus row is a headless count from 2026-11-15.
+corpus row is a headless count from the same day.
 
 | App | What works |
 |---|---|
@@ -34,7 +34,7 @@ corpus row is a headless count from 2026-11-15.
 | Zwift | Signs in and runs |
 | SuperTuxKart 1.5 | Tutorial race, steered by touch |
 | Gems of War | Runs to its age check, which needs the Play Store |
-| F-Droid corpus (18 apps) | 15 reach layout |
+| F-Droid corpus (18 apps) | 17 reach layout |
 
 Sign-in by QR code or by email works. Sign-in through Google or Facebook has not been tested.
 
