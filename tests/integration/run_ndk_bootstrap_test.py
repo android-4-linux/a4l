@@ -114,6 +114,18 @@ def main() -> int:
         if cc.returncode != 0:
             sys.stderr.write(f"FAIL: could not build the GLES 3 fixture library\n{cc.stderr}\n")
             return 1
+        # A fourth, which links a4l's libGLESv1_CM.so and calls an OpenGL ES 1 function.
+        gles1_lib = os.path.join(work, "libgles1call.so")
+        cc = subprocess.run(
+            [clang, f"--target={triple}", "-fPIC", "-shared", "-nostdlib", "-fno-emulated-tls",
+             "-O1", "-Wl,-soname,libgles1call.so", "-o", gles1_lib, crtb,
+             os.path.join(src_root, "tests/fixtures/ndk_gles1_call.c"), crte,
+             os.path.join(stage, "bionic/libc.so"), os.path.join(stage, "bionic/libEGL.so"),
+             os.path.join(stage, "bionic/libGLESv1_CM.so"), "-fuse-ld=lld"],
+            capture_output=True, text=True)
+        if cc.returncode != 0:
+            sys.stderr.write(f"FAIL: could not build the GLES 1 fixture library\n{cc.stderr}\n")
+            return 1
         env = dict(os.environ,
                    ACL_BIONIC_LINKER=os.path.join(stage, "linker64"),
                    ACL_BIONIC_SYSROOT=os.path.join(stage, "bionic"),
@@ -175,6 +187,16 @@ def main() -> int:
             if p.returncode != 0 or "returned 42 (PASS)" not in out:
                 sys.stderr.write(
                     f"FAIL: a GL call through libGLESv3.so, run {attempt + 1}: "
+                    f"exit {p.returncode}\n{out[-3000:]}\n")
+                return 1
+            # An OpenGL ES 1 call through libGLESv1_CM.so loads and reaches the host's GL:
+            # Mesa answers it through eglGetProcAddress.
+            p = subprocess.run(wrapper + [probe, gles1_lib, "--glhost"], env=env,
+                               capture_output=True, text=True, timeout=120)
+            out = p.stdout + p.stderr
+            if p.returncode != 0 or "returned 42 (PASS)" not in out:
+                sys.stderr.write(
+                    f"FAIL: a GL call through libGLESv1_CM.so, run {attempt + 1}: "
                     f"exit {p.returncode}\n{out[-3000:]}\n")
                 return 1
     finally:
