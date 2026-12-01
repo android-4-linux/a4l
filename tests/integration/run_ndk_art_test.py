@@ -74,6 +74,7 @@ TZ_CHECKS = [
 # donor the first one had, and takes a native call from Java. 4250 is answer()'s round trip.
 DONOR_CHECKS = [
     "DONOR: second attached thread got 4250",
+    "DONOR: a second detach answered -1",
 ]
 
 # --handler: the library installs a SIGSEGV handler of its own, as a crash reporter does, and

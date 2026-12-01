@@ -141,6 +141,26 @@ Java_com_acl_ndktest_Main_donorReuse(JNIEnv* env, jclass clazz) {
   (*env)->DeleteGlobalRef(env, g_reuse_class);
   return (jint)(long)ret;
 }
+// A native thread detaches twice, as a Unity worker does (once itself, once from its thread's
+// exit): the second, from a thread not attached, is JNI_ERR, as ART answers it. Returns what
+// the second detach returned, -1, or a number below -10 for the step that failed.
+static void* detach_twice_thread(void* unused) {
+  (void)unused;
+  JNIEnv* env = 0;
+  if ((*g_reuse_vm)->AttachCurrentThread(g_reuse_vm, (void**)&env, 0) != JNI_OK) return (void*)-12;
+  if ((*g_reuse_vm)->DetachCurrentThread(g_reuse_vm) != JNI_OK) return (void*)-13;
+  return (void*)(long)(*g_reuse_vm)->DetachCurrentThread(g_reuse_vm);
+}
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_detachTwice(JNIEnv* env, jclass clazz) {
+  (void)clazz;
+  if ((*env)->GetJavaVM(env, &g_reuse_vm) != JNI_OK) return -10;
+  long t = 0;
+  void* ret = 0;
+  if (pthread_create(&t, 0, detach_twice_thread, 0) != 0 || pthread_join(t, &ret) != 0)
+    return -11;
+  return (jint)(long)ret;
+}
 // One native thread attaches to the VM, calls Main.callBack() and detaches, 400 times over,
 // as a library's own thread does that attaches for each call it makes into Java. ART
 // protects a page at the low end of an attached thread's stack and leaves it protected when

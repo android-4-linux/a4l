@@ -4389,6 +4389,13 @@ jint JNICALL w_DetachCurrentThread(JavaVM* vm) {
     release_attach_donor_by_fs(glibc);
     return rc;
   }
+  // A bionic thread with no pairing is not attached to the VM: it never was,
+  // or it has detached already (a Unity worker detaches itself and again from
+  // its thread's exit). ART answers JNI_ERR for such a thread; reached on
+  // bionic's thread pointer, ART read its Thread from glibc's TLS there and
+  // faulted, and Gems of War ended. Answered here.
+  if (!is_glibc_fs(cur))
+    return JNI_ERR;
   return w->real->functions->DetachCurrentThread(w->real);
 }
 }  // namespace
