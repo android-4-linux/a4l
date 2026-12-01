@@ -126,10 +126,9 @@ bool query_display(int& width, int& height, int& scale_120) noexcept;
 
 // The scale a presenter draws at, in 120ths: buffer pixels for each unit of
 // the surface's own coordinates. Set once, from query_display, before a
-// presenter is opened, and kept for the life of the presenter: the app's
-// density is set from the same number and does not follow a window that is
-// moved to another output. 120 until set; a value outside 60 to 1200 is
-// taken as 120.
+// presenter is opened. A presenter that hears of another scale while it is up
+// takes it (IPresenter::take_scale), and its caller sets this and the app's
+// density again. 120 until set; a value outside 60 to 1200 is taken as 120.
 void set_display_scale(int scale_120) noexcept;
 int display_scale() noexcept;
 
@@ -338,6 +337,12 @@ class IPresenter {
   virtual bool take_resize(int* /*width*/, int* /*height*/) noexcept {
     return false;
   }
+  // A scale the compositor wants the window drawn at, other than the one it
+  // is drawn at: true once per change, with the scale in 120ths. The
+  // presenter draws at it from then on, and the next take_resize reports the
+  // buffer's new size. The caller gives the app the density of the new scale.
+  // Present thread.
+  virtual bool take_scale(int* /*scale_120*/) noexcept { return false; }
 
   // The modifiers the compositor advertises for `drm_format`, in any role.
   // The video plane's formats are not the toplevel's, so modifiers() does

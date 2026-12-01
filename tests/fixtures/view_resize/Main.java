@@ -104,6 +104,9 @@ public class Main extends Activity {
                 // The largest software layer a View may have follows the display: 4 bytes a pixel.
                 + " layer limit "
                 + android.view.ViewConfiguration.get(this).getScaledMaximumDrawingCacheSize());
+        // The density the app is told and the one its resources have, for a window whose
+        // output's scale changed (run_hidpi_app_test.py).
+        Log.i(TAG, "VR: density now " + c.densityDpi + " / " + dm.densityDpi);
         if (configs++ == 0) {
             handler.postDelayed(new Runnable() {
                 public void run() {
