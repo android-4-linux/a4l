@@ -63,6 +63,7 @@ public class Main extends Activity {
 
     private void start(final Handler h) {
         final WebView wv = new WebView(this);
+        mWeb = wv;
         wv.getSettings().setJavaScriptEnabled(true);
         wv.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView v, String url) {
@@ -90,9 +91,19 @@ public class Main extends Activity {
         wv.loadDataWithBaseURL("https://example.invalid/", HTML, "text/html", "utf-8", null);
     }
 
+    private WebView mWeb;
+
     private void check() {
         if (!mFinished || !mScript || mDone) return;
         mDone = true;
+        // The app set no layer on its WebView. a4l draws it through a software layer, the one
+        // way the AOSP prebuilt WebView draws under a4l; through the hardware path it is blank.
+        final boolean soft = mWeb.getLayerType() == android.view.View.LAYER_TYPE_SOFTWARE;
+        log("app's webview drawn in software=" + soft);
+        if (!soft) {
+            log("FAIL webview layer");
+            System.exit(5);
+        }
         // The drawable Chromium decodes for a video with no poster, looked up as Chromium
         // does: through this Activity's Resources.
         final int id = getResources().getIdentifier("ic_play_circle_outline_black_48dp",

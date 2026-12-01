@@ -335,6 +335,27 @@ public final class HostBootstrap {
     // WebViewFactory.sProviderInstance directly — getProvider() then returns it and never touches the
     // update service. The 96MB libwebviewchromium.so loads through acl's bionic linker (ACL_BIONIC_LINKER).
     // Opt-in (unset -> no-op), and eager: an app that wants WebView pays the load; others are untouched.
+    // The vendored WebView APK as an installed package; libDir is where its engine was extracted,
+    // null before it is.
+    static android.content.pm.PackageInfo webViewPackageInfo(String apkPath, java.io.File libDir) {
+        android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
+        pi.packageName = "com.android.webview";
+        pi.versionName = "120.0.0.0";
+        try { pi.setLongVersionCode(541412306L); } catch (Throwable ignored) { pi.versionCode = 541412306; }
+        android.content.pm.ApplicationInfo ai = new android.content.pm.ApplicationInfo();
+        ai.packageName = "com.android.webview";
+        // AwBrowserProcess reads className.toLowerCase().contains("monochrome") to pick the WebView
+        // variant; the standalone SystemWebView's Application class (no "monochrome") => standalone.
+        ai.className = "org.chromium.android_webview.nonembedded.WebViewApkApplication";
+        ai.sourceDir = apkPath;
+        ai.publicSourceDir = apkPath;
+        if (libDir != null) ai.nativeLibraryDir = libDir.getAbsolutePath();
+        ai.metaData = new android.os.Bundle();
+        ai.metaData.putString("com.android.webview.WebViewLibrary", "libwebviewchromium.so");
+        pi.applicationInfo = ai;
+        return pi;
+    }
+
     private static boolean sWebViewInstalled;
     static android.content.pm.PackageInfo sWebViewPackageInfo;  // the vendored WebView pkg (AppPackageManager)
     static synchronized void installWebViewProvider() {
@@ -353,13 +374,21 @@ public final class HostBootstrap {
         // android.webkit.* (many do, via bundled libraries) never call a provider method, so they pay
         // nothing. That makes it safe for run-apk to auto-set ACL_WEBVIEW_APK for EVERY app — no manual
         // env, no cost to non-WebView apps. On the first call, loadWebViewProviderReal() builds the real
-        // provider AND replaces sProviderInstance with it, so getProvider() bypasses this proxy for good.
+        // provider. With ACL_WEBVIEW_VULKAN it replaces sProviderInstance, so getProvider() bypasses
+        // this proxy for good; without, the proxy stays to set each new WebView to draw in software.
         try {
             Class<?> ifaceCls = Class.forName("android.webkit.WebViewFactoryProvider");
             Object proxy = java.lang.reflect.Proxy.newProxyInstance(
                     ifaceCls.getClassLoader(), new Class<?>[]{ifaceCls},
                     new LazyWebViewProvider(apkPath));
             setStaticField(Class.forName("android.webkit.WebViewFactory"), "sProviderInstance", proxy);
+            // The installed WebView package, before the engine loads: WebView.getCurrentWebViewPackage
+            // reads WebViewFactory's loaded package, and with no update service to ask after it,
+            // said null until a WebView was first made. An app asks before it makes one: Microsoft's
+            // OneAuth (Teams' sign-in) took null for "WebView is not installed" and gave up. The
+            // full PackageInfo replaces this one when the engine loads.
+            setStaticField(Class.forName("android.webkit.WebViewFactory"), "sPackageInfo",
+                    webViewPackageInfo(apkPath, null));
             System.err.println("acl WebView: lazy provider armed (chromium loads on first WebView use)");
         } catch (Throwable t) {
             System.err.println("acl WebView: lazy provider arm failed: " + t);
@@ -381,12 +410,35 @@ public final class HostBootstrap {
             }
             if (real == null)
                 throw new UnsupportedOperationException("acl: WebView provider failed to load");
+            final Object r;
             try {
-                return m.invoke(real, args);
+                r = m.invoke(real, args);
             } catch (java.lang.reflect.InvocationTargetException e) {
                 throw e.getCause();
             }
+            if (!WEBVIEW_VULKAN && "createWebView".equals(m.getName()) && args != null
+                    && args.length > 0 && args[0] instanceof android.webkit.WebView) {
+                drawInSoftware((android.webkit.WebView) args[0]);
+            }
+            return r;
         }
+    }
+
+    // Set: the WebView is one built to draw through a4l's Vulkan functor, and draws as it chooses.
+    static final boolean WEBVIEW_VULKAN = System.getenv("ACL_WEBVIEW_VULKAN") != null;
+
+    // An app's WebView draws through a software layer, as a4l's own tab does (BrowserActivity):
+    // the AOSP prebuilt WebView draws nothing through a4l's hardware path, and Teams' sign-in
+    // page was a white screen. Set once the view is attached, since the WebView has no provider
+    // to take a layer while it is being made; an app's own later setLayerType still wins.
+    static void drawInSoftware(final android.webkit.WebView wv) {
+        wv.post(new Runnable() {
+            @Override public void run() {
+                if (wv.getLayerType() != android.view.View.LAYER_TYPE_SOFTWARE) {
+                    wv.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null);
+                }
+            }
+        });
     }
 
     // The Android ABI directory for a JVM os.arch value, or null for a host no WebView APK has an
@@ -401,8 +453,8 @@ public final class HostBootstrap {
     }
 
     // Heavy body (run lazily by LazyWebViewProvider): extract the engine, load it under the WebView
-    // classloader, build the chromium provider, publish it as sProviderInstance, and RETURN it (null on
-    // failure). Publishing the real provider means getProvider() no longer routes through the proxy.
+    // classloader, build the chromium provider, and RETURN it (null on failure). It is published as
+    // sProviderInstance only with ACL_WEBVIEW_VULKAN (see LazyWebViewProvider).
     private static Object loadWebViewProviderReal(final String apkPath) {
         try {
             java.io.File apk = new java.io.File(apkPath);
@@ -468,21 +520,7 @@ public final class HostBootstrap {
             load0.invoke(Runtime.getRuntime(), factoryCls, soFile.getAbsolutePath());
             // The provider ctor reads WebViewFactory.getLoadedPackageInfo() (= sPackageInfo), which the
             // bypassed getWebViewContextAndSetProvider() would have set. Build one for the WebView APK.
-            android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
-            pi.packageName = "com.android.webview";
-            pi.versionName = "120.0.0.0";
-            try { pi.setLongVersionCode(541412306L); } catch (Throwable ignored) { pi.versionCode = 541412306; }
-            android.content.pm.ApplicationInfo ai = new android.content.pm.ApplicationInfo();
-            ai.packageName = "com.android.webview";
-            // AwBrowserProcess reads className.toLowerCase().contains("monochrome") to pick the WebView
-            // variant; the standalone SystemWebView's Application class (no "monochrome") => standalone.
-            ai.className = "org.chromium.android_webview.nonembedded.WebViewApkApplication";
-            ai.sourceDir = apkPath;
-            ai.publicSourceDir = apkPath;
-            ai.nativeLibraryDir = libDir.getAbsolutePath();
-            ai.metaData = new android.os.Bundle();
-            ai.metaData.putString("com.android.webview.WebViewLibrary", "libwebviewchromium.so");
-            pi.applicationInfo = ai;
+            android.content.pm.PackageInfo pi = webViewPackageInfo(apkPath, libDir);
             sWebViewPackageInfo = pi;  // so AppPackageManager can resolve "com.android.webview"
             Class<?> wvf0 = Class.forName("android.webkit.WebViewFactory");
             setStaticField(wvf0, "sPackageInfo", pi);
@@ -509,8 +547,14 @@ public final class HostBootstrap {
                     "create", Class.forName("android.webkit.WebViewDelegate"));
             Object provider = create.invoke(null, delegate);
             // Publish it so WebViewFactory.getProvider() returns it (skips the update-service path).
-            Class<?> wvf = Class.forName("android.webkit.WebViewFactory");
-            setStaticField(wvf, "sProviderInstance", provider);
+            // Published so WebViewFactory.getProvider() returns it (skips the update-service
+            // path), except where each WebView made must be set to draw in software: the lazy
+            // proxy stays in front for that. Only factory calls go through it, not the
+            // WebView's own.
+            if (WEBVIEW_VULKAN) {
+                setStaticField(Class.forName("android.webkit.WebViewFactory"),
+                        "sProviderInstance", provider);
+            }
             System.err.println("acl WebView: provider installed (" + factoryCls.getName() + ")");
             return provider;
         } catch (Throwable t) {
