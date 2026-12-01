@@ -49,6 +49,8 @@ public class Main extends Activity {
     // callBack() and detach; see Java_com_acl_ndktest_Main_donorReuse in
     // tools/build-ndk-repro.sh.
     public static native int donorReuse();
+    // A native thread that detaches twice: the second is JNI_ERR (-1).
+    public static native int detachTwice();
 
     // Bound by name. One native thread attaches to the VM, calls callBack() and detaches,
     // 400 times; see Java_com_acl_ndktest_Main_attachCycles in tools/build-ndk-repro.sh.
@@ -162,6 +164,7 @@ public class Main extends Activity {
         }
         if (System.getenv("ACL_NDK_TEST_DONOR") != null) {
             Log.i("acl", "DONOR: second attached thread got " + donorReuse());
+            Log.i("acl", "DONOR: a second detach answered " + detachTwice());
         }
 
         // Opt-in (run_ndk_art_test.py --cycles): one native thread attaches and detaches
