@@ -1835,6 +1835,132 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
 #endif
 }
 
+// ACL_FAULT_DEBUG, for a fault in bionic code: the /proc/self/maps line that
+// covers `a`, into `out` (no newline). Signal-safe: fixed buffers, raw reads.
+// False if no line covers it.
+bool fault_map_line(std::uintptr_t a,
+                    char* out,
+                    std::size_t cap,
+                    std::size_t* len) {
+  int fd = open("/proc/self/maps", O_RDONLY);
+  if (fd < 0)
+    return false;
+  char m[4096];
+  char line[512];
+  std::size_t ll = 0;
+  bool found = false;
+  ssize_t r;
+  while (!found && (r = read(fd, m, sizeof m)) > 0) {
+    for (ssize_t i = 0; i < r && !found; ++i) {
+      if (m[i] != '\n') {
+        if (ll < sizeof line - 1)
+          line[ll++] = m[i];
+        continue;
+      }
+      std::uintptr_t lo = 0, hi = 0;
+      std::size_t j = 0;
+      auto rd = [&](std::uintptr_t& v) {
+        for (v = 0; j < ll; ++j) {
+          const char c = line[j];
+          const int d = (c >= '0' && c <= '9')   ? c - '0'
+                        : (c >= 'a' && c <= 'f') ? c - 'a' + 10
+                                                 : -1;
+          if (d < 0)
+            break;
+          v = v * 16 + static_cast<std::uintptr_t>(d);
+        }
+      };
+      rd(lo);
+      if (j < ll && line[j] == '-') {
+        ++j;
+        rd(hi);
+      }
+      if (hi != 0 && a >= lo && a < hi) {
+        const std::size_t n = ll < cap ? ll : cap;
+        std::memcpy(out, line, n);
+        *len = n;
+        found = true;
+      }
+      ll = 0;
+    }
+  }
+  close(fd);
+  return found;
+}
+
+// ACL_FAULT_DEBUG: a fault whose pc is in a bionic library (the staged
+// bionic libc, an app's .so) is reported however many of ART's own faults came
+// first: the thread pointer and whose it is, the link register, and the frame
+// pointer chain, each address with the mapping it is in. A bionic call reached
+// without the thread pointer switch shows as glibc's pointer here, and the
+// frames name who called it. ART's own null and suspend checks fault in its
+// code, not bionic's, and are not reported.
+void fault_frames(const ucontext_t* uc, std::uintptr_t cur) {
+  if (uc == nullptr)
+    return;
+  static std::atomic<int> reported{0};
+  char line[512];
+  std::size_t len = 0;
+  const std::uintptr_t pc = uc_pc(*uc);
+  if (!fault_map_line(pc, line, sizeof line, &len))
+    return;
+  bool bionic = false;
+  static const char kBionic[] = "/bionic/";
+  for (std::size_t i = 0; i + sizeof kBionic - 1 <= len && !bionic; ++i)
+    bionic = std::memcmp(line + i, kBionic, sizeof kBionic - 1) == 0;
+  if (!bionic || reported.fetch_add(1) >= 4)
+    return;
+  auto put = [](const char* s) { (void)!write(2, s, std::strlen(s)); };
+  auto put_hex = [](std::uintptr_t v) {
+    char b[18] = {'0', 'x'};
+    for (int i = 15; i >= 0; --i) {
+      const int d = static_cast<int>((v >> (i * 4)) & 0xf);
+      b[17 - i] = static_cast<char>(d < 10 ? '0' + d : 'a' + d - 10);
+    }
+    (void)!write(2, b, sizeof b);
+  };
+  auto put_where = [&](const char* what, std::uintptr_t a) {
+    put("[acl.fault] ");
+    put(what);
+    put(" ");
+    put_hex(a);
+    std::size_t n = 0;
+    if (fault_map_line(a, line, sizeof line, &n)) {
+      put(" in ");
+      (void)!write(2, line, n);
+    }
+    put("\n");
+  };
+  put("[acl.fault] in bionic code; thread pointer ");
+  put_hex(cur);
+  put(is_glibc_fs(cur) ? " is glibc's\n" : " is not glibc's\n");
+  put_where("pc", pc);
+#if defined(__aarch64__)
+  const std::uintptr_t sp = uc->uc_mcontext.sp;
+  std::uintptr_t fp = uc->uc_mcontext.regs[29];
+  put_where("lr", uc->uc_mcontext.regs[30]);
+#elif defined(__x86_64__)
+  const std::uintptr_t sp =
+      static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RSP]);
+  std::uintptr_t fp =
+      static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RBP]);
+#else
+  const std::uintptr_t sp = 0;
+  std::uintptr_t fp = 0;
+#endif
+  // The frame records: each {previous fp, return address}, walked while they
+  // stay on this stack (above sp, within 8 MiB) and move up it.
+  for (int i = 0; i < 24; ++i) {
+    if (fp < sp || fp - sp > (8u << 20) || (fp & 7) != 0)
+      break;
+    const auto* rec = reinterpret_cast<const std::uintptr_t*>(fp);
+    put_where("ret", rec[1]);
+    if (rec[0] <= fp)
+      break;
+    fp = rec[0];
+  }
+}
+
 void acl_signal_trampoline(int sig, siginfo_t* info, void* uctx) {
   const std::uintptr_t cur = get_fs();
   // DIAG (ACL_FAULT_DEBUG): identify the faulting instruction's library — ART's
@@ -1843,6 +1969,8 @@ void acl_signal_trampoline(int sig, siginfo_t* info, void* uctx) {
   // Bounded; no stdio/malloc. Env cached once (getenv is safe here).
   static const bool fault_dbg = std::getenv("ACL_FAULT_DEBUG") != nullptr;
   static std::atomic<int> fdbg{0};
+  if (fault_dbg && (sig == SIGSEGV || sig == SIGBUS))
+    fault_frames(static_cast<const ucontext_t*>(uctx), cur);
   if (fault_dbg && (sig == SIGSEGV || sig == SIGBUS) &&
       fdbg.fetch_add(1) < 64) {
     const auto* uc = static_cast<const ucontext_t*>(uctx);
