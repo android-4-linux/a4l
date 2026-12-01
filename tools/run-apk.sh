@@ -137,6 +137,12 @@ case "$APK" in
                                             "$BDIR"/split_config.hdpi.apk "$BDIR"/split_config.mdpi.apk)
     add_split "$DENSSPLIT"
     LANG2="${LANG%%_*}"; LANG2="${LANG2%%.*}"; [ -n "$LANG2" ] && add_split "$BDIR/split_config.$LANG2.apk"
+    # Install-time asset packs and feature splits (every split_*.apk that is not a config
+    # split): Android installs them with the base, and their assets are the app's. A Unity game
+    # keeps its data in one (split_UnityDataAssetPack.apk); left out, Gems of War found none.
+    for f in "$BDIR"/split_*.apk; do
+      case "$(basename "$f")" in split_config.*) ;; *) add_split "$f";; esac
+    done
     APK="$RUNAPK"
     printf 'run-apk: app-bundle -> base + %s natives; resource splits: %s\n' "$HOSTABI" "${SPLITS:-none}" >&2
     ;;
