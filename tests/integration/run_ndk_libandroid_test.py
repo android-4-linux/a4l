@@ -80,6 +80,16 @@ def main() -> int:
         sys.stderr.write(f"FAIL: --config did not carry LANG=de_AT.UTF-8 as de-AT\n"
                          f"--- output ---\n{runs['--config'][1]}\n")
         return 1
+    # 1200x720 px at 240 dpi is 800x480 dp: landscape (2), large (3), not long (1), night
+    # yes (2) for a dark desktop, left to right (1) for German. The probe has no system
+    # properties, so the SDK version is -1 there. The input fields, mcc and mnc are 0, and
+    # so is every getter on a configuration that was never filled.
+    want = ("AConfiguration 800x480dp smallest 480 density 240 orientation 2 size 3 long 1 "
+            "night 2 layoutdir 1 sdk -1 rest 0 unfilled 0")
+    if want not in runs["--config"][1]:
+        sys.stderr.write(f"FAIL: --config did not print: {want}\n"
+                         f"--- output ---\n{runs['--config'][1]}\n")
+        return 1
     for mode, (rc, out) in runs.items():
         if rc != 0 or "(PASS)" not in out:
             sys.stderr.write(f"FAIL: {mode} exit {rc}\n--- output ---\n{out}\n")
@@ -87,7 +97,8 @@ def main() -> int:
     sys.stdout.write("OK: acl's libandroid.so ALooper drives a real epoll round trip "
                      "(prepare/addFd/wake/pollOnce) from a bionic .so, and its NDK sensor calls "
                      "(the list, each sensor, a queue's events) answer as having no sensors, and its "
-                     "AConfiguration carries the host locale (LANG=de_AT.UTF-8 is de-AT)\n")
+                     "AConfiguration carries the host locale (LANG=de_AT.UTF-8 is de-AT) and works out "
+                     "the screen in dp, its size class and orientation from the display\n")
     return 0
 
 

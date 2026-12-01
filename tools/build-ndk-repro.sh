@@ -697,6 +697,31 @@ Java_com_acl_ndktest_Main_configTest(JNIEnv* e, jclass c) {
   return (jint)(((unsigned)(unsigned char)lang[0] << 24) | ((unsigned)(unsigned char)lang[1] << 16) |
                 ((unsigned)(unsigned char)country[0] << 8) | (unsigned char)country[1]);
 }
+// One field of a filled AConfiguration by index, for acl-ndk-probe --config; -1 asks for the
+// sum of every getter on a configuration that was never filled, which is 0.
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_configField(JNIEnv* e, jclass c, jint which) {
+  AConfiguration* cfg = AConfiguration_new();
+  if (!cfg) return -100;
+  if (which >= 0) AConfiguration_fromAssetManager(cfg, 0);
+  const int32_t v[] = {
+    AConfiguration_getScreenWidthDp(cfg), AConfiguration_getScreenHeightDp(cfg),
+    AConfiguration_getSmallestScreenWidthDp(cfg), AConfiguration_getDensity(cfg),
+    AConfiguration_getOrientation(cfg), AConfiguration_getScreenSize(cfg),
+    AConfiguration_getScreenLong(cfg), AConfiguration_getUiModeNight(cfg),
+    AConfiguration_getLayoutDirection(cfg), AConfiguration_getSdkVersion(cfg),
+    AConfiguration_getScreenRound(cfg), AConfiguration_getUiModeType(cfg),
+    AConfiguration_getTouchscreen(cfg), AConfiguration_getKeyboard(cfg),
+    AConfiguration_getKeysHidden(cfg), AConfiguration_getNavigation(cfg),
+    AConfiguration_getNavHidden(cfg), AConfiguration_getMcc(cfg), AConfiguration_getMnc(cfg),
+  };
+  const int n = (int)(sizeof(v) / sizeof(v[0]));
+  jint r = -101;
+  if (which < 0) { r = 0; for (int i = 0; i < n; i++) r += v[i]; }
+  else if (which < n) r = v[which];
+  AConfiguration_delete(cfg);
+  return r;
+}
 // Exercises the JNIEnv/JavaVM boundary: GetEnv (VM up-call) then GetVersion/FindClass/
 // RegisterNatives (Env up-calls), each crossing bionic->glibc. Returns JNI_VERSION_1_6.
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {

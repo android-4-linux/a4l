@@ -128,6 +128,14 @@ void set_asset_provider(
     void (*free_cb)(void* user, void* buf),
     void* user);
 
+// The display a4l advertises, for AConfiguration in a4l's libandroid.so: the
+// numbers HostBootstrap.setDisplay takes, and the desktop's color scheme as
+// setColorScheme takes it (0 not known, 1 dark, 2 light). A value of 0 or less
+// keeps what was set before. Safe before the bionic runtime or libandroid.so
+// is up: the values are kept and written when the library loads.
+void set_display_config(int width_px, int height_px, int density_dpi);
+void set_color_scheme_config(int scheme);
+
 // The host's time zone changed while the app runs: put `zone` in the TZ that
 // bionic's localtime reads, which reloads on its next call.
 void set_bionic_tz(const std::string& zone);
