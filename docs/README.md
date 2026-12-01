@@ -36,6 +36,7 @@ a status claim in it.
 | Document | Covers |
 |---|---|
 | [app-corpus-status.md](app-corpus-status.md) | The F-Droid corpus, app by app |
+| [screenshots.md](screenshots.md) | Taking a picture of a running app, with a4l or with Weston |
 
 The larger apps are listed in the [README](../README.md).
 
