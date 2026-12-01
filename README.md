@@ -19,18 +19,22 @@ kiosk, a panel, a workstation. It runs on x86-64 and arm64.
 
 ## What runs
 
-Each app was seen on screen; the corpus row is a headless count. The date is the last time
-it was looked at.
+Seen on screen on an x86-64 desktop and on Raspberry Pi 4 and 5 boards, as of 2026-12-01. The
+corpus row is a headless count from 2026-11-15.
 
-| App | Kind | Host | How far | Seen |
-|---|---|---|---|---|
-| SuperTuxKart 1.5 | SDL2, native GLES | x86-64, Raspberry Pi 4 | Tutorial race, steered by touch | 2026-12-01 |
-| Zwift | native GL game | Raspberry Pi 5 | Signed in, in the game world | 2026-11-30 |
-| Sonos | Flutter and Views | Raspberry Pi 4 | Connects and draws its home screen | 2026-11-28 |
-| WhatsApp | Views | x86-64, Raspberry Pi 4 | Signed in, chat list | 2026-11-29 |
-| Microsoft Teams | Views | Raspberry Pi 5 | Welcome screen | 2026-11-30 |
-| Gems of War | Unity (IL2CPP) | x86-64 | Runs to its age check, which needs the Play Store | 2026-11-30 |
-| F-Droid corpus | Compose, Views, WebView | x86-64 | 15 of 18 reach layout | 2026-11-15 |
+| App | What works |
+|---|---|
+| Sonos | Sign-in and everything tried |
+| Pandora | Everything tried |
+| Spotify | Works, and so does its Android Automotive build |
+| WhatsApp | Sign-in, chat, audio calls |
+| Telegram | Sign-in, chat, audio, embedded YouTube video |
+| Microsoft Teams | Calls |
+| Waze | Works |
+| Zwift | Signs in and runs |
+| SuperTuxKart 1.5 | Tutorial race, steered by touch |
+| Gems of War | Runs to its age check, which needs the Play Store |
+| F-Droid corpus (18 apps) | 15 reach layout |
 
 By toolkit:
 
