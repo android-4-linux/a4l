@@ -10,6 +10,8 @@
 #ifndef ACL_SVC_CAMERA_CAMERA_H
 #define ACL_SVC_CAMERA_CAMERA_H
 
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,35 @@ const std::vector<CameraDesc>& cameras();
 
 // Where they came from, for the log: "libcamera <version>", or why none.
 const std::string& source();
+
+// A camera an app has opened (Camera.open), held for it until it lets go.
+// What it can do comes from libcamera, as android.hardware.Camera.Parameters
+// names it: the frame sizes of the formats a4l turns into NV21 for a preview
+// (YUYV, NV12) and the frame rates the camera allows.
+class Session {
+ public:
+  // Camera `index` of cameras(). nullptr and *error -ENODEV for no such
+  // camera, -EBUSY for one another process holds; *error 0 otherwise.
+  static std::unique_ptr<Session> open(int index, int* error);
+  ~Session();
+  Session(const Session&) = delete;
+  Session& operator=(const Session&) = delete;
+
+  // Camera.Parameters, flattened ("key=value;key=value").
+  std::string parameters() const;
+  // Takes the app's, as Camera.setParameters gives them. False, and nothing
+  // changed, for a preview size or format the camera does not have.
+  bool set_parameters(const std::string& flat);
+
+ private:
+  Session();
+  struct Impl;
+  std::unique_ptr<Impl> d_;
+};
+
+// "key=value;..." to a map and back, as Camera.Parameters flattens them.
+std::map<std::string, std::string> unflatten(const std::string& flat);
+std::string flatten(const std::map<std::string, std::string>& params);
 
 }  // namespace acl::svc::camera
 

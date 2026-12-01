@@ -1578,6 +1578,31 @@ public class Main extends Activity {
                         || info.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT)
                         && info.orientation >= 0 && info.orientation < 360
                         && info.orientation % 90 == 0;
+                // Opened, it says what it can do, takes a size it has, refuses one it has
+                // not, and is let go.
+                final android.hardware.Camera c = android.hardware.Camera.open(i);
+                try {
+                    final android.hardware.Camera.Parameters p = c.getParameters();
+                    final java.util.List<android.hardware.Camera.Size> sizes =
+                            p.getSupportedPreviewSizes();
+                    described &= sizes != null && !sizes.isEmpty()
+                            && p.getPreviewFormat() == android.graphics.ImageFormat.NV21;
+                    if (sizes != null && !sizes.isEmpty()) {
+                        p.setPreviewSize(sizes.get(0).width, sizes.get(0).height);
+                        c.setParameters(p);
+                        boolean odd = false;
+                        try {
+                            final android.hardware.Camera.Parameters q = c.getParameters();
+                            q.setPreviewSize(7, 3);
+                            c.setParameters(q);
+                        } catch (RuntimeException e) {
+                            odd = true;
+                        }
+                        described &= odd;
+                    }
+                } finally {
+                    c.release();
+                }
             }
             boolean refused = false;
             try {
