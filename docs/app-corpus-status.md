@@ -6,6 +6,9 @@
 
 # App corpus — what runs today
 
+> The corpus was last run on 2026-11-15. Work since then has been on larger apps, which the
+> [README](../README.md) lists. The other documents here are indexed in [README.md](README.md).
+
 Unmodified F-Droid APKs on `a4l run --vm=art`, with the real framework floor and a4l's
 android.graphics natives on Android's host Skia. What follows was observed on screen, on a Wayland
 compositor.
