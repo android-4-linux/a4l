@@ -524,6 +524,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # A plain SurfaceView with a render thread that sets EGL up through android.opengl.EGL14
+    # and makes its window surface on the view's Surface, as a map view does. On the plane.
+    test(
+      'gl-surfaceview-native-gl-egl14',
+      py3,
+      args : [files('run_gl_native_test.py'), acl_exe, meson.project_source_root(),
+              framework_android_jar, '--egl14'],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # Offscreen GL through android.opengl.EGL14 on the default display, as a player's
     # placeholder surface sets it up, where Mesa's default platform has no server running and
     # where there is no display server at all. Needs host ART, Mesa and a render node; SKIPs

@@ -8259,6 +8259,7 @@ public final class HostBootstrap {
                 if (cb != null) cb.surfaceDestroyed(holder);
             }
             setField(c, sv, "mSurfaceCreated", Boolean.FALSE);
+            markGlPlaneSurface(sv, false);
         } catch (Throwable t) {
             android.util.Log.w("acl", "releaseGlPlane failed: " + t);
         }
@@ -8289,6 +8290,30 @@ public final class HostBootstrap {
     }
     private static boolean sGlPlaneOnTop;
     private static java.lang.ref.WeakReference<android.view.View> sTopDecor;
+
+    // What Surface.mNativeObject holds for the Surface of a GL view on the plane. The
+    // window is made by eglCreateWindowSurface, whatever Surface it is given, so there is
+    // no native object to name; but Surface.isValid() is "mNativeObject != 0", and a map
+    // view's renderer (Mapbox) waits for a valid Surface before it makes its window. Not a
+    // pointer: every native reader of the field checks it against the live image readers
+    // first (reader_live), and release is a no-op.
+    private static final long GL_PLANE_SURFACE = 1L;
+
+    // The view's Surface is valid while the view has its plane, and not after.
+    private static void markGlPlaneSurface(android.view.SurfaceView sv, boolean valid)
+            throws Exception {
+        final android.view.Surface surf = (android.view.Surface)
+                getField(android.view.SurfaceView.class, sv, "mSurface");
+        if (surf == null) return;
+        final Object now = getField(android.view.Surface.class, surf, "mNativeObject");
+        final long held = now instanceof Long ? (Long) now : 0L;
+        if (valid && held == 0L) {
+            setField(android.view.Surface.class, surf, "mNativeObject",
+                    Long.valueOf(GL_PLANE_SURFACE));
+        } else if (!valid && held == GL_PLANE_SURFACE) {
+            setField(android.view.Surface.class, surf, "mNativeObject", Long.valueOf(0L));
+        }
+    }
 
     private static void maybeInjectGlPlane(android.view.SurfaceView sv, int[] loc, int w, int h)
             throws Exception {
@@ -8327,6 +8352,7 @@ public final class HostBootstrap {
         setIntField(c, sv, "mSurfaceWidth", w);
         setIntField(c, sv, "mSurfaceHeight", h);
         setIntField(c, sv, "mFormat", fmt);
+        markGlPlaneSurface(sv, true);
         sGlPlaneSv = new java.lang.ref.WeakReference<>(sv);
         sGlPlaneW = w;
         sGlPlaneH = h;

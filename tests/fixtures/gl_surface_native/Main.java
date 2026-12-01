@@ -40,6 +40,14 @@ public class Main extends Activity {
         // Loaded before the GL thread starts, as Zwift's library is.
         System.loadLibrary("glnative");
         final FrameLayout root = new FrameLayout(this);
+        if (System.getenv("ACL_TEST_EGL14") != null) {
+            root.addView(egl14View(), new FrameLayout.LayoutParams(-1, -1));
+            final View over = new View(this);
+            over.setBackgroundColor(0xFFC02020);
+            root.addView(over, new FrameLayout.LayoutParams(-1, 96, Gravity.TOP));
+            setContentView(root);
+            return;
+        }
         final GLSurfaceView view = new GLSurfaceView(this);
         view.setEGLContextClientVersion(2);
         view.setRenderer(new GLSurfaceView.Renderer() {
@@ -60,5 +68,79 @@ public class Main extends Activity {
         banner.setBackgroundColor(0xFFC02020);
         root.addView(banner, new FrameLayout.LayoutParams(-1, 96, Gravity.TOP));
         setContentView(root);
+    }
+
+    // A map view's screen (Mapbox's): a plain SurfaceView, and a render thread that sets
+    // EGL up through android.opengl.EGL14 on the default display once the view has its
+    // surface, makes a window surface on it, and draws in native code.
+    private View egl14View() {
+        final android.view.SurfaceView view = new android.view.SurfaceView(this);
+        view.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+            public void surfaceCreated(final android.view.SurfaceHolder holder) {
+                new Thread(new Runnable() {
+                    public void run() {
+                        egl14Render(holder);
+                    }
+                }, "egl14-render").start();
+            }
+
+            public void surfaceChanged(android.view.SurfaceHolder h, int f, int w, int ht) {
+            }
+
+            public void surfaceDestroyed(android.view.SurfaceHolder h) {
+            }
+        });
+        return view;
+    }
+
+    private void egl14Render(android.view.SurfaceHolder holder) {
+        // A map view's renderer does not start on a Surface that is not valid.
+        if (!holder.getSurface().isValid()) {
+            Log.i(TAG, "GLNATIVE: the view's Surface is not valid");
+            return;
+        }
+        final android.opengl.EGLDisplay dpy =
+                android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+        final int[] version = new int[2];
+        if (!android.opengl.EGL14.eglInitialize(dpy, version, 0, version, 1)) {
+            Log.i(TAG, "GLNATIVE: EGL14 eglInitialize failed");
+            return;
+        }
+        final int[] want = {
+            android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+            android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_WINDOW_BIT,
+            android.opengl.EGL14.EGL_RED_SIZE, 8, android.opengl.EGL14.EGL_GREEN_SIZE, 8,
+            android.opengl.EGL14.EGL_BLUE_SIZE, 8, android.opengl.EGL14.EGL_NONE};
+        final android.opengl.EGLConfig[] configs = new android.opengl.EGLConfig[1];
+        final int[] n = new int[1];
+        if (!android.opengl.EGL14.eglChooseConfig(dpy, want, 0, configs, 0, 1, n, 0)
+                || n[0] < 1) {
+            Log.i(TAG, "GLNATIVE: EGL14 found no config");
+            return;
+        }
+        final android.opengl.EGLContext ctx = android.opengl.EGL14.eglCreateContext(dpy,
+                configs[0], android.opengl.EGL14.EGL_NO_CONTEXT,
+                new int[] {android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
+                           android.opengl.EGL14.EGL_NONE}, 0);
+        final android.opengl.EGLSurface win = android.opengl.EGL14.eglCreateWindowSurface(dpy,
+                configs[0], holder.getSurface(), new int[] {android.opengl.EGL14.EGL_NONE}, 0);
+        if (win == null || win.equals(android.opengl.EGL14.EGL_NO_SURFACE)) {
+            Log.i(TAG, "GLNATIVE: EGL14 made no window surface, error 0x"
+                    + Integer.toHexString(android.opengl.EGL14.eglGetError()));
+            return;
+        }
+        if (!android.opengl.EGL14.eglMakeCurrent(dpy, win, win, ctx)) {
+            Log.i(TAG, "GLNATIVE: EGL14 eglMakeCurrent failed");
+            return;
+        }
+        Log.i(TAG, "GLNATIVE: version " + nativeVersion());
+        for (int i = 1; i <= 600; i++) {
+            nativeDraw();
+            if (!android.opengl.EGL14.eglSwapBuffers(dpy, win)) {
+                Log.i(TAG, "GLNATIVE: EGL14 eglSwapBuffers failed at frame " + i);
+                return;
+            }
+            if (i == 60) Log.i(TAG, "GLNATIVE: 60 frames");
+        }
     }
 }

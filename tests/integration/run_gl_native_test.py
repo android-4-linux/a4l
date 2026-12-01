@@ -27,7 +27,11 @@
 # (V3D and llvmpipe do; radeonsi lowers mediump to 16 bits and still fails on the types), so
 # the program itself is not linked here.
 #
-# Usage: run_gl_native_test.py <a4l> <source_root> <android.jar> [--plane]
+# --egl14: a plain SurfaceView whose render thread sets EGL up through android.opengl.EGL14
+# and makes a window surface on the view's Surface, as a map view's renderer does (Mapbox).
+# It runs on the plane.
+#
+# Usage: run_gl_native_test.py <a4l> <source_root> <android.jar> [--plane] [--egl14]
 import glob
 import os
 import re
@@ -47,9 +51,11 @@ BANNER = 96
 
 def main() -> int:
     plane = "--plane" in sys.argv[4:]
-    if len(sys.argv) != 4 + int(plane):
+    egl14 = "--egl14" in sys.argv[4:]
+    plane = plane or egl14  # a plain SurfaceView's GL goes on the plane
+    if len(sys.argv) < 4 or not set(sys.argv[4:]) <= {"--plane", "--egl14"}:
         sys.stderr.write("usage: run_gl_native_test.py <a4l> <src_root> <android.jar> "
-                         "[--plane]\n")
+                         "[--plane] [--egl14]\n")
         return 2
     acl, src_root, android_jar = sys.argv[1:4]
     home = os.environ.get("ACL_ART_HOME", "")
@@ -135,6 +141,8 @@ def main() -> int:
                    XDG_DATA_HOME=os.path.join(work, "data"))
         if plane:
             env["ACL_SURFACEVIEW"] = "plane"
+        if egl14:
+            env["ACL_TEST_EGL14"] = "1"
         app = subprocess.Popen([os.path.join(tools, "run-apk.sh"), apk,
                                 "--verify=off", "--present"], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -193,7 +201,9 @@ def main() -> int:
             return 1
         sys.stdout.write(f"OK: native GL on a GLSurfaceView's context: {m.group(1)}, "
                          "60 frames, green on screen"
-                         + (", the banner view over it (plane)" if plane else "") + "\n")
+                         + (", the banner view over it (plane)" if plane else "")
+                         + (", set up through android.opengl.EGL14 on a SurfaceView's Surface"
+                            if egl14 else "") + "\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
