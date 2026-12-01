@@ -921,6 +921,68 @@ struct AAsset {
   off64_t pos;
 };
 
+// AConfiguration: a device configuration as a value. A library reads the
+// user's language and country from it (SDL2's SDL_GetPreferredLocales). a4l
+// fills both from the host's locale, the variables glibc reads, in its order:
+// LC_ALL, LC_MESSAGES, LANG ("de_AT.UTF-8" is de, AT). "C", "POSIX" or none
+// is en-US. The other fields a configuration has are not kept: nothing a4l
+// runs reads them yet.
+typedef struct AConfiguration {
+  char language[2];  // ISO 639-1, lower case; zeros when unset
+  char country[2];   // ISO 3166-1, upper case; zeros when unset
+} AConfiguration;
+
+ACL_EXPORT AConfiguration* AConfiguration_new(void) {
+  return (AConfiguration*)calloc(1, sizeof(AConfiguration));
+}
+ACL_EXPORT void AConfiguration_delete(AConfiguration* config) {
+  free(config);
+}
+static int acl_is_lower(char c) {
+  return c >= 'a' && c <= 'z';
+}
+static int acl_is_alpha(char c) {
+  return acl_is_lower(c) || (c >= 'A' && c <= 'Z');
+}
+ACL_EXPORT void AConfiguration_fromAssetManager(AConfiguration* out,
+                                                AAssetManager* am) {
+  (void)am;
+  if (out == NULL)
+    return;
+  memset(out, 0, sizeof(*out));
+  const char* loc = NULL;
+  const char* const vars[] = {"LC_ALL", "LC_MESSAGES", "LANG"};
+  for (size_t i = 0; i < sizeof(vars) / sizeof(vars[0]) && loc == NULL; ++i) {
+    const char* v = getenv(vars[i]);
+    if (v != NULL && v[0] != 0)
+      loc = v;
+  }
+  // "ll" or "ll_CC", then an optional ".codeset" or "@modifier".
+  if (loc != NULL && acl_is_lower(loc[0]) && acl_is_lower(loc[1]) &&
+      !acl_is_alpha(loc[2])) {
+    out->language[0] = loc[0];
+    out->language[1] = loc[1];
+    if (loc[2] == '_' && acl_is_alpha(loc[3]) && acl_is_alpha(loc[4]) &&
+        !acl_is_alpha(loc[5])) {
+      out->country[0] = (char)(loc[3] & ~0x20);  // upper case
+      out->country[1] = (char)(loc[4] & ~0x20);
+    }
+    return;
+  }
+  memcpy(out->language, "en", 2);
+  memcpy(out->country, "US", 2);
+}
+ACL_EXPORT void AConfiguration_getLanguage(AConfiguration* config,
+                                           char* outLanguage) {
+  if (config != NULL && outLanguage != NULL)
+    memcpy(outLanguage, config->language, 2);
+}
+ACL_EXPORT void AConfiguration_getCountry(AConfiguration* config,
+                                          char* outCountry) {
+  if (config != NULL && outCountry != NULL)
+    memcpy(outCountry, config->country, 2);
+}
+
 ACL_EXPORT AAssetManager* AAssetManager_fromJava(struct _JNIEnv* env,
                                                  struct _jobject* am) {
   // acl has a single app APK; the Java AssetManager identity is irrelevant.

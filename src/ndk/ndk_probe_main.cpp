@@ -626,6 +626,32 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  // Config mode: acl's AConfiguration from the bionic .so, as SDL2 reads the
+  // locale -- see Java_com_acl_ndktest_Main_configTest in
+  // tools/build-ndk-repro.sh. Prints the language and country it carried; the
+  // test sets the locale and checks them.
+  if (std::string(argv[2]) == "--config") {
+    void* fn = rt->symbol(h, "Java_com_acl_ndktest_Main_configTest");
+    if (!fn) {
+      std::fprintf(stderr, "configTest not in the target\n");
+      return 1;
+    }
+    int r;
+    {
+      acl::ndk::BionicRuntime::RunScope scope(*rt);
+      r = reinterpret_cast<int (*)(void*, void*)>(fn)(nullptr, nullptr);
+    }
+    if (r < 0) {
+      std::printf("acl-ndk-probe: AConfiguration step %d failed (FAIL)\n", r);
+      return 1;
+    }
+    const unsigned u = static_cast<unsigned>(r);
+    std::printf("acl-ndk-probe: AConfiguration locale %c%c-%c%c (PASS)\n",
+                static_cast<char>(u >> 24), static_cast<char>(u >> 16),
+                static_cast<char>(u >> 8), static_cast<char>(u));
+    return 0;
+  }
+
   // Sensor mode: acl's NDK sensor calls from the bionic .so, as a Unity engine
   // makes them when it loads -- see Java_com_acl_ndktest_Main_sensorTest in
   // tools/build-ndk-repro.sh for what 66 means.
