@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: android.hardware.Camera's native contract from AOSP
+// frameworks/base/core/java/android/hardware/Camera.java (the Java-declared
+// native names and signatures, and CameraInfo's fields). No GPL-3.0 sources.
+#ifndef ACL_SVC_CAMERA_CAMERA_JNI_H
+#define ACL_SVC_CAMERA_CAMERA_JNI_H
+
+#include <jni.h>
+
+namespace acl::svc::camera {
+
+// Register a4l's native side of the framework's android.hardware.Camera over
+// svc/camera: the cameras and what they are. The host libandroid_runtime has
+// none, and an app asking found no implementation (UnsatisfiedLinkError);
+// Zoom asks from its native code, where that ended the process. Harmless when
+// the class is not on the classpath.
+void register_camera_natives(JNIEnv* env);
+
+}  // namespace acl::svc::camera
+
+#endif  // ACL_SVC_CAMERA_CAMERA_JNI_H
