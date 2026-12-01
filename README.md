@@ -32,6 +32,7 @@ corpus row is a headless count from the same day.
 | Microsoft Teams | Calls |
 | Waze | Works |
 | Zwift | Signs in and runs |
+| Trailforks | Sign-in, the map with a location, activities and stats |
 | SuperTuxKart 1.5 | Tutorial race, steered by touch |
 | Gems of War | Runs to its age check, which needs the Play Store |
 | F-Droid corpus (18 apps) | 17 reach layout |
