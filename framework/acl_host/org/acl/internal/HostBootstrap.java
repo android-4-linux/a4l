@@ -5687,6 +5687,11 @@ public final class HostBootstrap {
                 // Another Activity's window: under the top Activity, so not drawn and not touched.
                 final android.app.Activity owner = overlayOwner(v, lp);
                 if (owner != null && owner != topActivity) continue;
+                // A window whose views are hidden (Dialog.hide() leaves the window added and its
+                // decor GONE) is not shown, as the window manager does not show it, and takes no
+                // touch or key. Drawn as nothing and counted as there, two dialogs Zoom had hidden
+                // took every click on its home screen.
+                if (v.getVisibility() != android.view.View.VISIBLE) continue;
                 if (i < roots.size()) neuterViewRoot(roots.get(i));
                 if (!Boolean.TRUE.equals(sOverlayAttached.get(v))) {
                     if (!v.isAttachedToWindow()) attachDecorToWindow(v);
@@ -5712,13 +5717,16 @@ public final class HostBootstrap {
         final android.view.View view;
         final android.graphics.Rect rect;
         final boolean touchable;     // not FLAG_NOT_TOUCHABLE
-        final boolean modal;         // not FLAG_NOT_TOUCH_MODAL: takes touches outside itself too
+        // Takes touches outside itself too: neither FLAG_NOT_TOUCH_MODAL nor FLAG_NOT_FOCUSABLE,
+        // which turns FLAG_NOT_TOUCH_MODAL on whether or not it is set. A PopupWindow is not
+        // focusable unless told to be; taken as modal, a tooltip took every touch on the screen.
+        final boolean modal;
         final boolean watchOutside;  // FLAG_WATCH_OUTSIDE_TOUCH: told of a touch that lands elsewhere
         final boolean focusable;     // not FLAG_NOT_FOCUSABLE: takes keys and typed text
         ShownOverlay(android.view.View v, android.graphics.Rect r, int flags) {
             view = v; rect = r;
             touchable = (flags & 0x10) == 0;
-            modal = (flags & 0x20) == 0;
+            modal = (flags & 0x20) == 0 && (flags & 0x8) == 0;
             watchOutside = (flags & 0x40000) != 0;
             focusable = (flags & 0x8) == 0;
         }
@@ -6006,8 +6014,13 @@ public final class HostBootstrap {
     private static android.graphics.Rect drawOverlayView(android.graphics.Canvas canvas, android.view.View v,
             android.view.WindowManager.LayoutParams lp, int w, int h) {
         final int MATCH = -1, WRAP = -2;
-        int wspec = measureSpec(lp.width, w, MATCH, WRAP);
-        int hspec = measureSpec(lp.height, h, MATCH, WRAP);
+        // A sub-window (a PopupWindow's, types 1000-1999) is the size the app gave it, and a
+        // size of 0 is no window at all: new PopupWindow(view) is 0x0 until it is sized. Measured
+        // to its content instead, a 0-wide popup Zoom keeps over its home screen covered all of
+        // it and took every click.
+        final boolean sub = lp.type >= 1000 && lp.type <= 1999;
+        int wspec = sub && lp.width == 0 ? 0 : measureSpec(lp.width, w, MATCH, WRAP);
+        int hspec = sub && lp.height == 0 ? 0 : measureSpec(lp.height, h, MATCH, WRAP);
         final boolean didLayout = v.isLayoutRequested();
         v.measure(wspec, hspec);
         int mw = v.getMeasuredWidth(), mh = v.getMeasuredHeight();
@@ -6098,7 +6111,7 @@ public final class HostBootstrap {
         if (lpDim == match) return android.view.View.MeasureSpec.makeMeasureSpec(avail, android.view.View.MeasureSpec.EXACTLY);
         // WRAP_CONTENT, or an unsized window (<= 0): on device the WindowManagerService relayout
         // sizes the window; acl's no-Binder session returns a 0 frame, so a Dialog's LayoutParams
-        // stay 0x0. Measure the decor against the screen (AT_MOST) so the Compose/View content
+        // stay 0x0. (Not a sub-window's: drawOverlayView keeps a popup's 0 as 0.) Measure the decor against the screen (AT_MOST) so the Compose/View content
         // reports its natural size instead of collapsing to EXACTLY(0).
         if (lpDim == wrap || lpDim <= 0) return android.view.View.MeasureSpec.makeMeasureSpec(avail, android.view.View.MeasureSpec.AT_MOST);
         return android.view.View.MeasureSpec.makeMeasureSpec(lpDim, android.view.View.MeasureSpec.EXACTLY);

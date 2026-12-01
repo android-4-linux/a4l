@@ -1895,8 +1895,10 @@ public class Main extends Activity {
                 return true;
             }
         };
-        // Modal, as a PopupWindow is unless told otherwise, and dismissed by an outside touch.
+        // Modal, as a focusable PopupWindow is unless told otherwise, and dismissed by an
+        // outside touch.
         final android.widget.PopupWindow menu = new android.widget.PopupWindow(under, 100, 50);
+        menu.setFocusable(true);
         menu.setOutsideTouchable(true);
         menu.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
         // Above it and beside it: not modal, and watching for touches outside itself.
@@ -1933,13 +1935,52 @@ public class Main extends Activity {
                             rest = t.toString();
                         }
                         final String outside = rest;
+                        // A PopupWindow left as it comes is not focusable, and so not modal
+                        // either (FLAG_NOT_FOCUSABLE turns FLAG_NOT_TOUCH_MODAL on): a touch
+                        // beside it goes to the window under it. a4l gave it every touch, and
+                        // a tooltip over Zoom's home screen took all of them.
+                        final android.widget.PopupWindow tip =
+                                new android.widget.PopupWindow(new android.view.View(Main.this), 120, 40);
+                        // A Dialog shown and then hidden: its window stays added, its views GONE.
+                        // It is not on the screen and takes no touch.
+                        final android.app.Dialog hidden = new android.app.Dialog(Main.this);
+                        hidden.setContentView(new android.view.View(Main.this),
+                                new android.view.ViewGroup.LayoutParams(200, 100));
+                        hidden.show();
+                        hidden.hide();
+                        // A PopupWindow 0 wide and the screen high: no window to show or touch.
+                        final android.widget.PopupWindow zero = new android.widget.PopupWindow(
+                                new android.view.View(Main.this), 0,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT);
                         main.postDelayed(new Runnable() {
                             @Override public void run() {
-                                log("overlay touch " + lower + " above dismissed " + aboveGone
-                                        + " " + outside + " dismissed " + !menu.isShowing());
-                                if (submenu.isShowing()) submenu.dismiss();
-                                if (menu.isShowing()) menu.dismiss();
-                                next();
+                                tip.showAtLocation(decor, android.view.Gravity.NO_GRAVITY, 300, 200);
+                                zero.showAtLocation(decor, android.view.Gravity.NO_GRAVITY, 0, 0);
+                                main.postDelayed(new Runnable() {
+                                    @Override public void run() {
+                                        String beside;
+                                        try {
+                                            // On the screen (1024x640 under test), in
+                                            // none of the windows that take touches.
+                                            final boolean down = routeTouch(
+                                                    android.view.MotionEvent.ACTION_DOWN, 900, 500);
+                                            routeTouch(android.view.MotionEvent.ACTION_UP, 900, 500);
+                                            beside = "beside a tooltip, a hidden dialog and a"
+                                                    + " 0-wide popup taken " + down;
+                                        } catch (Throwable t) {
+                                            beside = t.toString();
+                                        }
+                                        log("overlay touch " + lower + " above dismissed " + aboveGone
+                                                + " " + outside + " dismissed " + !menu.isShowing()
+                                                + " " + beside);
+                                        if (submenu.isShowing()) submenu.dismiss();
+                                        if (menu.isShowing()) menu.dismiss();
+                                        if (tip.isShowing()) tip.dismiss();
+                                        hidden.dismiss();
+                                        zero.dismiss();
+                                        next();
+                                    }
+                                }, 300);
                             }
                         }, 300);
                     }
