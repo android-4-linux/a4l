@@ -31,6 +31,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <functional>
 #include <system_error>
 
 #include <dlfcn.h>
@@ -3707,33 +3708,17 @@ std::atomic<bool> g_view_invalidated{false};
 void JNICALL PresentDriver_nViewInvalidated(JNIEnv*, jclass) {
   g_view_invalidated.store(true, std::memory_order_relaxed);
 }
-void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
-  auto* s = reinterpret_cast<PresentSession*>(sp);
-  if (s == nullptr || !s->presenter)
-    return;
-  static int tdiag = 0;
-  if (tdiag < 4) {
-    log::i(kTag, "PresentDriver.nTraverse: entered (frame {})", s->frames);
-    ++tdiag;
-  }
-  // Synthetic-input trigger: by presented-frame count by default, or by wall-ms
-  // since process start when ACL_TEST_MS is set. Frame-count is unreliable when
-  // the idle gate freezes s->frames (static app) or when free-running inflates
-  // it — wall-ms fires at a real time regardless. Used by the DRAG/FLING hooks
-  // so a swipe lands after an app's launch settles (e.g. ACL_TEST_MS=1 +
-  // frame=4000).
-  static const bool test_ms = std::getenv("ACL_TEST_MS") != nullptr;
-  const std::uint64_t elapsed_ms =
-      (present_now_ns() - g_proc_start_ns) / 1000000ull;
-  const auto reached = [&](long p) {
-    return test_ms ? elapsed_ms >= static_cast<std::uint64_t>(p)
-                   : s->frames >= static_cast<std::uint64_t>(p);
-  };
-  // DIAG: env-gated synthetic tap(s) (ACL_TEST_TAP="x,y[,frame]" — or a
-  // ';'-separated LIST "x,y,t;x,y,t;…" to script a navigation flow, e.g. tap a
-  // card then its back arrow). Each tap injects Down then Up (2 frames later,
-  // or +80ms under ACL_TEST_MS) so it registers as a real click. ACL_TEST_HOLD
-  // skips the Up (keeps the pressed state for a capture).
+// DIAG: env-gated synthetic tap(s) (ACL_TEST_TAP="x,y[,frame]" — or a
+// ';'-separated LIST "x,y,t;x,y,t;…" to script a navigation flow, e.g. tap a
+// card then its back arrow). Each tap injects Down then Up (2 frames later,
+// or +80ms under ACL_TEST_MS) so it registers as a real click. ACL_TEST_HOLD
+// skips the Up (keeps the pressed state for a capture). Run from both the view
+// present loop (nTraverse) and a GL session's vsync (nGlVsync), so a game that
+// draws with its own GL can be tapped too.
+void run_test_taps(PresentSession* s,
+                   const std::function<bool(long)>& reached,
+                   std::uint64_t elapsed_ms,
+                   bool test_ms) {
   struct TapEvt {
     float x, y;
     long at;
@@ -3775,6 +3760,31 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
       }
     }
   }
+}
+
+void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  if (s == nullptr || !s->presenter)
+    return;
+  static int tdiag = 0;
+  if (tdiag < 4) {
+    log::i(kTag, "PresentDriver.nTraverse: entered (frame {})", s->frames);
+    ++tdiag;
+  }
+  // Synthetic-input trigger: by presented-frame count by default, or by wall-ms
+  // since process start when ACL_TEST_MS is set. Frame-count is unreliable when
+  // the idle gate freezes s->frames (static app) or when free-running inflates
+  // it — wall-ms fires at a real time regardless. Used by the DRAG/FLING hooks
+  // so a swipe lands after an app's launch settles (e.g. ACL_TEST_MS=1 +
+  // frame=4000).
+  static const bool test_ms = std::getenv("ACL_TEST_MS") != nullptr;
+  const std::uint64_t elapsed_ms =
+      (present_now_ns() - g_proc_start_ns) / 1000000ull;
+  const auto reached = [&](long p) {
+    return test_ms ? elapsed_ms >= static_cast<std::uint64_t>(p)
+                   : s->frames >= static_cast<std::uint64_t>(p);
+  };
+  run_test_taps(s, reached, elapsed_ms, test_ms);
   // DIAG: env-gated synthetic drag (ACL_TEST_DRAG="x1,y1,x2,y2[,frame]") — Down
   // at (x1,y1) once the loop reaches frame N, interpolated Moves to (x2,y2)
   // over the next frames, then Up. Touch-drawing apps (S.N.A.K.E's
@@ -4651,6 +4661,14 @@ void JNICALL PresentDriver_nGlVsync(JNIEnv* env, jclass, jlong sp) {
   s->presenter->arm_present();
   if (s->deliver_vsync != nullptr)
     s->deliver_vsync(env, static_cast<jlong>(s->presenter->frame_time_ns()));
+  if (std::getenv("ACL_TEST_TAP") != nullptr) {
+    // A GL session counts no presented frames: its taps go by wall time.
+    const std::uint64_t elapsed_ms =
+        (present_now_ns() - g_proc_start_ns) / 1000000ull;
+    run_test_taps(
+        s, [&](long p) { return elapsed_ms >= static_cast<std::uint64_t>(p); },
+        elapsed_ms, true);
+  }
 }
 void JNICALL PresentDriver_nGlClose(JNIEnv* env, jclass, jlong sp) {
   auto* s = reinterpret_cast<PresentSession*>(sp);
