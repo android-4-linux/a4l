@@ -42,7 +42,8 @@ By toolkit:
 
 - **Compose and Views** draw through Skia (Ganesh Vulkan) into a dma-buf, with no copy.
 - **Flutter** runs on an unmodified engine. `libflutter.so` loads against a4l's `libandroid.so`
-  and its EGL/GLES calls forward to host Mesa.
+  and its EGL/GLES calls forward to host Mesa. A Flutter app with Rive animations works
+  (Sonos).
 - **WebView** composites through Chromium's Vulkan functor.
 - **Video** in a `SurfaceView` goes to a `wl_subsurface` under the toplevel, as on Android.
 - **Native GL** (`GLSurfaceView`, SDL2, Unity, libGDX) renders with Mesa straight to a4l's
