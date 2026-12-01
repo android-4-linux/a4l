@@ -462,6 +462,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # A screen started with NEW_TASK | CLEAR_TASK that starts the home screen from its own
+    # onCreate and finishes: the earlier screens go, the home screen stays. Needs what
+    # link-hop needs; SKIPs otherwise, which includes CI.
+    test(
+      'clear-task-hop',
+      py3,
+      args : [files('run_clear_task_hop_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # A SurfaceView that asks to be over its window and is clear where it draws nothing,
     # in a translucent Activity (a Flutter screen with a clear background): the screen
     # underneath shows there, read off a headless Weston's screen. Needs what

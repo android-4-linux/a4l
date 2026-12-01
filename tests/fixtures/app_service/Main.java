@@ -2087,8 +2087,9 @@ public class Main extends Activity {
     }
 
     void afterAnswered() {
-        // Paused under Asked, started again, given the result, resumed, and only then paused
-        // under the Activity the result made it start: the order ActivityThread gives.
+        // Paused under Asked, given the result, resumed, and only then paused under the
+        // Activity the result made it start: the order ActivityThread gives. Asked finishes in
+        // its onCreate and is never shown, so Main is not stopped and not started again.
         log("result then start order=" + sAnsweredOrder + " drawn=" + (sAnsweredDraws > 0));
         resultOrder = null;
         next();
