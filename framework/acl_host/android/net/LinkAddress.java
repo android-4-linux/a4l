@@ -15,7 +15,7 @@ public class LinkAddress {
 
     public java.net.InetAddress getAddress() { return address; }
     public int getPrefixLength() { return prefixLength; }
-    /** The IFA_F flags of the address; acl reads none from the host. */
+    /** The IFA_F flags of the address; a4l reads none from the host. */
     public int getFlags() { return 0; }
     /** The RT_SCOPE of the address: link (253) for a link-local one, else universe (0). */
     public int getScope() { return address.isLinkLocalAddress() ? 253 : 0; }

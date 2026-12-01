@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl tooling; Khronos GLES2
+// Provenance: original a4l tooling; Khronos GLES2
 // (glClearColor/glClear/glViewport), Mesa EGL_PLATFORM_WAYLAND idiom. Validates
 // the GLSurfaceView present path end to end: host Mesa GL (gfx::GlDevice,
-// Wayland backend) renders straight into acl's toplevel wl_surface and Mesa
+// Wayland backend) renders straight into a4l's toplevel wl_surface and Mesa
 // presents it (eglSwapBuffers), driven by wm::present_gl_loop. No GPL-3.0
 // sources.
 //
 // Run against a live compositor:  wm_gl_probe [frames] [title]
 // A clearing animation (the background cycles) proves Mesa's Wayland WSI is
-// presenting acl's GL frames — the native underside of an app's GLThread,
+// presenting a4l's GL frames — the native underside of an app's GLThread,
 // before any JNI wiring.
 
 #include <cstdio>
@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
   hooks.teardown = [&] {
     win.reset();
     dev.reset();
-  };  // before acl disconnects the wl_display
+  };  // before a4l disconnects the wl_display
 
   const bool ok =
       acl::wm::present_gl_loop(kW, kH, title, "com.acl.glprobe", hooks,

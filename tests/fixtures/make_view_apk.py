@@ -25,7 +25,7 @@
 #   class MainActivity extends android.app.Activity {
 #     protected void onCreate(Bundle b) { super.onCreate(b); setContentView(new Panel(this)); }
 #   }
-# The launcher is MainActivity (an Activity) -> `acl run` drives onCreate..onResume
+# The launcher is MainActivity (an Activity) -> `a4l run` drives onCreate..onResume
 # then the ViewRoot driver (jvm_vm render_content_view) measures/lays-out/draws the
 # content view into a Bitmap; the top half rasters blue, the bottom half red.
 # Exercises invoke-super/direct/virtual + invoke-virtual/range, int-to-float, instance

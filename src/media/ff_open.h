@@ -4,7 +4,7 @@
 // | micro. dlopen(3) and dlsym(3). No GPL-3.0 sources.
 //
 // Opens one FFmpeg library at run time, RTLD_LOCAL, and only if its major
-// version is the one acl was built against. Structs and enums change between
+// version is the one a4l was built against. Structs and enums change between
 // majors, so a library of another major loads and binds, then crashes: the
 // video probe built for FFmpeg 4 did on FFmpeg 7. The runtime soname
 // (libavcodec.so.58) carries the major; the unversioned -dev symlink, tried

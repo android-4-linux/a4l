@@ -2,11 +2,11 @@
 // Provenance: android.util.StatsLog public/@SystemApi surface (AOSP SDK docs + the class's public
 // method signatures, Apache-2.0). Clean-room boot-classpath shim: StatsLog lives in the statsd
 // apex (framework-statsd), absent on this host, so framework-minus-apex's FrameworkStatsLog.write()
-// NoClassDefFoundErrors when a UI interaction logs a metric. acl does no statsd telemetry — every
+// NoClassDefFoundErrors when a UI interaction logs a metric. a4l does no statsd telemetry — every
 // entry point discards. Pairs with the [[StatsEvent]] shim. No GPL-3.0 sources.
 package android.util;
 
-/** No-op statsd sink: acl records no telemetry, so every log/write is dropped. */
+/** No-op statsd sink: a4l records no telemetry, so every log/write is dropped. */
 public final class StatsLog {
     public static final byte ANNOTATION_ID_IS_UID = 1;
     public static final byte ANNOTATION_ID_TRUNCATE_TIMESTAMP = 2;

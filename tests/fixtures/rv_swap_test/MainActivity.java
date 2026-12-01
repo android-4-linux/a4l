@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl diagnostic fixture; Android SDK + androidx.recyclerview public docs
+// Provenance: original a4l diagnostic fixture; Android SDK + androidx.recyclerview public docs
 // (RecyclerView/Adapter/ViewHolder/LinearLayoutManager, setVisibility, Handler.postDelayed). No GPL-3.0 sources.
 //
 // Faithful minimal repro of the podcast Discover white-out: a static toolbar + a real androidx
@@ -8,7 +8,7 @@
 // fine). On an ACL_SWAP_MS timer the list is hidden (GONE) and swapped for a skeleton, then the adapter
 // is cleared + repopulated (rebinding the recycled rows) and revealed — exactly podcast's refresh. Each
 // row starts as a gray placeholder and load()s to real content via a delayed invalidate() (no relayout),
-// mimicking async artwork. If acl's display-list cache goes stale across the recycle+rebind, this
+// mimicking async artwork. If a4l's display-list cache goes stale across the recycle+rebind, this
 // reproduces the collapse (whole content, incl. the static toolbar, goes white) in isolation.
 package com.acl.rvswap;
 

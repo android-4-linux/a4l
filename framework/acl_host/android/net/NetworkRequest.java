@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: clean-room android.net.NetworkRequest (+ Builder); public Builder
-// method surface from AOSP android.jar (API 33) stubs (Apache-2.0). acl has a
+// method surface from AOSP android.jar (API 33) stubs (Apache-2.0). a4l has a
 // single default network, so a request is just a filter apps hand to
 // registerNetworkCallback; it keeps what was asked so the asker can read it back, and
-// acl does not filter on it. No GPL-3.0 sources.
+// a4l does not filter on it. No GPL-3.0 sources.
 package android.net;
 
 public class NetworkRequest {

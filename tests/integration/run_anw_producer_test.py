@@ -5,9 +5,9 @@
 # android.media.ImageReader, unlike run_ndk_art_test.py's android.jar stub). No GPL-3.0 sources.
 #
 # The ANativeWindow-producer end-to-end ([[flutter-texture-bridge]] M3c): a bionic-ABI
-# lib/x86_64/libanwtest.so, loaded in-process by acl's bionic loader, drives one frame through the
+# lib/x86_64/libanwtest.so, loaded in-process by a4l's bionic loader, drives one frame through the
 # real NDK ANativeWindow C ABI (fromSurface -> lock -> fill -> unlockAndPost) into an
-# android.media.ImageReader whose consumer/BufferQueue is acl's, and the Java side acquireLatestImage
+# android.media.ImageReader whose consumer/BufferQueue is a4l's, and the Java side acquireLatestImage
 # es it. So the asserted "ANW produce: lockW=64 image=true" proves the producer mapped a real 64x64
 # pooled dma-buf across the bionic->host %fs boundary AND the post reached the consumer.
 #
@@ -15,7 +15,7 @@
 # bionic ($AOSP, for the linker/sysroot/stub + the target .so), and the vendored framework (via
 # run-apk.sh). SKIPs (exit 77) when any is absent, so CI stays green without them.
 #
-# Usage: run_anw_producer_test.py <acl> <source_root> <android.jar>
+# Usage: run_anw_producer_test.py <a4l> <source_root> <android.jar>
 import glob
 import os
 import subprocess
@@ -92,7 +92,7 @@ def main() -> int:
     try:
         tools = os.path.join(src_root, "tools")
         tool_env = dict(os.environ, AOSP=root)
-        # 1. stage the bionic runtime (linker + sysroot + acl's libandroid.so the .so links).
+        # 1. stage the bionic runtime (linker + sysroot + a4l's libandroid.so the .so links).
         stage = os.path.join(work, "bionic-runtime")
         try:
             run([os.path.join(tools, "stage-bionic-runtime.sh"), stage], env=tool_env)
@@ -104,7 +104,7 @@ def main() -> int:
             sys.stdout.write("SKIP: staged libandroid.so absent\n")
             return SKIP
 
-        # 2. the bionic-ABI producer .so (links libandroid.so so ANativeWindow_* resolve to acl's).
+        # 2. the bionic-ABI producer .so (links libandroid.so so ANativeWindow_* resolve to a4l's).
         so = os.path.join(work, "libanwtest.so")
         run([clang, "--target=x86_64-linux-android31", "-fPIC", "-shared", "-nostdlib",
              "-fno-emulated-tls", "-Wl,-soname,libanwtest.so", "-I", inc_jni, "-I", inc_log,

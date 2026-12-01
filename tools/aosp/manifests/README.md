@@ -5,7 +5,7 @@ Provenance: a4l-authored bookkeeping. No GPL-3.0 sources.
 
 # The AOSP pin, as a manifest
 
-`acl` builds its runtime against a local AOSP checkout at `$ACL_AOSP_ROOT`
+`a4l` builds its runtime against a local AOSP checkout at `$ACL_AOSP_ROOT`
 (`third_party/aosp/METADATA:local_checkout`). Until now the repository recorded
 *which release* that was but had no way to state *which tree*: a 64 GB checkout
 is not publishable, and `repo init -b android-13.0.0_r84` resolves differently
@@ -22,7 +22,7 @@ an explicit 40-character commit sha rather than at a branch or tag name.
 mkdir aosp && cd aosp
 repo init -u https://android.googlesource.com/platform/manifest \
           -b android-13.0.0_r84
-cp <acl>/tools/aosp/manifests/android-13.0.0_r84-pinned.xml \
+cp <a4l>/tools/aosp/manifests/android-13.0.0_r84-pinned.xml \
    .repo/manifests/pinned.xml
 repo init -m pinned.xml
 repo sync -c -j8          # ~64 GB; -c limits to the current branch

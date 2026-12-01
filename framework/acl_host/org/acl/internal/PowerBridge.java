@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: clean-room acl bridge exposing the host session/power state to the
+// Provenance: clean-room a4l bridge exposing the host session/power state to the
 // android.os.PowerManager surface (AOSP android.jar stubs, Apache-2.0), backed by the
 // svc/power native seam (systemd-logind + power-profiles + kernel thermal zones).
 // No GPL-3.0 sources.

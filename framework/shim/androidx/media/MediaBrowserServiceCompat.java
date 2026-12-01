@@ -7,7 +7,7 @@
 // the support-library twin of android.service.media.MediaBrowserService, and the
 // base class most real Android Auto media apps (e.g. Spotify) actually extend. A
 // media app subclasses it and implements onGetRoot + onLoadChildren; per ADR-3 the
-// acl media host calls them in-process (no Binder). aclValue/aclSent are acl
+// a4l media host calls them in-process (no Binder). aclValue/aclSent are a4l
 // accessors, not androidx API. Docs-derived shim, NOT vendored androidx.
 package androidx.media;
 
@@ -28,7 +28,7 @@ public abstract class MediaBrowserServiceCompat extends android.app.Service {
 
   // The receiver an app calls sendResult() on. Real Result is delivered over a
   // MediaBrowserCompat connection; here it holds the value so the in-process host
-  // reads it (aclValue/aclSent are acl accessors, not androidx API).
+  // reads it (aclValue/aclSent are a4l accessors, not androidx API).
   public static class Result<T> {
     private T value;
     private boolean sent;

@@ -1767,7 +1767,7 @@ void register_media_codec_natives(JNIEnv* env) {
        const_cast<char*>("([Ljava/lang/String;[Ljava/lang/Object;)V"),
        reinterpret_cast<void*>(
            +[](JNIEnv*, jobject, jobjectArray, jobjectArray) {})},
-      // ExoPlayer sets the scaling mode after configure; acl scales via the
+      // ExoPlayer sets the scaling mode after configure; a4l scales via the
       // compositor, so no-op it (unbound, it kills the ExoPlayer:Playback
       // thread).
       {const_cast<char*>("setVideoScalingMode"), const_cast<char*>("(I)V"),

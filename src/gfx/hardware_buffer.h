@@ -10,7 +10,7 @@
 //
 // A HardwareBuffer is a single gbm_bo exported as a Linux dma-buf. It reuses
 // gfx::DmabufFrame (the same plane/fd interchange the wm/ presenter and every
-// GPU producer share), so the engine's eglCreateImageKHR import and acl's own
+// GPU producer share), so the engine's eglCreateImageKHR import and a4l's own
 // present path consume it uniformly. Standalone from GlDevice: it owns a
 // gbm_device on a DRM render node so a buffer can be allocated with no GL
 // context (a producer thread just needs a buffer to fill).
@@ -30,7 +30,7 @@
 
 namespace acl::gfx {
 
-// The subset of AHARDWAREBUFFER_FORMAT_* acl maps to DRM fourccs. Values match
+// The subset of AHARDWAREBUFFER_FORMAT_* a4l maps to DRM fourccs. Values match
 // the NDK enum so the AHardwareBuffer C ABI (a later milestone) passes them
 // straight through.
 enum class HbFormat : std::uint32_t {
@@ -40,7 +40,7 @@ enum class HbFormat : std::uint32_t {
   R5G6B5_UNORM = 4,
 };
 
-// Mirrors AHardwareBuffer_Desc (the fields acl uses). `usage` is advisory here
+// Mirrors AHardwareBuffer_Desc (the fields a4l uses). `usage` is advisory here
 // — the gbm_bo is always allocated CPU-mappable + GPU-sampleable so both lock()
 // and the engine's import work.
 struct HbDesc {
@@ -83,7 +83,7 @@ class HardwareBuffer {
   const HbDesc& desc() const { return desc_; }
 
   // The dma-buf export (fd + plane layout + DRM fourcc/modifier) for the
-  // engine's EGLImage import and acl's presenter. The fd is owned by this
+  // engine's EGLImage import and a4l's presenter. The fd is owned by this
   // HardwareBuffer and valid for its lifetime.
   const DmabufFrame& frame() const { return frame_; }
 

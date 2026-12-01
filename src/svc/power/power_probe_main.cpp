@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl dev tool; prints the svc/power backend + derived PowerManager
+// Provenance: a4l dev tool; prints the svc/power backend + derived PowerManager
 // state, and exercises a real wake lock. No GPL-3.0 sources.
 //
-// Prints which host session/power daemons acl selects and the derived
+// Prints which host session/power daemons a4l selects and the derived
 // android.os.PowerManager state, so the logind + power-profiles + thermal-sysfs
 // mapping can be eyeballed on desktop/device. With --hold it takes a real wake
 // lock (a logind inhibitor) and holds it until Enter, so `systemd-inhibit

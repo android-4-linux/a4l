@@ -254,7 +254,7 @@ int main() {
   }
   int rc = check(img_a, "M1 direct dma-buf import");
 
-  // Path B (M2): wrap as an AHardwareBuffer and go through acl's translation —
+  // Path B (M2): wrap as an AHardwareBuffer and go through a4l's translation —
   // this is exactly what the eglCreateImageKHR(EGL_NATIVE_BUFFER_ANDROID, ahb)
   // interceptor does for the engine.
   AHardwareBuffer* ahb = acl::gfx::ahb_create(hb);
@@ -364,7 +364,7 @@ int main() {
   }
   // Path E (ZERO-COPY import — the video-decode path): a hardware decoder owns
   // its output dma-bufs (VAAPI/V4L2-M2M surfaces exported via av_hwframe_map to
-  // DRM_PRIME); acl imports each frame's dma-buf with NO pixel copy and routes
+  // DRM_PRIME); a4l imports each frame's dma-buf with NO pixel copy and routes
   // it to the consumer via BufferQueue::queue_imported. Proof: CPU-fill a
   // distinct color into a SOURCE buffer, ahb_import ITS dma-buf as a separate
   // AHardwareBuffer (the "decoder frame"), queue+acquire it, and sample. The

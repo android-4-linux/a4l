@@ -4,9 +4,9 @@
 #
 # Prove the JNI native underside: an app calls android.util.Log.i(tag, msg); the
 # framework Log class (on the boot classpath) funnels to a native write0() that
-# acl implements via RegisterNatives, forwarding to acl::log. So the app's
+# a4l implements via RegisterNatives, forwarding to acl::log. So the app's
 # log line must appear in acl::log's own "I/<tag>: <msg>" format — which only
-# happens if the whole android.* -> JNI -> acl native core seam fired.
+# happens if the whole android.* -> JNI -> a4l native core seam fired.
 #
 # Usage: run_log_test.py <acl_binary> <log.apk> <framework_dir>
 import subprocess

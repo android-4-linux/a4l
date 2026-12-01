@@ -4,10 +4,10 @@
 #
 # framework/ — the android.* boot classpath (ADR-0002). Two layers compiled together
 # with javac into build/framework/classes/, which the runtime loads ahead of app code:
-#   framework/shim/               acl source-compatible shims (SDK docs; never the predecessor)
+#   framework/shim/               a4l source-compatible shims (SDK docs; never the predecessor)
 #   third_party/aosp/frameworks/  vendored AOSP frameworks/base subset (empty today)
 # Both are plain Java (the framework is NOT dex-translated — only the app takes the
-# DEX->JVM path). This is the default --framework so `acl run <apk>` resolves android.*
+# DEX->JVM path). This is the default --framework so `a4l run <apk>` resolves android.*
 # without the caller pointing at a directory. Built only when a JDK/javac is present;
 # otherwise the boot classpath is empty and the runtime falls back to static main().
 
@@ -50,7 +50,7 @@ endif
 
 # Base layer (ADR-0002): the api-33 public android.jar (stub API). Staged into the
 # build tree and baked in as a default boot-classpath entry AFTER build/framework/
-# classes, so the acl shims/vendored classes resolve first (real behavior) and the
+# classes, so the a4l shims/vendored classes resolve first (real behavior) and the
 # jar fills every other android.* class (stub — throws on call, not on load). Located
 # via -Dandroid_jar=..., else $ACL_AOSP_ROOT/prebuilts/sdk/33/public/android.jar.
 framework_android_jar = ''

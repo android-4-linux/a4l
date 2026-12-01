@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl P2.4/S4a de-risk; Skia public Ganesh Vulkan API
+// Provenance: a4l P2.4/S4a de-risk; Skia public Ganesh Vulkan API
 // (GrDirectContext:: MakeVulkan, GrVkBackendContext,
 // SkSurface::MakeRenderTarget); Vulkan C API. No GPL-3.0 sources.
 //
@@ -7,7 +7,7 @@
 // create a Vulkan device, a Skia GrDirectContext(Vulkan), an offscreen GPU
 // SkSurface, draw a rect, flush, and read the pixels back. If this builds +
 // runs, the S4a foundation holds and the Canvas can render GPU-native into
-// acl's dma-buf VkImage next.
+// a4l's dma-buf VkImage next.
 
 #include <dlfcn.h>
 
@@ -31,7 +31,7 @@
 
 int main() {
   // ── Load the system Vulkan loader (Soong can't -lvulkan on host; the real
-  //    libacl_graphics_jni gets its entrypoints from acl instead) ────────────
+  //    libacl_graphics_jni gets its entrypoints from a4l instead) ────────────
   void* vklib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
   if (vklib == nullptr)
     vklib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);

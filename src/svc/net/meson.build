@@ -18,7 +18,7 @@ net_lib = static_library(
 module_libs += net_lib
 
 # Dev tool: print the selected backend + derived ConnectivityManager state. Handy
-# on device/desktop to see which daemon acl picks and verify the mapping.
+# on device/desktop to see which daemon a4l picks and verify the mapping.
 executable(
   'acl-net-probe',
   files('net_probe_main.cpp'),

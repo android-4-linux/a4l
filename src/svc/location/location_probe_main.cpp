@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl dev tool (mirrors svc/sensor/sensor_probe_main.cpp).
+// Provenance: original a4l dev tool (mirrors svc/sensor/sensor_probe_main.cpp).
 // Exercises the acl::svc::location hub (GeoClue2 / synthetic) with no JVM — the
 // "one good example working". No GPL-3.0 sources.
 

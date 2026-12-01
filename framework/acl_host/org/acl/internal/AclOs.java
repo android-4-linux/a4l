@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl host-ART runtime bootstrap; libcore.io.Os/ForwardingOs is the Java syscall seam
+// Provenance: a4l host-ART runtime bootstrap; libcore.io.Os/ForwardingOs is the Java syscall seam
 // (AOSP core-libart, Apache-2.0). Behavioral: Android app-uid model (apps run as 10000+, never a
 // privileged uid). No GPL-3.0 sources.
 //
 // A libcore.io.Os wrapper that reports a normal Android APP uid from getuid()/geteuid() instead of
-// the host user's real uid. On acl the app runs as the invoking host user; when that user's uid is
+// the host user's real uid. On a4l the app runs as the invoking host user; when that user's uid is
 // a privileged Android uid — 0 (root), 1000 (SYSTEM), 1001 (PHONE), ... — framework code that gates
 // on Process.myUid() (which is Os.getuid()) misbehaves. The most visible case: WebViewFactory throws
 // "For security reasons, WebView is not allowed in privileged processes" when myUid()==SYSTEM_UID

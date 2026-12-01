@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl design (docs/split-process-art.md, S2). No GPL-3.0
+// Provenance: original a4l design (docs/split-process-art.md, S2). No GPL-3.0
 // sources.
 
 #include "wm/present_sink.h"

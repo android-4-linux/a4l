@@ -17,7 +17,7 @@
 // path) uses the seam and never branches on backend, and a new backend is a new
 // class that touches none of the others:
 //
-//   Wayland (default, compositor path): eglGetPlatformDisplay(WAYLAND, acl's
+//   Wayland (default, compositor path): eglGetPlatformDisplay(WAYLAND, a4l's
 //   wl_display);
 //     a window is a wl_egl_window on the SurfaceView's wl_(sub)surface, and
 //     swap() lets Mesa's Wayland WSI allocate buffers (linux-dmabuf +
@@ -25,7 +25,7 @@
 //     out for free.
 //   Gbm (no-compositor / automotive KMS): eglGetPlatformDisplay(GBM, a DRM
 //   render node);
-//     swap() exports the front gbm_bo as a dma-buf for acl's own presenter,
+//     swap() exports the front gbm_bo as a dma-buf for a4l's own presenter,
 //     uniform with the Vulkan path.
 //
 // Compiled only when the host offers EGL + GLESv2 + gbm + wayland-egl
@@ -80,7 +80,7 @@ class GlWindow {
   // Present the just-rendered GLES frame. Wayland: Mesa commits the
   // (sub)surface (this IS the present) and *out is left empty. Gbm: the swapped
   // front gbm_bo is locked and *out filled with its dma-buf (fd owned by this
-  // window, valid until the next swap/destruction) for acl's presenter. `out`
+  // window, valid until the next swap/destruction) for a4l's presenter. `out`
   // may be null when the caller doesn't need the export.
   virtual bool swap(DmabufFrame* out, std::string* error) = 0;
 

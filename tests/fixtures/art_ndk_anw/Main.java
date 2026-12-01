@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl test fixture; Android SDK docs (android.media.ImageReader,
+// Provenance: original a4l test fixture; Android SDK docs (android.media.ImageReader,
 // android.view.Surface, android.hardware.HardwareBuffer) + the NDK ANativeWindow contract. No GPL-3.0 sources.
 //
 // The app half of the ANativeWindow-producer end-to-end ([[flutter-texture-bridge]] M3c): an
-// Activity that creates a real android.media.ImageReader (its consumer/BufferQueue is acl's), hands
+// Activity that creates a real android.media.ImageReader (its consumer/BufferQueue is a4l's), hands
 // the producer Surface to a *bionic-ABI* lib/x86_64/libanwtest.so, and that native drives one frame
 // through the real NDK ANativeWindow C ABI — ANativeWindow_fromSurface -> lock (dequeue + CPU-map a
 // pooled dma-buf) -> fill -> unlockAndPost (queue). The Java side then acquireLatestImage()s the
@@ -23,7 +23,7 @@ import android.view.Surface;
 
 public class Main extends Activity {
     static {
-        System.loadLibrary("anwtest");   // -> Runtime.nativeLoad -> acl's in-process bionic loader
+        System.loadLibrary("anwtest");   // -> Runtime.nativeLoad -> a4l's in-process bionic loader
     }
 
     // Bionic native: one ANativeWindow producer frame into the ImageReader's Surface. Returns the

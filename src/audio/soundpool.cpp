@@ -2,10 +2,10 @@
 // Provenance: android.media.SoundPool public behavior (AOSP SDK docs) + its JNI
 // method table (android_media_SoundPool.cpp method names/descriptors,
 // Apache-2.0). Decode via FFmpeg (libav*, LGPL, dynamic link — permitted per
-// plan.md policy); mix + output through acl's audio Sink (src/audio/audio.h).
+// plan.md policy); mix + output through a4l's audio Sink (src/audio/audio.h).
 // No GPL-3.0 sources. Clean-room native re-implementation: the real
 // libsoundpool.so decodes via NDK MediaCodec and plays via
-// AudioTrack/AudioFlinger, neither of which exists on the host — acl owns both
+// AudioTrack/AudioFlinger, neither of which exists on the host — a4l owns both
 // ends (FFmpeg decode + PipeWire Sink).
 
 #include <jni.h>
@@ -672,7 +672,7 @@ jboolean JNICALL SP_unload(JNIEnv* env, jobject thiz, jint sound_id) {
 
 }  // namespace
 
-// Register acl's SoundPool natives on the real framework's
+// Register a4l's SoundPool natives on the real framework's
 // android.media.SoundPool (host-ART: the framework ships the class but its
 // libsoundpool.so native is absent). Best-effort.
 bool register_soundpool(JNIEnv* env) {
@@ -744,7 +744,7 @@ bool register_soundpool(JNIEnv* env) {
 
 // This IS libsoundpool.so: android.media.SoundPool.<clinit> does
 // System.loadLibrary("soundpool"), so ART loads this library and calls
-// JNI_OnLoad, which binds acl's native implementations. It replaces the real
+// JNI_OnLoad, which binds a4l's native implementations. It replaces the real
 // (AudioFlinger/MediaCodec-backed) libsoundpool.so, which cannot run on the
 // host.
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {

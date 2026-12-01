@@ -7,7 +7,7 @@
 // constructors (MediaSession(Context,...), AudioTrack via Builder, ...) require.
 // Real Context is abstract with ~100 methods bound to SystemServer (the 535-class
 // closure fw_extract measured); this carries only what the app corpus calls,
-// returning sane defaults. getSystemService() returns null until the acl svc/
+// returning sane defaults. getSystemService() returns null until the a4l svc/
 // hub is wired to the Manager boundary (ADR-2/ADR-3). Docs-derived shim, NOT
 // vendored AOSP.
 package android.content;
@@ -30,7 +30,7 @@ public class Context {
   public static final int MODE_PRIVATE = 0;
 
   // The Manager boundary (ADR-2/ADR-3): return the Java Manager shim, whose natives
-  // call the in-process acl svc/ hub. More Managers land as apps need them.
+  // call the in-process a4l svc/ hub. More Managers land as apps need them.
   public Object getSystemService(String name) {
     if (AUDIO_SERVICE.equals(name)) return new android.media.AudioManager();
     if (ACTIVITY_SERVICE.equals(name)) return new android.app.ActivityManager();

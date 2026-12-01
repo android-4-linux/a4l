@@ -2,10 +2,10 @@
 # Provenance: original test harness; plan.md §5 (Tier C compositor matrix),
 # Addendum A02 (wcs windowing). No GPL-3.0 sources.
 #
-# Tier-C continuous, JVM-driven presentation: run `acl run anim.apk
+# Tier-C continuous, JVM-driven presentation: run `a4l run anim.apk
 # --present-frames=N` against a headless Weston. anim.apk's AnimView implements
 # android.view.Choreographer.FrameCallback and re-posts itself each frame; the
-# acl ViewRoot loop fires doFrame + re-draws every vsync tick, so the app
+# a4l ViewRoot loop fires doFrame + re-draws every vsync tick, so the app
 # animates a moving band and N distinct frames are presented. This exercises the
 # WHOLE stack — DEX->JVM (incl. an interface impl + invoke-static Choreographer),
 # Activity lifecycle, the View traversal, the Choreographer per-frame pump, and

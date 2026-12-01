@@ -4,7 +4,7 @@
 // template wrapping a single ItemList. No GPL-3.0 sources.
 //
 // A minimal source-compatible shim for androidx.car.app.model.ListTemplate (Gate
-// G1.5b, Tier-1). The acl CAL host reads the title + list in-process via acl*
+// G1.5b, Tier-1). The a4l CAL host reads the title + list in-process via acl*
 // accessors. NOT vendored androidx.
 package androidx.car.app.model;
 

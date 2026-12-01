@@ -8,7 +8,7 @@
 #   public static void main(String[]) { System.out.println(<MSG or Probe.tag()>); }
 # is translatable by the DEX->JVM converter and runnable on the JVM backend, plus
 # a binary AndroidManifest.xml whose launcher activity resolves to that class (so
-# `acl run hello.apk` needs no --main). Independent of the C++ decoder.
+# `a4l run hello.apk` needs no --main). Independent of the C++ decoder.
 #
 # In --probe mode, main() instead calls com.acl.fw.Probe.tag() — a class that is
 # NOT bundled in the APK, so it must be supplied via the framework boot classpath.
@@ -126,14 +126,14 @@ def build_dex(mode="hello"):
                  0x000E]                  # return-void
     elif mode == "log":
         # android.util.Log.i(LOG_TAG, LOG_MSG) — Log is a framework class whose
-        # native underside is provided by acl (result int ignored).
+        # native underside is provided by a4l (result int ignored).
         insns = [0x001A, S[LOG_TAG],      # const-string v0, LOG_TAG
                  0x011A, S[LOG_MSG],      # const-string v1, LOG_MSG
                  0x2071, 0x0003, 0x0010,  # invoke-static {v0,v1}, Log.i (m3)
                  0x000E]                  # return-void
     elif mode == "stub":
         # System.out.println(SparseArray.class.getName()) — SparseArray is NOT one of
-        # the acl shims, so the class must resolve from the android.jar stub layer.
+        # the a4l shims, so the class must resolve from the android.jar stub layer.
         # const-class loads it (no instantiation -> no "Stub!"), getName() is a real
         # java.lang.Class method.
         insns = [0x011C, T["Landroid/util/SparseArray;"],  # const-class v1, SparseArray

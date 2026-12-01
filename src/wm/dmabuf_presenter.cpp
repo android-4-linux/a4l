@@ -559,7 +559,7 @@ namespace fsh = fullscreen_shell_unstable_v1::client;
 // ── Wayland shell selection (ACL_WL_SHELL)
 // ─────────────────────────────────────────── The compositor role the surface
 // takes. `Xdg` (default) is the desktop stable shell; `Agl` targets AGL's
-// agl_shell (acl acts as the shell client — background/panel, the
+// agl_shell (a4l acts as the shell client — background/panel, the
 // ivi-homescreen automotive pattern); `Ivi` targets ivi-shell's ivi_application
 // (numeric surface id); `Simple` uses zwp_fullscreen_shell_v1 (present a
 // surface, no wm).
@@ -607,7 +607,7 @@ AglRole agl_role_from_env() noexcept {
 }
 // agl_shell: bound_ok/bound_fail report whether the compositor granted us the
 // shell role (only one client may hold it); app_state/app_on_output drive app
-// activation (unused — acl presents its own surface, it is not the app
+// activation (unused — a4l presents its own surface, it is not the app
 // launcher).
 class AglShellH : public agl::CAglShell<AglShellH> {
  public:
@@ -695,7 +695,7 @@ class SeatH : public CWlSeat<SeatH> {
   }
 };
 
-// wl_data_device_manager / wl_data_device — clipboard endpoint. acl only sets
+// wl_data_device_manager / wl_data_device — clipboard endpoint. a4l only sets
 // the SELECTION (copy); paste/drag-and-drop events are ignored (not needed for
 // Share / setPrimaryClip).
 class DataDevMgrH : public CWlDataDeviceManager<DataDevMgrH> {};
@@ -1522,7 +1522,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   }
   bool closed() const noexcept override { return closed_; }
 
-  // ── GL mode: acl owns the Looper + vsync clock; Mesa owns the surface's
+  // ── GL mode: a4l owns the Looper + vsync clock; Mesa owns the surface's
   // buffers/commit ──
   // a4l opens at its own size. A compositor that wants another one says so
   // in a configure, the first included (a tiling compositor's tile).
@@ -1865,7 +1865,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     return true;
   }
 
-  // AGL agl_shell: acl is the shell client. Wait for the bound handshake, then
+  // AGL agl_shell: a4l is the shell client. Wait for the bound handshake, then
   // assign the surface the background (default) or a panel edge, and signal
   // ready. `Normal` presents a regular xdg surface and asks the compositor to
   // activate it (app_id-keyed).

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Provenance: original test harness; plan.md §5 (Tier C), Addendum A02. No GPL-3.0 sources.
 #
-# Tier-C key-repeat test: run `acl run key.apk --present-frames=0` against the wm/
+# Tier-C key-repeat test: run `a4l run key.apk --present-frames=0` against the wm/
 # test compositor in "repeat" mode — it advertises wl_keyboard.repeat_info and holds
 # KEY_A (no release), then closes after ~500 ms. The presenter's loop must poll the
 # wcs KeyboardHandler repeat timerfd and DispatchRepeat, so the held key fires OnKey

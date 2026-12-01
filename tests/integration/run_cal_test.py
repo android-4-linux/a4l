@@ -4,7 +4,7 @@
 #
 # Prove the automotive Car App Library entry point: cal.apk's CarApp extends
 # androidx.car.app.CarAppService (shims on the boot classpath). Hosted via
-# `acl run --cal=...`, acl must instantiate it, onCreateSession() -> onCreateScreen()
+# `a4l run --cal=...`, a4l must instantiate it, onCreateSession() -> onCreateScreen()
 # -> onGetTemplate(), then feed the returned ListTemplate to the native CAL host,
 # which renders it (header + rows) and enforces the content limit — in-process, no
 # Views, no Binder.

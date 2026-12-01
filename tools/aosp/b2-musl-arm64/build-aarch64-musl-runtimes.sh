@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl build tooling. Builds LLVM runtimes (Apache-2.0 w/ LLVM exception) and a
+# Provenance: original a4l build tooling. Builds LLVM runtimes (Apache-2.0 w/ LLVM exception) and a
 # musl sysroot (MIT) with AOSP's prebuilt clang. Consumes AOSP prebuilts + external/musl (Apache-2.0
 # / MIT). No GPL-3.0 sources.
 #

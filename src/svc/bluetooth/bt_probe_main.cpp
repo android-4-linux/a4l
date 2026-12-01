@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl dev tool; prints the svc/bluetooth backend + derived adapter
+// Provenance: a4l dev tool; prints the svc/bluetooth backend + derived adapter
 // state. No GPL-3.0 sources.
 //
-// Prints which host Bluetooth daemon acl selects and the derived
+// Prints which host Bluetooth daemon a4l selects and the derived
 // BluetoothAdapter state (power/address/name/discovering + bonded devices), so
 // the BlueZ -> android.bluetooth mapping can be eyeballed on desktop/device.
 #include <cstdio>

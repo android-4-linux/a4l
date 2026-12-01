@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl design (docs/split-process-art.md, S2). The acl-side
+// Provenance: original a4l design (docs/split-process-art.md, S2). The acl-side
 // consumer of the dma-buf frames the art-host render process produces and sends
 // over acl_ipc. No GPL-3.0 sources.
 #ifndef ACL_WM_PRESENT_SINK_H
@@ -40,7 +40,7 @@ struct ExternalFrame {
 //    + drm::present::ScanoutBackend::present() — a direct atomic commit to the
 //    display, no compositor. This is the appliance / automotive present path
 //    (ADR-0004, plan.md drm-cxx allocator lineage), the natural fit for an
-//    in-car/embedded display running acl as the sole client.
+//    in-car/embedded display running a4l as the sole client.
 // Null records frames and closes fds — it brings up and tests the IPC present
 // plumbing before either display backend is wired (mirrors the runtime Null
 // VM).

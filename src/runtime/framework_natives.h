@@ -8,7 +8,7 @@
 
 namespace acl::runtime {
 
-// Register acl C++ implementations of android.* native methods against the
+// Register a4l C++ implementations of android.* native methods against the
 // framework classes present on the boot classpath (the JNI "native underside").
 // Called once after the VM starts. Classes not on the classpath are skipped, so
 // this is a no-op when no framework is vendored.

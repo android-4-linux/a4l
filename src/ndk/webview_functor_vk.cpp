@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl seam (mirrors the RunScope pattern in
+// Provenance: original a4l seam (mirrors the RunScope pattern in
 // ndk_probe_main.cpp). Drives the Chromium WebView AwDrawFn Vulkan functor
-// callbacks (bionic, in libwebviewchromium_plat_support.so) from acl's
+// callbacks (bionic, in libwebviewchromium_plat_support.so) from a4l's
 // glibc-side Ganesh-Vulkan present. No GPL-3.0 sources.
 
 #include "ndk/webview_functor_vk.h"
@@ -128,7 +128,7 @@ void acl_webview_functor_vk_post_draw(int functor, void* post_draw_vk_params) {
 
 // Push the host compositor's real wp_presentation feedback to Chromium's Viz
 // output device (true present time + refresh interval + KIND flags), under this
-// thread's bionic %fs. Called by acl's present path each frame before the
+// thread's bionic %fs. Called by a4l's present path each frame before the
 // functor draw. No-op if the optional export is absent.
 void acl_webview_functor_vk_set_present_timing(std::int64_t present_ns,
                                                std::int64_t refresh_ns,

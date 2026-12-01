@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl dev tool; browses a service type via the svc/nsd backend and
+// Provenance: a4l dev tool; browses a service type via the svc/nsd backend and
 // prints discoveries + resolutions. No GPL-3.0 sources.
 //
 // Usage: acl-nsd-probe [_service._tcp] [seconds]

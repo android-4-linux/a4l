@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam; JNI RegisterNatives pattern per acl svc/*
+// Provenance: a4l native seam; JNI RegisterNatives pattern per a4l svc/*
 // modules. No GPL-3.0 sources.
 #include "svc/keystore/keystore_jni.h"
 

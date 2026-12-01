@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl JNI seam (mirrors svc/sensor/sensor_jni.cpp).
+// Provenance: original a4l JNI seam (mirrors svc/sensor/sensor_jni.cpp).
 // Delivers acl::svc::location::LocationHub fixes to
 // org.acl.internal.AclLocationManager. No GPL-3.0 sources.
 

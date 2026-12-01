@@ -351,7 +351,7 @@ bool VkRenderTarget::render_rect(Surface& out,
 
 // Create the linear, dma-buf-exported destination image + its memory (once),
 // and export the fd. Allocates host-visible memory when available so the export
-// is mmap-verifiable AND writable (S3b: acl uploads android.graphics CPU pixels
+// is mmap-verifiable AND writable (S3b: a4l uploads android.graphics CPU pixels
 // into it). The compositor imports the fd via GPU regardless. Shared by
 // render_and_export_linear (GPU copy in) and import_pixels_to_dmabuf (CPU write
 // in).

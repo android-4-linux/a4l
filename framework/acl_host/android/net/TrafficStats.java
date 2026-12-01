@@ -3,8 +3,8 @@
 // android.jar (API 33) stubs (Apache-2.0). Device-total byte counters map to the Linux
 // /proc/net/dev interface statistics (the real host counters, which is exactly what
 // TrafficStats' "since device boot" totals mean); per-UID accounting and socket/thread
-// tagging have no host equivalent, so they report UNSUPPORTED / no-op. Not on acl's framework
-// runtime boot classpath (it lives in the connectivity apex acl doesn't load), so a shim is
+// tagging have no host equivalent, so they report UNSUPPORTED / no-op. Not on a4l's framework
+// runtime boot classpath (it lives in the connectivity apex a4l doesn't load), so a shim is
 // needed — e.g. Chromium's org.chromium.net.AndroidTrafficStats hard-references it and a
 // NoClassDefFoundError there aborts the process via chromium's JNI CheckException. No GPL-3.0 sources.
 package android.net;

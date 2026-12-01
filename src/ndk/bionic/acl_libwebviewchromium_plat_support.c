@@ -7,17 +7,17 @@
 // Staged as bionic libwebviewchromium_plat_support.so — the framework
 // draw-functor glue the Chromium WebView provider loads (System.loadLibrary).
 // On a device this bridges WebView's render to libhwui's RenderThread
-// WebViewFunctor; acl dropped hwui, so acl HOSTS the functor itself. This lib:
+// WebViewFunctor; a4l dropped hwui, so a4l HOSTS the functor itself. This lib:
 //   - returns a REAL AwDrawFnFunctionTable from
 //   DrawFunctor.nativeGetFunctionTable (GL render mode),
 //     so Chromium has a valid render path (a null table -> NOTREACHED during
 //     GPU init);
 //   - create_functor_v3 stores Chromium's callbacks in a small registry keyed
 //   by an int handle;
-//   - exports acl_webview_functor_* so acl's graphics/present (glibc side, via
+//   - exports acl_webview_functor_* so a4l's graphics/present (glibc side, via
 //   the bionic %fs donor)
 //     can drive the stored callbacks: on_sync then draw_gl(DrawGLParams) with a
-//     live GLES context, so Chromium rasters web content into acl's framebuffer
+//     live GLES context, so Chromium rasters web content into a4l's framebuffer
 //     (the render bridge).
 // The legacy DrawGLFunctor / GraphicsUtils tables stay null — modern WebView
 // (ForT) uses AwDrawFn.
@@ -89,8 +89,8 @@ static struct {
 // aw_main_delegate appends
 // --webview-draw-functor-uses-vulkan, and the functor's
 // init_vk/draw_vk/post_draw_vk callbacks are invoked instead of draw_gl
-// (non-interop, pure-Vulkan — acl's Ganesh-Vulkan present model). acl gates it
-// on ACL_WEBVIEW_VULKAN so the mode can be turned on only once acl's VK functor
+// (non-interop, pure-Vulkan — a4l's Ganesh-Vulkan present model). a4l gates it
+// on ACL_WEBVIEW_VULKAN so the mode can be turned on only once a4l's VK functor
 // seam + present device are ready (returning VULKAN before then would make
 // Chromium's mandatory gpu InitializeVulkan CHECK-crash, no fallback). Read
 // once (Chromium queries it early, before the first draw).
@@ -122,7 +122,7 @@ static int create_functor(void* data, AwDrawFnFunctorCallbacks* cb) {
   return create_functor_v3(data, 1, cb);
 }
 // May be called on any thread; the functor stays alive until its last use is
-// released. acl calls on_destroyed from acl_webview_functor_destroy (with a
+// released. a4l calls on_destroyed from acl_webview_functor_destroy (with a
 // context current); here just mark released.
 static void release_functor(int functor) {
   if (functor > 0 && functor < ACL_MAX_FUNCTORS)
@@ -133,11 +133,11 @@ static AwDrawFnFunctionTable g_table = {3 /*version*/, query_render_mode,
                                         create_functor, release_functor,
                                         create_functor_v3};
 
-// ── acl-side seam (called from acl graphics/present under a bionic %fs donor)
-// ───────────────────── Render mode acl should drive (GL). draw_gl invokes
+// ── acl-side seam (called from a4l graphics/present under a bionic %fs donor)
+// ───────────────────── Render mode a4l should drive (GL). draw_gl invokes
 // Chromium's raster into the CURRENT GLES framebuffer; on_sync runs while the
 // UI thread is blocked (state upload). params point at the ABI structs in
-// draw_fn.h (acl fills AwDrawFn_DrawGLParams). Safe no-ops for unknown/released
+// draw_fn.h (a4l fills AwDrawFn_DrawGLParams). Safe no-ops for unknown/released
 // handles.
 __attribute__((visibility("default"))) int acl_webview_functor_render_mode(
     void) {
@@ -160,11 +160,11 @@ __attribute__((visibility("default"))) void acl_webview_functor_draw_gl(
     g_functors[functor].cb.draw_gl(functor, g_functors[functor].data,
                                    draw_gl_params);
 }
-// Vulkan seam (RENDER_MODE_VULKAN): acl's Ganesh-Vulkan present drives these
-// instead of on_sync/draw_gl. init_vk (once) hands Chromium acl's
+// Vulkan seam (RENDER_MODE_VULKAN): a4l's Ganesh-Vulkan present drives these
+// instead of on_sync/draw_gl. init_vk (once) hands Chromium a4l's
 // VkInstance/PhysicalDevice/Device/Queue via AwDrawFn_InitVkParams; draw_vk
 // records Chromium's compositing into the
-// AwDrawFn_DrawVkParams.secondary_command_buffer (which acl fills from Skia's
+// AwDrawFn_DrawVkParams.secondary_command_buffer (which a4l fills from Skia's
 // GrVkDrawableInfo for the present frame); post_draw_vk finalizes. Called under
 // a bionic %fs (RunScope) — no GL, so no GL donor. Safe no-ops for
 // unknown/released handles.
@@ -192,7 +192,7 @@ __attribute__((visibility("default"))) void acl_webview_functor_post_draw_vk(
     g_functors[functor].cb.post_draw_vk(functor, g_functors[functor].data,
                                         post_draw_vk_params);
 }
-// Called by acl with a GLES context CURRENT when a functor is being torn down
+// Called by a4l with a GLES context CURRENT when a functor is being torn down
 // (release_functor was signalled): deliver on_context_destroyed + on_destroyed,
 // then free the slot.
 __attribute__((visibility("default"))) void acl_webview_functor_destroy(
@@ -208,7 +208,7 @@ __attribute__((visibility("default"))) void acl_webview_functor_destroy(
 }
 
 // ── present-timing relay (WebView presentation feedback)
-// ───────────────────────────────────────── acl's present path calls
+// ───────────────────────────────────────── a4l's present path calls
 // set_present_timing each frame with the host compositor's real wp_presentation
 // feedback (present-clock ns + refresh interval ns +
 // WP_PRESENTATION_FEEDBACK_KIND_* flags). Chromium's Viz output device
@@ -217,7 +217,7 @@ __attribute__((visibility("default"))) void acl_webview_functor_destroy(
 // presentation-time callbacks get true vsync timing instead of the draw-time
 // TimeTicks::Now() + zero interval. Stored here (not in the engine) so no
 // engine export is needed — libwebviewchromium.so's link strips/hides
-// non-whitelisted symbols, but plat_support exports freely. Cross-thread (acl's
+// non-whitelisted symbols, but plat_support exports freely. Cross-thread (a4l's
 // RenderThread writes, the Viz thread reads); C11 atomics keep it tear-free.
 static _Atomic int64_t g_pt_present_ns;
 static _Atomic int64_t g_pt_refresh_ns;

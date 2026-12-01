@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl host-ART runtime bootstrap; Android SDK behavioral (ServiceManager/Binder
+// Provenance: a4l host-ART runtime bootstrap; Android SDK behavioral (ServiceManager/Binder
 // degradation for a no-Binder single-process host, ADR-3; minimal Context for View
 // construction). No GPL-3.0 sources.
 //
 // The framework environment an unmodified app expects the runtime/ActivityThread to have set
-// up before its code runs, provided by acl for the host-ART app path (ADR-1). acl injects
+// up before its code runs, provided by a4l for the host-ART app path (ADR-1). a4l injects
 // this class onto the classpath and calls init() at boot; the view host builds Views with
 // newContext(). Keeps apps pure (they provide only a View), unlike the earlier fixture that
 // did this setup itself.
@@ -126,15 +126,15 @@ public final class HostBootstrap {
         }
     }
 
-    // Seed the default typefaces from acl's bundled font. The system font map is normally
+    // Seed the default typefaces from a4l's bundled font. The system font map is normally
     // pushed to the process by the framework at boot (SharedMemory); a standalone run has
     // none, leaving Typeface.DEFAULT/sDefaults null, so create()/text rendering would NPE.
-    // Build one Typeface (via the acl graphics Font/Typeface natives) and install it as the
+    // Build one Typeface (via the a4l graphics Font/Typeface natives) and install it as the
     // default + the common family names. Runs once, after the graphics natives are registered.
     public static void seedTypefaces() {
         try {
             Class<?> tfc = Class.forName("android.graphics.Typeface");
-            // Build the default Typeface directly from acl's bundled native SkTypeface:
+            // Build the default Typeface directly from a4l's bundled native SkTypeface:
             // nativeCreateFromArray(empty) returns default_typeface(), then wrap it with the
             // private Typeface(long) ctor. Avoids Typeface.createFromFile's Java font-loading
             // path (Font.Builder mmap), which fails silently on this host and returns DEFAULT.
@@ -216,7 +216,7 @@ public final class HostBootstrap {
     // Font/FontFamily/Typeface natives (path route -> SkTypeface::MakeFromFile), bypassing the
     // framework's Font.Builder(File) mmap/validation path (which fails silently on this host and
     // yields DEFAULT). Returns null if no candidate loads. See seedTypefaces()'s NOTE.
-    // acl graphics native: SkTypeface::MakeFromFile(path) -> Typeface native handle (an
+    // a4l graphics native: SkTypeface::MakeFromFile(path) -> Typeface native handle (an
     // SkTypeface*). Bound by the runtime from libacl_graphics_jni (acl_typeface_from_path). This
     // is the dedicated, non-@CriticalNative entry the framework's own font-loading path lacks on
     // this host (Typeface.createFromFile returns DEFAULT; the Font$Builder natives segfault when
@@ -257,7 +257,7 @@ public final class HostBootstrap {
         if (sInited) return;
         sInited = true;
         // Report a normal app uid from Process.myUid() (= Os.getuid()) before any framework code
-        // runs. On acl the app runs as the host user; a uid-1000 user collides with SYSTEM_UID, so
+        // runs. On a4l the app runs as the host user; a uid-1000 user collides with SYSTEM_UID, so
         // WebViewFactory and other myUid()==SYSTEM_UID gates misfire. See AclOs.
         AclOs.install();
         // An exception no thread caught is logged as Android's runtime logs it ("FATAL
@@ -328,12 +328,12 @@ public final class HostBootstrap {
     }
 
     // ── WebView (Stage 1): install a vendored Chromium WebView provider ───────────────────────────
-    // acl has no WebViewUpdateService/Binder, so the normal WebViewFactory.getProvider() path (ask the
+    // a4l has no WebViewUpdateService/Binder, so the normal WebViewFactory.getProvider() path (ask the
     // update service which package to use -> ClassLoader over its APK -> load native -> Class.forName
     // the factory -> create) cannot run. Instead, when ACL_WEBVIEW_APK points at a Chromium WebView APK
     // (e.g. AOSP external/chromium-webview/prebuilt/x86_64/webview.apk), build the provider here and set
     // WebViewFactory.sProviderInstance directly — getProvider() then returns it and never touches the
-    // update service. The 96MB libwebviewchromium.so loads through acl's bionic linker (ACL_BIONIC_LINKER).
+    // update service. The 96MB libwebviewchromium.so loads through a4l's bionic linker (ACL_BIONIC_LINKER).
     // Opt-in (unset -> no-op), and eager: an app that wants WebView pays the load; others are untouched.
     // The vendored WebView APK as an installed package; libDir is where its engine was extracted,
     // null before it is.
@@ -496,7 +496,7 @@ public final class HostBootstrap {
             // ClassLoader over the WebView APK's classes.dex; parent = the framework (boot) loader so
             // android.webkit.* resolves. Native search path = the extracted lib dir.
             ClassLoader parent = android.webkit.WebView.class.getClassLoader();
-            // Native search path: the extracted engine dir + acl's bionic sysroot (where
+            // Native search path: the extracted engine dir + a4l's bionic sysroot (where
             // stage-bionic-runtime.sh builds libwebviewchromium_plat_support.so, the draw-functor glue
             // the provider loads via System.loadLibrary).
             String sysroot = System.getenv("ACL_BIONIC_SYSROOT");
@@ -511,7 +511,7 @@ public final class HostBootstrap {
             // which run-apk binds with those flags. (Initing org.chromium.base.CommandLine directly is not
             // possible — it is obfuscated in the release APK.)
             // Load the native engine ASSOCIATED WITH the WebView classloader. Runtime.load0(fromClass,
-            // path) -> nativeLoad(path, fromClass.getClassLoader(), null), so acl's bionic-load hook sets
+            // path) -> nativeLoad(path, fromClass.getClassLoader(), null), so a4l's bionic-load hook sets
             // the FindClass loader to the WebView loader — Chromium's JNI_OnLoad resolves org.chromium.*
             // (a plain System.load would bind the lib to HostBootstrap's loader and JNI_OnLoad CHECK-fails).
             System.err.println("acl WebView: loading " + soFile.getAbsolutePath() + " (" + soFile.length() + "B)");
@@ -661,7 +661,7 @@ public final class HostBootstrap {
         }
     }
 
-    // acl's advertised display — the single source of truth. jvm_vm pushes it from svc::window()
+    // a4l's advertised display — the single source of truth. jvm_vm pushes it from svc::window()
     // (the wl_output mode + density) via setDisplay() before any Context/Resources is built, so
     // android.view.Display (buildDisplayInfo), the Resources Configuration (appConfiguration), and the
     // content-view measure all agree on one size. Defaults cover headless/test runs (no compositor).
@@ -686,7 +686,7 @@ public final class HostBootstrap {
     }
 
     // Config-split APK paths for the running app (ACL_SPLIT_APKS, ':'-separated). An app-bundle
-    // install is base.apk + split_config.{density,lang,abi}.apk; acl runs the base directly and takes
+    // install is base.apk + split_config.{density,lang,abi}.apk; a4l runs the base directly and takes
     // the splits here. Only existing files are returned.
     static String[] splitApkPaths() {
         String v = System.getenv("ACL_SPLIT_APKS");
@@ -743,7 +743,7 @@ public final class HostBootstrap {
                     splits,               // splitResDirs (the config splits)
                     null, null, null,     // legacyOverlayDirs, overlayPaths, libDirs
                     null,                 // overrideDisplayId -> default display
-                    appConfiguration(),   // overrideConfig -> acl's advertised display config
+                    appConfiguration(),   // overrideConfig -> a4l's advertised display config
                     compat,               // CompatibilityInfo.DEFAULT
                     null,                 // classLoader -> system
                     null);                // ResourcesLoaders
@@ -936,7 +936,7 @@ public final class HostBootstrap {
         }
         void setApplication(android.app.Application a) { this.application = a; }
         @Override public Resources getResources() { return res; }
-        // A null-base ContextWrapper's getAutofillClient() delegates to mBase -> NPE. acl has no
+        // A null-base ContextWrapper's getAutofillClient() delegates to mBase -> NPE. a4l has no
         // autofill; AutofillManager.getClient() tolerates a null client (tryAddServiceClientIfNeeded
         // returns false). A Compose focus-exit (AutofillManager.notifyViewExited) hits this and, with
         // the composition aborted, blanks the content — seen as app.sterna's white screen.
@@ -947,7 +947,7 @@ public final class HostBootstrap {
         // to give it to, and no base under this context to pass it on to.
         @Override public void setAutofillClient(
                 android.view.autofill.AutofillManager.AutofillClient client) {}
-        // Another null-base ContextWrapper delegate: createPackageContext NPEs on mBase. acl runs one
+        // Another null-base ContextWrapper delegate: createPackageContext NPEs on mBase. a4l runs one
         // app in-process; return self (own-package resources/classloader) as a best effort — enough for
         // e.g. audio_service (agersant.polaris) building a context for its notification/PendingIntent.
         @Override public android.content.Context createPackageContext(String packageName, int flags) {
@@ -955,7 +955,7 @@ public final class HostBootstrap {
         }
         // A null-base ContextWrapper's getActivityToken() NPEs on mBase. Flutter's WindowManagerImpl.
         // getMaximumWindowMetrics -> computeWindowInsets -> Context.getToken -> getActivityToken hits
-        // this in the FlutterEngine ctor. acl has no activity token (no WindowManagerService); the
+        // this in the FlutterEngine ctor. a4l has no activity token (no WindowManagerService); the
         // insets path tolerates a null token.
         @Override public android.os.IBinder getActivityToken() {
             return null;
@@ -965,7 +965,7 @@ public final class HostBootstrap {
         // composition (via the activity's ContextThemeWrapper, which delegates here) — that throw
         // aborted the whole composition, so no later effect ran (DisposableEffect/LaunchedEffect/
         // rememberLauncherForActivityResult), the attach was interrupted, and the WindowRecomposer
-        // never activated. acl has no config-change/low-memory callback bus, so accept + drop them.
+        // never activated. a4l has no config-change/low-memory callback bus, so accept + drop them.
         @Override public void registerComponentCallbacks(android.content.ComponentCallbacks callback) {}
         @Override public void unregisterComponentCallbacks(android.content.ComponentCallbacks callback) {}
         // Null-base ContextWrapper -> getAssets() NPEs; return the app Resources' AssetManager
@@ -1019,7 +1019,7 @@ public final class HostBootstrap {
         @Override public android.view.Display getDisplay() { return buildDisplay(); }
         public android.view.Display getDisplayNoVerify() { return buildDisplay(); }
         // Chromium's DisplayAndroidManager creates a window context for display metrics; a null-base
-        // ContextWrapper NPEs. acl has one display, so return self (own resources/display).
+        // ContextWrapper NPEs. a4l has one display, so return self (own resources/display).
         @Override public android.content.Context createWindowContext(int type, android.os.Bundle options) {
             return this;
         }
@@ -1034,8 +1034,8 @@ public final class HostBootstrap {
         // A null-base ContextWrapper NPEs on createConfigurationContext (delegates to mBase). androidx
         // AppCompat's ContextThemeWrapper.getResourcesInternal calls it to build config-specific
         // Resources for drawable loading; Glide's AppCompatResources.getDrawable (F-Droid's app-list
-        // icons) hit this, and the uncaught NPE on acl's main Looper CRASHED the app ~1s after its
-        // first frame (window "flashed and was gone"). acl has one display/config, so return self —
+        // icons) hit this, and the uncaught NPE on a4l's main Looper CRASHED the app ~1s after its
+        // first frame (window "flashed and was gone"). a4l has one display/config, so return self —
         // getResources() yields the app Resources, enough to resolve the drawable.
         @Override public android.content.Context createConfigurationContext(
                 android.content.res.Configuration cfg) {
@@ -1066,7 +1066,7 @@ public final class HostBootstrap {
             // a connecting package's uid against Binder.getCallingUid().
             ai.uid = android.os.Process.myUid();
             // Native-lib loaders (Flutter/ReLinker, System.loadLibrary internals) read these:
-            // sourceDir = the APK to scan for lib/<abi>/*.so; nativeLibraryDir = where acl
+            // sourceDir = the APK to scan for lib/<abi>/*.so; nativeLibraryDir = where a4l
             // extracted them (matches the run-time java.library.path). Absent -> new File(null) NPE.
             ai.sourceDir = apkPath;
             ai.publicSourceDir = apkPath;
@@ -1164,7 +1164,7 @@ public final class HostBootstrap {
             int resId = x.getAttributeResourceValue(NS, "resource", 0);
             if (resId != 0) { b.putInt(name, resId); return; }
             // A reference-valued android:value (android:value="@integer/google_play_services_version")
-            // comes back from getAttributeValue as null/"@id", not the resolved value, so acl used to
+            // comes back from getAttributeValue as null/"@id", not the resolved value, so a4l used to
             // drop it -- and a missing com.google.android.gms.version makes GoogleApiAvailability throw
             // GooglePlayServicesMissingManifestValueException (a hard config error, not the graceful
             // SERVICE_MISSING), which crashed Pandora's Cast module in Main.onCreate. Resolve the
@@ -1207,7 +1207,7 @@ public final class HostBootstrap {
         // AppContext has a null base (super(null)), so Context methods not overridden here
         // would NPE. Device-protected (direct-boot) storage isn't modeled → plain storage.
         @Override public boolean isDeviceProtectedStorage() { return false; }
-        // Direct-boot / device-protected storage is a separate encrypted data dir on a device; acl
+        // Direct-boot / device-protected storage is a separate encrypted data dir on a device; a4l
         // (a desktop host) has a single storage root, so hand back THIS context — its files/prefs land
         // in the normal app dir. The default ContextWrapper delegates to a null base and returns null,
         // which NPEs callers that immediately dereference it (Firebase's DataCollectionConfigStorage
@@ -1217,7 +1217,7 @@ public final class HostBootstrap {
         @Override public boolean moveSharedPreferencesFrom(android.content.Context src, String name) { return true; }
         @Override public boolean moveDatabaseFrom(android.content.Context src, String name) { return true; }
         @Override public boolean isRestricted() { return false; }  // TextView.readTextAppearance
-        // Cross-app URI grants are meaningless on acl (one app, no other package to grant to) — and
+        // Cross-app URI grants are meaningless on a4l (one app, no other package to grant to) — and
         // the default ContextWrapper would NPE on the null base. No-op: an email/share intent carrying
         // a content:// attachment is serviced by the host portal, which reads the fd directly. ACRA's
         // EmailIntentSender.grantPermission calls this before startActivity for each attachment.
@@ -1240,7 +1240,7 @@ public final class HostBootstrap {
         // Context.startActivity (as opposed to Activity.startActivity) does NOT route through
         // Instrumentation, so the NoopInstrumentation suppression/routing never sees it — and the
         // default ContextWrapper.startActivity would NPE on AppContext's null base (ACRA sends its
-        // crash-report email via the Application context). Route the external intents acl can host
+        // crash-report email via the Application context). Route the external intents a4l can host
         // (email -> Email portal, http(s) VIEW -> OpenURI portal) and swallow the rest instead of
         // crashing — there is no ActivityManager to launch an arbitrary component.
         //
@@ -1271,7 +1271,7 @@ public final class HostBootstrap {
             System.out.println("acl HostBootstrap: Context.startActivity suppressed (no external host): " + intent);
         }
         @Override public boolean canLoadUnsafeResources() { return true; }  // same, @hide
-        // The single acl user (ADR-3). WorkManager's PendingIntent.getBroadcast path calls
+        // The single a4l user (ADR-3). WorkManager's PendingIntent.getBroadcast path calls
         // Context.getUser() on a background thread; without this it delegates to the null base.
         @Override public android.os.UserHandle getUser() { return android.os.Process.myUserHandle(); }
         // A single-app host with no permission enforcement (ADR-3): everything is granted, except
@@ -1323,15 +1323,15 @@ public final class HostBootstrap {
         }
         @Override public Object getSystemService(String name) {
             if ("sensor".equals(name)) {
-                // android.hardware.SensorManager over acl's native sensor hub (Linux IIO /
+                // android.hardware.SensorManager over a4l's native sensor hub (Linux IIO /
                 // synthetic). Cached: one instance per app (native events dispatch to it).
                 if (sSensorManager == null) sSensorManager = new AclSensorManager(this);
                 return sSensorManager;
             }
             if ("input".equals(name)) {
-                // InputManager.getInstance() (the process singleton; acl seeded its device cache in
+                // InputManager.getInstance() (the process singleton; a4l seeded its device cache in
                 // seedVirtualInputDevice). Chromium's WebView registers an InputDeviceListener; a null
-                // service NPEs. registerInputDeviceListener no-ops on acl (no hotplug bus).
+                // service NPEs. registerInputDeviceListener no-ops on a4l (no hotplug bus).
                 try {
                     return Class.forName("android.hardware.input.InputManager")
                             .getMethod("getInstance").invoke(null);
@@ -1490,7 +1490,7 @@ public final class HostBootstrap {
                 // (seeded → makeUiModeHandler). Kotlin/React Native apps do getSystemService(
                 // UI_MODE_SERVICE) then a non-null cast to UiModeManager; a null service crashes them
                 // (RN HostFunction: "null cannot be cast to non-null type android.app.UiModeManager").
-                // getCurrentModeType reports NORMAL; night mode follows the Configuration acl sets.
+                // getCurrentModeType reports NORMAL; night mode follows the Configuration a4l sets.
                 try {
                     java.lang.reflect.Constructor<?> c = android.app.UiModeManager.class
                             .getDeclaredConstructor(android.content.Context.class);
@@ -1526,7 +1526,7 @@ public final class HostBootstrap {
                 }
             }
             if ("connectivity".equals(name)) {
-                // acl's clean-room android.net.ConnectivityManager (on the boot classpath via
+                // a4l's clean-room android.net.ConnectivityManager (on the boot classpath via
                 // this bootstrap jar, backed by svc/net) has a public no-arg ctor. Reflective
                 // so HostBootstrap need not compile against the shim's signature (it compiles
                 // against the framework classes.jar, whose ConnectivityManager differs).
@@ -1538,7 +1538,7 @@ public final class HostBootstrap {
                 }
             }
             if ("servicediscovery".equals(name)) {
-                // acl's clean-room android.net.nsd.NsdManager (boot classpath, backed by svc/nsd →
+                // a4l's clean-room android.net.nsd.NsdManager (boot classpath, backed by svc/nsd →
                 // the host mDNS/DNS-SD daemon). Reflective for the same reason as connectivity/wifi.
                 try {
                     return Class.forName("android.net.nsd.NsdManager").getConstructor().newInstance();
@@ -1547,10 +1547,10 @@ public final class HostBootstrap {
                 }
             }
             if ("wifi".equals(name)) {
-                // acl's clean-room android.net.wifi.WifiManager (boot classpath, backed by svc/net →
+                // a4l's clean-room android.net.wifi.WifiManager (boot classpath, backed by svc/net →
                 // the host network daemon's wireless device). Reflective for the same reason as
                 // connectivity: HostBootstrap compiles against the framework classes.jar, whose
-                // android.net.wifi differs from acl's shim.
+                // android.net.wifi differs from a4l's shim.
                 try {
                     return Class.forName("android.net.wifi.WifiManager").getConstructor().newInstance();
                 } catch (Throwable t) {
@@ -1558,7 +1558,7 @@ public final class HostBootstrap {
                 }
             }
             if ("vibrator".equals(name)) {
-                // acl has no haptics. The framework's own android.os.NullVibrator is the canonical
+                // a4l has no haptics. The framework's own android.os.NullVibrator is the canonical
                 // no-vibrator instance (a complete Vibrator whose methods no-op / report unsupported),
                 // returned on devices without a vibrator. Hand it back rather than null: Jetpack
                 // Compose's ProvideAndroidCompositionLocals does
@@ -1585,13 +1585,13 @@ public final class HostBootstrap {
                 }
             }
             if ("netstats".equals(name)) {
-                // acl's clean-room android.app.usage.NetworkStatsManager (boot classpath). The real
-                // one lives in the connectivity apex (absent from acl's bcp), and acl has no per-uid
+                // a4l's clean-room android.app.usage.NetworkStatsManager (boot classpath). The real
+                // one lives in the connectivity apex (absent from a4l's bcp), and a4l has no per-uid
                 // traffic accounting, so this is a no-data shim. Apps resolve it via getSystemService
                 // (NETWORK_STATS_SERVICE) and often store it behind a Kotlin non-null assertion (Sonos
                 // telemetry's NetworkWindowLogger does), which NPEs on a null service. Reflective for
                 // the same reason as wifi/nsd: HostBootstrap compiles against the framework classes.jar
-                // whose NetworkStatsManager ctor differs from acl's shim.
+                // whose NetworkStatsManager ctor differs from a4l's shim.
                 try {
                     return Class.forName("android.app.usage.NetworkStatsManager")
                             .getConstructor().newInstance();
@@ -1600,7 +1600,7 @@ public final class HostBootstrap {
                 }
             }
             if ("download".equals(name)) {
-                // android.app.DownloadManager. acl has no download service/provider, but apps do
+                // android.app.DownloadManager. a4l has no download service/provider, but apps do
                 // getSystemService(DOWNLOAD_SERVICE) then a Kotlin/DownloadManager cast — a null NPEs and
                 // aborts composition (flicky's Installer.<init> does `getSystemService("download")
                 // .getClass()`, blanking the app). Construct the real DownloadManager so the object
@@ -1625,7 +1625,7 @@ public final class HostBootstrap {
                 }
             }
             if ("bluetooth".equals(name)) {
-                // acl's clean-room android.bluetooth.BluetoothManager (boot classpath, backed by
+                // a4l's clean-room android.bluetooth.BluetoothManager (boot classpath, backed by
                 // svc/bluetooth → BlueZ). Reflective for the same reason as connectivity.
                 try {
                     return Class.forName("android.bluetooth.BluetoothManager")
@@ -1649,7 +1649,7 @@ public final class HostBootstrap {
             if ("window".equals(name)) {
                 // Dialog/PopupWindow/Toast: Window.setWindowManager casts to the final WindowManagerImpl
                 // (can't subclass) + calls createLocalWindowManager, so return a real one. Its addView
-                // -> WindowManagerGlobal.addView lands the decor in mViews; acl composites from there
+                // -> WindowManagerGlobal.addView lands the decor in mViews; a4l composites from there
                 // (presentOverlays) and the compat-delegate seed keeps ViewRootImpl.setView from
                 // crashing on device-only compat paths.
                 try {
@@ -1668,7 +1668,7 @@ public final class HostBootstrap {
                 // a Proxy-stubbed IInputMethodManager (all IPCs return false/0/null) into the real ctor,
                 // so getDelegate() is non-null and IME calls no-op. Reflective: createStubInstance is
                 // private static.
-                // acl ALSO routes the real show/hide: wrap the stub's IInputMethodManager so
+                // a4l ALSO routes the real show/hide: wrap the stub's IInputMethodManager so
                 // showSoftInput/hideSoftInput drive the compositor's text-input (text-input-v3) via
                 // PresentDriver.setImeVisible, giving Compose/View text fields a real on-screen
                 // keyboard. Both the direct showSoftInput(view) path and Compose's WindowInsets
@@ -1964,7 +1964,7 @@ public final class HostBootstrap {
                 // BatteryManager yields the "unknown" sentinel rather than a fabricated value.
                 // AclBatteryManager extends BatteryManager and answers getIntProperty from the UPower
                 // snapshot; allocateHollow skips BatteryManager's ctor (which resolves batterystats/
-                // batteryproperties Binder services + android.os.BatteryProperty, none on acl's boot
+                // batteryproperties Binder services + android.os.BatteryProperty, none on a4l's boot
                 // classpath — the real queryProperty path can't run here).
                 try {
                     return allocateHollow(AclBatteryManager.class);
@@ -1985,7 +1985,7 @@ public final class HostBootstrap {
                 }
             }
             if ("location".equals(name)) {
-                // Real android.location.LocationManager with acl's bridging ILocationManager, which
+                // Real android.location.LocationManager with a4l's bridging ILocationManager, which
                 // drives the native acl::svc::location hub (host GeoClue2 over D-Bus) instead of
                 // system_server's LocationManagerService. openmaps' onCreate → permissionsAPI →
                 // requestLocationUpdates() NPE'd on a null service; a real, host-backed one fixes it.
@@ -2048,16 +2048,16 @@ public final class HostBootstrap {
             // .getDelegate(); a Dialog add/remove NPEs here if it returns null. Map it.
             if (serviceClass == android.view.inputmethod.InputMethodManager.class) return "input_method";
             // These are reached as getSystemService(SomeManager::class.java)!! (Kotlin non-null), so a
-            // null name NPEs — EventFahrplan hits all three (onCreate/onAttach/onViewCreated). acl backs
+            // null name NPEs — EventFahrplan hits all three (onCreate/onAttach/onViewCreated). a4l backs
             // each by string name below. (The real SystemServiceRegistry.getSystemServiceName is not a
-            // usable fallback here — its class init is unreliable on acl's headless image and returns
+            // usable fallback here — its class init is unreliable on a4l's headless image and returns
             // null for these — so map them explicitly.)
             if (serviceClass == android.app.KeyguardManager.class) return "keyguard";
             if (serviceClass == android.app.AlarmManager.class) return "alarm";
             if (serviceClass == android.view.LayoutInflater.class) return "layout_inflater";
             // Flutter's FlutterEngine ctor reads getSystemService(WindowManager.class) via
             // ViewUtils.calculateMaximumDisplayMetrics; an unmapped null WindowManager NPEs the ctor
-            // (half-built engine -> the raster thread then crashes). acl backs "window" (a real
+            // (half-built engine -> the raster thread then crashes). a4l backs "window" (a real
             // WindowManagerImpl, line ~735), so map the class too.
             if (serviceClass == android.view.WindowManager.class) return "window";
             return null;
@@ -2068,7 +2068,7 @@ public final class HostBootstrap {
         // served from the host UPower backend (svc/battery via BatteryBridge); other actions get
         // an empty Intent. A receiver registered for the battery action is delivered the current
         // state once (sticky semantics). General broadcasts remain an svc/ concern.
-        // Registered {receiver, filter} pairs — a minimal broadcast bus for the events acl
+        // Registered {receiver, filter} pairs — a minimal broadcast bus for the events a4l
         // actually sources (battery, bluetooth). deliverBroadcast fans an Intent to matches.
         private final java.util.List<Object[]> receivers = new java.util.ArrayList<>();
 
@@ -2410,7 +2410,7 @@ public final class HostBootstrap {
         }
         // ── App storage, mapped onto the XDG Base Directory spec ─────────────────────────
         // Android's per-app sandbox (/data/data/<pkg>/{files,databases,cache,app_*}) has no
-        // analogue on the host, so acl roots it under the freedesktop XDG dirs: persistent data
+        // analogue on the host, so a4l roots it under the freedesktop XDG dirs: persistent data
         // at $XDG_DATA_HOME/a4l/<pkg>, caches at $XDG_CACHE_HOME/a4l/<pkg> (defaults per spec:
         // ~/.local/share and ~/.cache). getDataDir() is that data root; the Android subdirs hang
         // off it. This replaces the null base (super(null)) that made every Context.getDir/
@@ -2811,7 +2811,7 @@ public final class HostBootstrap {
         return sParentActivity.get(activityClass);
     }
 
-    // True if the Intent is an email launch acl can service via the xdg Email portal: an ACTION_SENDTO
+    // True if the Intent is an email launch a4l can service via the xdg Email portal: an ACTION_SENDTO
     // to a mailto: URI (the canonical compose-email intent), or an ACTION_SEND[_MULTIPLE] carrying
     // EXTRA_EMAIL recipients or a message/rfc822 type. Drives BOTH the PackageManager resolution (so an
     // app that checks resolveActivity()!=null before offering "email us" / sending a crash report finds
@@ -2919,9 +2919,9 @@ public final class HostBootstrap {
         return out;
     }
 
-    // A synthetic ResolveInfo naming acl's portal-backed email handler, so Intent.resolveActivity() and
+    // A synthetic ResolveInfo naming a4l's portal-backed email handler, so Intent.resolveActivity() and
     // queryIntentActivities() report a mail client for an email launch (there is no email Activity on
-    // acl -- the launch is serviced by the xdg Email portal via composeEmailFromIntent).
+    // a4l -- the launch is serviced by the xdg Email portal via composeEmailFromIntent).
     static android.content.pm.ResolveInfo emailResolveInfo() {
         android.content.pm.ResolveInfo ri = new android.content.pm.ResolveInfo();
         android.content.pm.ActivityInfo ai = new android.content.pm.ActivityInfo();
@@ -3007,10 +3007,10 @@ public final class HostBootstrap {
                     .setClassName(pkg, cls)
                     .setFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
         }
-        // Report acl's portal-backed email handler for an email launch (Intent.resolveActivity() /
+        // Report a4l's portal-backed email handler for an email launch (Intent.resolveActivity() /
         // queryIntentActivities()) so callers that gate on a mail client being present proceed; the
         // launch itself is routed to the xdg Email portal. Everything else stays unresolved (null/empty),
-        // matching StubPackageManager -- acl hosts no other external Activities.
+        // matching StubPackageManager -- a4l hosts no other external Activities.
         @Override public android.content.pm.ResolveInfo resolveActivity(android.content.Intent intent, int flags) {
             final java.util.List<android.content.pm.ResolveInfo> own =
                     queryOwnActivities(intent, flags);
@@ -3220,7 +3220,7 @@ public final class HostBootstrap {
             return uid == android.os.Process.myUid()
                     && hasSigningCertificate(pkg, certificate, type);
         }
-        // Where the app was installed from. There is no installer/store on acl (the APK is run
+        // Where the app was installed from. There is no installer/store on a4l (the APK is run
         // directly), so report an unknown source — what a sideloaded app sees — rather than letting
         // the AOSP base class throw UnsupportedOperationException, which aborts Application.onCreate
         // (Pandora's PandoraApp.onCreate queries this during startup).
@@ -3244,7 +3244,7 @@ public final class HostBootstrap {
         }
         // StubPackageManager returns null here, and callers dereference it: F-Droid's
         // SessionInstallManager ctor calls getPackageInstaller().getMySessions() during startup, the
-        // NPE is uncaught, and its crash reporter kills the process before the UI. acl cannot install
+        // NPE is uncaught, and its crash reporter kills the process before the UI. a4l cannot install
         // APKs, so hand back a real PackageInstaller wrapping an IPackageInstaller proxy that reports
         // no sessions (getMySessions/getAllSessions -> empty). Built by reflection: IPackageInstaller
         // is a hidden AIDL interface and PackageInstaller has no no-arg constructor. Best-effort --
@@ -3275,7 +3275,7 @@ public final class HostBootstrap {
             return pkgInstaller;
         }
         // Kotlin callers dereference this with a non-null assertion, so a null (the stub default)
-        // crashes them. acl advertises no optional hardware features; return an empty array rather
+        // crashes them. a4l advertises no optional hardware features; return an empty array rather
         // than null (hasSystemFeature() answers individual queries).
         @Override public android.content.pm.FeatureInfo[] getSystemAvailableFeatures() {
             return new android.content.pm.FeatureInfo[0];
@@ -3513,8 +3513,8 @@ public final class HostBootstrap {
             // Bundle (plus sourceDir/nativeLibraryDir/dataDir). Callers read app meta-data through
             // PackageManager, not the Context: Flutter's ApplicationInfoLoader reads
             // io.flutter.embedding.android.EnableImpeller here — a bare info with null metaData made
-            // it default to Impeller, whose GL context init fails on acl ("Bad Display" -> raster
-            // SIGSEGV); acl's supported Flutter backend is Skia/GLES, which the app's manifest
+            // it default to Impeller, whose GL context init fails on a4l ("Bad Display" -> raster
+            // SIGSEGV); a4l's supported Flutter backend is Skia/GLES, which the app's manifest
             // selects via EnableImpeller=false. Firebase/WorkManager read their config the same way.
             if (sWebViewPackageInfo != null && "com.android.webview".equals(p))
                 return sWebViewPackageInfo.applicationInfo;
@@ -3557,7 +3557,7 @@ public final class HostBootstrap {
                 throws android.content.pm.PackageManager.NameNotFoundException {
             return getResourcesForApplication(p);
         }
-        // WebView support gate (WebViewFactory.isWebViewSupported): acl provides a vendored Chromium
+        // WebView support gate (WebViewFactory.isWebViewSupported): a4l provides a vendored Chromium
         // WebView provider (installWebViewProvider), so advertise the feature when it is configured.
         // The hardware a4l has a host service behind is reported when the host has it. An
         // app asks before it reads the state: Sonos's setup takes "no Bluetooth LE feature"
@@ -3592,7 +3592,7 @@ public final class HostBootstrap {
         }
     }
 
-    // acl has no ContentProvider host yet (ADR-3): a ContentResolver whose provider lookups
+    // a4l has no ContentProvider host yet (ADR-3): a ContentResolver whose provider lookups
     // return null, so ContentResolver's concrete query/insert/… yield null/no-op and callers
     // (e.g. PhoneWindow reading Settings.System) fall back to defaults. Compiled against the
     // framework classes.jar (the abstract methods + IContentProvider are hidden).
@@ -3660,7 +3660,7 @@ public final class HostBootstrap {
         @Override public void unstableProviderDied(android.content.IContentProvider p) {}
     }
 
-    // acl has no JobScheduler service (ADR-3). Accept schedules (RESULT_SUCCESS) and
+    // a4l has no JobScheduler service (ADR-3). Accept schedules (RESULT_SUCCESS) and
     // report no pending jobs so androidx WorkManager's SystemJobScheduler initializes;
     // the jobs are dropped (WorkManager also runs an in-process GreedyScheduler).
     static final class AppJobScheduler extends StubJobScheduler {
@@ -3702,7 +3702,7 @@ public final class HostBootstrap {
 
     // Create + run the app's Application (the singleton real apps set in Application.onCreate,
     // e.g. FDroidApp.INSTANCE). ActivityThread normally does this; we construct it, bind an app
-    // Context, and call onCreate. Returns the Application (acl also sets it as Activity.mApplication
+    // Context, and call onCreate. Returns the Application (a4l also sets it as Activity.mApplication
     // so getApplication()/getApplicationContext() work). appClass empty → a bare Application.
     // The app's temporary files go in its cache directory, as ActivityThread.handleBindApplication
     // sets them: java.io.tmpdir for Java, TMPDIR for native code. Left as the host's /tmp, a
@@ -3846,7 +3846,7 @@ public final class HostBootstrap {
         // DIAG (ACL_FORCE_STATIC_TRUE="pkg.Class:FIELD[,pkg.Class:FIELD]"): reflectively set boolean
         // static field(s) to true after the app's classloader is up — e.g. to force an app's debug/
         // logging flag on (org.telegram.messenger.BuildVars:LOGS_ENABLED routes Telegram's FileLog
-        // through android.util.Log into acl's stderr, so a network/sign-in response is visible).
+        // through android.util.Log into a4l's stderr, so a network/sign-in response is visible).
         try {
             String spec = System.getenv("ACL_FORCE_STATIC_TRUE");
             if (spec != null && !spec.isEmpty()) {
@@ -4033,7 +4033,7 @@ public final class HostBootstrap {
     }
 
     // Allocate an instance without running its constructor (no side effects) — for seeding
-    // hollow framework singletons acl doesn't fully stand up.
+    // hollow framework singletons a4l doesn't fully stand up.
     private static Object allocateHollow(Class<?> c) throws Exception {
         Class<?> u = Class.forName("sun.misc.Unsafe");
         java.lang.reflect.Field tf = u.getDeclaredField("theUnsafe");
@@ -4044,7 +4044,7 @@ public final class HostBootstrap {
 
     // Seed a minimal ActivityThread so Application.getProcessName() (→ ActivityThread.
     // currentProcessName() → mBoundApplication.processName) is non-null — androidx
-    // WorkManager requires it. acl has no real ActivityThread (ADR-2/3); this is a hollow
+    // WorkManager requires it. a4l has no real ActivityThread (ADR-2/3); this is a hollow
     // instance (Unsafe-allocated, no ctor) carrying only the process name + appInfo.
     static void seedActivityThread(String pkg) {
         // Process.myProcessName() returns sArgV0, which ActivityThread sets with
@@ -4083,7 +4083,7 @@ public final class HostBootstrap {
             // Looper.myLooper() == mMainThread.getLooper(), then calls mMainThread.
             // scheduleRelaunchActivity(mToken), which does mActivities.get(token). Seed the main
             // Looper (getLooper() was null → "Must be called from main thread") and an EMPTY
-            // mActivities so the relaunch is a clean no-op (get(null) == null). acl can't relaunch an
+            // mActivities so the relaunch is a clean no-op (get(null) == null). a4l can't relaunch an
             // Activity, but recreate() must not throw and abort the app — forkyz's theme flow calls
             // it on the main thread and was left with a blank screen.
             try { setField(at, atInst, "mLooper", android.os.Looper.getMainLooper()); } catch (Throwable ignored) {}
@@ -4123,9 +4123,9 @@ public final class HostBootstrap {
     // ActivityThread, so seed the minimum onCreate/setContentView need via reflection: a
     // default ActivityInfo and a PhoneWindow bound to the context. Returns the Activity so the
     // caller can drive onCreate then read getWindow().getDecorView() as the content view.
-    // ── In-process Activity task stack (acl plays the ActivityManager role; no Binder, ADR-3) ──
+    // ── In-process Activity task stack (a4l plays the ActivityManager role; no Binder, ADR-3) ──
     // Android tracks activities in AMS as a token-keyed task; startActivity pushes, finish() pops and
-    // resumes the one beneath. acl already owns both seams (Instrumentation.execStartActivity for the
+    // resumes the one beneath. a4l already owns both seams (Instrumentation.execStartActivity for the
     // launch, and the IActivityClientController stub for finish), so it maintains the SAME model here:
     // one task (a stack of ActivityRecord), each activity carrying a real Binder token so finish()'s
     // ActivityClient.finishActivity(mToken,...) resolves to its record. This is what makes the toolbar
@@ -4371,7 +4371,7 @@ public final class HostBootstrap {
     // Provide the platform's "finish on unhandled back" default to a ComponentActivity's
     // OnBackPressedDispatcher. On API 33+androidx, onBackPressed() (called by app code — e.g. a
     // toolbar Up arrow wired to onBackPressed(), or a plain back) no longer finishes on its own; the
-    // default moved to the OnBackInvokedDispatcher, which acl doesn't drive. So acl seeds the
+    // default moved to the OnBackInvokedDispatcher, which a4l doesn't drive. So a4l seeds the
     // dispatcher's fallback Runnable to finish() the activity (-> finishActivityByToken -> pop). Field
     // is mFallbackOnBackPressed in AOSP; obfuscated apps rename it, so fall back to the sole
     // Runnable-typed field. Best-effort (plain Activities finish natively; non-androidx apps skip this).
@@ -4488,11 +4488,11 @@ public final class HostBootstrap {
     }
 
     // The system's BACK action. A real ViewRootImpl routes the BACK key to the top window's back
-    // handling; acl owns that system side, so it invokes the top activity's onBackPressed() — which
+    // handling; a4l owns that system side, so it invokes the top activity's onBackPressed() — which
     // consults the OnBackPressedDispatcher (app interception: closing a drawer/sheet, WebView history,
     // a registered callback) and otherwise falls through to finish(), popping the task stack via
     // finishActivityByToken. This is why it is invoked here rather than reconstructed from raw-key
-    // onKeyUp tracking, which acl's direct (no-ViewRootImpl-input-stage) dispatch doesn't carry. Posted
+    // onKeyUp tracking, which a4l's direct (no-ViewRootImpl-input-stage) dispatch doesn't carry. Posted
     // to the main Looper because the caller is mid key-dispatch and onBackPressed may finish+re-present.
     public static void dispatchBack() {
         final ActivityRecord top = sTask.peek();
@@ -4505,7 +4505,7 @@ public final class HostBootstrap {
                 // drawer/bottom-sheet/WebView-history handler), dispatch to it via onBackPressed();
                 // otherwise the SYSTEM finishes the top activity. On API 33 + androidx, an unhandled
                 // onBackPressed() no longer finishes on its own (the legacy fallback is gone in favor of
-                // the OnBackInvokedDispatcher acl doesn't drive), so acl must finish() here — which pops
+                // the OnBackInvokedDispatcher a4l doesn't drive), so a4l must finish() here — which pops
                 // the task stack via ActivityClient.finishActivity(mToken) -> finishActivityByToken.
                 boolean appHandles = false;
                 try {
@@ -4525,14 +4525,14 @@ public final class HostBootstrap {
     // Tear down a finishing activity and, if it was the visible top, resume + re-present the one beneath.
     // Bring a previously-shown decor back to the foreground. Swapping s->view alone is not enough:
     // the present loop (nTraverse) re-runs measure/layout/draw every frame, but draw replays each
-    // view's CACHED RenderNode display list, and acl's default present path relies on those cached
+    // view's CACHED RenderNode display list, and a4l's default present path relies on those cached
     // lists rather than re-recording every frame. A decor that was backgrounded while another activity
     // ran comes back with a fully measured/laid-out tree but STALE display lists for its content (only
     // the chrome, which the restore's forceLayout touches, repaints) — so the content area draws
     // nothing and, on a live compositor, the previous activity's frame bleeds through it, reading as a
-    // "page overlay". View.invalidate() does not help: acl's re-owned RenderNode replay only re-records
+    // "page overlay". View.invalidate() does not help: a4l's re-owned RenderNode replay only re-records
     // a node when its parent re-records (stock hwui semantics), and a cached parent never re-traverses
-    // its children. So drive acl's force-record for a short pulse of frames — the whole tree re-records
+    // its children. So drive a4l's force-record for a short pulse of frames — the whole tree re-records
     // top-down once, refreshing the restored content — then the cheap cache path resumes.
     private static final int RESTORE_RECORD_FRAMES = 4;
     private static void restoreDecor(android.view.View decor) {
@@ -4544,7 +4544,7 @@ public final class HostBootstrap {
     }
 
     // Clear leftover ViewOverlay content across the restored tree. A shared-element activity
-    // transition (F-Droid list<->detail app icon) parks a GhostView in the decor's overlay; acl has no
+    // transition (F-Droid list<->detail app icon) parks a GhostView in the decor's overlay; a4l has no
     // transition coordinator to end the transition, so on a pop the ghost stays and draws on top of the
     // restored content (a stray icon floating over the list). Nothing legitimate lives in an overlay
     // right after a restore, so clearing them removes the abandoned ghost without side effects.
@@ -4696,7 +4696,7 @@ public final class HostBootstrap {
         // activity whose real content (e.g. a reader's book WebView) is reachable only via a VIEW
         // intent can be driven straight there without the library/import UI. The app's manifest
         // VIEW intent-filter (file:// + mime) matches; onCreate reads getIntent().getData()/getType().
-        // acl sets mIntent directly (no ActivityManager IPC), so no FileUriExposedException fires, and
+        // a4l sets mIntent directly (no ActivityManager IPC), so no FileUriExposedException fires, and
         // getContentResolver().openInputStream(file://) is plain FileInputStream (no provider needed).
         try {
             android.content.Intent launch;
@@ -4724,9 +4724,9 @@ public final class HostBootstrap {
         }
         // Activity.startActivityForResult (used by rememberLauncherForActivityResult and any
         // startActivity) reads mMainThread.getApplicationThread() then mInstrumentation.execStartActivity
-        // -> the real path needs an ActivityManager (Binder) acl has no v1. Seed the hollow
+        // -> the real path needs an ActivityManager (Binder) a4l has no v1. Seed the hollow
         // ActivityThread (so mMainThread isn't null) and a no-op Instrumentation that suppresses the
-        // launch: acl can't host external activities (file pickers, browsers), so a tap on such a
+        // launch: a4l can't host external activities (file pickers, browsers), so a tap on such a
         // button becomes a safe no-op instead of crashing the app on an uncaught NPE.
         try {
             Object at = Class.forName("android.app.ActivityThread")
@@ -5121,8 +5121,8 @@ public final class HostBootstrap {
 
     // Launch an Activity of THIS app internally and make it the presented decor. Many apps run a
     // splash/router Activity that immediately startActivity()s the real main Activity and finish()es
-    // (Pandora: LauncherActivity -> com.pandora.android.Main). acl launches only the first Activity
-    // natively; NoopInstrumentation suppresses the rest (it exists to drop EXTERNAL launches acl
+    // (Pandora: LauncherActivity -> com.pandora.android.Main). a4l launches only the first Activity
+    // natively; NoopInstrumentation suppresses the rest (it exists to drop EXTERNAL launches a4l
     // can't host), so the app would stall on its splash. Mirror jvm_vm's native launch here for an
     // OWN-package component: instantiate -> attach -> onCreate/onStart/onResume -> attach the decor
     // and swap it into the present window. Returns true if it launched and presented.
@@ -5456,14 +5456,14 @@ public final class HostBootstrap {
         return null;
     }
 
-    // Instrumentation that suppresses activity launches. acl has no ActivityManager to start another
+    // Instrumentation that suppresses activity launches. a4l has no ActivityManager to start another
     // activity (external file picker, browser, or a second in-app Activity), so execStartActivity
     // returning null makes startActivityForResult a no-op — no result is delivered and the app
     // survives the tap instead of NPE-ing on the missing ApplicationThread/ActivityManager.
     static final class NoopInstrumentation extends android.app.Instrumentation {
         // An intent targeting THIS app's own component is internal navigation (a splash routing to
         // the main Activity) -- launch it and present it, don't drop it. Everything else (ACTION_VIEW
-        // to a browser, another package) acl can't host, so suppress. Returns true if handled.
+        // to a browser, another package) a4l can't host, so suppress. Returns true if handled.
         private boolean routeInternal(android.content.Intent intent) {
             if (intent == null || sAppContext == null) return false;
             android.content.ComponentName cmp = intent.getComponent();
@@ -5504,7 +5504,7 @@ public final class HostBootstrap {
             // mail client via the xdg Email portal. Checked before Share so an email-share isn't
             // mistaken for a plain text share. Consumes the intent whether or not the portal succeeds.
             if (composeEmailFromIntent(intent)) return null;
-            // A Share (ACTION_SEND, or ACTION_CHOOSER wrapping it) has no other app to target on acl,
+            // A Share (ACTION_SEND, or ACTION_CHOOSER wrapping it) has no other app to target on a4l,
             // but its text/URL is still useful — route it to the host clipboard so it can be pasted.
             String shared = extractShareText(intent);
             if (shared != null && !shared.isEmpty()) {
@@ -5564,7 +5564,7 @@ public final class HostBootstrap {
 
         // Activity.requestPermissions() does not call a service — it builds an ACTION_REQUEST_PERMISSIONS
         // intent and startActivityForResult()s the permission controller, then waits for the result to
-        // come back through onRequestPermissionsResult(). acl has no permission controller to launch, so
+        // come back through onRequestPermissionsResult(). a4l has no permission controller to launch, so
         // suppressing it silently leaves the app waiting forever: castlab's first screen requests
         // permissions inside a coroutine and sits on its loading spinner. Answer the request
         // directly with what checkSelfPermission returns for each name asked: there is no dialog, so
@@ -5634,11 +5634,11 @@ public final class HostBootstrap {
     }
 
     // ── Overlay windows (Dialog / PopupWindow / Toast) ────────────────────────────────────────────
-    // acl runs a single Wayland surface for the Activity. A Dialog/PopupWindow adds its decor via
+    // a4l runs a single Wayland surface for the Activity. A Dialog/PopupWindow adds its decor via
     // WindowManager.addView. AclWindowManager (below) intercepts that and records the decor here
     // instead of building a real ViewRootImpl; the present loop composites the list over the
     // Activity. Add order == Z order (last = topmost). removeView drops it (stops drawing).
-    // WindowManagerImpl is final and WindowManagerGlobal's ctor private, so acl can't intercept
+    // WindowManagerImpl is final and WindowManagerGlobal's ctor private, so a4l can't intercept
     // addView — it reads WindowManagerGlobal.mViews (where addView lands the decor) live each frame.
     //
     // A window belongs to the Activity it was opened from, and is shown only while that Activity
@@ -5841,7 +5841,7 @@ public final class HostBootstrap {
     // modal window, which takes touches outside itself (that is how a touch beside a PopupWindow
     // dismisses it). Every window above the one that takes it, and every one when none does, is
     // sent ACTION_OUTSIDE if it asked to watch for that. The event is translated into the
-    // window's own space, where acl placed it. Returns true if a window took the gesture, so
+    // window's own space, where a4l placed it. Returns true if a window took the gesture, so
     // the caller must NOT also deliver it to the Activity.
     //
     // Only the topmost window used to be asked. With a submenu open, a touch on the menu under
@@ -5897,10 +5897,10 @@ public final class HostBootstrap {
         }
     }
 
-    // Stop a Dialog/Popup's real ViewRootImpl from running its own traversal (acl drives render via
+    // Stop a Dialog/Popup's real ViewRootImpl from running its own traversal (a4l drives render via
     // presentOverlays — measure/layout/draw the decor directly each frame). When the overlay's
     // ViewRootImpl schedules a traversal it (a) posts a Choreographer CALLBACK_TRAVERSAL that runs
-    // performTraversals (which would fight acl / draw to a surface acl never gave it) and (b) posts a
+    // performTraversals (which would fight a4l / draw to a surface a4l never gave it) and (b) posts a
     // main-looper SYNC BARRIER (mTraversalBarrier) that holds until doTraversal runs. So each frame we
     // CANCEL the pending traversal exactly the way doTraversal's cleanup would — remove the
     // Choreographer callback, remove the sync barrier, clear mTraversalScheduled — but WITHOUT running
@@ -6159,7 +6159,7 @@ public final class HostBootstrap {
     private static int measureSpec(int lpDim, int avail, int match, int wrap) {
         if (lpDim == match) return android.view.View.MeasureSpec.makeMeasureSpec(avail, android.view.View.MeasureSpec.EXACTLY);
         // WRAP_CONTENT, or an unsized window (<= 0): on device the WindowManagerService relayout
-        // sizes the window; acl's no-Binder session returns a 0 frame, so a Dialog's LayoutParams
+        // sizes the window; a4l's no-Binder session returns a 0 frame, so a Dialog's LayoutParams
         // stay 0x0. (Not a sub-window's: drawOverlayView keeps a popup's 0 as 0.) Measure the decor against the screen (AT_MOST) so the Compose/View content
         // reports its natural size instead of collapsing to EXACTLY(0).
         if (lpDim == wrap || lpDim <= 0) return android.view.View.MeasureSpec.makeMeasureSpec(avail, android.view.View.MeasureSpec.AT_MOST);
@@ -6301,7 +6301,7 @@ public final class HostBootstrap {
             // Seed the hollow ViewRootImpl fields the DecorView's attach touches: the window-
             // callback list; the running thread (checkThread); and pretend a traversal is already
             // scheduled so requestFitSystemWindows()'s scheduleTraversals() early-returns instead
-            // of driving the real Choreographer/relayout path (acl does its own measure/draw).
+            // of driving the real Choreographer/relayout path (a4l does its own measure/draw).
             Class<?> vriCls = Class.forName("android.view.ViewRootImpl");
             try { setField(vriCls, vri, "mWindowCallbacks", new java.util.ArrayList<>()); } catch (Throwable ignored) {}
             try { setField(vriCls, vri, "mThread", Thread.currentThread()); } catch (Throwable ignored) {}
@@ -6345,8 +6345,8 @@ public final class HostBootstrap {
             // mViewRootImpl.getImeFocusController().onViewFocusChanged (View.java) — NPEs on the null
             // controller. A fullscreen GLSurfaceView decor (halma, doodledudette) takes focus on
             // attach, so it hits this. Seed a real one: onViewFocusChanged's getImmDelegate() resolves
-            // (acl maps getSystemService(InputMethodManager.class)) and isCurrentRootView() is false
-            // (acl never setCurrentRootView), so it early-returns without touching IME/Binder.
+            // (a4l maps getSystemService(InputMethodManager.class)) and isCurrentRootView() is false
+            // (a4l never setCurrentRootView), so it early-returns without touching IME/Binder.
             try {
                 Class<?> imefcCls = Class.forName("android.view.ImeFocusController");
                 java.lang.reflect.Constructor<?> imefcCtor = imefcCls.getDeclaredConstructor(vriCls);
@@ -6384,7 +6384,7 @@ public final class HostBootstrap {
             } catch (Throwable ignored) {}
             // A classic (XML-inflated / fragment) View hierarchy drives the real ViewRootImpl during
             // attach + traversal, unlike Compose (which draws through its own layers). These fields are
-            // field-initialized in the ViewRootImpl ctor acl skips, so a null one NPEs the traversal:
+            // field-initialized in the ViewRootImpl ctor a4l skips, so a null one NPEs the traversal:
             // mHandler (ViewRootHandler.removeMessages), mInvalidateOnAnimationRunnable (.addView), and
             // the three ViewRootRectTracker fields (updateRectsForView). Seed them.
             // ViewRootImpl.getConfiguration() (reached from getWindowInsets → View.getRootWindowInsets,
@@ -6446,7 +6446,7 @@ public final class HostBootstrap {
             // View.getWindowInsetsController() -> mViewRootImpl.getInsetsController() (mInsetsController);
             // null on the hollow ViewRootImpl -> WindowInsetsControllerCompat.show() NPEs (apps drive
             // edge-to-edge / IME visibility from a LaunchedEffect on startup). Seed a real
-            // InsetsController over a no-op InsetsController.Host so show/hide are safe no-ops (acl has
+            // InsetsController over a no-op InsetsController.Host so show/hide are safe no-ops (a4l has
             // no system bars/IME insets to animate).
             try {
                 Class<?> hostCls = Class.forName("android.view.InsetsController$Host");
@@ -6503,7 +6503,7 @@ public final class HostBootstrap {
             // A non-null window token. View.getWindowToken() returns mAttachInfo.mWindowToken, and
             // several views GATE on it: ViewPager.populate() early-returns while getWindowToken()==null,
             // so the pager never instantiates its pages — the Telegram intro's ViewPager sat at
-            // childViews=0 (adapter had 6 pages) and could not be swiped. acl has no Binder window, but
+            // childViews=0 (adapter had 6 pages) and could not be swiped. a4l has no Binder window, but
             // a plain Binder is a valid IBinder and satisfies the non-null gate; populate() then runs on
             // the next measure and the pages (and swipe) come alive.
             try { setField(aiCls, attachInfo, "mWindowToken", new android.os.Binder()); } catch (Throwable ignored) {}
@@ -6515,16 +6515,16 @@ public final class HostBootstrap {
             try {
                 setField(aiCls, attachInfo, "mKeyDispatchState", new android.view.KeyEvent.DispatcherState());
             } catch (Throwable ignored) {}
-            // acl's present canvas is a hardware-accelerated RecordingCanvas over a GPU (Skia/Ganesh
+            // a4l's present canvas is a hardware-accelerated RecordingCanvas over a GPU (Skia/Ganesh
             // → dma-buf) surface, so the view tree must believe it is hardware-accelerated. This is
             // what makes View.isHardwareAccelerated() true, so Jetpack Compose picks RenderNodeLayer
             // (recorded display lists replayed via Canvas.drawRenderNode) instead of a software
-            // ViewLayer — acl re-owns that RenderNode record/replay path in graphics_jni.
+            // ViewLayer — a4l re-owns that RenderNode record/replay path in graphics_jni.
             try { setField(aiCls, attachInfo, "mHardwareAccelerated", Boolean.TRUE); } catch (Throwable ignored) {}
             // View.canHaveDisplayList() gates the hardware display-list path on
             // mAttachInfo.mThreadedRenderer != null. Without it, View.updateDisplayListIfDirty()
             // never records a RenderNode (Compose layers + classic View children draw empty), so
-            // seed a hollow ThreadedRenderer purely to satisfy the non-null check — acl drives its
+            // seed a hollow ThreadedRenderer purely to satisfy the non-null check — a4l drives its
             // own present loop and never calls into it (its record/replay is re-owned in graphics_jni).
             try {
                 Object tr = allocateHollow(Class.forName("android.view.ThreadedRenderer"));
@@ -6532,7 +6532,7 @@ public final class HostBootstrap {
                 // hollow renderer (no ctor) leaves mRootNode null, so a RippleDrawable / reveal / AVD
                 // animation NPEs mid-View.draw and aborts the whole frame (buttons stop responding
                 // visually while a ripple is pending). Seed a real RootRenderNode so the register call
-                // resolves to acl's no-op native instead of dereferencing null.
+                // resolves to a4l's no-op native instead of dereferencing null.
                 try {
                     Object rootNode = Class.forName("android.graphics.RenderNode")
                             .getConstructor(String.class).newInstance("acl$rt$root");
@@ -7121,7 +7121,7 @@ public final class HostBootstrap {
     }
 
     // IActivityTaskManager: getActivityClientController() hands back a controller whose finishActivity
-    // (token, code, data, finishTask) drives acl's Activity task stack — Activity.finish() ->
+    // (token, code, data, finishTask) drives a4l's Activity task stack — Activity.finish() ->
     // ActivityClient.finishActivity(mToken,...) -> here. The toolbar Up arrow, the BACK key
     // (onBackPressed -> finish), and programmatic finish() all converge on this one seam. Every other
     // IActivityTaskManager/controller method still defaults (no-op), preserving prior behavior.
@@ -7135,7 +7135,7 @@ public final class HostBootstrap {
                                 ctrl.getClassLoader(), new Class<?>[]{ctrl},
                                 (cp, cm, ca) -> {
                                     // Up navigation (AppCompatActivity.onSupportNavigateUp -> Activity
-                                    // .navigateUpTo). target=ca[1]; go to it with CLEAR_TOP so acl reuses
+                                    // .navigateUpTo). target=ca[1]; go to it with CLEAR_TOP so a4l reuses
                                     // the existing parent (MainActivity) and finishes everything above it
                                     // (the detail). Posted to avoid reentrancy: this runs inside the Up
                                     // arrow's onClick, and launchInternalActivity destroys the source.
@@ -7468,7 +7468,7 @@ public final class HostBootstrap {
                             case "adjustStreamVolume": // (int stream, int direction, int flags, String pkg)
                                 AudioBridge.adjust((Integer) a[0], (Integer) a[1]);
                                 return null;
-                            // Audio-focus arbitration. acl runs one app in-process with nothing else
+                            // Audio-focus arbitration. a4l runs one app in-process with nothing else
                             // competing for the output (ADR-3), so always grant. A FAILED (0) here —
                             // the default — makes media3/ExoPlayer treat focus as denied and SUPPRESS
                             // playback (position frozen, playWhenReady honored but paused), which is
@@ -7559,7 +7559,7 @@ public final class HostBootstrap {
     }
 
     // Server ends of the host InputChannel socketpairs, kept alive so the client ends handed to
-    // ViewRootImpl stay open (acl never dispatches through them — the pair just satisfies the
+    // ViewRootImpl stay open (a4l never dispatches through them — the pair just satisfies the
     // framework's "channel must be initialized" invariant on the no-WMS Dialog/PopupWindow path).
     private static final java.util.List<android.view.InputChannel> sChannelServerEnds =
             new java.util.ArrayList<>();
@@ -7582,7 +7582,7 @@ public final class HostBootstrap {
     // FALSE (old behavior) instead of the framework default TRUE ("No Compatibility callbacks set!").
     // The default-TRUE drives device-only paths off-device — e.g. ViewRootImpl.getViewBoundsSandboxing
     // Enabled() then calls PackageManager.queryApplicationProperty and throws a boot-classloader
-    // NoClassDefFoundError during a Dialog's setView, which was silently killing every Dialog. acl is
+    // NoClassDefFoundError during a Dialog's setView, which was silently killing every Dialog. a4l is
     // not a real device, so disabling all opt-in compat changes is the correct + crash-free default.
     private static boolean sCompatSeeded;
     static synchronized void seedCompatCallbacks() {
@@ -7601,7 +7601,7 @@ public final class HostBootstrap {
         }
     }
 
-    // A real android.view.Display carrying acl's Wayland output metrics (a DisplayManagerGlobal
+    // A real android.view.Display carrying a4l's Wayland output metrics (a DisplayManagerGlobal
     // Display with the buildDisplayInfo() DisplayInfo). Needed by WindowManagerImpl.addView and
     // any getDisplay()/getDisplayNoVerify() on the null-base app context.
     static android.view.Display buildDisplay() {
@@ -7630,7 +7630,7 @@ public final class HostBootstrap {
         }
     }
 
-    // A DisplayInfo carrying acl's output metrics (Wayland output; 60Hz mode). Used both to
+    // A DisplayInfo carrying a4l's output metrics (Wayland output; 60Hz mode). Used both to
     // build the attach Display and as the IDisplayManager.getDisplayInfo result so every
     // Display object (Compose's, RecyclerView's, …) is valid.
     static Object buildDisplayInfo() {
@@ -7778,7 +7778,7 @@ public final class HostBootstrap {
                     // that do not expect it -- chromium's PowerMonitor.isBatteryPower() takes it
                     // during WebView startup, which aborts the renderer
                     // ([FATAL:jni_android.cc] uncaught Java exception) and kills every WebView app.
-                    // acl has no thermal callbacks to deliver, but accepting the registration is the
+                    // a4l has no thermal callbacks to deliver, but accepting the registration is the
                     // honest answer: the listener is held, it simply never fires.
                     if ((n.startsWith("register") || n.startsWith("unregister"))
                             && method.getReturnType() == boolean.class)
@@ -7829,7 +7829,7 @@ public final class HostBootstrap {
 
     // TelephonyManager methods (getSignalStrength/getNetworkType/…) resolve ITelephony via
     // TelephonyFrameworkInitializer.getTelephonyServiceManager(), which the framework normally seeds
-    // during boot but acl does not — so getTelephonyServiceManager() is null and every telephony call
+    // during boot but a4l does not — so getTelephonyServiceManager() is null and every telephony call
     // NPEs. Chromium's NetworkChangeNotifierAutoDetect / AndroidNetworkLibrary up-call these, and its
     // JNI CheckException turns the NPE into a fatal process abort. Seed a real TelephonyServiceManager:
     // its per-service ServiceRegisterers resolve through the (no-Binder) ServiceManager → null binders,
@@ -7849,12 +7849,12 @@ public final class HostBootstrap {
 
     // MediaSessionManager(Context) resolves ISessionManager via
     // MediaFrameworkPlatformInitializer.getMediaServiceManager(), which the framework normally seeds
-    // during boot but acl does not — so it is null and the constructor NPEs, leaving
+    // during boot but a4l does not — so it is null and the constructor NPEs, leaving
     // getSystemService(MEDIA_SESSION_SERVICE) null and every MediaSession/MediaSessionCompat
     // construction to NPE on it (the entry point for every media app, and the automotive media
     // path). Seed a real MediaServiceManager: its per-service ServiceRegisterers resolve through the
     // (no-Binder) ServiceManager, where "media_session" is seeded, so the manager builds and its
-    // createSession() reaches acl's no-op ISession. Idempotent (the setter throws if called twice).
+    // createSession() reaches a4l's no-op ISession. Idempotent (the setter throws if called twice).
     private static void seedMediaFrameworkInitializer() {
         try {
             Class<?> mfpi = Class.forName("android.media.MediaFrameworkPlatformInitializer");
@@ -7867,7 +7867,7 @@ public final class HostBootstrap {
         }
     }
 
-    // acl has no Binder (ADR-3): seed a no-op ServiceManager. getService(name) returns a
+    // a4l has no Binder (ADR-3): seed a no-op ServiceManager. getService(name) returns a
     // local IBinder whose queryLocalInterface hands back a no-op service interface, so
     // framework callers (ViewConfiguration → IWindowManager, getSystemService, …) get a stub
     // that returns defaults instead of transacting over Binder. Unknown services → null.
@@ -7878,11 +7878,11 @@ public final class HostBootstrap {
         // through ServiceManager.getService("activity") → IActivityManager; a defaulting proxy
         // (empty process list, etc.) is enough for boot-time probes like isAcraProcess.
         svc.put("activity", "android.app.IActivityManager");
-        // NotificationManager routes through INotificationManager; acl translates it to the
+        // NotificationManager routes through INotificationManager; a4l translates it to the
         // host notification daemon (svc/notify → org.freedesktop.Notifications) instead of a
         // no-op proxy.
         svc.put("notification", "android.app.INotificationManager");
-        // IActivityTaskManager.getActivityClientController() → a controller that drives acl's Activity
+        // IActivityTaskManager.getActivityClientController() → a controller that drives a4l's Activity
         // task stack: finishActivity(token,…) pops+restores (makeActivityTaskHandler), everything else
         // (setTaskDescription during theme init, activityIdle/Paused/…) defaults harmlessly.
         svc.put("activity_task", "android.app.IActivityTaskManager");
@@ -7894,11 +7894,11 @@ public final class HostBootstrap {
         // InputManager.getInstance() resolves ServiceManager.getService("input") during the first
         // traversal (input-device / ViewConfiguration queries); a no-Binder proxy suffices.
         svc.put("input", "android.hardware.input.IInputManager");
-        // AudioManager routes stream volume through IAudioService; acl translates it to the host
+        // AudioManager routes stream volume through IAudioService; a4l translates it to the host
         // PipeWire master volume (svc/audio → default sink) instead of a no-op.
         svc.put("audio", "android.media.IAudioService");
         // StorageManager / Environment.getExternalStorageState resolve ServiceManager.getService
-        // ("mount") → IStorageManager; acl translates getVolumeList to the app's primary emulated
+        // ("mount") → IStorageManager; a4l translates getVolumeList to the app's primary emulated
         // volume + host UDisks2 removable media (svc/storage) instead of leaving it null (NPE).
         svc.put("mount", "android.os.storage.IStorageManager");
         // KeyguardManager's ctor does ServiceManager.getServiceOrThrow("trust") (throws without it);
@@ -7912,7 +7912,7 @@ public final class HostBootstrap {
         // those throw "No service published for: location". It is the service the manager has.
         svc.put("location", "android.location.ILocationManager");
         // WebView provider init reads IWebViewUpdateService.isMultiProcessEnabled() etc.; a no-op proxy
-        // (multiprocess=false, no updates) is enough — acl installs the provider directly (see
+        // (multiprocess=false, no updates) is enough — a4l installs the provider directly (see
         // installWebViewProvider), so the update-service is only queried for these secondary flags.
         svc.put("webviewupdate", "android.webkit.IWebViewUpdateService");
         // WallpaperManager.Globals resolves ServiceManager.getService("wallpaper") → IWallpaperManager
@@ -7921,7 +7921,7 @@ public final class HostBootstrap {
         svc.put("wallpaper", "android.app.IWallpaperManager");
         // UiModeManager(Context) resolves ServiceManager.getServiceOrThrow("uimode") → IUiModeManager.
         // getCurrentModeType → UI_MODE_TYPE_NORMAL (desktop host, not car/desk/tv); night mode follows
-        // the Configuration.uiMode acl already sets (setColorScheme). React Native / AppCompat read it.
+        // the Configuration.uiMode a4l already sets (setColorScheme). React Native / AppCompat read it.
         svc.put("uimode", "android.app.IUiModeManager");
         // PowerManager routes isInteractive()/isPowerSaveMode()/wake locks through IPowerManager.
         // makePowerHandler answers the display-state queries truthfully for a desktop host (screen
@@ -7989,10 +7989,10 @@ public final class HostBootstrap {
     }
 
     // ── GLSurfaceView (Stage 3) ────────────────────────────────────────────────────────────
-    // acl has no Binder/ViewRootImpl-backed Surface, so a SurfaceView's updateSurface() never
+    // a4l has no Binder/ViewRootImpl-backed Surface, so a SurfaceView's updateSurface() never
     // creates a Surface and surfaceCreated never fires — its GLThread blocks forever in
-    // eglCreateWindowSurface. These helpers let acl route a GLSurfaceView app to the GL present
-    // and hand its SurfaceView a ready Surface (backed natively by acl's toplevel wl_surface).
+    // eglCreateWindowSurface. These helpers let a4l route a GLSurfaceView app to the GL present
+    // and hand its SurfaceView a ready Surface (backed natively by a4l's toplevel wl_surface).
 
     // Does the view tree contain an android.view.SurfaceView (e.g. a GLSurfaceView)?
     public static boolean hasSurfaceView(android.view.View v) {
@@ -8054,7 +8054,7 @@ public final class HostBootstrap {
 
     // Inject a ready Surface into the SurfaceView, bypassing updateSurface() entirely: mark the
     // state fields and invoke the registered SurfaceHolder.Callbacks (a GLSurfaceView registers
-    // itself). The GLThread then unblocks and calls eglCreateWindowSurface(holder); acl's EGLImpl
+    // itself). The GLThread then unblocks and calls eglCreateWindowSurface(holder); a4l's EGLImpl
     // hook backs it with the toplevel wl_surface, so mNativeObject stays 0 (the GL path never
     // dereferences it). Runs on the main thread.
     public static void injectGlSurface(android.view.View decor, int w, int h) {
@@ -8404,7 +8404,7 @@ public final class HostBootstrap {
     // app calls player.setVideoSurface(it). Without this, ExoPlayer keeps rendering to a 64x64
     // PlaceholderSurface and SKIPS every frame (render=false) → the video never plays and the decoder
     // stalls. Unlike injectGlSurface (GL path, EGL-window holder, mNativeObject stays 0), here we set
-    // the SurfaceView's Surface.mNativeObject to an acl ReaderCtx whose queue the codec decodes into,
+    // the SurfaceView's Surface.mNativeObject to an a4l ReaderCtx whose queue the codec decodes into,
     // and route those frames to the wl_subsurface HW plane. Called each present frame (view appears
     // lazily via AndroidView after navigation); injects once, then just refreshes the plane bounds.
     // Returns whether the window has a SurfaceView that the plane now backs.

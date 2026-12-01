@@ -365,7 +365,7 @@ jobject JNICALL SI_nativeGetHardwareBuffer(JNIEnv* env, jobject thiz) {
   // nativeReleaseImage.
   gfx::ahb_acquire(b);
   // NewObjectA (explicit jvalue array), NOT the variadic NewObject: through
-  // acl's wrapped/%fs- switching JNIEnv on the engine's raster thread, a
+  // a4l's wrapped/%fs- switching JNIEnv on the engine's raster thread, a
   // variadic jlong is mangled (arrives as 2).
   jvalue arg;
   arg.j = reinterpret_cast<jlong>(b);
@@ -431,7 +431,7 @@ SI_nativeCreatePlanes(JNIEnv*, jobject, jint, jint, jlong) {
 
 // ── android.media.PublicFormatUtils (also from media_jni)
 // ───────────────────────────────────────── public<->HAL format mapping. For
-// the direct formats acl handles (RGBA_8888, PRIVATE/ IMPLEMENTATION_DEFINED)
+// the direct formats a4l handles (RGBA_8888, PRIVATE/ IMPLEMENTATION_DEFINED)
 // the public value already equals the HAL value, so map identically; dataspace
 // is advisory (UNKNOWN).
 jint JNICALL PFU_nativeGetHalFormat(JNIEnv*, jclass, jint imageFormat) {

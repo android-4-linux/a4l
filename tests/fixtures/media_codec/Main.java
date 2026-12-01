@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl test fixture; Android SDK docs (android.media.MediaCodec synchronous
-// decode-to-Surface, ImageReader, MediaFormat). The end-to-end proof of acl's MediaCodec native
+// Provenance: original a4l test fixture; Android SDK docs (android.media.MediaCodec synchronous
+// decode-to-Surface, ImageReader, MediaFormat). The end-to-end proof of a4l's MediaCodec native
 // underside ([[flutter-texture-bridge]] M5): a real MediaCodec decodes H.264 into an ImageReader's
 // Surface and the decoded frame is acquired back — the zero-copy path video_player_android drives
 // (media3/ExoPlayer -> MediaCodec.releaseOutputBuffer(render) -> the Texture's ImageReader). No GPL-3.0 sources.

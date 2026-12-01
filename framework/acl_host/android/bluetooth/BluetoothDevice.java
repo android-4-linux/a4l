@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: android.bluetooth.BluetoothDevice public surface (AOSP android.jar api-33
-// stubs, Apache-2.0); backed by the acl svc/bluetooth host BlueZ backend (org.bluez.Device1)
+// stubs, Apache-2.0); backed by the a4l svc/bluetooth host BlueZ backend (org.bluez.Device1)
 // via org.acl.internal.BluetoothBridge. Clean-room boot-classpath shim. No GPL-3.0 sources.
 package android.bluetooth;
 

@@ -4,11 +4,11 @@
 // behavioral — method set, EGL*Impl wrapper-object handle model). Re-authored,
 // not copied. No GPL-3.0 sources.
 //
-// GLSurfaceView Stage 2a: acl's com.google.android.gles_jni.EGLImpl natives —
+// GLSurfaceView Stage 2a: a4l's com.google.android.gles_jni.EGLImpl natives —
 // the EGL10 the app's GLThread drives. Almost all methods pass through to host
-// Mesa libEGL on the EGLDisplay acl hands out; only two need acl:
-// _eglGetDisplay (acl's wl_display-bound display) and _eglCreateWindowSurface
-// (android.view.Surface -> a wl_egl_window on acl's wl_surface). The runtime
+// Mesa libEGL on the EGLDisplay a4l hands out; only two need acl:
+// _eglGetDisplay (a4l's wl_display-bound display) and _eglCreateWindowSurface
+// (android.view.Surface -> a wl_egl_window on a4l's wl_surface). The runtime
 // supplies both via AclEgl10Hooks so this stays free of gfx::GlDevice / Surface
 // details. Compiled when ACL_HAVE_GL (needs libEGL) and JNI headers are
 // present.
@@ -28,12 +28,12 @@ namespace acl::gfx {
 // The two runtime-provided seams the EGL10 natives can't answer on their own.
 struct AclEgl10Hooks {
   // eglGetDisplay(EGL_DEFAULT_DISPLAY): the EGLDisplay the app should use —
-  // acl's wl_display-bound display (so a later wl_egl_window shares that
+  // a4l's wl_display-bound display (so a later wl_egl_window shares that
   // connection), NOT Mesa's default. Returns EGL_NO_DISPLAY if the GL device
   // isn't up.
   EGLDisplay (*get_display)(void* user) = nullptr;
   // _eglCreateWindowSurface(display, config, android.view.Surface, attribs):
-  // resolve the Surface to acl's wl_surface, make a wl_egl_window + EGLSurface.
+  // resolve the Surface to a4l's wl_surface, make a wl_egl_window + EGLSurface.
   // EGL_NO_SURFACE on failure. `attribs` is an EGL_NONE-terminated list or
   // nullptr.
   EGLSurface (*create_window_surface)(JNIEnv* env,
@@ -44,7 +44,7 @@ struct AclEgl10Hooks {
   // _eglCreateWindowSurfaceTexture(display, config,
   // android.graphics.SurfaceTexture, attribs): the producer end of a
   // TextureView's SurfaceTexture. Back it with an OFFSCREEN, dma-buf-exporting
-  // GL window (gbm), so the app's GLThread renders + swaps into a buffer acl
+  // GL window (gbm), so the app's GLThread renders + swaps into a buffer a4l
   // owns — instead of a wl_surface (a TextureView is composited into the view
   // tree, not a subsurface). The produced frame is routed to the SurfaceTexture
   // consumer for the TextureLayer to draw. EGL_NO_SURFACE on failure. `attribs`

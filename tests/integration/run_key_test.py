@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Provenance: original test harness; plan.md §5 (Tier C), Addendum A02. No GPL-3.0 sources.
 #
-# Tier-C keyboard test: run `acl run key.apk --present-frames=0` against the wm/
+# Tier-C keyboard test: run `a4l run key.apk --present-frames=0` against the wm/
 # test compositor, which (once the window maps) advertises a keyboard and injects a
 # key press (KEY_A), then closes. The key must flow wl_keyboard -> presenter (wcs
 # KeyboardHandler) -> KeyEvent -> View.dispatchKeyEvent -> KeyView.onKeyDown, which
 # logs "onKeyDown" via android.util.Log. The test asserts that line appears (the key
-# reached the app) and that acl then exits cleanly on the close.
+# reached the app) and that a4l then exits cleanly on the close.
 #
 # Usage: run_key_test.py <acl_binary> <key.apk> <framework_dir> <compositor>
 import os

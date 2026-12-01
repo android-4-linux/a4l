@@ -2,7 +2,7 @@
 // Provenance: Android SDK android.location.LocationManager / ILocationManager / ILocationListener /
 // Location public+@hide surface (AOSP framework-minus-apex classes.jar, Apache-2.0 — signatures
 // only). Backed natively by acl::svc::location over host GeoClue2. No AOSP LocationManagerService
-// code (that lives in system_server, which acl has not), no the predecessor.
+// code (that lives in system_server, which a4l has not), no the predecessor.
 package org.acl.internal;
 
 import android.location.ILocationListener;
@@ -21,11 +21,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-// acl's LocationManager backing: acl keeps the REAL android.location.LocationManager (all its API
+// a4l's LocationManager backing: a4l keeps the REAL android.location.LocationManager (all its API
 // surface, request throttling, permission plumbing) and substitutes ONLY its Binder service — the
-// ILocationManager that AOSP routes to system_server's LocationManagerService, which acl has not
+// ILocationManager that AOSP routes to system_server's LocationManagerService, which a4l has not
 // (ADR-2 shim-at-Manager-boundary). This bridging ILocationManager captures the LocationListener
-// transports the framework hands it and drives them from acl's native location hub
+// transports the framework hands it and drives them from a4l's native location hub
 // (acl::svc::location, host GeoClue2 over D-Bus). HostBootstrap.getSystemService("location")
 // constructs `new LocationManager(context, newService())`.
 public final class AclLocationManager {
@@ -94,7 +94,7 @@ public final class AclLocationManager {
         }
     }
 
-    // acl reports the standard providers as enabled when the host source is available — apps request
+    // a4l reports the standard providers as enabled when the host source is available — apps request
     // GPS/NETWORK/FUSED interchangeably and GeoClue is a fused source. PASSIVE included so passive
     // listeners also see fixes.
     private static List<String> providers() {

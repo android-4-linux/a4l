@@ -2,7 +2,7 @@
 # Provenance: original test harness; plan.md §5 (Tier B), docs/ndk-scope.md (attach-as-bionic).
 # No GPL-3.0 sources.
 #
-# acl's own libandroid.so (src/ndk/bionic/acl_libandroid.c), staged into the bionic sysroot: an
+# a4l's own libandroid.so (src/ndk/bionic/acl_libandroid.c), staged into the bionic sysroot: an
 # app's native code links libandroid.so, so without it a real engine's library cannot even load.
 #
 # This drives the ALooper family the way a real engine does — Flutter's engine threads each run an
@@ -50,7 +50,7 @@ def main() -> int:
         try:
             subprocess.run([os.path.join(tools, "stage-bionic-runtime.sh"), stage],
                            check=True, capture_output=True, text=True, env=env)
-            # Build the fixture against the runtime just staged: it links acl's libandroid.so.
+            # Build the fixture against the runtime just staged: it links a4l's libandroid.so.
             subprocess.run([os.path.join(tools, "build-ndk-repro.sh"), so_dir], check=True,
                            capture_output=True, text=True,
                            env=dict(env, ACL_BIONIC_SYSROOT=os.path.join(stage, "bionic")))

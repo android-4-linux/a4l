@@ -6,15 +6,15 @@ package org.acl.internal;
 
 import android.os.BatteryManager;
 
-// acl's BatteryManager: the real android.os.BatteryManager reads its BATTERY_PROPERTY_* values
-// through an IBatteryPropertiesRegistrar + android.os.BatteryProperty, neither of which is on acl's
-// framework boot classpath (they live in the batteryservice, a system_server jar acl doesn't load) —
+// a4l's BatteryManager: the real android.os.BatteryManager reads its BATTERY_PROPERTY_* values
+// through an IBatteryPropertiesRegistrar + android.os.BatteryProperty, neither of which is on a4l's
+// framework boot classpath (they live in the batteryservice, a system_server jar a4l doesn't load) —
 // so queryProperty() can't run. Subclass it and answer the property reads directly from the host
 // UPower snapshot (acl::svc::battery via BatteryBridge), bypassing that Binder/Parcelable path.
 //
 // Instantiated with Unsafe.allocateInstance (HostBootstrap.allocateHollow), which SKIPS
 // BatteryManager's constructors — those resolve the batterystats/batteryproperties Binder services
-// acl has not. The overrides below never touch the (null) inherited fields, so a hollow instance is
+// a4l has not. The overrides below never touch the (null) inherited fields, so a hollow instance is
 // safe. Chromium's PowerMonitor.getRemainingBatteryCapacity() reads BATTERY_PROPERTY_CAPACITY here;
 // apps also read STATUS. Counters UPower's DisplayDevice doesn't expose return the unknown sentinel.
 public final class AclBatteryManager extends BatteryManager {

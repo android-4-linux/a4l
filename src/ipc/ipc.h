@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl design (docs/split-process-art.md). Buffer-centric
-// transport between the bionic art-host process and the glibc acl process —
+// Provenance: original a4l design (docs/split-process-art.md). Buffer-centric
+// transport between the bionic art-host process and the glibc a4l process —
 // SOCK_SEQPACKET + SCM_RIGHTS fd passing. Not an Android-visible interface (no
 // Binder, no IDL). Low-dependency so both libc worlds link it. No GPL-3.0
 // sources.
@@ -21,21 +21,21 @@ namespace acl::ipc {
 enum class MsgType : std::uint32_t {
   Hello = 1,  // handshake (protocol version)
   Bye,        // orderly shutdown
-  Log,        // art-host stdout/stderr forwarded to acl (extra = UTF-8 text)
-  SurfaceCreate,  // art-host -> acl
-  SurfaceResize,  // acl -> child: the compositor asked for another size
-  PresentFrame,   // art-host -> acl (carries a dma-buf fd + optional
+  Log,        // art-host stdout/stderr forwarded to a4l (extra = UTF-8 text)
+  SurfaceCreate,  // art-host -> a4l
+  SurfaceResize,  // a4l -> child: the compositor asked for another size
+  PresentFrame,   // art-host -> a4l (carries a dma-buf fd + optional
                   // acquire-fence fd)
-  FrameReleased,  // acl -> art-host (buffer returned; release-fence fd)
-  Input,          // acl -> art-host
+  FrameReleased,  // a4l -> art-host (buffer returned; release-fence fd)
+  Input,          // a4l -> art-host
   Lifecycle,      // both directions (resumed/paused/stopped + config)
-  Vsync,          // acl -> art-host (Choreographer tick from wp_presentation)
+  Vsync,          // a4l -> art-host (Choreographer tick from wp_presentation)
   AudioOpen,      // child -> acl: a PCM stream begins (id, rate, channels)
   AudioWrite,     // child -> acl: samples for a stream (extra = S16LE)
   // Appended for the looper-driven present path (wm/split_present.h), so the
   // tags above keep their values.
-  SurfaceReady,  // acl -> child: the surface exists (extra = u64 modifiers)
-  PresentState,  // acl -> child: ready / next buffer / frame time / feedback
+  SurfaceReady,  // a4l -> child: the surface exists (extra = u64 modifiers)
+  PresentState,  // a4l -> child: ready / next buffer / frame time / feedback
   Keepalive,     // child -> acl: a frame was dropped; keep the vsync loop alive
   ImeVisible,    // child -> acl: show/hide the compositor's text input (u32)
   Clipboard,     // child -> acl: put text on the clipboard (extra = UTF-8)
@@ -48,12 +48,12 @@ enum class MsgType : std::uint32_t {
   AudioClose,   // child -> acl: a PCM stream ends (u32 = stream id)
   // Appended so that a player in the child can time its picture against
   // sound it cannot see leave the device.
-  AudioLatency,  // acl -> child: how far behind the broker a stream sounds
+  AudioLatency,  // a4l -> child: how far behind the broker a stream sounds
   // Appended so that the child can send video the compositor takes.
-  VideoRefused,  // acl -> child: no video of this format is shown (u32 fourcc)
+  VideoRefused,  // a4l -> child: no video of this format is shown (u32 fourcc)
   // Appended so that the child keeps a decoder's buffer only for as long as
   // the broker has the frame in use.
-  VideoReleased,  // acl -> child: done with a video frame (u32 = its id)
+  VideoReleased,  // a4l -> child: done with a video frame (u32 = its id)
 };
 
 // Sent in Hello. Bump when Message changes size or a payload changes layout:
@@ -291,7 +291,7 @@ class Channel {
   // process that stalls cannot stall the broker.
   void set_send_nonblocking(bool on) noexcept { send_nonblocking_ = on; }
 
-  // A connected pair of endpoints (art-host end, acl end). Returns {invalid,
+  // A connected pair of endpoints (art-host end, a4l end). Returns {invalid,
   // invalid} on failure.
   static std::pair<Channel, Channel> make_pair();
 

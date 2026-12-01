@@ -32,7 +32,7 @@ public class NetworkInfo {
             default: return "NONE";
         }
     }
-    // acl has no mobile-network subtype; chromium's NetworkChangeNotifier reads these for the
+    // a4l has no mobile-network subtype; chromium's NetworkChangeNotifier reads these for the
     // connection-type/subtype it reports to WebView. Report unknown subtype + a plain connected state.
     public int getSubtype() { return 0; }                 // TelephonyManager.NETWORK_TYPE_UNKNOWN
     public String getSubtypeName() { return ""; }

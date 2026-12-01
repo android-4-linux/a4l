@@ -20,7 +20,7 @@
 #   class MainActivity extends android.app.Activity {
 #     protected void onCreate(Bundle b) { super.onCreate(b); setContentView(new ImeView(this)); }
 #   }
-# `acl run ime.apk --present-frames=0`: the view returns an InputConnection, so
+# `a4l run ime.apk --present-frames=0`: the view returns an InputConnection, so
 # the driver enables Wayland text-input; the compositor's IME sends commit_string,
 # which the driver routes to InputConnection.commitText -> logs "commitText".
 #

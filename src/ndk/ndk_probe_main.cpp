@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl. Mirrors the other src/**/ *_probe mains. Exercises
+// Provenance: original a4l. Mirrors the other src/**/ *_probe mains. Exercises
 // the in-process bionic loader (src/ndk/bionic_runtime) against a bionic .so.
 // No GPL-3.0 sources.
 //
@@ -75,7 +75,7 @@ jint JNICALL fake_RegisterNatives(JNIEnv*,
 // The wrapped RegisterNatives records each binding (so name resolution won't
 // overwrite it), which needs NewGlobalRef. No GC here, so handing back the same
 // ref is a faithful enough fake. Deliberately NOT counted in g_glibc_calls:
-// that counter means "up-calls the .so made", and this is acl's own bookkeeping
+// that counter means "up-calls the .so made", and this is a4l's own bookkeeping
 // inside the RegisterNatives thunk, not a call the .so asked for.
 jobject JNICALL fake_NewGlobalRef(JNIEnv*, jobject o) {
   return o;
@@ -398,7 +398,7 @@ static std::size_t count_mappings() {
 // thread.
 //
 // This is the whole point of attach_current_thread: bionic created no TCB for
-// this thread (glibc did), so acl builds one. What it proves, on the worker
+// this thread (glibc did), so a4l builds one. What it proves, on the worker
 // thread and against real bionic libc:
 //   - the synthesized TCB survives real bionic code — nativeAnswer() calls
 //   __android_log_print,
@@ -626,7 +626,7 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  // Config mode: acl's AConfiguration from the bionic .so, as SDL2 reads the
+  // Config mode: a4l's AConfiguration from the bionic .so, as SDL2 reads the
   // locale -- see Java_com_acl_ndktest_Main_configTest in
   // tools/build-ndk-repro.sh. Prints the language and country it carried; the
   // test sets the locale and checks them.
@@ -652,7 +652,7 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  // Sensor mode: acl's NDK sensor calls from the bionic .so, as a Unity engine
+  // Sensor mode: a4l's NDK sensor calls from the bionic .so, as a Unity engine
   // makes them when it loads -- see Java_com_acl_ndktest_Main_sensorTest in
   // tools/build-ndk-repro.sh for what 66 means.
   if (std::string(argv[2]) == "--sensor") {
@@ -672,7 +672,7 @@ int main(int argc, char** argv) {
     return r == 66 ? 0 : 1;
   }
 
-  // Looper mode: drive acl's libandroid.so (ALooper) from the bionic .so, the
+  // Looper mode: drive a4l's libandroid.so (ALooper) from the bionic .so, the
   // way a real engine does — see Java_com_acl_ndktest_Main_looperTest in
   // tools/build-ndk-repro.sh for what 55 means.
   if (std::string(argv[2]) == "--looper") {

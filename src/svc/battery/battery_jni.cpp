@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.BatteryBridge
+// Provenance: a4l native seam binding org.acl.internal.BatteryBridge
 // (clean-room) to the svc/battery host power backend (UPower →
 // ACTION_BATTERY_CHANGED). No GPL-3.0 sources.
 #include "svc/battery/battery_jni.h"

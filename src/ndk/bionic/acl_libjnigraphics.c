@@ -10,11 +10,11 @@
 // BAD_PARAMETER) the blur never runs, so the un-blurred downsampled image is
 // upscaled = blocky/splotchy.
 //
-// The pixels live in acl's host-side SkBitmap (a different linker namespace /
+// The pixels live in a4l's host-side SkBitmap (a different linker namespace /
 // %fs from this bionic shim), so rather than reach across the boundary we go
 // through the app's real JNIEnv (already bridged by the NDK loader): lockPixels
 // copies the pixels OUT via Bitmap.getPixels into a heap buffer the caller
-// mutates; unlockPixels copies them BACK via Bitmap.setPixels (acl's
+// mutates; unlockPixels copies them BACK via Bitmap.setPixels (a4l's
 // nativeSetPixels). getInfo reports width/height/rowBytes so the caller strides
 // correctly. This is a copy-emulated lock (fine for the small downsampled
 // bitmaps these paths use).

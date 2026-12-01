@@ -2,7 +2,7 @@
 // Provenance: specs/shell.md (pending), Android SDK launch semantics,
 // xdg-desktop specs. No GPL-3.0 sources.
 //
-// acl CLI. `acl run <app.apk>` drives the Phase 1 runtime-spine vertical:
+// a4l CLI. `a4l run <app.apk>` drives the Phase 1 runtime-spine vertical:
 // open the APK (pkg), inspect its DEX/ABIs, configure a VM, and invoke a static
 // main() through the runtime seam. The ART/JVM backends report Unavailable
 // until they land (R-1 / ADR-0001); `--vm=null` exercises the full plumbing
@@ -1216,7 +1216,7 @@ int cmd_run(const std::vector<std::string>& args) {
 
   // Boot classpath = the android.* framework (ADR-0002). Precedence:
   // --framework, then $ACL_FRAMEWORK, then the staged default (framework/ ->
-  // build/framework/classes, baked in at build time) so `acl run <apk>`
+  // build/framework/classes, baked in at build time) so `a4l run <apk>`
   // resolves android.* out of the box.
   cfg.boot_classpath = framework_dirs;
   if (const char* env = std::getenv("ACL_FRAMEWORK")) {
@@ -1268,7 +1268,7 @@ int cmd_run(const std::vector<std::string>& args) {
                     de.message);
         continue;
       }
-      // A work dir unique per process AND per DEX, so concurrent `acl run`
+      // A work dir unique per process AND per DEX, so concurrent `a4l run`
       // invocations (and multi-dex within one) never clobber each other's
       // classes.
       acl::dex::ConvertOptions opts;

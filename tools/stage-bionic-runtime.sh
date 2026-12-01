@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl tooling. Copies AOSP-built bionic artifacts (Apache-2.0/BSD) out of a
+# Provenance: original a4l tooling. Copies AOSP-built bionic artifacts (Apache-2.0/BSD) out of a
 # local AOSP checkout and builds a stub exe from tools/ndk-loader-spike/stub.c. Grounds
 # docs/ndk-scope.md (ADR-5 / R-6). No GPL-3.0 sources.
 #
-# Stage the bionic runtime `acl` needs to load an app's bionic-ABI lib/<abi>/*.so in-process:
+# Stage the bionic runtime `a4l` needs to load an app's bionic-ABI lib/<abi>/*.so in-process:
 #
 #   <outdir>/linker64        the bionic dynamic linker (bootstrapped by src/ndk/bionic_runtime)
 #   <outdir>/bionic/*.so     soname-named bionic libs (libc/libm/libdl/liblog/libc++/libz/ld-android)
 #                            — the linker resolves an app lib's NEEDED from here
 #   <outdir>/stub            a minimal bionic PIE exe handed to the linker as the "main
 #                            executable" so linker_main() completes (its entry never runs)
-#   <outdir>/bionic/libandroid.so   acl's own (src/ndk/bionic/acl_libandroid.c), NOT AOSP's: an
+#   <outdir>/bionic/libandroid.so   a4l's own (src/ndk/bionic/acl_libandroid.c), NOT AOSP's: an
 #                            app's native code links libandroid.so, and on a host the NDK APIs have
-#                            to be acl's (ALooper is real; the rest announce themselves — see the
+#                            to be a4l's (ALooper is real; the rest announce themselves — see the
 #                            source and docs/ndk-scope.md)
 #
 # The three ACL_BIONIC_* vars the loader reads (src/ndk/bionic_runtime.cpp BionicConfig::from_env)
@@ -188,8 +188,8 @@ else
   say "   libstdc++.so: no NDK found (set ACL_NDK or ACL_NDK_LIBSTDCXX) — libGDX apps stay blocked"
 fi
 
-# 2b. acl's libandroid.so. AOSP's is a device library (Binder, SurfaceFlinger, logd); on a host the
-# NDK API belongs to acl, so this one is ours — compiled for bionic here rather than by meson,
+# 2b. a4l's libandroid.so. AOSP's is a device library (Binder, SurfaceFlinger, logd); on a host the
+# NDK API belongs to a4l, so this one is ours — compiled for bionic here rather than by meson,
 # which builds only host code. Linked against bionic libc + liblog by full path so its NEEDED
 # sonames are bionic's, exactly like an app's own .so.
 #
@@ -218,7 +218,7 @@ BIONIC_INC=(
   "$INT/bionic/libc/crtend_so/android_x86_64/obj/bionic/libc/arch-common/bionic/crtend_so.o" \
   "$BLIBC" "$BLIBLOG" "$BLIBDL" -fuse-ld=lld
 
-# 2c. bionic GL: libEGL.so / libGLESv2.so are acl's generated host-Mesa forwarders (each entrypoint
+# 2c. bionic GL: libEGL.so / libGLESv2.so are a4l's generated host-Mesa forwarders (each entrypoint
 # %fs-swaps to a glibc %fs and calls host Mesa — see tools/gen-gl-forwarders.py and
 # src/ndk/bionic_runtime.cpp install_gl_forwarders). libjnigraphics.so is a minimal AndroidBitmap
 # shim so a lib that NEEDs it resolves. An app's native GL (libflutter.so) links these three.
@@ -231,15 +231,15 @@ GLCRTE="$INT/bionic/libc/crtend_so/android_x86_64/obj/bionic/libc/arch-common/bi
 # libEGL FIRST so it exists for the libGLESv2 link.
 # libvulkan.so is the Vulkan analog of the GL forwarders (bionic->host-Mesa; DT_NEEDED libEGL for the
 # shared acl_gl_pick_donor). Staged only in WebView Vulkan-functor mode (ACL_WEBVIEW_VULKAN) so the
-# default GL/software path is unchanged; acl's install wiring handles its absence gracefully.
+# default GL/software path is unchanged; a4l's install wiring handles its absence gracefully.
 VK_FWD=""
 [ -n "${ACL_WEBVIEW_VULKAN:-}" ] && VK_FWD="libvulkan.so:acl_vulkan_fwd.c:$SYS/libEGL.so"
 # libGLESv3.so / libGLESv1_CM.so are the SAME generated forwarder as libGLESv2.so (its symbol table
-# covers the GLES2/3 core; nothing acl runs uses GLES1 fixed-function). A native GL lib that links
+# covers the GLES2/3 core; nothing a4l runs uses GLES1 fixed-function). A native GL lib that links
 # -lGLESv3 (librive-android.so) or -lGLESv1_CM (YouTube's libgoogle3.so) DT_NEEDs those sonames;
-# without an acl copy the bionic linker falls back to the real /system/lib64 one, which drags in
+# without an a4l copy the bionic linker falls back to the real /system/lib64 one, which drags in
 # internal AOSP libEGL C++ symbols (android::egl_get_connection / egl_get_string_for_current_context)
-# acl's forwarder does not provide. Shadowing them here makes the app link acl's forwarder instead;
+# a4l's forwarder does not provide. Shadowing them here makes the app link a4l's forwarder instead;
 # the app's actual GL calls resolve globally from the GLESv2/3 forwarder regardless of which .so
 # DT_NEEDed it.
 for pair in "libEGL.so:acl_egl_fwd.c:" "libGLESv2.so:acl_gles_fwd.c:$SYS/libEGL.so" \

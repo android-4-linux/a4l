@@ -14,7 +14,7 @@
 #       t.play(); t.write(pcm, 0, 44100); t.stop(); t.release();
 #     }
 #   }
-# `acl run audio.apk --framework=<shims>` runs main() (AudioApp is not an
+# `a4l run audio.apk --framework=<shims>` runs main() (AudioApp is not an
 # Activity -> the launcher falls back to static main); AudioTrack's native side
 # forwards the PCM to acl::audio (PipeWire when ACL_AUDIO=pipewire, else the
 # counting sink). Independent of the C++ decoder.

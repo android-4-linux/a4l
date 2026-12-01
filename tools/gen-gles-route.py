@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl tooling. Parses the Khronos GLES2 gl2.h prototypes and emits glibc-side
+# Provenance: original a4l tooling. Parses the Khronos GLES2 gl2.h prototypes and emits glibc-side
 # donor-%fs routing wrappers for libacl_gles_jni: for a mixed Java-EGL/native-GL app (Java sets up GL
 # via gles_jni + GLUtils, but renders in native code), the Java GL must run on the SAME donor %fs
 # native GL uses, else Mesa's %fs-keyed current-context is invisible across the two paths. Each

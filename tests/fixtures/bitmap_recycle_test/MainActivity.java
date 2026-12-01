@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl diagnostic fixture; Android SDK Bitmap.recycle / Canvas.drawBitmap /
+// Provenance: original a4l diagnostic fixture; Android SDK Bitmap.recycle / Canvas.drawBitmap /
 // View display-list caching docs. No GPL-3.0 sources.
 //
 // Hypothesis test for the podcast Discover white-out: a cached View display list (SkPicture) that
@@ -12,7 +12,7 @@
 //
 // A red "BITMAP" tile is drawn by a cached View. After 4s the bitmap is recycled WITHOUT invalidating
 // the view (so its cached picture still references it) while a sibling keeps frames flowing. Correct:
-// the tile stays (acl must keep the bitmap alive for the cached picture, or drop the stale draw).
+// the tile stays (a4l must keep the bitmap alive for the cached picture, or drop the stale draw).
 // Broken (the bug): the frame goes white/garbage after the recycle.
 package com.acl.bmrecycle;
 

@@ -6,7 +6,7 @@
 // Flutter external-texture bridge
 // ([[flutter-texture-bridge]]): the engine imports a Java HardwareBuffer as an
 // EGLImage via eglGetNativeClientBufferANDROID +
-// eglCreateImageKHR(EGL_NATIVE_BUFFER_ANDROID); host Mesa knows neither, so acl
+// eglCreateImageKHR(EGL_NATIVE_BUFFER_ANDROID); host Mesa knows neither, so a4l
 // represents an AHardwareBuffer as a dma-buf and translates that import into
 // eglCreateImageKHR(EGL_LINUX_DMA_BUF_EXT). No GPL-3.0 sources.
 
@@ -36,8 +36,8 @@ struct AHardwareBuffer_Desc {
   std::uint64_t rfu1;
 };
 
-// acl's concrete definition of the NDK's opaque `AHardwareBuffer`. A refcounted
-// dma-buf: it owns the backing gfx::HardwareBuffer (when acl allocated it) and
+// a4l's concrete definition of the NDK's opaque `AHardwareBuffer`. A refcounted
+// dma-buf: it owns the backing gfx::HardwareBuffer (when a4l allocated it) and
 // carries the exported frame so the EGL translation and the C ABI read it with
 // no round-trip. The engine only ever holds it by pointer.
 struct AHardwareBuffer {
@@ -68,7 +68,7 @@ void ahb_release(AHardwareBuffer* ahb);
 void ahb_describe(const AHardwareBuffer* ahb, AHardwareBuffer_Desc* out);
 
 // Fill the whole buffer with a solid color (0xAARRGGBB) via a CPU lock — the
-// acl producer's frame source for the external-texture proof. Byte order
+// a4l producer's frame source for the external-texture proof. Byte order
 // follows the buffer's DRM fourcc (RGBA/ABGR8888).
 void ahb_fill_color(AHardwareBuffer* ahb, std::uint32_t argb);
 

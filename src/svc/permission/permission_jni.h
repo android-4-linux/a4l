@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.HostPermissions to
+// Provenance: a4l native seam binding org.acl.internal.HostPermissions to
 // svc/permission (the XDG permission store). No GPL-3.0 sources.
 #ifndef ACL_SVC_PERMISSION_PERMISSION_JNI_H
 #define ACL_SVC_PERMISSION_PERMISSION_JNI_H

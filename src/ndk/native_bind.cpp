@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl. Name mangling per the public JNI spec (Oracle JNI
+// Provenance: original a4l. Name mangling per the public JNI spec (Oracle JNI
 // 6, "Resolving Native Method Names"); native-method discovery via public
 // java.lang.Class/java.lang.reflect.Method reflection (Android SDK docs). ART
 // binding contract read from AOSP art/runtime/jni/java_vm_ext.cc (Apache-2.0).
@@ -367,7 +367,7 @@ std::string class_binary_name(const char* tail) {
 
 // Walk a .so's ELF .dynsym for exported (defined) Java_* FUNC symbols and
 // collect the distinct classes they belong to (binary names). The .so is
-// trusted (acl's own bionic linker just loaded it); still bounds-check the
+// trusted (a4l's own bionic linker just loaded it); still bounds-check the
 // section table so a truncated file can't fault us.
 std::set<std::string> java_native_classes(const char* so_path) {
   std::set<std::string> classes;

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl diagnostic tool; AOSP host toolchain (javac/d8/zipalign,
+# Provenance: original a4l diagnostic tool; AOSP host toolchain (javac/d8/zipalign,
 # Apache-2.0). No GPL-3.0 sources.
 #
 # Build the clipToOutline (rounded-corner) repro (tests/fixtures/blur_test/MainActivity.java):
 # a white FrameLayout holding a centerd opaque-BLUE View with a round-rect ViewOutlineProvider +
-# setClipToOutline(true). Exercises the RenderNode outline clip in acl's native tree walk — the
+# setClipToOutline(true). Exercises the RenderNode outline clip in a4l's native tree walk — the
 # corners must show the parent (white), not blue.
 # Run it:  tools/run-apk.sh <out.apk> --present   (with the usual ACL_* env)
 #

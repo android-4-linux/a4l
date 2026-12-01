@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl test fixture; Android SDK View.setRenderEffect / RenderEffect.createBlur
+// Provenance: original a4l test fixture; Android SDK View.setRenderEffect / RenderEffect.createBlur
 // / Shader.TileMode docs. No GPL-3.0 sources.
 //
 // Minimum-viable repro of RenderNode RenderEffect blur (Compose Modifier.blur / View.setRenderEffect).

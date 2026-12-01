@@ -2,11 +2,11 @@
 # Provenance: plan.md §2 (shell/), §4. No GPL-3.0 sources.
 #
 # shell/ — CLI launcher, per-app data dirs, xdg desktop integration, portals.
-# Builds the `acl` executable, linking every native-core module library.
+# Builds the `a4l` executable, linking every native-core module library.
 # Captured so the Tier B run-path integration test can exec the real binary.
 
 # Bake in the staged framework boot classpath (framework/meson.build) as the default
-# --framework, so `acl run <apk>` resolves android.* without an explicit path. Empty
+# --framework, so `a4l run <apk>` resolves android.* without an explicit path. Empty
 # when no JDK/javac built the framework.
 shell_cpp_args = []
 if framework_default_dir != ''

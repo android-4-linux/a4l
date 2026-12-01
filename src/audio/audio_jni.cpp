@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.AudioBridge (backs an
+// Provenance: a4l native seam binding org.acl.internal.AudioBridge (backs an
 // IAudioService shim) to the svc/audio host PipeWire master-volume controller
 // (default sink). Android's index-based stream volume maps onto the sink's
 // linear channelVolumes. No GPL-3.0 sources.

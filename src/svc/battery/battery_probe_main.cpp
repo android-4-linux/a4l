@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl dev tool; prints the svc/battery backend + derived battery
+// Provenance: a4l dev tool; prints the svc/battery backend + derived battery
 // state. No GPL-3.0 sources.
 //
-// Prints which host power daemon acl selects and the derived
+// Prints which host power daemon a4l selects and the derived
 // ACTION_BATTERY_CHANGED extras, so the UPower → BatteryManager mapping can be
 // eyeballed on desktop/device.
 #include <cstdio>

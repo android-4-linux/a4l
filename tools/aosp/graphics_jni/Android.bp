@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl P2.4/V3; consumes external/skia libskia (Apache-2.0). No GPL-3.0 sources.
+// Provenance: a4l P2.4/V3; consumes external/skia libskia (Apache-2.0). No GPL-3.0 sources.
 //
 // libacl_graphics_jni: acl-owned minimal android.graphics natives on Android's host
-// libskia, compiled with the device @CriticalNative convention. acl dlopens it and calls
+// libskia, compiled with the device @CriticalNative convention. a4l dlopens it and calls
 // register_acl_graphics. Host-only.
 
 cc_library_shared {

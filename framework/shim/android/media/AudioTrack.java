@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: Android SDK docs (developer.android.com/reference/android/media/
 // AudioTrack): public API surface + constants. The native underside (nativeOpen/
-// Write/Start/Stop/Release) is acl's own bridge to the audio sink. No GPL-3.0 sources.
+// Write/Start/Stop/Release) is a4l's own bridge to the audio sink. No GPL-3.0 sources.
 //
 // A minimal source-compatible shim for android.media.AudioTrack (Gate G2.e, media
-// audio). Apps write 16-bit PCM here; the acl native underside forwards it to
+// audio). Apps write 16-bit PCM here; the a4l native underside forwards it to
 // an acl::audio::Sink (PipeWire when built + selected, else a counting sink).
-// The 2-arg constructor is an acl simplification of AudioTrack(streamType,
+// The 2-arg constructor is an a4l simplification of AudioTrack(streamType,
 // sampleRate, channelConfig, format, bufSize, mode) / AudioTrack.Builder — real
 // ctors arrive with the /range-invoke or Builder path. Docs-derived shim, NOT
 // vendored AOSP.
@@ -41,7 +41,7 @@ public class AudioTrack {
     return nativeWrite(nativeHandle, audioData, offsetInShorts, sizeInShorts);
   }
 
-  // acl native underside (RegisterNatives -> acl::audio).
+  // a4l native underside (RegisterNatives -> acl::audio).
   private static native long nativeOpen(int sampleRate, int channels);
   private static native int nativeWrite(long handle, short[] data, int offset, int size);
   private static native void nativeStart(long handle);

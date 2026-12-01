@@ -30,7 +30,7 @@ and not checked into a4l's repo (size). This directory holds only the a4l-author
 ```sh
 # 1. sync this dir into the AOSP vendor tree
 cp -r tools/aosp/gles_jni /mnt/dev/aosp/vendor/acl/
-# 2. copy the verbatim AOSP glgen passthrough (NOT vendored into acl's repo)
+# 2. copy the verbatim AOSP glgen passthrough (NOT vendored into a4l's repo)
 cp /mnt/dev/aosp/frameworks/base/core/jni/android_opengl_GLES20.cpp /mnt/dev/aosp/vendor/acl/gles_jni/
 cp /mnt/dev/aosp/frameworks/base/core/jni/android_opengl_GLES30.cpp /mnt/dev/aosp/vendor/acl/gles_jni/
 # 3. build (2-part lunch on this branch)

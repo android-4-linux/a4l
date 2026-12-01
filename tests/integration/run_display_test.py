@@ -3,7 +3,7 @@
 # (svc WindowManager/Display). No GPL-3.0 sources.
 #
 # Tier-C display-metrics test: launch the wm/ test compositor in "display" mode — it
-# advertises a wl_output whose active mode is 1280x720. acl must read that mode
+# advertises a wl_output whose active mode is 1280x720. a4l must read that mode
 # (wm::query_display) before onCreate and seed svc::WindowService, so the app's
 # getWindowManager()/getDefaultDisplay() reports 1280x720 instead of the built-in
 # 1080p default. Runs any Activity (touch.apk) --present and asserts the display line.
@@ -11,7 +11,7 @@
 # With "rotated" the compositor's output is also turned 90 degrees, and the display
 # the app sees must be 720x1280: the mode is the panel's own, before the transform.
 #
-# Usage: run_display_test.py <acl> <apk> <fw_dir> <compositor> [rotated]
+# Usage: run_display_test.py <a4l> <apk> <fw_dir> <compositor> [rotated]
 import os
 import shutil
 import subprocess

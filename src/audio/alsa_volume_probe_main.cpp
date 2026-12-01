@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl dev tool; after pw_volume_probe_main.cpp. No GPL-3.0 sources.
+// Provenance: a4l dev tool; after pw_volume_probe_main.cpp. No GPL-3.0 sources.
 //
 // acl-alsa-volume-probe [linear]: the ALSA master volume a4l uses for
 // ACL_ALSA_DEVICE (and ACL_ALSA_MIXER), set first when a value in [0,1] is

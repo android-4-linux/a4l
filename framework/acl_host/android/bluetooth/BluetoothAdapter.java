@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: android.bluetooth.BluetoothAdapter public surface (AOSP android.jar api-33
-// stubs, Apache-2.0); backed by the acl svc/bluetooth host BlueZ backend via
+// stubs, Apache-2.0); backed by the a4l svc/bluetooth host BlueZ backend via
 // org.acl.internal.BluetoothBridge. Clean-room shim on the boot classpath (the real class
 // lives in an apex module, absent from $BOOT). No GPL-3.0 sources. See docs/bluetooth-scope.md.
 package android.bluetooth;
@@ -119,9 +119,9 @@ public final class BluetoothAdapter {
     public boolean isOffloadedScanBatchingSupported() { return false; }
 
     // BLE scanner (apps discovering nearby devices — e.g. Sonos speaker discovery — call this in
-    // onCreate). acl has no BLE-scan backend, so hand back a scanner whose scans are no-ops rather
+    // onCreate). a4l has no BLE-scan backend, so hand back a scanner whose scans are no-ops rather
     // than null (a null return commonly NPEs the caller). Only when Bluetooth is off does the real
-    // API return null, which acl mirrors so an app that gates on it still behaves.
+    // API return null, which a4l mirrors so an app that gates on it still behaves.
     public android.bluetooth.le.BluetoothLeScanner getBluetoothLeScanner() {
         if (getState() != STATE_ON) return null;
         return new android.bluetooth.le.BluetoothLeScanner();

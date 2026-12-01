@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl tooling. Converts the host system's public CA-root bundle into the
+# Provenance: original a4l tooling. Converts the host system's public CA-root bundle into the
 # per-file hashed layout AOSP conscrypt's TrustedCertificateStore reads (<subject_hash_old>.<n>),
 # using the host openssl. The trust anchors are the machine's own public CA roots — not derived
 # from AOSP or the predecessor. No GPL-3.0 sources.
 #
 # Without a CA trust store, AOSP conscrypt rejects every server certificate
-# ("Trust anchor for certification path not found"), so all HTTPS in every app fails. acl points
+# ("Trust anchor for certification path not found"), so all HTTPS in every app fails. a4l points
 # ANDROID_ROOT at the host ART tree, and conscrypt reads system CAs from
 # $ANDROID_ROOT/etc/security/cacerts — this populates that directory.
 #

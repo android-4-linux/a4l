@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Provenance: original test harness; plan.md §5 (Tier C), Addendum A02. No GPL-3.0 sources.
 #
-# Tier-C input test: run `acl run touch.apk --present-frames=0` against the wm/
+# Tier-C input test: run `a4l run touch.apk --present-frames=0` against the wm/
 # test compositor, which (once the window maps) injects a pointer tap and then
 # closes. The tap must flow wl_pointer -> presenter -> MotionEvent ->
 # View.dispatchTouchEvent -> TouchView.onTouchEvent, which logs "onTouchEvent" via
 # android.util.Log. The test asserts that line appears (input reached the app) and
-# that acl then exits cleanly on the close.
+# that a4l then exits cleanly on the close.
 #
 # Usage: run_touch_test.py <acl_binary> <touch.apk> <framework_dir> <compositor>
 import os

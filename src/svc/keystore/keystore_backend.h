@@ -5,9 +5,9 @@
 // (libsecret C API, org.freedesktop.Secret.* docs). g_base64 from GLib docs. No
 // GPL-3.0 sources.
 //
-// svc/keystore is the STORAGE half of acl's AndroidKeyStore. On a device,
+// svc/keystore is the STORAGE half of a4l's AndroidKeyStore. On a device,
 // keystore keys are non-exportable and live in secure hardware
-// (keystore2/Keymaster). acl has no such hardware, so acl's AndroidKeyStore JCE
+// (keystore2/Keymaster). a4l has no such hardware, so a4l's AndroidKeyStore JCE
 // provider (Java) generates real keys with conscrypt and persists the key
 // MATERIAL here — in the login keyring via the Secret Service (gnome-keyring /
 // KWallet): encrypted at rest and gated on the keyring unlock (a genuine, if

@@ -19,7 +19,7 @@
 #   class MainActivity extends android.app.Activity {
 #     protected void onCreate(Bundle b) { super.onCreate(b); setContentView(new TouchView(this)); }
 #   }
-# `acl run touch.apk --present-frames=0` presents until close; the compositor
+# `a4l run touch.apk --present-frames=0` presents until close; the compositor
 # injects a pointer tap, the ViewRoot driver turns it into a MotionEvent and
 # dispatches it into the view, and TouchView.onTouchEvent logs + repaints green.
 #

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl design (docs/split-process-art.md, S2). Uses drm-cxx
+// Provenance: original a4l design (docs/split-process-art.md, S2). Uses drm-cxx
 // (MIT, app/drm-cxx) drm::fmt::ScanoutBuffer::import_dmabuf for the zero-copy,
 // modifier-preserving FB; the KMS output-pick + atomic commit are adapted from
 // drm-cxx's MIT examples/common/kms_present.hpp (pick_target / commit_fb). No

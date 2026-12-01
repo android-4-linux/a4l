@@ -24,7 +24,7 @@ public class MediaSessionManager {
     return new ArrayList<>();  // controllers arrive with the controller stack
   }
 
-  // acl accessor: how many MediaSessions are currently registered with svc/.
+  // a4l accessor: how many MediaSessions are currently registered with svc/.
   public int aclActiveSessionCount() { return nativeActiveSessionCount(); }
 
   private static native int nativeActiveSessionCount();

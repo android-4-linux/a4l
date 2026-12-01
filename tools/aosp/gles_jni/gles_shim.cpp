@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl shim. Implements AndroidRuntime::registerNativeMethods (the
+// Provenance: a4l shim. Implements AndroidRuntime::registerNativeMethods (the
 // one symbol the copied glgen android_opengl_GLES*.cpp use from
 // android_runtime/AndroidRuntime.h) as a thin JNIEnv::RegisterNatives, and
-// exposes register_acl_gles — the single entry acl calls to register
+// exposes register_acl_gles — the single entry a4l calls to register
 // android.opengl.GLES20 + GLES30 onto host Mesa libGLESv2. No GPL-3.0 sources.
 
 #include <jni.h>
@@ -33,7 +33,7 @@ int AndroidRuntime::registerNativeMethods(JNIEnv* env,
 }
 }  // namespace android
 
-// acl entry: register the android.opengl.GLES20/GLES30 natives. Returns 0 on
+// a4l entry: register the android.opengl.GLES20/GLES30 natives. Returns 0 on
 // success, or the first failing register's JNI_ERR. The class's <clinit> then
 // runs _nativeClassInit.
 extern "C" int register_acl_gles(JNIEnv* env) {

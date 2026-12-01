@@ -3,18 +3,18 @@
 # AOSP d8/zipalign host tooling. No GPL-3.0 sources.
 #
 # The bionic-NDK end-to-end on REAL host ART: an app's *bionic-ABI* native library, shipped in
-# the APK as lib/x86_64/libndktest.so, is loaded in-process by acl's bionic loader and its JNI
+# the APK as lib/x86_64/libndktest.so, is loaded in-process by a4l's bionic loader and its JNI
 # round-trips back into ART — driven the way a real app does it (System.loadLibrary from an
 # Activity), not by the acl-ndk-probe harness.
 #
 # The chain under test:
-#   acl run ndk.apk --vm=art
+#   a4l run ndk.apk --vm=art
 #     -> pkg extracts lib/x86_64/*.so -> $XDG_CACHE_HOME/a4l/<pkg>/lib, exports ACL_BIONIC_APP_LIBS
-#     -> ART boots; ACL_BIONIC_LINKER set => Runtime.nativeLoad is routed to acl (jvm_vm)
+#     -> ART boots; ACL_BIONIC_LINKER set => Runtime.nativeLoad is routed to a4l (jvm_vm)
 #     -> Main.<clinit> System.loadLibrary("ndktest") -> nativeLoad -> is_bionic_elf => true
 #     -> in-process bionic linker dlopens it, JNI_OnLoad runs across the %fs boundary,
 #        RegisterNatives binds answer()
-#     -> acl binds the loading class's remaining natives BY NAME (ART can't: it has no handle on
+#     -> a4l binds the loading class's remaining natives BY NAME (ART can't: it has no handle on
 #        a lib the bionic linker opened), skipping what JNI_OnLoad already registered
 #     -> Main.onCreate calls answer() -> down-call trampoline -> bionic native
 #        -> helper(20,30) varargs up-call into ART -> 4250
@@ -26,7 +26,7 @@
 # bionic ($AOSP, for the linker/sysroot/stub + the target .so). SKIPs (exit 77) when any is
 # absent, so CI stays green without them.
 #
-# Usage: run_ndk_art_test.py <acl> <source_root> <android.jar> <ndk.apk>
+# Usage: run_ndk_art_test.py <a4l> <source_root> <android.jar> <ndk.apk>
 import glob
 import os
 import shutil
@@ -246,20 +246,20 @@ def main() -> int:
     try:
         tools = os.path.join(src_root, "tools")
         tool_env = dict(os.environ, AOSP=root, ACL_BIONIC_ARCH=arch)
-        # 1. the bionic runtime acl bootstraps (linker64 + sysroot + stub), and the app's
+        # 1. the bionic runtime a4l bootstraps (linker64 + sysroot + stub), and the app's
         #    bionic-ABI .so. Both need a built bionic in $AOSP -> SKIP, not FAIL, if missing.
         stage = os.path.join(work, "bionic-runtime")
         so_dir = os.path.join(work, "repro")
         try:
             run([os.path.join(tools, "stage-bionic-runtime.sh"), stage], env=tool_env)
-            # The fixture links acl's libandroid.so, so build it against the runtime just staged.
+            # The fixture links a4l's libandroid.so, so build it against the runtime just staged.
             run([os.path.join(tools, "build-ndk-repro.sh"), so_dir],
                 env=dict(tool_env, ACL_BIONIC_SYSROOT=os.path.join(stage, "bionic")))
         except subprocess.CalledProcessError as e:
             sys.stdout.write(f"SKIP: no built bionic in {root} ({os.path.basename(e.cmd[0])})\n")
             return SKIP
 
-        # 2. framework shim dex + android.jar stub dex (acl's build compiles the shims with the
+        # 2. framework shim dex + android.jar stub dex (a4l's build compiles the shims with the
         #    host javac, whose class-file version android-13's d8 rejects -> recompile at
         #    --release 8). Same recipe as run_activity_art_test.py.
         shim_srcs = (glob.glob(os.path.join(src_root, "framework/shim/**/*.java"), recursive=True)
@@ -307,7 +307,7 @@ def main() -> int:
         run([zipalign, "-f", "4", unaligned, apk])
 
         # 4. run it on host ART with the bionic loader armed. ACL_BIONIC_APP_LIBS is NOT set
-        #    here on purpose — acl must export it itself from the extracted lib dir.
+        #    here on purpose — a4l must export it itself from the extracted lib dir.
         env = dict(os.environ)
         env["ACL_ART_FRAMEWORK"] = (os.path.join(shim_dex, "classes.dex") + ":"
                                     + os.path.join(stub_dex, "classes.dex"))

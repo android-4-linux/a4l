@@ -162,7 +162,7 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
         a("versionName", ("str", "1.2.3")),
         a("compileSdkVersion", ("int", 33)),
     ])
-    # <uses-permission android:name="..."/> — resolved by NAME (acl has no resource-id
+    # <uses-permission android:name="..."/> — resolved by NAME (a4l has no resource-id
     # table); needed e.g. for android.permission.INTERNET so a WebView loads remote content.
     for perm in (permissions or []):
         body += start_elem(pool, "uses-permission", [a("name", ("str", perm))])

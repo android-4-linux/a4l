@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: clean-room android.net.LinkProperties; public type surface from AOSP
 // android.jar (API 33) stubs (Apache-2.0). Real LinkProperties lives in the
-// com.android.tethering mainline module (absent from $BOOT), so acl provides a
+// com.android.tethering mainline module (absent from $BOOT), so a4l provides a
 // minimal one. No GPL-3.0 sources.
 package android.net;
 
-// acl connectivity shim (see android.net.Network): the properties of the single default
+// a4l connectivity shim (see android.net.Network): the properties of the single default
 // network. Chromium's WebView (AndroidNetworkLibrary/DnsConfigServiceAndroid) reads DNS
-// config from here to seed its built-in async resolver. acl models a single default
+// config from here to seed its built-in async resolver. a4l models a single default
 // network mirroring the host, so report the host's resolv.conf nameservers — otherwise
 // the WebView's DnsConfig is empty ("Failed to read DnsConfig") and every hostname (e.g.
 // map tile servers) fails to resolve, leaving remote content blank.

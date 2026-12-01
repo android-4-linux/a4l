@@ -6,7 +6,7 @@
 // path): construct DrawView with the runtime's minimal Context, measure/layout, draw into a
 // Bitmap Canvas, and report a center pixel. The product path is acl-driven GPU
 // (ArtVm::graphics_view_demo → present_content_loop_gpu on the Ganesh Vulkan Canvas).
-// Framework setup (Looper, no-Binder ServiceManager, Context) is provided by acl's runtime
+// Framework setup (Looper, no-Binder ServiceManager, Context) is provided by a4l's runtime
 // bootstrap org.acl.internal.HostBootstrap — the app itself stays pure.
 package com.acl.hello;
 

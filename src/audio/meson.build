@@ -34,9 +34,9 @@ audio_lib = static_library(
 )
 module_libs += audio_lib
 
-# libsoundpool.so — acl's replacement for the host-absent libsoundpool.so. android.media.SoundPool
+# libsoundpool.so — a4l's replacement for the host-absent libsoundpool.so. android.media.SoundPool
 # .<clinit> does System.loadLibrary("soundpool"); ART loads THIS and calls JNI_OnLoad, which binds
-# acl's SoundPool natives (FFmpeg decode + polyphonic mix through the audio Sink). FFmpeg is
+# a4l's SoundPool natives (FFmpeg decode + polyphonic mix through the audio Sink). FFmpeg is
 # dlopen()'d at runtime (RTLD_LOCAL) — see soundpool.cpp — so its transitive OpenSSL never enters
 # the global scope where it would clash with AOSP conscrypt's BoringSSL.
 if have_ffmpeg

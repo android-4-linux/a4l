@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: android.net.TransportInfo public surface (AOSP android.jar api-33 stub; Android SDK
 // docs). A marker interface for transport-specific network info (WifiInfo implements it). It is a
-// module/@SystemApi type absent from acl's framework compile classpath, so acl provides a clean-room
+// module/@SystemApi type absent from a4l's framework compile classpath, so a4l provides a clean-room
 // boot-classpath shim — enough for NetworkCapabilities.getTransportInfo()'s return type to resolve
 // and for `x instanceof WifiInfo` guards to compile/run. No GPL-3.0 sources.
 package android.net;

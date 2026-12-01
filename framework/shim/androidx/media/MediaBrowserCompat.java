@@ -5,7 +5,7 @@
 // A minimal source-compatible shim for androidx.media MediaBrowserCompat.MediaItem —
 // the support-library twin of android.media.browse.MediaBrowser.MediaItem. A browse
 // tree is a list of MediaItems, each wrapping a MediaDescriptionCompat plus
-// browsable/playable flags; the acl media host reads them. Docs-derived shim, NOT
+// browsable/playable flags; the a4l media host reads them. Docs-derived shim, NOT
 // vendored androidx.
 package androidx.media;
 

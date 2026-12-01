@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl dev tool (mirrors battery_probe_main). Exercises the
+// Provenance: original a4l dev tool (mirrors battery_probe_main). Exercises the
 // sensor hub end to end (enumerate + enable + receive samples) with no JVM —
 // the "one good example" demo and a smoke check that the poll thread +
 // SensorSource delivery works. No GPL-3.0 sources.

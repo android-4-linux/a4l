@@ -5,7 +5,7 @@
 // www.freedesktop.org/software/geoclue); sdbus-cpp usage pattern after
 // jwinarske/sdbus-cpp-examples (Apache-2.0). No GPL-3.0 sources.
 //
-// acl's location hub: the native underside of android.location.LocationManager.
+// a4l's location hub: the native underside of android.location.LocationManager.
 // A pluggable LocationSource seam (host GeoClue2, or a synthetic fixed point)
 // feeds the one LocationManager shim above without it caring which. Unlike
 // svc/sensor (a poll thread), location is push-driven — the source delivers a

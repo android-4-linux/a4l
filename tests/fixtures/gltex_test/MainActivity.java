@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl test fixture; Android SDK TextureView / EGL10 / GLES20 / GLUtils docs.
+// Provenance: original a4l test fixture; Android SDK TextureView / EGL10 / GLES20 / GLUtils docs.
 // No GPL-3.0 sources.
 //
-// Minimum-viable repro of the SurfaceTexture -> present path (the TextureView GL producer acl bridges
+// Minimum-viable repro of the SurfaceTexture -> present path (the TextureView GL producer a4l bridges
 // for mixed Java-EGL/native-GL apps). A full-screen TextureView; on SurfaceTextureAvailable a render
-// thread sets up EGL10 on the SurfaceTexture (eglCreateWindowSurface -> acl's producer), uploads a
+// thread sets up EGL10 on the SurfaceTexture (eglCreateWindowSurface -> a4l's producer), uploads a
 // Canvas-drawn Bitmap as a GL texture via GLUtils.texImage2D (the exact path Telegram's intro uses),
 // compiles a shader program, and loops drawing a SPINNING full-screen textured quad (glDrawArrays)
 // + eglSwapBuffers. Exercises the whole GLES2 texture pipeline: glGenTextures/glBindTexture/
 // GLUtils.texImage2D/glTexParameteri, glCreateShader/glShaderSource/glCompileShader/glCreateProgram/
 // glAttachShader/glLinkProgram, glGetAttribLocation/glGetUniformLocation, glVertexAttribPointer/
-// glDrawArrays, PLUS acl's eglCreateWindowSurfaceTexture, the eglMakeCurrent/GLES20/eglSwapBuffers
+// glDrawArrays, PLUS a4l's eglCreateWindowSurfaceTexture, the eglMakeCurrent/GLES20/eglSwapBuffers
 // donor-%fs routing, the gbm readback, the SurfaceTexture feed, and the TextureLayer composite.
 package com.acl.gltex;
 

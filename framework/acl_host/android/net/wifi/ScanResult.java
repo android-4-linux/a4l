@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: clean-room android.net.wifi.ScanResult; public field/type surface from
-// AOSP android.jar (API 33) stubs (Apache-2.0). acl performs no scans, so this type
+// AOSP android.jar (API 33) stubs (Apache-2.0). a4l performs no scans, so this type
 // exists so scan-result APIs compile and iterate over an empty list. No GPL-3.0 sources.
 package android.net.wifi;
 
 /**
- * One access point from a Wi-Fi scan. acl does not drive the host's wireless device,
+ * One access point from a Wi-Fi scan. a4l does not drive the host's wireless device,
  * so {@link WifiManager#getScanResults()} is always empty and no instance of this type
  * is produced; it exists so apps that reference the scan API keep resolving.
  */
@@ -55,7 +55,7 @@ public class ScanResult {
 
     public String getSsid() { return SSID; }
     public String getBssid() { return BSSID; }
-    /** The beacon's information elements. acl reads no beacon, so there are none. */
+    /** The beacon's information elements. a4l reads no beacon, so there are none. */
     public java.util.List<InformationElement> getInformationElements() {
         return java.util.Collections.emptyList();
     }

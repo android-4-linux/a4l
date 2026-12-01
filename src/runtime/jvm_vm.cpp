@@ -119,7 +119,7 @@ constexpr std::string_view kTag = "acl.runtime.jvm";
 // ── AAssetManager provider (libandroid's NDK AAsset* -> the app APK)
 // ────────────────────────── Flutter's engine loads its Dart kernel, snapshots,
 // and flutter_assets through the NDK AAssetManager. Those live in the APK; back
-// them with acl's pkg, which owns the inflate. The ndk bridge
+// them with a4l's pkg, which owns the inflate. The ndk bridge
 // (set_asset_provider) restores glibc %fs before calling in, so plain
 // pkg/allocator use is safe here. The APK is opened lazily on the first asset
 // and cached (Flutter reads a handful).
@@ -172,18 +172,18 @@ void acl_pkg_asset_free(void* /*user*/, void* buf) {
 
 #if ACL_HAVE_GL
 // The single active GLSurfaceView present session (Stage 3): the wayland GL
-// device on acl's wl_display, the toplevel wl_surface the app's GLThread
+// device on a4l's wl_display, the toplevel wl_surface the app's GLThread
 // renders GL into, and the resulting GL window. Populated by
 // present_glsurfaceview when a GLSurfaceView app presents; read by the EGLImpl
 // get_display / create_window_surface hooks (which run on the app's GLThread).
 // File-scope so the captureless-lambda hooks in load_acl_egl10 can reach it.
 struct GlPresentSession {
-  std::unique_ptr<gfx::GlDevice> device;  // wayland device on acl's wl_display
+  std::unique_ptr<gfx::GlDevice> device;  // wayland device on a4l's wl_display
   void* wl_surface = nullptr;             // the toplevel wl_surface (borrowed)
   std::unique_ptr<gfx::GlWindow>
       window;        // the app's GL window (one; fullscreen first cut)
   int w = 0, h = 0;  // the GL surface size (= the toplevel size)
-  // The app's GLThread calls eglGetDisplay EARLY (during onCreate, before acl's
+  // The app's GLThread calls eglGetDisplay EARLY (during onCreate, before a4l's
   // present sets up the wayland device). get_display blocks on this until
   // present publishes the device, so the app's context is created on the SAME
   // device as its window surface (else eglMakeCurrent EGL_BAD_MATCH). Published
@@ -191,7 +191,7 @@ struct GlPresentSession {
   std::mutex mtx;
   std::condition_variable cv;
   bool ready = false;
-  // Set once acl commits to Skia present (nOpen): there is NO GLSurfaceView on
+  // Set once a4l commits to Skia present (nOpen): there is NO GLSurfaceView on
   // the toplevel, so no wayland GL session will ever be published. A
   // TextureView's GLThread parked in get_display can then stop waiting
   // immediately and take the gbm fallback, instead of blocking the full 10s
@@ -212,7 +212,7 @@ struct GlPresentSession {
   std::mutex split_swap_mtx;
 };
 GlPresentSession g_gl_session;
-// The headless gbm GL device: acl's fallback for GL that isn't a GLSurfaceView
+// The headless gbm GL device: a4l's fallback for GL that isn't a GLSurfaceView
 // on the toplevel wl_surface — the checkGL20 probe, and the offscreen producer
 // for a TextureView's SurfaceTexture. Lazily created on first use (non-GL apps
 // pay nothing) and shared, so the app's context (from get_display) and its
@@ -687,7 +687,7 @@ std::string g_present_app_id;  // the app package (window title/app-id), for the
 // Bitmap.createBitmap(w, h) — the way BOTH framework layers spell it.
 //
 // The REAL android.graphics.Bitmap has no 2-arg overload: it is createBitmap(w,
-// h, Config). acl's shim grew a 2-arg convenience, so code written against the
+// h, Config). a4l's shim grew a 2-arg convenience, so code written against the
 // shim (this file) resolved it happily and then died on the real framework with
 // a bare
 //   NoSuchMethodError: no static method
@@ -748,9 +748,9 @@ jobject create_bitmap(JNIEnv* env, jclass bitmap_cls, jint w, jint h) {
   return bmp;
 }
 
-// FindClass for a class acl can do without — its own org.acl.internal.*
+// FindClass for a class a4l can do without — its own org.acl.internal.*
 // helpers, which are absent whenever an app runs on the REAL framework boot
-// classpath rather than acl's staged one.
+// classpath rather than a4l's staged one.
 //
 // A failed FindClass leaves a pending ClassNotFoundException behind. ART is not
 // forgiving about that: the next time it checks (runtime.cc "No pending
@@ -768,7 +768,7 @@ jclass find_class_optional(JNIEnv* env, const char* name) {
 // ───────────────────────────────────────────────── Opt-in via
 // ACL_BIONIC_LINKER/_SYSROOT/_STUB: route the app's bionic lib/<abi>/*.so
 // through the in-process bionic loader (src/ndk/bionic_runtime), which drives
-// their JNI_OnLoad across the two- libc %fs boundary. acl's own glibc
+// their JNI_OnLoad across the two- libc %fs boundary. a4l's own glibc
 // supplemental libs (e.g. soundpool) still load via dlopen + JNI_OnLoad. When
 // the env is unset this is a no-op and ART's own nativeLoad is left in place.
 #if ACL_HAVE_JNI
@@ -836,10 +836,10 @@ acl::ndk::BionicRuntime* ensure_ndk_rt() {
   return rt;
 }
 
-// acl supplements a framework native lib the host build omits.
+// a4l supplements a framework native lib the host build omits.
 // android.media.ImageReader's <clinit> does loadLibrary("media_jni") then
 // nativeClassInit(); there is no host libmedia_jni.so, so satisfy the load by
-// registering acl's natives and reporting success, which is what the real
+// registering a4l's natives and reporting success, which is what the real
 // lib's JNI_OnLoad would do before <clinit> calls nativeClassInit. True when
 // `path` was that library.
 bool supplement_media_jni(JNIEnv* env, const std::string& path) {
@@ -857,7 +857,7 @@ bool supplement_media_jni(JNIEnv* env, const std::string& path) {
   register_image_reader_natives(env);
   // MediaCodec sync decode -> Surface over CodecDecoder (M5)
   register_media_codec_natives(env);
-  // MediaCodecList: advertise acl's decoder (ExoPlayer gate)
+  // MediaCodecList: advertise a4l's decoder (ExoPlayer gate)
   register_media_codec_list_natives(env);
   // MediaMetadataRetriever loads the library from its initializer too
   register_media_metadata_retriever_natives(env);
@@ -963,7 +963,7 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
   }
   if (supplement_media_jni(env, path))
     return nullptr;
-  // Not a bionic app lib: a glibc/system lib (acl's own soundpool, or an ART
+  // Not a bionic app lib: a glibc/system lib (a4l's own soundpool, or an ART
   // system lib like conscrypt's libjavacrypto that a boot class loads). ART
   // resolves a bare library NAME within its own namespaces' search paths; our
   // override replaced that, so a plain dlopen of the bare name fails ("cannot
@@ -1390,9 +1390,9 @@ void JNICALL acl_jvmti_class_prepare(jvmtiEnv* jvmti,
 // ── Java-stack sampler (ACL_STALL_DIAG=<seconds>)
 // ───────────────────────────────────────────── When an app renders nothing,
 // the question is always "what is the UI thread actually doing?". eu-stack
-// cannot answer it: acl runs ART interpreted, so every native stack is an
+// cannot answer it: a4l runs ART interpreted, so every native stack is an
 // unreadable tower of art::interpreter::ExecuteSwitchImplCpp frames with no
-// Java identity. SIGQUIT cannot either — acl embeds ART with JNI_CreateJavaVM,
+// Java identity. SIGQUIT cannot either — a4l embeds ART with JNI_CreateJavaVM,
 // so ART's SignalCatcher/thread-dump is never wired up. This samples the "main"
 // thread's JAVA stack from a watchdog thread every N seconds and logs it, which
 // names the method the UI thread is spending its time in.
@@ -1555,7 +1555,7 @@ void install_jvmti_diag(JavaVM* vm) {
   }
 }
 
-// acl graphics font seam: dlsym'd from libacl_graphics_jni (load_acl_graphics)
+// a4l graphics font seam: dlsym'd from libacl_graphics_jni (load_acl_graphics)
 // — builds an SkTypeface* handle from a font-file path for
 // org.acl.internal.HostBootstrap.nTypefaceFromPath (distinct system font
 // families). Null until the graphics lib loads; the native returns 0 then.
@@ -1813,7 +1813,7 @@ const std::uint64_t g_proc_start_ns = present_now_ns();
 constexpr jint kAclAppUid = 10000;
 std::atomic<jint> g_java_uid{0};
 
-// The density (dpi) acl reports to apps, defaulting to the compositor-derived
+// The density (dpi) a4l reports to apps, defaulting to the compositor-derived
 // svc value (160*scale). Apps choose phone vs tablet layouts from
 // smallestWidthDp = min(w,h)px / density: at density 1.0 a 1280x800 window is
 // 800dp = XLARGE/tablet (Telegram shows a centered multi-pane intro whose
@@ -2157,7 +2157,7 @@ struct KeyWindow {
 // enable — which is what makes the compositor show its on-screen keyboard — and
 // a disable when focus leaves text. This mirrors a real app's
 // InputMethodManager show/hide, driven by actual view focus (the AOSP IMM
-// requestImeShow gate does not function on acl's hollow ViewRootImpl, so acl
+// requestImeShow gate does not function on a4l's hollow ViewRootImpl, so a4l
 // drives it from focus directly).
 void present_sync_ime_focus(PresentSession* s) {
   JNIEnv* env = present_env(s);
@@ -2330,7 +2330,7 @@ bool present_try_delete_surrounding(PresentSession* s,
 }
 
 // Extend (or start) the focused editor's selection by one unit in `keycode`'s
-// direction, via the InputConnection (getExtractedText -> setSelection). acl
+// direction, via the InputConnection (getExtractedText -> setSelection). a4l
 // needs this because the standard TextView key path is inert on host:
 // KeyCharacterMap.getKeyboardType() is 0 there, so TextKeyListener picks
 // NullKeyListener and never records the shift
@@ -2489,7 +2489,7 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
       s->sel_anchor = -1;
     }  // tap starts a fresh caret
     // Input-latency probe: stamp the first input (Down/Move) not yet reflected
-    // in a present; the next present measures acl's internal input->present
+    // in a present; the next present measures a4l's internal input->present
     // latency (see present_submit). Down=0 Move=2.
     if ((action == 0 || action == 2) && !s->in_pending) {
       s->in_ts = present_now_ns();
@@ -2582,7 +2582,7 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
     // Printable key press -> commit the character to the focused editor's
     // InputConnection (the same path the compositor IME uses), keyed off the
     // xkb keysym. This works without a loadable KeyCharacterMap (a hardware
-    // KeyEvent's getUnicodeChar() returns 0 on acl's host, so the raw-key path
+    // KeyEvent's getUnicodeChar() returns 0 on a4l's host, so the raw-key path
     // inserts nothing). Editing/function keys (Enter, Backspace, arrows) fall
     // through to KeyEvent dispatch below, which handles them via onKeyDown (no
     // char needed).
@@ -2643,10 +2643,10 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
                      ty);
       return;  // consume the arrow
     }
-    // KEYCODE_BACK: acl drives the system back action itself
+    // KEYCODE_BACK: a4l drives the system back action itself
     // (HostBootstrap.dispatchBack -> top activity onBackPressed -> app
     // interception or finish() -> Activity task-stack pop). The raw-key onKeyUp
-    // back-tracking doesn't carry through acl's direct dispatch, so route it
+    // back-tracking doesn't carry through a4l's direct dispatch, so route it
     // here on the press and consume both edges rather than dispatching BACK as
     // a plain KeyEvent.
     if (keycode == 4) {
@@ -2944,7 +2944,7 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
   std::string a = to_utf8(appId);
   // ACL_APP_ID overrides the xdg_toplevel app_id — diagnostic for whether
   // gnome-shell gates its OSK on the focused window being a tracked application
-  // (a real .desktop app_id) vs acl's package.
+  // (a real .desktop app_id) vs a4l's package.
   if (const char* e = std::getenv("ACL_APP_ID"); e != nullptr && *e != '\0')
     a = e;
 
@@ -3072,7 +3072,7 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
       // immediately AND Compose's RenderNode layers replay through it.
       set_present(ch);
     }
-    // Register acl's bionic-%fs RunScope wrappers for the WebView AwDrawFn
+    // Register a4l's bionic-%fs RunScope wrappers for the WebView AwDrawFn
     // Vulkan functor into graphics_jni (webview_functor.cpp), so its SkDrawable
     // can drive Chromium's init_vk/draw_vk/ post_draw_vk. Once per process;
     // graphics_jni is loaded by here.
@@ -3209,7 +3209,7 @@ void JNICALL PresentDriver_nSetClipboard(JNIEnv* env,
 // false) rather than replayed from cache. Set by nPulseForceRecord on an
 // activity transition (a pop/restore brings back a fully laid-out decor whose
 // content RenderNodes still hold the display lists from before it was
-// backgrounded; acl's default cache path never re- traverses them, so the
+// backgrounded; a4l's default cache path never re- traverses them, so the
 // content draws stale/empty until it is force-recorded once). A short pulse
 // refreshes the tree at the transition and then returns to the cheap cache
 // path. Cross-thread: set on the main thread (restoreDecor), read/decremented
@@ -3638,7 +3638,7 @@ static bool present_submit(PresentSession* s,
     log::i(kTag, "present_submit: frame {} slot {} fd {}", s->frames, slot,
            f.fd);
   // Jank probe (ACL_FRAME_STATS): present-to-present INTERVALS are the
-  // smoothness signal — a scroll is smooth only if acl hits every vsync. Every
+  // smoothness signal — a scroll is smooth only if a4l hits every vsync. Every
   // 120 presents, report p50/p99/max interval and the count over 1.5x the
   // refresh period (a missed vsync = a dropped frame). Refresh comes from the
   // real wp_presentation feedback (s->pf_refresh_ns); 60Hz assumed until it
@@ -3674,7 +3674,7 @@ static bool present_submit(PresentSession* s,
       }
     }
     // Input->present latency: wall time and frame-lag from an input event to
-    // the present that reflects it. Measures acl's INTERNAL response (dispatch
+    // the present that reflects it. Measures a4l's INTERNAL response (dispatch
     // + record + raster + submit + pipeline depth); it excludes compositor
     // transport, vsync-arrival quantization, and scanout, so it's a lower bound
     // on finger-to-photons. frame_lag=0 => same-tick (immediate mode); 1 => one
@@ -4064,7 +4064,7 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
   // list across a navigation/content change — its drawables still reference the
   // OLD children, so a navigated-to or settled screen (forkyz's Settings/Help,
   // a Dialog/Popup) paints blank. Re-recording the whole tree every frame keeps
-  // it fresh. acl already re-draws every frame, so this trades CPU for correct
+  // it fresh. a4l already re-draws every frame, so this trades CPU for correct
   // rendering; the present-root is exempt.
   //
   // ACL_FORCE_RECORD=0 turns it off. It is not free: it invalidates EVERY
@@ -4084,7 +4084,7 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
   // main content by default (the cache + the live walk are correct and fast);
   // ACL_FORCE_RECORD=1 reinstates the old re-record-everything path as a
   // fallback. The overlay pass still force-records (below) because a
-  // Dialog/Popup is a SEPARATE composition acl doesn't recompose, so its layers
+  // Dialog/Popup is a SEPARATE composition a4l doesn't recompose, so its layers
   // must be re-recorded to pick up content produced after the initial (empty)
   // compose.
   static const bool force_record_on = [] {
@@ -4242,7 +4242,7 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
   const std::uint64_t rep_pre_overlay =
       ov_diag && recstats0 ? (recstats0() & 0xfffff) : 0;
   // Force-record the overlay layers only: a Dialog/Popup is a separate
-  // composition acl doesn't recompose, so its RenderNodes must re-record each
+  // composition a4l doesn't recompose, so its RenderNodes must re-record each
   // frame to reflect content produced after the initial (empty) compose. The
   // main content, already drawn above with caching, is unaffected.
   if (force_record != nullptr)
@@ -4282,7 +4282,7 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
     const std::uint64_t rs = recstats ? recstats() : 0;
     // Draw wall time separates "the tree is expensive to record" from "the loop
     // is not ticking": both look like a frozen window, and only the first is
-    // acl's re-record cost.
+    // a4l's re-record cost.
     const auto draw_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                              std::chrono::steady_clock::now() - draw_t0)
                              .count();
@@ -4589,7 +4589,7 @@ void attach_view_to_gl_session(JNIEnv* env,
 // ── GL present (Flutter / SurfaceView): Looper-driven, but Mesa renders +
 // commits the toplevel ── Same Looper model as nOpen (reuses
 // nFd/nDispatch/nRepeatFd/nDispatchRepeat) but with NO Skia presenter and NO
-// nTraverse: acl builds the GL device on the toplevel wl_surface, injects the
+// nTraverse: a4l builds the GL device on the toplevel wl_surface, injects the
 // SurfaceView's Surface (Flutter's raster thread renders + eglSwapBuffers
 // there), and clocks the real Choreographer's vsync from a timerfd — each tick
 // armed with wp_presentation feedback so frame_time_ns() tracks Mesa's commits
@@ -4724,7 +4724,7 @@ void JNICALL PresentDriver_nGlClose(JNIEnv* env, jclass, jlong sp) {
   delete s;
 }
 
-// Bridge the calling thread's NDK ALooper into acl's Java Looper
+// Bridge the calling thread's NDK ALooper into a4l's Java Looper
 // (acl::ndk::main_looper_bridge_*). Thread-scoped, no PresentSession: they act
 // on the caller's looper, which in runGl is the app main thread — where
 // Flutter's merged platform+UI task runner registers its frame timer.
@@ -4896,10 +4896,10 @@ class JniVm : public Vm {
   // and setting jvm_. Implemented per backend.
   virtual Error create_java_vm(JNIEnv*& env) = 0;
 
-  // Bind the android.* native methods. Default: acl's C++ framework natives
+  // Bind the android.* native methods. Default: a4l's C++ framework natives
   // (the shim floor). ArtVm can instead register the real framework natives
   // from a host libandroid_runtime (ADR-0008) — the two are alternatives, not
-  // stacked (acl's shims target the shim classes and would mis-bind against the
+  // stacked (a4l's shims target the shim classes and would mis-bind against the
   // real framework).
   virtual void register_natives(JNIEnv* env) {
     register_framework_natives(env);
@@ -5161,7 +5161,7 @@ class JniVm : public Vm {
 
   // Host ART: give the Activity a real app Context (its package +
   // resources.arsc) and attach it (mBase + mActivityInfo + PhoneWindow), via
-  // acl's runtime bootstrap. No-op on the shim path (HostBootstrap absent) or
+  // a4l's runtime bootstrap. No-op on the shim path (HostBootstrap absent) or
   // if the app class/resources aren't available.
   void attach_app_context(jobject activity) {
     jclass boot = env_->FindClass("org/acl/internal/HostBootstrap");
@@ -5625,7 +5625,7 @@ class JniVm : public Vm {
 
   // Looper-driven GL present (Flutter): hand the decor to PresentDriver.runGl,
   // which runs Looper.loop() so the real Choreographer dispatches Flutter's
-  // vsync callbacks (clocked by a wp_presentation-armed timerfd), while acl
+  // vsync callbacks (clocked by a wp_presentation-armed timerfd), while a4l
   // builds the GL device + injects the Surface natively. Returns false if runGl
   // is unavailable (JVM backend / no PresentDriver) so the caller can fall back
   // to the self-rendering external loop.
@@ -5678,7 +5678,7 @@ class JniVm : public Vm {
   }
 
   // Present a GLSurfaceView app (Stage 3). The app's OWN GLThread renders GL;
-  // acl creates the toplevel wl_surface + a wayland GL device on it (the
+  // a4l creates the toplevel wl_surface + a wayland GL device on it (the
   // toplevel IS the GL surface, fullscreen first cut), injects a Surface into
   // the SurfaceView so the GLThread unblocks, and pumps wl events while the app
   // renders + eglSwapBuffers on its thread.
@@ -5751,7 +5751,7 @@ class JniVm : public Vm {
       }
       return true;
     };
-    // No render hook -> external mode: the app's GLThread renders + swaps; acl
+    // No render hook -> external mode: the app's GLThread renders + swaps; a4l
     // pumps events.
     hooks.teardown = [] {
       std::lock_guard<std::mutex> lk(g_gl_session.mtx);
@@ -5832,7 +5832,7 @@ class JniVm : public Vm {
                           // the entry decor
     }
     jclass acls = env_->GetObjectClass(activity);
-    // Fall back to the entry activity's decor: acl's helper (view-host demo)
+    // Fall back to the entry activity's decor: a4l's helper (view-host demo)
     // first, then the standard activity.getWindow().getDecorView().
     if (view == nullptr) {
       if (jmethodID gcv = env_->GetMethodID(acls, "aclContentView",
@@ -5987,7 +5987,7 @@ class JniVm : public Vm {
                                         // unimplemented Canvas native)
             env_->ExceptionClear();
           }
-          // aclDescribe is a debug aid on acl's Bitmap shim; the real
+          // aclDescribe is a debug aid on a4l's Bitmap shim; the real
           // framework's Bitmap has no such method, so this lookup legitimately
           // fails there — clear it, or the pending NoSuchMethodError trips
           // ART's next "No pending exception expected" check.
@@ -6048,7 +6048,7 @@ class JniVm : public Vm {
     jmethodID ptr_m = env_->GetMethodID(bmp_cls, "aclPtr", "()J");
     env_->DeleteLocalRef(bmp_cls);
     if (ptr_m == nullptr) {
-      // aclPtr() is acl's Bitmap SHIM handing back the gfx::Surface the View
+      // aclPtr() is a4l's Bitmap SHIM handing back the gfx::Surface the View
       // drew into, which this loop blits from. The REAL android.graphics.Bitmap
       // has no such method, so this shm path cannot serve a real app — it is
       // the shim/demo path.
@@ -6404,7 +6404,7 @@ class JniVm : public Vm {
     if (boot_cls == nullptr)
       clear_exception();
 
-    // Optional Choreographer pump (acl's shim exposes aclDoFrame). On host ART
+    // Optional Choreographer pump (a4l's shim exposes aclDoFrame). On host ART
     // the REAL Choreographer is present: its getInstance() needs a vsync native
     // (DisplayEventReceiver) and has no aclDoFrame — so tolerate both (clear
     // the exception, skip it). The loop still re-draws the View each vsync
@@ -7428,7 +7428,7 @@ class ArtVm final : public JniVm {
     }
 
     // Core boot classpath (java.* + a few libs), in ART image order. ART loads
-    // these DEX jars natively. config_.boot_classpath (acl's android.jar stubs,
+    // these DEX jars natively. config_.boot_classpath (a4l's android.jar stubs,
     // for the JVM backend) does not apply here — the real framework is an M3
     // boot image.
     struct BcpJar {
@@ -7473,7 +7473,7 @@ class ArtVm final : public JniVm {
       // not resolve, and the first thing that fails is the APP's own Activity —
       // "could not load class com.example.MainActivity: ClassNotFoundException"
       // — which points at the app rather than at the missing framework, and
-      // costs an hour to see through. acl's staged framework
+      // costs an hour to see through. a4l's staged framework
       // (config_.boot_classpath) is .class files + android.jar: that is what
       // the JVM backend eats, but ART reads only DEX, so it is not usable here
       // and is NOT what ART is booting with.
@@ -7492,7 +7492,7 @@ class ArtVm final : public JniVm {
                  ? ""
                  : (" (" + join(config_.boot_classpath, ':') + ")"));
     }
-    // acl's host-ART runtime bootstrap DEX (org.acl.internal.HostBootstrap):
+    // a4l's host-ART runtime bootstrap DEX (org.acl.internal.HostBootstrap):
     // the framework environment (main Looper, no-Binder ServiceManager, minimal
     // Context) an app expects the runtime to provide. Injected ahead of the app
     // so a pure app needs no setup.
@@ -7511,7 +7511,7 @@ class ArtVm final : public JniVm {
     // measured ~23x on hot compute vs the interpreter (jitbench: 44ms vs
     // 1039ms). JIT is now the DEFAULT. It was previously blocked because JIT-
     // compiled code uses implicit null-check SIGSEGVs that the interpreter
-    // never emits, and acl's signal shim mis-swapped ART's own worker/JIT/app
+    // never emits, and a4l's signal shim mis-swapped ART's own worker/JIT/app
     // threads to the "null-ART" %fs (they're glibc but never crossed the bionic
     // boundary, so absent from the pairing table), making ART's fault handler
     // read a null Thread and re-enter fatally. Fixed in
@@ -7545,11 +7545,11 @@ class ArtVm final : public JniVm {
     option_strings.push_back("-Djava.class.path=" + join(cp, ':'));
     // Where System.loadLibrary resolves native libs not found in a
     // classloader's own nativeLibraryDir. Two sources, in priority order:
-    //  - ACL_ART_LIBPATH: acl's supplemental libs (libsoundpool.so — the
+    //  - ACL_ART_LIBPATH: a4l's supplemental libs (libsoundpool.so — the
     //  android.media.SoundPool
     //    <clinit> loadLibrary("soundpool") — and any future supplemental .so).
     //  - ACL_BIONIC_SYSROOT: the staged bionic sysroot, home of the system NDK
-    //  libs acl provides
+    //  libs a4l provides
     //    (libandroid.so, liblog.so, ...). An app that calls
     //    System.loadLibrary("android") directly from Java — e.g. via ReLinker
     //    inside an androidx.startup Initializer — resolves it here; without it
@@ -7649,9 +7649,9 @@ class ArtVm final : public JniVm {
   // libandroid_runtime so android.* natives (SystemProperties, Parcel,
   // resources, …) execute. Opt-in via ACL_ART_NATIVE, and only meaningful with
   // the real framework (framework-minus-apex) on the classpath so each
-  // register_*'s FindClass resolves. Without it, fall back to acl's shim
+  // register_*'s FindClass resolves. Without it, fall back to a4l's shim
   // natives (the M2/M3 path). The host lib strips AndroidRuntime::startReg, but
-  // the per-component register_android_*(env) functions are exported, so acl
+  // the per-component register_android_*(env) functions are exported, so a4l
   // calls a curated set of the pure-framework ones directly (no
   // AndroidRuntime/gCurRuntime dependency).
   void register_natives(JNIEnv* env) override {
@@ -7762,7 +7762,7 @@ class ArtVm final : public JniVm {
            ok, unavailable);
     // MotionEvent.transform(Matrix) / applyTransform(Matrix). The framework's
     // natives read the Matrix through libhwui's accessor, whose field id is
-    // set by libhwui's own Matrix registration; acl registers its own
+    // set by libhwui's own Matrix registration; a4l registers its own
     // android.graphics natives, so that id is null and the call aborts the
     // VM. ViewGroup transforms the event whenever it dispatches to a child
     // that was translated, scaled or rotated. Do the same work here: read the
@@ -7788,7 +7788,7 @@ class ArtVm final : public JniVm {
                 return;
               // Looked up at the first call, from the Matrix in hand: asking
               // for it at registration would initialize android.graphics.Matrix
-              // before acl's graphics natives exist, and fail its <clinit>.
+              // before a4l's graphics natives exist, and fail its <clinit>.
               if (s_get_values == nullptr) {
                 jclass mcls = e->GetObjectClass(matrix);
                 s_get_values = e->GetMethodID(mcls, "getValues", "([F)V");
@@ -7832,7 +7832,7 @@ class ArtVm final : public JniVm {
     }
     // Parcel.writeStrongBinder / readStrongBinder. The framework's natives
     // tell a Java Binder from a proxy with class ids its Binder registration
-    // sets; acl has no Binder and does not run that registration, so a write
+    // sets; a4l has no Binder and does not run that registration, so a write
     // of any IBinder aborts the VM. A Parcel here never leaves the process:
     // write a handle that HostBootstrap keeps for the object, and read the
     // object back from the handle. A PendingIntent in a Notification or a
@@ -7913,13 +7913,13 @@ class ArtVm final : public JniVm {
         env->DeleteLocalRef(parcel);
     }
     // libandroid_runtime's host build omits graphics-buffer natives, so supply
-    // acl's (the vendored android.hardware.HardwareBuffer's native underside
+    // a4l's (the vendored android.hardware.HardwareBuffer's native underside
     // over a gbm dma-buf — Flutter external textures).
     register_acl_supplemental_natives(env);
     route_displaced_android_log(env);
     // Override InputEventReceiver.nativeDispose. The real one (just registered
     // above) destructs NativeInputEventReceiver, whose destructor calls
-    // AndroidRuntime::getJNIEnv() — null on acl (we run the JNI Invocation API
+    // AndroidRuntime::getJNIEnv() — null on a4l (we run the JNI Invocation API
     // directly, never AndroidRuntime::startVm, so its mJavaVM is null) →
     // SIGSEGV on any window/overlay teardown (dismissing a Dialog/Popup/menu).
     // No-op it: the small native receiver + its InputChannel leak per torn-down
@@ -8068,7 +8068,7 @@ class ArtVm final : public JniVm {
     // AudioProductStrategy.getAudioProductStrategies(). That native lists the
     // vendor audio-policy engine's product strategies; the host
     // libandroid_runtime (no audio HAL / policy config) does not register it,
-    // so the UnsatisfiedLinkError takes the media session down with it. acl has
+    // so the UnsatisfiedLinkError takes the media session down with it. a4l has
     // no audio policy engine, so the truthful answer is "no strategies": report
     // AudioSystem.SUCCESS and leave the caller's ArrayList empty.
     // AudioAttributes then falls through to the platform's own legacy stream ->
@@ -8092,8 +8092,8 @@ class ArtVm final : public JniVm {
     if (env->ExceptionCheck() == JNI_TRUE)
       env->ExceptionClear();
     // ExoPlayer/video_player call Surface.isValid()/release() on the output
-    // Surface (acl's ImageReader producer Surface, mNativeObject = ReaderCtx).
-    // Surface(long) is pure-Java on acl, so these natives are otherwise absent;
+    // Surface (a4l's ImageReader producer Surface, mNativeObject = ReaderCtx).
+    // Surface(long) is pure-Java on a4l, so these natives are otherwise absent;
     // an unbound nativeIsValid kills the ExoPlayer:Playback thread. A non-null
     // handle is valid; release is a no-op (the ImageReader owns the buffers).
     if (jclass sf = find_class_optional(env, "android/view/Surface")) {
@@ -8105,7 +8105,7 @@ class ArtVm final : public JniVm {
           {const_cast<char*>("nativeRelease"), const_cast<char*>("(J)V"),
            reinterpret_cast<void*>(+[](JNIEnv*, jclass, jlong) {})},
           // ExoPlayer's VideoFrameReleaseHelper hints the display frame rate;
-          // acl presents on wp_presentation, so accept + ignore it (0 =
+          // a4l presents on wp_presentation, so accept + ignore it (0 =
           // NO_ERROR).
           {const_cast<char*>("nativeSetFrameRate"),
            const_cast<char*>("(JFII)I"),
@@ -8168,9 +8168,9 @@ class ArtVm final : public JniVm {
       env->ExceptionClear();
     // android.graphics.HardwareRendererObserver — Chromium WebView's AwContents
     // attaches a frame-metrics observer (FrameMetrics), whose natives live in
-    // libhwui (dropped by acl). Unbound, nCreateObserver throws
+    // libhwui (dropped by a4l). Unbound, nCreateObserver throws
     // UnsatisfiedLinkError and AwContents.<init> fails -> WebView inflation
-    // fails. acl has no hwui frame timeline: hand back an observer handle and
+    // fails. a4l has no hwui frame timeline: hand back an observer handle and
     // report "no frame data" (nGetNextBuffer=-1).
     //
     // The handle MUST be a real object, not a dummy sentinel:
@@ -8216,7 +8216,7 @@ class ArtVm final : public JniVm {
     // UnsatisfiedLinkError aborts dispatchAttachedToWindow — leaving the WHOLE
     // view tree (incl. the WebView) not-attached-to-window, which forces
     // WebView into the software draw path (its OnDrawHardware gate is
-    // `is_hardware_accelerated && attached_to_window()`). No-op them: acl has
+    // `is_hardware_accelerated && attached_to_window()`). No-op them: a4l has
     // no hwui frame timeline to observe, and the observer object is inert.
     if (jclass hr =
             find_class_optional(env, "android/graphics/HardwareRenderer")) {
@@ -8298,7 +8298,7 @@ class ArtVm final : public JniVm {
            const_cast<char*>("(Ljava/util/ArrayList;[I)I"),
            reinterpret_cast<void*>(empty_ports)},
           // AudioManager.isWiredHeadsetOn / isBluetoothA2dpOn ask per device
-          // type. acl plays through the host's default sink and tracks no
+          // type. a4l plays through the host's default sink and tracks no
           // headset or Bluetooth device: DEVICE_STATE_UNAVAILABLE (0).
           {const_cast<char*>("getDeviceConnectionState"),
            const_cast<char*>("(ILjava/lang/String;)I"),
@@ -8336,7 +8336,7 @@ class ArtVm final : public JniVm {
         env->ExceptionClear();
       env->DeleteLocalRef(boot);
     }
-    // Bind android.net.ConnectivityManager (acl clean-room shim on the boot
+    // Bind android.net.ConnectivityManager (a4l clean-room shim on the boot
     // classpath) to the svc/net host connectivity backend
     // (systemd-networkd/NetworkManager/ConnMan). This and the bindings below
     // are made without sdbus-c++ too; the backends are then their offline
@@ -8451,7 +8451,7 @@ class ArtVm final : public JniVm {
       log::w(kTag, "time zone: cannot watch the host's; the app keeps {}", tz);
   }
 
-  // Run acl's host-ART runtime bootstrap (org.acl.internal.HostBootstrap.init)
+  // Run a4l's host-ART runtime bootstrap (org.acl.internal.HostBootstrap.init)
   // if injected on the classpath: prepare the main Looper (any Activity/Handler
   // needs it) and seed a no-Binder ServiceManager. Runs on EVERY host-ART boot,
   // before app code, so the normal launcher-Activity flow (not just the
@@ -8471,13 +8471,13 @@ class ArtVm final : public JniVm {
              "host bootstrap: main Looper + no-Binder ServiceManager ready");
       return;
     }
-    // No acl helper on the classpath means the REAL framework boot classpath
+    // No a4l helper on the classpath means the REAL framework boot classpath
     // (P2.2/ADR-0008), where org.acl.internal.* legitimately does not exist.
     // The main Looper still has to be prepared — an Activity constructs
     // Handlers, and without it the app dies on "Can't create handler inside
     // thread ... that has not called Looper.prepare()" before reaching
     // onCreate. The framework prepares it itself on device
-    // (ActivityThread.main); here acl is the one standing in for
+    // (ActivityThread.main); here a4l is the one standing in for
     // ActivityThread, so call the framework's own entry point.
     jclass looper = find_class_optional(env, "android/os/Looper");
     if (looper == nullptr)
@@ -8511,7 +8511,7 @@ class ArtVm final : public JniVm {
     env->DeleteLocalRef(looper);
   }
 
-  // acl has no Binder (ADR-3): stub the ServiceManager entry point so the
+  // a4l has no Binder (ADR-3): stub the ServiceManager entry point so the
   // framework's Binder path degrades gracefully instead of crashing with
   // UnsatisfiedLinkError. BinderInternal.getContextObject() → null makes
   // ServiceManager.getService() return null, and framework callers
@@ -8529,7 +8529,7 @@ class ArtVm final : public JniVm {
   // default runs keep ART's own nativeLoad. See ndk_native_load above +
   // docs/ndk-scope.md.
   // Without the bionic loader ART keeps its own nativeLoad, except that the
-  // media classes still need the natives acl has in place of libmedia_jni.
+  // media classes still need the natives a4l has in place of libmedia_jni.
   // JVM_NativeLoad is what ART's nativeLoad calls; with no such symbol
   // nothing is changed.
   void register_supplement_native_load(JNIEnv* env) {
@@ -8752,7 +8752,7 @@ class ArtVm final : public JniVm {
           // UnsatisfiedLinkError and their thread dies — GMS Measurement
           // (Firebase Analytics) spawns a pool that all died this way, churning
           // worker threads during startup. Return THREAD_PRIORITY_DEFAULT (0),
-          // consistent with the no-op setter (acl doesn't reprioritize app
+          // consistent with the no-op setter (a4l doesn't reprioritize app
           // threads).
           {const_cast<char*>("getThreadPriority"), const_cast<char*>("(I)I"),
            reinterpret_cast<void*>(
@@ -8771,11 +8771,11 @@ class ArtVm final : public JniVm {
            "Binder, ADR-3)");
   }
 
-  // P2.4/V3 (render): load acl's own android.graphics natives
+  // P2.4/V3 (render): load a4l's own android.graphics natives
   // (libacl_graphics_jni, built by Soong against Android's host libskia) and
   // register them. Unlike the host libandroid_runtime graphics umbrella (whose
   // layoutlib build compiles @CriticalNative natives with the wrong (env,clazz)
-  // signature → ABI crash), acl's natives use the DEVICE convention, matching
+  // signature → ABI crash), a4l's natives use the DEVICE convention, matching
   // the framework's @CriticalNative that host ART honors. So real
   // android.graphics.Bitmap/Canvas/Paint execute on our (Android's) Skia.
   // Opt-in via ACL_ART_GRAPHICS_LIB (path to libacl_graphics_jni.so);
@@ -8825,7 +8825,7 @@ class ArtVm final : public JniVm {
 #endif
     // AssetManager.openFd: the host/layoutlib libandroid_runtime stubs
     // nativeOpenAssetFd/ nativeOpenNonAssetFd ("Implement me"). Override them
-    // with acl's real impl (same libandroidfw this lib links) so openFd returns
+    // with a4l's real impl (same libandroidfw this lib links) so openFd returns
     // a real fd — libGDX Pixmap length()/AssetFileDescriptor,
     // SoundPool/MediaPlayer AssetFileDescriptor sources, etc.
     if (auto reg_fd = reinterpret_cast<jint (*)(JNIEnv*)>(
@@ -8874,10 +8874,10 @@ class ArtVm final : public JniVm {
     graphics_view_demo(env);
   }
 
-  // GLSurfaceView Stage 2b: load acl's android.opengl.GLES20/GLES30 natives
+  // GLSurfaceView Stage 2b: load a4l's android.opengl.GLES20/GLES30 natives
   // (libacl_gles_jni, AOSP's glgen passthrough built by Soong) and register
   // them onto the framework classes. The gl* calls bind to the host Mesa
-  // libGLESv2 acl already loads (RTLD_GLOBAL via gfx/gl_egl) — the same GL
+  // libGLESv2 a4l already loads (RTLD_GLOBAL via gfx/gl_egl) — the same GL
   // context the EGLImpl JNI makes current. Opt-in via ACL_ART_GLES_LIB (path to
   // libacl_gles_jni.so); best-effort. A GLSurfaceView app's GLThread issues
   // these once it has an EGL context+surface
@@ -8970,7 +8970,7 @@ class ArtVm final : public JniVm {
       if (std::this_thread::get_id() != g_gl_main_thread) {
         std::unique_lock<std::mutex> lk(g_gl_session.mtx);
         // Wake as soon as EITHER a GLSurfaceView session is published (ready)
-        // OR acl commits to Skia present (no_gl_session) — the latter means no
+        // OR a4l commits to Skia present (no_gl_session) — the latter means no
         // session is coming, so a TextureView producer stops waiting and takes
         // the gbm fallback below instead of blocking the full 10s.
         g_gl_session.cv.wait_for(lk, std::chrono::seconds(10), [] {
@@ -9146,7 +9146,7 @@ class ArtVm final : public JniVm {
              "video)");
 
     // Phase 3: back the app's NATIVE EGL (Flutter/Impeller, via the bionic
-    // libEGL forwarders) with the SAME GL session as egl10 — acl's wl_display
+    // libEGL forwarders) with the SAME GL session as egl10 — a4l's wl_display
     // device + the app's wl_surface. Mirrors the two hooks above; runs under
     // the GL donor %fs, so the callbacks stay lock-light and TLS-free.
     acl::ndk::NativeGlHooks nhooks;
@@ -9173,7 +9173,7 @@ class ArtVm final : public JniVm {
       }
       // The newer Flutter engine builds its GL environment AND rendering
       // surface SYNCHRONOUSLY on its raster thread DURING onCreate, while the
-      // app main thread is blocked in the engine ctor — before acl's
+      // app main thread is blocked in the engine ctor — before a4l's
       // post-onCreate nGlOpen would publish the session. Blocking here then
       // deadlocks (the main thread can't reach nGlOpen). Since get_display is
       // only ever called by a native-EGL (Flutter) app, create the full wayland
@@ -9225,7 +9225,7 @@ class ArtVm final : public JniVm {
       }
       // Impeller recreates its onscreen surface on each SurfaceHolder callback
       // (surfaceCreated then surfaceChanged), destroying the prior EGLSurface
-      // (eglDestroySurface -> Mesa) in between. acl has a SINGLE toplevel
+      // (eglDestroySurface -> Mesa) in between. a4l has a SINGLE toplevel
       // wl_surface, and a wl_surface can back only one wl_egl_window at a time:
       // creating the new window while the old one still wraps the toplevel
       // yields a surface Mesa then rejects (eglMakeCurrent -> EGL_BAD_SURFACE).
@@ -9338,9 +9338,9 @@ class ArtVm final : public JniVm {
 
   // App path (GPU): host a REAL android.view.View and present it GPU-native.
   // The app provides ONLY a View subclass (ACL_ART_VIEW_HOST) — like a real
-  // app's custom View. acl's runtime bootstrap (org.acl.internal.HostBootstrap)
+  // app's custom View. a4l's runtime bootstrap (org.acl.internal.HostBootstrap)
   // supplies the framework environment (main Looper, no-Binder ServiceManager,
-  // minimal Context); acl constructs the View, measures/lays it out, and drives
+  // minimal Context); a4l constructs the View, measures/lays it out, and drives
   // it through the Ganesh Vulkan present loop (begin_frame → View.draw on the
   // GPU Canvas → end_frame → tiled dma-buf → Wayland). No software path.
   void graphics_view_demo([[maybe_unused]] JNIEnv* env) {
@@ -9996,7 +9996,7 @@ class ArtVm final : public JniVm {
 
     // S4a: GPU-native zero-copy path. libacl_graphics_jni renders the scene
     // with Android's Skia Ganesh Vulkan STRAIGHT into a modifier-tiled dma-buf
-    // VkImage (no CPU upload); acl presents the exported fd. Gated by
+    // VkImage (no CPU upload); a4l presents the exported fd. Gated by
     // ACL_ART_GRAPHICS_GPU.
     if (const char* gpu = std::getenv("ACL_ART_GRAPHICS_GPU");
         gpu != nullptr && *gpu != '\0') {
@@ -10115,7 +10115,7 @@ class ArtVm final : public JniVm {
   // AssetManager hardcodes
   // FRAMEWORK_APK_PATH=/system/framework/framework-res.apk with no override,
   // but its createSystemAssetsInZygoteLocked(reinit, path) is public and sets
-  // sSystem — so acl pre-populates from a real path (ACL_ART_FRAMEWORK_RES)
+  // sSystem — so a4l pre-populates from a real path (ACL_ART_FRAMEWORK_RES)
   // before getSystem() runs.
   void load_system_resources(JNIEnv* env) {
     const char* res = std::getenv("ACL_ART_FRAMEWORK_RES");
@@ -10148,7 +10148,7 @@ class ArtVm final : public JniVm {
   // initialize. Many framework static initializers read system properties and
   // crash on empty values (e.g. android.os.Build.<clinit> indexes
   // ro.product.cpu.abilist* — a length-0 array without these). On host,
-  // properties are an in-process map that SystemProperties.set writes, so acl
+  // properties are an in-process map that SystemProperties.set writes, so a4l
   // seeds the essential set. Done after the SystemProperties native is
   // registered above; values are placeholders, not a claim of a real device.
   // An app's native code is given the same table

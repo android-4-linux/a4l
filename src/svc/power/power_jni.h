@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.PowerBridge to the
+// Provenance: a4l native seam binding org.acl.internal.PowerBridge to the
 // svc/power host session/power backend (systemd-logind + power-profiles +
 // thermal sysfs). No GPL-3.0 sources.
 #ifndef ACL_SVC_POWER_POWER_JNI_H
@@ -13,7 +13,7 @@ namespace acl::power {
 // org.acl.internal.PowerBridge (nSnapshot / nAcquireWakeLock /
 // nReleaseWakeLock). Best-effort: on any failure the class keeps no native and
 // PowerBridge falls back to awake defaults. Safe to call once at host-ART boot,
-// after the acl boot classpath is up.
+// after the a4l boot classpath is up.
 void register_power_natives(JNIEnv* env);
 
 }  // namespace acl::power

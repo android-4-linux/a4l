@@ -5,7 +5,7 @@
 // A minimal source-compatible shim for android.media.session.MediaSession
 // (Gate G2.e). A media app creates a session, publishes metadata + playback
 // state, and hands its Token to the framework (setSessionToken). Real controllers
-// connect over Binder; per ADR-3 the acl host reads the session in-process via
+// connect over Binder; per ADR-3 the a4l host reads the session in-process via
 // the Token (acl* accessors, not Android API). The real ctor takes a Context;
 // this shim takes Object until the Context/Service hierarchy is shimmed (the app
 // passes `this`, always assignable to Object). MediaSession.Callback (transport
@@ -39,7 +39,7 @@ public final class MediaSession {
   public Token getSessionToken() { return token; }
   public void release() {}
 
-  // acl host accessors (in-process substitute for the controller connection).
+  // a4l host accessors (in-process substitute for the controller connection).
   public MediaMetadata aclMetadata() { return metadata; }
   public PlaybackState aclPlaybackState() { return playbackState; }
   public boolean aclActive() { return active; }
@@ -52,7 +52,7 @@ public final class MediaSession {
   }
 
   // Transport controls the framework/host invokes; the app overrides what it
-  // handles. In-process the acl media host calls these directly (no Binder).
+  // handles. In-process the a4l media host calls these directly (no Binder).
   public static class Callback {
     public Callback() {}
     public void onPlay() {}

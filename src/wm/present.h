@@ -7,7 +7,7 @@
 
 // The windowing seam: present an acl::gfx::Surface (a software ARGB_8888 frame
 // produced by the View traversal) to a Wayland compositor. This is the narrow,
-// wcs-free boundary the rest of acl sees; the wcs/CRTP/xdg-shell machinery
+// wcs-free boundary the rest of a4l sees; the wcs/CRTP/xdg-shell machinery
 // lives entirely in wayland_presenter.cpp and is compiled only when wcs +
 // wayland-client are available (ACL_HAVE_WCS). Without them, present_surface()
 // reports the gap via the stub. Continuous presentation (Choreographer on
@@ -312,7 +312,7 @@ class IPresenter {
   // ── GL mode (Mesa owns buffers/commit)
   // ────────────────────────────────────────────── For a native-GL app
   // (Flutter), Mesa renders + commits the toplevel wl_surface itself (inside
-  // eglSwapBuffers), so acl allocates no dma-buf and never calls submit(). acl
+  // eglSwapBuffers), so a4l allocates no dma-buf and never calls submit(). a4l
   // still owns the Looper (fd()/dispatch()) and the vsync clock: it hands out
   // the raw wl_display + wl_surface to build the GL device on, arms
   // wp_presentation feedback for Mesa's commits (so frame_time_ns() tracks
@@ -439,13 +439,13 @@ std::unique_ptr<IPresenter> presenter_open(int width,
 // ── Externally-rendered (GL / Mesa-owned) present
 // ─────────────────────────────────── The GLSurfaceView path: an app's GLThread
 // renders with host Mesa (EGL_PLATFORM_WAYLAND) straight into the toplevel's
-// wl_surface, so Mesa — not acl — owns buffer allocation, attach, commit and
+// wl_surface, so Mesa — not a4l — owns buffer allocation, attach, commit and
 // the vsync throttle (all inside eglSwapBuffers). wm/ only creates the
 // xdg_toplevel role and dispatches events, handing the caller the raw
 // wl_display + wl_surface to build its GL device/window on. This keeps wm/ free
 // of any EGL/GL types.
 struct GlPresentHooks {
-  // Called once after the first xdg configure, with acl's wl_display, the
+  // Called once after the first xdg configure, with a4l's wl_display, the
   // toplevel wl_surface, and the logical size — build the GlDevice/GlWindow
   // here. False aborts.
   std::function<bool(void* wl_display, void* wl_surface, int width, int height)>
@@ -457,7 +457,7 @@ struct GlPresentHooks {
   // Called on a compositor resize (xdg toplevel configure) with the new logical
   // size (may be empty). The caller resizes its wl_egl_window.
   std::function<void(int width, int height)> resize;
-  // Called once when the loop ends, BEFORE acl disconnects the wl_display (may
+  // Called once when the loop ends, BEFORE a4l disconnects the wl_display (may
   // be empty). The caller MUST destroy its GL device/window here: they are EGL
   // objects built on this wl_display, so tearing them down after the display is
   // gone is a use-after-free.

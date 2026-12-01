@@ -21,7 +21,7 @@
 #       b.aclDescribe();      // logs sample pixels
 #     }
 #   }
-# `acl run gfx.apk --framework=<shims>` runs main() (GfxApp is not an Activity ->
+# `a4l run gfx.apk --framework=<shims>` runs main() (GfxApp is not an Activity ->
 # launcher falls back to static main); Canvas/Bitmap natives raster into acl::gfx.
 # Exercises invoke-virtual/range + float args + an int/ref-reused register.
 #

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl spike. No GPL-3.0 sources.
+// Provenance: original a4l spike. No GPL-3.0 sources.
 //
 // Minimal bionic PIE executable. The in-process bootstrap hands this to the
 // linker as the "main executable" so linker_main() completes (it has no

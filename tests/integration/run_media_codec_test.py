@@ -3,9 +3,9 @@
 # decode fixture (tests/fixtures/media_codec/Main.java). Runs through tools/run-apk.sh (the real
 # vendored framework is needed for MediaCodec/ImageReader). No GPL-3.0 sources.
 #
-# End-to-end proof of acl's android.media.MediaCodec native underside ([[flutter-texture-bridge]] M5):
+# End-to-end proof of a4l's android.media.MediaCodec native underside ([[flutter-texture-bridge]] M5):
 # a real MediaCodec (createDecoderByType -> configure(Surface) -> queueInputBuffer -> dequeueOutput ->
-# releaseOutputBuffer(render)) decodes H.264 via acl's zero-copy VAAPI CodecDecoder straight into an
+# releaseOutputBuffer(render)) decodes H.264 via a4l's zero-copy VAAPI CodecDecoder straight into an
 # ImageReader Surface, and the frame is acquired back. This is the decode path video_player_android
 # drives (media3/ExoPlayer -> MediaCodec). SKIPs (exit 77) without ffmpeg, VAAPI/GL, the AOSP
 # toolchain, or the vendored framework.

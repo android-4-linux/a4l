@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl dev tool; prints the svc/storage backend + enumerated
+// Provenance: a4l dev tool; prints the svc/storage backend + enumerated
 // removable volumes. No GPL-3.0 sources.
 //
-// Prints which host storage daemon acl selects and the derived removable
+// Prints which host storage daemon a4l selects and the derived removable
 // StorageVolume list (mount point, label, fs uuid/type), so the UDisks2 ->
 // android.os.storage.StorageVolume mapping can be eyeballed on desktop/device.
 // Plug in a USB stick to see it appear.

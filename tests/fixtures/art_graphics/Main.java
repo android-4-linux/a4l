@@ -5,7 +5,7 @@
 // Probe for the ART graphics native floor (P2.4/V3, ADR-0008): draw with the REAL
 // android.graphics stack on host ART — create an ARGB_8888 Bitmap, a Canvas over it,
 // drawColor + drawRect through a Paint, then read pixels back. This works only because
-// acl registered the host graphics natives (register_android_graphics_classes +
+// a4l registered the host graphics natives (register_android_graphics_classes +
 // SkGraphics::Init, gated by ACL_ART_GRAPHICS). Reached via reflection so the fixture
 // needs no compile-time framework dependency (compiled with a bare javac, no android.jar).
 package com.acl.hello;

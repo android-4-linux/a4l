@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl benchmark fixture. No GPL-3.0 sources.
+// Provenance: original a4l benchmark fixture. No GPL-3.0 sources.
 package com.acl.jitbench;
 
 import android.app.Activity;

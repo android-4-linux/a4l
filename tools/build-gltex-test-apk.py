@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl diagnostic tool; AOSP host toolchain (javac/d8/zipalign,
+# Provenance: original a4l diagnostic tool; AOSP host toolchain (javac/d8/zipalign,
 # Apache-2.0). No GPL-3.0 sources.
 #
 # Build the GL TextureView repro APK (tests/fixtures/gltex_test/MainActivity.java): a full-screen
-# TextureView with a GL producer animating a color cycle + a moving box. Exercises acl's
+# TextureView with a GL producer animating a color cycle + a moving box. Exercises a4l's
 # SurfaceTexture -> present path (the mixed Java-EGL / GL producer bridge) VISIBLY.
 # Run it:  tools/run-apk.sh <out.apk> --present   (with the usual ACL_* GL env)
 #

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: android.bluetooth.le.ScanSettings public surface + Builder (AOSP android.jar api-33
-// stub; Android SDK docs). Boot-classpath shim (the bluetooth LE apex is absent from $BOOT). acl
+// stub; Android SDK docs). Boot-classpath shim (the bluetooth LE apex is absent from $BOOT). a4l
 // does not scan, so the settings are inert — the Builder accepts every configuration call an app
 // makes so it can construct one to hand to the (no-op) scanner. No GPL-3.0 sources.
 package android.bluetooth.le;
 
-/** BLE scan settings. acl ignores them (scanning is a no-op); the Builder is call-compatible. */
+/** BLE scan settings. a4l ignores them (scanning is a no-op); the Builder is call-compatible. */
 public final class ScanSettings {
     public static final int SCAN_MODE_OPPORTUNISTIC = -1;
     public static final int SCAN_MODE_LOW_POWER = 0;

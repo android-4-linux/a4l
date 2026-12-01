@@ -41,8 +41,8 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * acl's stand-in for the Android Keystore JCE provider. A device backs "AndroidKeyStore" with
- * secure hardware (keystore2/Keymaster) and non-exportable keys; acl has no such hardware, so this
+ * a4l's stand-in for the Android Keystore JCE provider. A device backs "AndroidKeyStore" with
+ * secure hardware (keystore2/Keymaster) and non-exportable keys; a4l has no such hardware, so this
  * provider generates REAL keys with the default JCA provider (conscrypt) and persists the key
  * MATERIAL via {@link KeystoreBridge} into the login keyring (svc/keystore -> Secret Service).
  *
@@ -107,7 +107,7 @@ public final class AclKeyStoreProvider extends Provider {
         }
     }
 
-    // The app's package = the keystore namespace (acl runs one app per process).
+    // The app's package = the keystore namespace (a4l runs one app per process).
     static String appPkg() {
         try {
             java.lang.reflect.Field f = HostBootstrap.class.getDeclaredField("sAppContext");
@@ -294,7 +294,7 @@ public final class AclKeyStoreProvider extends Provider {
                 if (ks instanceof Integer && (Integer) ks > 0) keySize = (Integer) ks;
             } catch (Throwable ignored) {}
             // The purposes/auth/block-mode constraints (setUserAuthenticationRequired etc.) are
-            // accepted and dropped: acl has no per-key policy engine; the keyring unlock is the gate.
+            // accepted and dropped: a4l has no per-key policy engine; the keyring unlock is the gate.
         }
 
         void setAlgorithm(String a) { algorithm = a; }

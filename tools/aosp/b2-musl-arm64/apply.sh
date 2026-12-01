@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl build tooling. Patches AOSP Soong/make/prebuilts + a handful of module
+# Provenance: original a4l build tooling. Patches AOSP Soong/make/prebuilts + a handful of module
 # Android.bp files (all Apache-2.0) to register a linux_musl_arm64 host toolchain, map the
 # aarch64-linux-musl LLVM runtimes into module variants, and disable the host subsystems/modules that
 # don't support the new host (fuzzers, sanitizers, LLVM/RenderScript, Rust, Python, and non-ART test

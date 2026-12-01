@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original acl tooling; wraps tools/run-apk.sh + the acl graphics ACL_GPU_DUMP seam +
+# Provenance: original a4l tooling; wraps tools/run-apk.sh + the a4l graphics ACL_GPU_DUMP seam +
 # netpbm. Grounds docs/app-corpus-status.md. No GPL-3.0 sources.
 #
 # shot-app.sh <apk> <out.png> <wayland-display>
 #
-# Run an APK on acl's zero-copy GPU present path (Skia -> Ganesh Vulkan -> tiled dma-buf) against
-# ONE named compositor, and save the frame acl rendered.
+# Run an APK on a4l's zero-copy GPU present path (Skia -> Ganesh Vulkan -> tiled dma-buf) against
+# ONE named compositor, and save the frame a4l rendered.
 #
 # The compositor is an explicit argument, not the ambient session, so one invocation == one
-# compositor: acl presents to <wayland-display>, and that is the only thing this touches. acl needs
+# compositor: a4l presents to <wayland-display>, and that is the only thing this touches. a4l needs
 # a compositor to run its present loop, but the CAPTURE does not come from the compositor — it comes
-# from acl's own Skia surface via ACL_GPU_DUMP (gpu_dmabuf.cpp: readPixels of the just-flushed
+# from a4l's own Skia surface via ACL_GPU_DUMP (gpu_dmabuf.cpp: readPixels of the just-flushed
 # frame, written as PPM, overwritten each frame). So this works on ANY compositor, including a bare
 # tinywl that advertises no screencopy/screenshot protocol — which is why we do NOT use grim.
 #
-# The image is exactly what acl drew (the app's surface, no desktop chrome), at the size acl
+# The image is exactly what a4l drew (the app's surface, no desktop chrome), at the size a4l
 # presents (the compositor's output size, e.g. 1280x720).
 #
 # Env: ACL_ART_HOME (host ART build; defaults to /mnt/dev/aosp/out/host/linux-x86)
@@ -63,7 +63,7 @@ sleep 1  # let one more full frame land (the dump is rewritten in place)
 
 rc=0
 if [ -s "$ppm" ]; then
-  # Copy out from under acl's per-frame rewrite, then encode. A static app writes an identical
+  # Copy out from under a4l's per-frame rewrite, then encode. A static app writes an identical
   # frame each time, so a copy is a clean frame; retry once if the copy caught a partial write.
   ok=0
   for _ in 1 2; do

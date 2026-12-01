@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl dev tooling; exercises svc/keystore's
+// Provenance: original a4l dev tooling; exercises svc/keystore's
 // IKeystoreBackend. No GPL-3.0 sources.
 //
 // acl-keystore-probe: round-trip a blob through the selected keystore backend

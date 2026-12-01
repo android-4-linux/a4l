@@ -6,7 +6,7 @@
 package android.net.nsd;
 
 /**
- * Identity and (once resolved) connection details of a network service. acl fills
+ * Identity and (once resolved) connection details of a network service. a4l fills
  * these from the host mDNS/DNS-SD daemon: a browse yields the name/type, and a
  * resolve adds the host, port and TXT attributes.
  */

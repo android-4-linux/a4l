@@ -16,7 +16,7 @@ battery_lib = static_library(
 module_libs += battery_lib
 
 # Dev tool: print the selected backend + derived battery state. Handy on desktop to
-# see which daemon acl picks and verify the UPower → BatteryManager mapping.
+# see which daemon a4l picks and verify the UPower → BatteryManager mapping.
 battery_probe = executable(
   'acl-battery-probe',
   files('battery_probe_main.cpp'),

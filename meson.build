@@ -55,7 +55,7 @@ if java_home != '' and import('fs').exists(java_home / 'include' / 'jni.h')
                       '-I' + java_home / 'include' / 'linux'],
     )
     # The direct -ljvm link is reserved for standalone JVM-only tools (e.g. acl-ndk-probe
-    # --realvm). The acl binary must NOT use this — see the RTLD_LOCAL comment above.
+    # --realvm). The a4l binary must NOT use this — see the RTLD_LOCAL comment above.
     # Not found in a cross build: the JDK on the build machine has no libjvm for
     # the target, and a tool that needs one then leaves that part out.
     jvm_lib = cxx.find_library('jvm', dirs : [jvm_so_dir], required : false)
@@ -142,7 +142,7 @@ fs = import('fs')
 #   1. -Dwcs_root=<path>                      an out-of-tree checkout
 #   2. ../wayland-cxx-scanner                 a sibling checkout
 #   3. subprojects/wayland-cxx-scanner.wrap   the pinned wrap, built by Meson
-# 1 and 2 are the wcs-developer paths (edit wcs, rebuild it, rebuild acl against it) and
+# 1 and 2 are the wcs-developer paths (edit wcs, rebuild it, rebuild a4l against it) and
 # need a scanner binary already built at <root>/build/src/wayland-cxx-scanner. 3 is what
 # every other checkout gets and needs nothing on the machine beyond the wayland, wayland-
 # protocols and xkbcommon dev packages — Meson clones the pin and builds the scanner.
@@ -178,7 +178,7 @@ if wayland_dep.found() and wl_scanner_dep.found() and wp_dep.found() and xkbcomm
       required : false,
       default_options : [
         'tests=false', 'examples=false', 'install_tool=false',
-        'ime_backend=text-input-v3',  # acl selects the facade itself (src/wm/meson.build)
+        'ime_backend=text-input-v3',  # a4l selects the facade itself (src/wm/meson.build)
         'werror=false',               # an upstream warning must not fail a consumer build
       ],
     )

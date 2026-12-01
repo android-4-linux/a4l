@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam binding org.acl.internal.NotifyBridge (called
+// Provenance: a4l native seam binding org.acl.internal.NotifyBridge (called
 // from the INotificationManager translation) to the svc/notify host backend. No
 // GPL-3.0 sources.
 #ifndef ACL_SVC_NOTIFY_NOTIFY_JNI_H

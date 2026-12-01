@@ -2,7 +2,7 @@
 // Provenance: android.opengl.GLUtils native surface — the semantics of AOSP
 // frameworks/base/core/jni/android_opengl_GLUtils.cpp (Apache-2.0): upload an
 // android.graphics.Bitmap into the currently-bound GL texture via glTexImage2D
-// / glTexSubImage2D. acl reads the Bitmap's pixels through the graphics_jni
+// / glTexSubImage2D. a4l reads the Bitmap's pixels through the graphics_jni
 // acl_read_bitmap seam (BGRA_8888), swizzles to RGBA, and uploads on the
 // process's host Mesa libGLESv2 (the same context
 // com.google.android.gles_jni.EGLImpl makes current). Needed by apps that load

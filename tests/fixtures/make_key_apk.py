@@ -16,7 +16,7 @@
 #   class MainActivity extends android.app.Activity {
 #     protected void onCreate(Bundle b) { super.onCreate(b); setContentView(new KeyView(this)); }
 #   }
-# `acl run key.apk --present-frames=0` presents until close; the compositor
+# `a4l run key.apk --present-frames=0` presents until close; the compositor
 # injects a key press, the ViewRoot driver turns it into a KeyEvent and dispatches
 # it (View.dispatchKeyEvent -> onKeyDown), which logs.
 #

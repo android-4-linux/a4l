@@ -4,7 +4,7 @@
 #
 # svc/appearance — read the desktop's color-scheme preference (XDG Settings portal) so the
 # app Configuration reports the right day/night uiMode. Without sdbus-c++ the query returns -1
-# and acl keeps the light default.
+# and a4l keeps the light default.
 appearance_lib = static_library(
   'acl_svc_appearance',
   files('appearance.cpp'),

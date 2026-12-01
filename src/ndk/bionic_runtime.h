@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original acl design; mechanism proven in tools/ndk-loader-spike/
+// Provenance: original a4l design; mechanism proven in tools/ndk-loader-spike/
 // (docs/ndk-scope.md Stage 0b). Bootstrap contract from AOSP bionic linker
 // source (Apache-2.0). libhybris (Apache-2.0) referenced for the two-libc %fs
 // technique, not vendored. No GPL-3.0 sources.
@@ -22,13 +22,13 @@ namespace acl::ndk {
 
 // True if the ELF at `path` is bionic-linked (DT_NEEDED "libc.so", vs glibc's
 // "libc.so.6"). Used to route app native libs (bionic → BionicRuntime) apart
-// from acl's own glibc supplemental libs.
+// from a4l's own glibc supplemental libs.
 bool is_bionic_elf(const char* path);
 
-// Phase 3 surface binding: the runtime (which owns the GL session — acl's
+// Phase 3 surface binding: the runtime (which owns the GL session — a4l's
 // wl_display-bound GlDevice
 // + the app's wl_surface) supplies these so the bionic EGL forwarders can back
-// the app's NATIVE EGL (Flutter/Impeller) with acl's device, exactly as the
+// the app's NATIVE EGL (Flutter/Impeller) with a4l's device, exactly as the
 // Java GLES path (egl10) does. Each callback runs under the GL donor's glibc
 // %fs (a valid glibc TCB) — keep them lock-light and TLS-free where they may
 // also be reached from bionic %fs (window_size). All fields optional; unset =>
@@ -36,7 +36,7 @@ bool is_bionic_elf(const char* path);
 // connection — wrong for windowing, fine for the headless probe).
 struct NativeGlHooks {
   void* (*get_display)(void* user) =
-      nullptr;  // -> EGLDisplay (acl's, waits for ready)
+      nullptr;  // -> EGLDisplay (a4l's, waits for ready)
   void* (*create_window_surface)(void* user, void* egl_config) =
       nullptr;  // -> EGLSurface on wl_surface
   void (*window_size)(void* user,
@@ -135,8 +135,8 @@ void set_bionic_tz(const std::string& zone);
 // Bridge the calling thread's NDK ALooper into a Java Looper.
 // `main_looper_bridge_fd` returns an fd (the ALooper's epoll set) that becomes
 // readable whenever a task/timer registered on the ALooper is ready; watch it
-// from acl's Java MessageQueue and call `main_looper_bridge_pump` to dispatch.
-// This lets acl's main Looper.loop() service NDK-ALooper users on that thread —
+// from a4l's Java MessageQueue and call `main_looper_bridge_pump` to dispatch.
+// This lets a4l's main Looper.loop() service NDK-ALooper users on that thread —
 // notably Flutter's merged platform+UI task runner, whose warm-up-frame timer
 // otherwise never fires. Call on the target (main) thread, after that thread's
 // ALooper exists. Returns -1 if unavailable.
@@ -225,7 +225,7 @@ class BionicRuntime {
   // pthread TLS keys and the DTV. Bionic creates one per thread it clones, but
   // ART's threads are created by glibc, and bionic exports nothing that adopts
   // a running thread (pthread_create always clones a new one, and its TCB
-  // builders are hidden), so acl builds the TCB the way bionic does — see
+  // builders are hidden), so a4l builds the TCB the way bionic does — see
   // docs/ndk-scope.md, and src/ndk/bionic_runtime.cpp for the steps. The
   // internal layout comes from the generated bionic_offsets.h; when that is
   // unavailable this fails rather than guessing.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl dev tool; prints (and optionally sets) the host PipeWire
+// Provenance: a4l dev tool; prints (and optionally sets) the host PipeWire
 // master volume via the svc/audio default-sink controller. No GPL-3.0 sources.
 //
 // Usage: acl-audio-probe            → print the master output volume/mute

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl native seam to the svc/bluetooth host BlueZ backend; consumed by the
+// Provenance: a4l native seam to the svc/bluetooth host BlueZ backend; consumed by the
 // clean-room android.bluetooth.* shims. No GPL-3.0 sources.
 package org.acl.internal;
 
@@ -7,10 +7,10 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 
 /**
- * The native bridge from the clean-room {@code android.bluetooth.*} shims to the acl
+ * The native bridge from the clean-room {@code android.bluetooth.*} shims to the a4l
  * svc/bluetooth host BlueZ backend. All values are read off the backend's cached BlueZ object
  * model (adapter power/address/name/discovering + paired devices); mutations call BlueZ. Bound
- * by acl at host-ART boot under ACL_HAVE_SDBUS; absent -> the defaults below (adapter off).
+ * by a4l at host-ART boot under ACL_HAVE_SDBUS; absent -> the defaults below (adapter off).
  */
 public final class BluetoothBridge {
     private BluetoothBridge() {}

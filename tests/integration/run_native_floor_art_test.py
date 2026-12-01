@@ -2,17 +2,17 @@
 # Provenance: original test harness; plan.md §5 (Tier B), docs/phase2-scope.md (P2.2),
 # ADR-0008; AOSP framework-minus-apex + host libandroid_runtime (Apache-2.0). No GPL-3.0 sources.
 #
-# P2.2 / ADR-0008 on REAL host ART: prove acl registers the real framework native floor
+# P2.2 / ADR-0008 on REAL host ART: prove a4l registers the real framework native floor
 # from the host libandroid_runtime (--vm=art with ACL_ART_NATIVE) and a framework native
 # executes. Needs a host ART build ($ACL_ART_HOME) with libandroid_runtime.so AND the
 # real framework DEX (framework-minus-apex javalib.jar, built by `m framework-minus-apex`).
 # SKIPs (exit 77) when any are absent (normal CI), so it never fails the build.
 #
 # Steps: locate the real framework jar in the ART tree; d8 the Main fixture into a
-# zipaligned APK; run `acl run <apk> --vm=art` with ACL_ART_BOOTCLASSPATH=<real framework>
+# zipaligned APK; run `a4l run <apk> --vm=art` with ACL_ART_BOOTCLASSPATH=<real framework>
 # and ACL_ART_NATIVE=1; assert the native floor registered and SystemProperties executed.
 #
-# Usage: run_native_floor_art_test.py <acl> <source_root>
+# Usage: run_native_floor_art_test.py <a4l> <source_root>
 import glob
 import os
 import subprocess
@@ -22,7 +22,7 @@ import tempfile
 SKIP = 77
 
 CHECKS = [
-    "ART native floor:",                                # acl registered libandroid_runtime natives
+    "ART native floor:",                                # a4l registered libandroid_runtime natives
     "framework native group(s) from libandroid_runtime",
     "FRAMEWORK-FLOOR PROBE: android.os.SystemProperties classloader=BOOT",  # P2.1: on bootclasspath
     "FRAMEWORK-FLOOR PROBE: SystemProperties.get(ro.build.version.sdk)=33", # P2.2: native + seeded prop
@@ -112,7 +112,7 @@ def main() -> int:
         os.makedirs(app_dex)
         run([d8, "--min-api", "24", "--output", app_dex]
             + glob.glob(os.path.join(app_cls, "**/*.class"), recursive=True))
-        # Minimal apk: just classes.dex (acl --main names the entry; no manifest needed
+        # Minimal apk: just classes.dex (a4l --main names the entry; no manifest needed
         # for a static-main run — pkg reads the zip, --main overrides launcher lookup).
         unaligned = os.path.join(work, "unaligned.apk")
         apk = os.path.join(work, "native_floor.apk")
@@ -121,7 +121,7 @@ def main() -> int:
 
         env = dict(os.environ)
         # Keep this run's caches inside the sandbox: meson runs tests in parallel, and several
-        # exercise `acl run`, so a shared ~/.cache/a4l makes them race each other.
+        # exercise `a4l run`, so a shared ~/.cache/a4l makes them race each other.
         env["XDG_CACHE_HOME"] = os.path.join(work, "cache")
         env["ACL_ART_BOOTCLASSPATH"] = framework  # P2.1: framework on the bootclasspath
         env["ACL_ART_NATIVE"] = "1"

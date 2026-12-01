@@ -11,7 +11,7 @@
 #       android.util.Log.i("acl.app", "MainActivity.onCreate ran");
 #     }
 #   }
-# The manifest launcher resolves to it, so `acl run` drives the Activity
+# The manifest launcher resolves to it, so `a4l run` drives the Activity
 # lifecycle (onCreate -> onStart -> onResume) against the vendored/shimmed
 # android.app.Activity — instead of a static main(). Independent of the C++ decoder.
 #
@@ -28,7 +28,7 @@ STRINGS = [
     "Lcom/acl/hello/MainActivity;",  # 0
     "Landroid/app/Activity;",           # 1  superclass (framework)
     "Landroid/os/Bundle;",              # 2  onCreate param (framework)
-    "Landroid/util/Log;",               # 3  framework class w/ acl native
+    "Landroid/util/Log;",               # 3  framework class w/ a4l native
     "Ljava/lang/String;",               # 4
     "V",                                # 5
     "I",                                # 6

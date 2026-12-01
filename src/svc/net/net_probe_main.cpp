@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: acl dev tool. Selects the svc/net connectivity backend that owns
+// Provenance: a4l dev tool. Selects the svc/net connectivity backend that owns
 // the host D-Bus bus and prints the derived AndroidNetState. No GPL-3.0
 // sources.
 //
-// Run on any target to see which daemon acl picks and how its state maps to
+// Run on any target to see which daemon a4l picks and how its state maps to
 // android.net.ConnectivityManager: `acl-net-probe` (honors $ACL_NET_BACKEND).
 #include "svc/net/net_backend.h"
 

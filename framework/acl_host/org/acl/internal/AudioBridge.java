@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: android.media.AudioManager stream-volume surface (AOSP android.jar stubs,
-// Apache-2.0); backed by the acl svc/audio host PipeWire master-volume controller (default
+// Apache-2.0); backed by the a4l svc/audio host PipeWire master-volume controller (default
 // sink). Consumed by the seeded IAudioService shim (HostBootstrap.makeAudioHandler). No GPL-3.0 sources.
 package org.acl.internal;
 
 /**
- * The native bridge from the seeded IAudioService shim to the acl PipeWire master-volume
+ * The native bridge from the seeded IAudioService shim to the a4l PipeWire master-volume
  * controller. Android's index-based stream volume maps onto the host default sink's volume;
  * the stream type is ignored for now (one master output). Bound at host-ART boot under
  * ACL_HAVE_PIPEWIRE; absent → a fixed silent default.
