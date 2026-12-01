@@ -140,6 +140,29 @@ public class Main extends Activity {
                 Log.i(TAG, "GLNATIVE: EGL14 eglSwapBuffers failed at frame " + i);
                 return;
             }
+            // A second window, on a Surface made on a SurfaceTexture, while the first is
+            // drawn into: an app's second map in a TextureView. It is that texture's, and
+            // the view's window goes on being swapped and shown.
+            if (i == 30) {
+                final android.graphics.SurfaceTexture st =
+                        new android.graphics.SurfaceTexture(false);
+                st.setDefaultBufferSize(64, 64);
+                final android.opengl.EGLSurface second =
+                        android.opengl.EGL14.eglCreateWindowSurface(dpy, configs[0],
+                                new android.view.Surface(st),
+                                new int[] {android.opengl.EGL14.EGL_NONE}, 0);
+                Log.i(TAG, "GLNATIVE: a second window on a SurfaceTexture made="
+                        + (second != null
+                                && !second.equals(android.opengl.EGL14.EGL_NO_SURFACE)));
+                // Native code finds the context on it too: a second map's renderer asks
+                // GL for its strings first, and a null one ends it.
+                android.opengl.EGL14.eglMakeCurrent(dpy, second, second, ctx);
+                final String v = nativeVersion();
+                final boolean swapped = android.opengl.EGL14.eglSwapBuffers(dpy, second);
+                android.opengl.EGL14.eglMakeCurrent(dpy, win, win, ctx);
+                Log.i(TAG, "GLNATIVE: on the second window native GL="
+                        + (v != null && v.startsWith("OpenGL ES")) + " swap=" + swapped);
+            }
             if (i == 60) Log.i(TAG, "GLNATIVE: 60 frames");
         }
     }

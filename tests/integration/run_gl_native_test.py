@@ -176,6 +176,19 @@ def main() -> int:
             sys.stderr.write(f"FAIL: the app runs without allow_glsl_relaxed_es=true\n"
                              f"{out[-4000:]}\n")
             return 1
+        if egl14 and "GLNATIVE: a second window on a SurfaceTexture made=true" not in out:
+            sys.stderr.write("FAIL: no window was made on a Surface that is a SurfaceTexture's\n"
+                             f"{out[-4000:]}\n")
+            return 1
+        if egl14 and "GLNATIVE: on the second window native GL=true swap=true" not in out:
+            sys.stderr.write("FAIL: native code found no GL context on the second window, or "
+                             f"its swap failed\n{out[-4000:]}\n")
+            return 1
+        if egl14 and ("a second window for the SurfaceView" in out
+                      or "eglSwapBuffers failed" in out):
+            sys.stderr.write("FAIL: the second window took the view's window\n"
+                             f"{out[-4000:]}\n")
+            return 1
         if "GLNATIVE: 60 frames" not in out:
             sys.stderr.write(f"FAIL: the renderer did not draw 60 frames\n{out[-4000:]}\n")
             return 1
