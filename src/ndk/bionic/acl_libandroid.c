@@ -43,6 +43,7 @@
 #include "acl_audio_in.h"   // acl_audio_in_ops, for libOpenSLES.so
 #include "acl_audio_out.h"  // acl_audio_out_ops, for libaaudio.so
 
+#include <android/api-level.h>  // android_get_device_api_level (AConfiguration)
 #include <android/hardware_buffer.h>  // AHardwareBuffer + AHardwareBuffer_Desc (NDK contract)
 #include <android/hardware_buffer_jni.h>  // AHardwareBuffer_{from,to}HardwareBuffer
 #include <android/log.h>
@@ -922,15 +923,38 @@ struct AAsset {
 };
 
 // AConfiguration: a device configuration as a value. A library reads the
-// user's language and country from it (SDL2's SDL_GetPreferredLocales). a4l
-// fills both from the host's locale, the variables glibc reads, in its order:
+// user's language and country from it (SDL2's SDL_GetPreferredLocales), and an
+// engine reads the density, the orientation and the screen size in dp.
+//
+// The locale is the host's, from the variables glibc reads, in its order:
 // LC_ALL, LC_MESSAGES, LANG ("de_AT.UTF-8" is de, AT). "C", "POSIX" or none
-// is en-US. The other fields a configuration has are not kept: nothing a4l
-// runs reads them yet.
+// is en-US. The screen fields are worked out as HostBootstrap.appConfiguration
+// works out the Java Configuration, from the same three numbers, so native
+// code and Java code are told the same thing. The input fields (touchscreen,
+// keyboard, navigation and their hidden states), mcc and mnc are 0, the
+// ACONFIGURATION_*_ANY value, as that Configuration leaves them undefined.
+// A configuration from AConfiguration_new is all zeros until it is filled.
 typedef struct AConfiguration {
-  char language[2];  // ISO 639-1, lower case; zeros when unset
-  char country[2];   // ISO 3166-1, upper case; zeros when unset
+  char language[2];     // ISO 639-1, lower case; zeros when unset
+  char country[2];      // ISO 3166-1, upper case; zeros when unset
+  int32_t density;      // dpi
+  int32_t orientation;  // ACONFIGURATION_ORIENTATION_*
+  int32_t screen_width_dp;
+  int32_t screen_height_dp;
+  int32_t smallest_width_dp;
+  int32_t screen_size;       // ACONFIGURATION_SCREENSIZE_*
+  int32_t screen_long;       // ACONFIGURATION_SCREENLONG_*
+  int32_t ui_mode_night;     // ACONFIGURATION_UI_MODE_NIGHT_*
+  int32_t layout_direction;  // ACONFIGURATION_LAYOUTDIR_*
+  int32_t sdk_version;
 } AConfiguration;
+
+// The display as a4l gives it to HostBootstrap.setDisplay and setColorScheme:
+// width and height in pixels, density in dpi, and the desktop's color scheme
+// (0 not known, 1 dark, 2 light). a4l writes these (bionic_runtime.cpp,
+// set_display_config); the values here are HostBootstrap's own defaults, for
+// a run with no display. Read once per AConfiguration_fromAssetManager.
+ACL_EXPORT volatile int32_t acl_config_display[4] = {1920, 1080, 160, 0};
 
 ACL_EXPORT AConfiguration* AConfiguration_new(void) {
   return (AConfiguration*)calloc(1, sizeof(AConfiguration));
@@ -944,12 +968,8 @@ static int acl_is_lower(char c) {
 static int acl_is_alpha(char c) {
   return acl_is_lower(c) || (c >= 'A' && c <= 'Z');
 }
-ACL_EXPORT void AConfiguration_fromAssetManager(AConfiguration* out,
-                                                AAssetManager* am) {
-  (void)am;
-  if (out == NULL)
-    return;
-  memset(out, 0, sizeof(*out));
+// "ll" or "ll_CC", then an optional ".codeset" or "@modifier"; else en-US.
+static void acl_config_fill_locale(AConfiguration* out) {
   const char* loc = NULL;
   const char* const vars[] = {"LC_ALL", "LC_MESSAGES", "LANG"};
   for (size_t i = 0; i < sizeof(vars) / sizeof(vars[0]) && loc == NULL; ++i) {
@@ -957,7 +977,6 @@ ACL_EXPORT void AConfiguration_fromAssetManager(AConfiguration* out,
     if (v != NULL && v[0] != 0)
       loc = v;
   }
-  // "ll" or "ll_CC", then an optional ".codeset" or "@modifier".
   if (loc != NULL && acl_is_lower(loc[0]) && acl_is_lower(loc[1]) &&
       !acl_is_alpha(loc[2])) {
     out->language[0] = loc[0];
@@ -972,6 +991,54 @@ ACL_EXPORT void AConfiguration_fromAssetManager(AConfiguration* out,
   memcpy(out->language, "en", 2);
   memcpy(out->country, "US", 2);
 }
+// Pixels to dp, rounded to nearest as Math.round does for these positive
+// values.
+static int32_t acl_px_to_dp(int32_t px, int32_t dpi) {
+  return (int32_t)(((int64_t)px * 160 * 2 + dpi) / ((int64_t)dpi * 2));
+}
+// Languages written right to left, by their two-letter code ("iw" and "ji"
+// are the older codes for Hebrew and Yiddish).
+static int acl_is_rtl_language(const char* l) {
+  static const char rtl[][3] = {"ar", "dv", "fa", "he", "iw", "ji",
+                                "ps", "sd", "ug", "ur", "yi"};
+  for (size_t i = 0; i < sizeof(rtl) / sizeof(rtl[0]); ++i)
+    if (l[0] == rtl[i][0] && l[1] == rtl[i][1])
+      return 1;
+  return 0;
+}
+ACL_EXPORT void AConfiguration_fromAssetManager(AConfiguration* out,
+                                                AAssetManager* am) {
+  (void)am;
+  if (out == NULL)
+    return;
+  memset(out, 0, sizeof(*out));
+  acl_config_fill_locale(out);
+  out->layout_direction = acl_is_rtl_language(out->language) ? 2 : 1;
+
+  // A value a4l did not give (0 or less) falls back to HostBootstrap's default,
+  // as setDisplay keeps its own.
+  int32_t w = acl_config_display[0], h = acl_config_display[1];
+  int32_t dpi = acl_config_display[2];
+  const int32_t scheme = acl_config_display[3];
+  if (w <= 0)
+    w = 1920;
+  if (h <= 0)
+    h = 1080;
+  if (dpi <= 0)
+    dpi = 160;
+  out->density = dpi;
+  out->screen_width_dp = acl_px_to_dp(w, dpi);
+  out->screen_height_dp = acl_px_to_dp(h, dpi);
+  out->smallest_width_dp = out->screen_width_dp < out->screen_height_dp
+                               ? out->screen_width_dp
+                               : out->screen_height_dp;
+  out->orientation = w >= h ? 2 : 1;  // LAND : PORT
+  const int32_t sw = out->smallest_width_dp;
+  out->screen_size = sw >= 720 ? 4 : sw >= 480 ? 3 : sw >= 320 ? 2 : 1;
+  out->screen_long = 1;                                        // NO
+  out->ui_mode_night = scheme == 1 ? 2 : scheme == 2 ? 1 : 0;  // YES, NO, ANY
+  out->sdk_version = android_get_device_api_level();
+}
 ACL_EXPORT void AConfiguration_getLanguage(AConfiguration* config,
                                            char* outLanguage) {
   if (config != NULL && outLanguage != NULL)
@@ -982,6 +1049,32 @@ ACL_EXPORT void AConfiguration_getCountry(AConfiguration* config,
   if (config != NULL && outCountry != NULL)
     memcpy(outCountry, config->country, 2);
 }
+#define ACL_CONFIG_GETTER(name, expr)                              \
+  ACL_EXPORT int32_t AConfiguration_get##name(AConfiguration* c) { \
+    return c != NULL ? (expr) : 0;                                 \
+  }
+ACL_CONFIG_GETTER(Density, c->density)
+ACL_CONFIG_GETTER(Orientation, c->orientation)
+ACL_CONFIG_GETTER(ScreenWidthDp, c->screen_width_dp)
+ACL_CONFIG_GETTER(ScreenHeightDp, c->screen_height_dp)
+ACL_CONFIG_GETTER(SmallestScreenWidthDp, c->smallest_width_dp)
+ACL_CONFIG_GETTER(ScreenSize, c->screen_size)
+ACL_CONFIG_GETTER(ScreenLong, c->screen_long)
+ACL_CONFIG_GETTER(UiModeNight, c->ui_mode_night)
+ACL_CONFIG_GETTER(LayoutDirection, c->layout_direction)
+ACL_CONFIG_GETTER(SdkVersion, c->sdk_version)
+// Undefined in the Java Configuration too: ACONFIGURATION_*_ANY, and no
+// mobile network.
+ACL_CONFIG_GETTER(ScreenRound, 0)
+ACL_CONFIG_GETTER(UiModeType, 0)
+ACL_CONFIG_GETTER(Touchscreen, 0)
+ACL_CONFIG_GETTER(Keyboard, 0)
+ACL_CONFIG_GETTER(KeysHidden, 0)
+ACL_CONFIG_GETTER(Navigation, 0)
+ACL_CONFIG_GETTER(NavHidden, 0)
+ACL_CONFIG_GETTER(Mcc, 0)
+ACL_CONFIG_GETTER(Mnc, 0)
+#undef ACL_CONFIG_GETTER
 
 ACL_EXPORT AAssetManager* AAssetManager_fromJava(struct _JNIEnv* env,
                                                  struct _jobject* am) {

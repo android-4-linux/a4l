@@ -649,6 +649,50 @@ int main(int argc, char** argv) {
     std::printf("acl-ndk-probe: AConfiguration locale %c%c-%c%c (PASS)\n",
                 static_cast<char>(u >> 24), static_cast<char>(u >> 16),
                 static_cast<char>(u >> 8), static_cast<char>(u));
+    // The other getters, for a 1200x720 window at 240 dpi under a dark
+    // desktop. Field order is configField's.
+    void* field = rt->symbol(h, "Java_com_acl_ndktest_Main_configField");
+    if (!field) {
+      std::fprintf(stderr, "configField not in the target\n");
+      return 1;
+    }
+    // The probe loads no library the way an app's is loaded, so it writes
+    // libandroid.so's numbers itself; run_ndk_art_test.py covers a4l's write.
+    const char* sysroot = std::getenv("ACL_BIONIC_SYSROOT");
+    void* la =
+        sysroot != nullptr
+            ? rt->load((std::string(sysroot) + "/libandroid.so").c_str(), &err)
+            : nullptr;
+    auto* display =
+        la != nullptr
+            ? static_cast<std::int32_t*>(rt->symbol(la, "acl_config_display"))
+            : nullptr;
+    if (display == nullptr) {
+      std::fprintf(stderr, "acl_config_display not in libandroid.so\n");
+      return 1;
+    }
+    display[0] = 1200;
+    display[1] = 720;
+    display[2] = 240;
+    display[3] = 1;
+    int v[19];
+    int unfilled;
+    {
+      acl::ndk::BionicRuntime::RunScope scope(*rt);
+      auto get = reinterpret_cast<int (*)(void*, void*, int)>(field);
+      unfilled = get(nullptr, nullptr, -1);
+      for (int i = 0; i < 19; ++i)
+        v[i] = get(nullptr, nullptr, i);
+    }
+    int rest = 0;
+    for (int i = 10; i < 19; ++i)
+      rest += v[i];
+    std::printf(
+        "acl-ndk-probe: AConfiguration %dx%ddp smallest %d density %d "
+        "orientation %d size %d long %d night %d layoutdir %d sdk %d rest %d "
+        "unfilled %d\n",
+        v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], rest,
+        unfilled);
     return 0;
   }
 

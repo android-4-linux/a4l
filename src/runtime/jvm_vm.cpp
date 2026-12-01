@@ -3320,6 +3320,9 @@ void view_session_resize(JNIEnv* env, PresentSession* s, int w, int h) {
     if (env->ExceptionCheck() == JNI_TRUE)
       env->ExceptionClear();
   }
+  // AConfiguration in native code follows, as the Java Configuration does.
+  if (w > 0 && h > 0)
+    acl::ndk::set_display_config(w, h, 0);
   // Draw the next frames whatever the idle gate thinks: nothing the app drew
   // may have changed, and the window has.
   if (g_force_record_pulse.load(std::memory_order_relaxed) < 3)
@@ -5080,6 +5083,33 @@ class JniVm : public Vm {
   // color-scheme the app Resources need. Idempotent (createApplication runs
   // once).
   void ensure_application() {
+    // The display a4l advertises. Native code is told it whether or not the
+    // host layer is there to tell Java (AConfiguration in libandroid.so).
+    jint dw = static_cast<jint>(svc::window().display_width());
+    jint dh = static_cast<jint>(svc::window().display_height());
+    const jint ddpi = static_cast<jint>(acl_density_dpi());
+    // ACL_DISPLAY_SIZE=WxH overrides the advertised display (hence the
+    // window/surface) size — the app measures its content view to this, so
+    // the whole WebView/present path runs at WxH instead of fullscreen
+    // (small-window / automotive cases, and reduced-size testing). e.g.
+    // 640x480. NB: this does NOT speed up a network-bound WebView (map-tile
+    // zoom latency is Blink fetch time, measured independent of surface
+    // area), only the per-frame pixel/raster cost.
+    if (const char* e = std::getenv("ACL_DISPLAY_SIZE");
+        e != nullptr && *e != '\0') {
+      int ew = 0, eh = 0;
+      if (std::sscanf(e, "%dx%d", &ew, &eh) == 2 && ew > 0 && eh > 0) {
+        log::i(kTag, "ACL_DISPLAY_SIZE override: {}x{} (was {}x{})", ew, eh, dw,
+               dh);
+        dw = ew;
+        dh = eh;
+      } else {
+        log::w(kTag,
+               "ACL_DISPLAY_SIZE ignored (expected WxH, e.g. 640x480): '{}'",
+               e);
+      }
+    }
+    acl::ndk::set_display_config(dw, dh, ddpi);
     jclass boot = env_->FindClass("org/acl/internal/HostBootstrap");
     if (boot == nullptr) {
       clear_exception();
@@ -5089,37 +5119,14 @@ class JniVm : public Vm {
       env_->CallStaticVoidMethod(boot, m,
                                  static_cast<jint>(config_.application_theme));
     clear_exception();
-    if (jmethodID m = env_->GetStaticMethodID(boot, "setDisplay", "(III)V")) {
-      jint dw = static_cast<jint>(svc::window().display_width());
-      jint dh = static_cast<jint>(svc::window().display_height());
-      const jint ddpi = static_cast<jint>(acl_density_dpi());
-      // ACL_DISPLAY_SIZE=WxH overrides the advertised display (hence the
-      // window/surface) size — the app measures its content view to this, so
-      // the whole WebView/present path runs at WxH instead of fullscreen
-      // (small-window / automotive cases, and reduced-size testing). e.g.
-      // 640x480. NB: this does NOT speed up a network-bound WebView (map-tile
-      // zoom latency is Blink fetch time, measured independent of surface
-      // area), only the per-frame pixel/raster cost.
-      if (const char* e = std::getenv("ACL_DISPLAY_SIZE");
-          e != nullptr && *e != '\0') {
-        int ew = 0, eh = 0;
-        if (std::sscanf(e, "%dx%d", &ew, &eh) == 2 && ew > 0 && eh > 0) {
-          log::i(kTag, "ACL_DISPLAY_SIZE override: {}x{} (was {}x{})", ew, eh,
-                 dw, dh);
-          dw = ew;
-          dh = eh;
-        } else {
-          log::w(kTag,
-                 "ACL_DISPLAY_SIZE ignored (expected WxH, e.g. 640x480): '{}'",
-                 e);
-        }
-      }
+    if (jmethodID m = env_->GetStaticMethodID(boot, "setDisplay", "(III)V"))
       env_->CallStaticVoidMethod(boot, m, dw, dh, ddpi);
-    }
     clear_exception();
-    if (jmethodID m = env_->GetStaticMethodID(boot, "setColorScheme", "(I)V"))
-      env_->CallStaticVoidMethod(
-          boot, m, static_cast<jint>(acl::appearance::query_color_scheme()));
+    if (jmethodID m = env_->GetStaticMethodID(boot, "setColorScheme", "(I)V")) {
+      const int scheme = acl::appearance::query_color_scheme();
+      env_->CallStaticVoidMethod(boot, m, static_cast<jint>(scheme));
+      acl::ndk::set_color_scheme_config(scheme);
+    }
     clear_exception();
     if (app_application_ == nullptr) {
       const std::string apk =
@@ -5194,10 +5201,11 @@ class JniVm : public Vm {
     // told it was a 1920x1080 landscape display).
     if (jmethodID set_disp =
             env_->GetStaticMethodID(boot, "setDisplay", "(III)V")) {
-      env_->CallStaticVoidMethod(
-          boot, set_disp, static_cast<jint>(svc::window().display_width()),
-          static_cast<jint>(svc::window().display_height()),
-          static_cast<jint>(acl_density_dpi()));
+      const jint dw = static_cast<jint>(svc::window().display_width());
+      const jint dh = static_cast<jint>(svc::window().display_height());
+      const jint ddpi = static_cast<jint>(acl_density_dpi());
+      env_->CallStaticVoidMethod(boot, set_disp, dw, dh, ddpi);
+      acl::ndk::set_display_config(dw, dh, ddpi);
     }
     clear_exception();
 
@@ -5207,9 +5215,9 @@ class JniVm : public Vm {
     // light default. Must run before the Resources Configuration is built.
     if (jmethodID set_cs =
             env_->GetStaticMethodID(boot, "setColorScheme", "(I)V")) {
-      env_->CallStaticVoidMethod(
-          boot, set_cs,
-          static_cast<jint>(acl::appearance::query_color_scheme()));
+      const int scheme = acl::appearance::query_color_scheme();
+      env_->CallStaticVoidMethod(boot, set_cs, static_cast<jint>(scheme));
+      acl::ndk::set_color_scheme_config(scheme);
     }
     clear_exception();
 

@@ -49,6 +49,9 @@ public class Main extends Activity {
     // callBack() and detach; see Java_com_acl_ndktest_Main_donorReuse in
     // tools/build-ndk-repro.sh.
     public static native int donorReuse();
+    // Bound by name. One field of a filled AConfiguration; the order is configField's in
+    // tools/build-ndk-repro.sh.
+    public static native int configField(int which);
     // A native thread that detaches twice: the second is JNI_ERR (-1).
     public static native int detachTwice();
 
@@ -165,6 +168,12 @@ public class Main extends Activity {
         if (System.getenv("ACL_NDK_TEST_DONOR") != null) {
             Log.i("acl", "DONOR: second attached thread got " + donorReuse());
             Log.i("acl", "DONOR: a second detach answered " + detachTwice());
+            // Native code is told the display a4l advertises: the screen in dp, the
+            // density and the orientation, with the SDK version. The test sets
+            // ACL_DISPLAY_SIZE and ACL_DENSITY_DPI.
+            Log.i("acl", "DONOR: AConfiguration " + configField(0) + "x" + configField(1)
+                    + "dp density " + configField(3) + " orientation " + configField(4)
+                    + " size " + configField(5) + " sdk " + configField(9));
         }
 
         // Opt-in (run_ndk_art_test.py --cycles): one native thread attaches and detaches

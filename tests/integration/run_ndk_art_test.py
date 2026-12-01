@@ -75,6 +75,7 @@ TZ_CHECKS = [
 DONOR_CHECKS = [
     "DONOR: second attached thread got 4250",
     "DONOR: a second detach answered -1",
+    "DONOR: AConfiguration 800x480dp density 240 orientation 2 size 3 sdk 33",
 ]
 
 # --handler: the library installs a SIGSEGV handler of its own, as a crash reporter does, and
@@ -327,6 +328,10 @@ def main() -> int:
             env["ACL_NDK_TEST_WORKER"] = "1"  # the fixture also calls the native off-main-thread
         if donor:
             env["ACL_NDK_TEST_DONOR"] = "1"
+            # The display a4l advertises, for the AConfiguration check: 1200x720 px at
+            # 240 dpi is 800x480 dp, landscape (2), large (3).
+            env["ACL_DISPLAY_SIZE"] = "1200x720"
+            env["ACL_DENSITY_DPI"] = "240"
         if tz:
             env["ACL_NDK_TEST_TZ"] = "1"
             localtime = os.path.join(work, "localtime")

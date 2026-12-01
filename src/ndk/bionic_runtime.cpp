@@ -4721,6 +4721,39 @@ int acl_anw_unlock_post_tramp(void* anw) {
 }
 }  // namespace
 
+namespace {
+// acl_config_display in libandroid.so once it is loaded, and what a4l has set
+// (0: not set, the library keeps its default). Written from the thread that
+// sets up or resizes the window and read by an app thread, one int at a time.
+std::atomic<std::int32_t*> g_config_display_sym{nullptr};
+std::atomic<std::int32_t> g_config_display[4];
+
+void push_display_config() {
+  std::int32_t* sym = g_config_display_sym.load(std::memory_order_acquire);
+  if (sym == nullptr)
+    return;
+  for (int i = 0; i < 4; ++i) {
+    const std::int32_t v = g_config_display[i].load(std::memory_order_relaxed);
+    if (v > 0)
+      __atomic_store_n(&sym[i], v, __ATOMIC_RELAXED);
+  }
+}
+}  // namespace
+
+void set_display_config(int width_px, int height_px, int density_dpi) {
+  const int v[3] = {width_px, height_px, density_dpi};
+  for (int i = 0; i < 3; ++i)
+    if (v[i] > 0)
+      g_config_display[i].store(v[i], std::memory_order_relaxed);
+  push_display_config();
+}
+
+void set_color_scheme_config(int scheme) {
+  if (scheme == 1 || scheme == 2)
+    g_config_display[3].store(scheme, std::memory_order_relaxed);
+  push_display_config();
+}
+
 void set_asset_provider(int (*open_cb)(void*, const char*, void**, long*),
                         void (*free_cb)(void*, void*),
                         void* user) {
@@ -5015,6 +5048,13 @@ void* BionicRuntime::load_library(const char* abs_path,
             *f = reinterpret_cast<void*>(&acl_asset_free_tramp);
           if (void** u = static_cast<void**>(symbol(la, "acl_asset_user")))
             *u = g_asset_provider_user;
+          // AConfiguration's display numbers: keep where they live and write
+          // what a4l has set so far.
+          if (auto* d = static_cast<std::int32_t*>(
+                  symbol(la, "acl_config_display"))) {
+            g_config_display_sym.store(d, std::memory_order_release);
+            push_display_config();
+          }
           // AHardwareBuffer describe/acquire/release hooks -> the %fs-aware
           // trampolines above (they self-guard on g_ahb_*_fn, which the runtime
           // sets to gfx::ahb_* via set_ahb_ops).
