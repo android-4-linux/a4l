@@ -53,6 +53,16 @@ jlong image_reader_texture_from_surface(JNIEnv* env, jobject surface);
 // (HostBootstrap.GL_PLANE_SURFACE), or 0. For telling these apart, not for use
 // as a pointer.
 jlong image_reader_surface_native_object(JNIEnv* env, jobject surface);
+
+// Back the NDK's AImageReader (a4l's libmediandk.so) with readers of this
+// kind. At startup: an app's native code may make one before any Java
+// ImageReader exists.
+void install_ndk_image_readers(JavaVM* vm);
+
+// Whether the reader that owns `queue` takes a decoder's frames as RGBA and
+// not as the decoder made them. An NDK reader does: its consumer imports the
+// buffer into its own GPU context, where a decoder's YUV layout may not go.
+bool image_reader_queue_wants_rgb(const gfx::BufferQueue* queue);
 #endif
 
 }  // namespace acl::runtime

@@ -8719,6 +8719,10 @@ class ArtVm final : public JniVm {
     // What the staged libaaudio.so plays through and libOpenSLES.so records
     // from.
     register_ndk_audio();
+#if ACL_HAVE_GL
+    // What the staged libmediandk.so's AImageReader reads from.
+    install_ndk_image_readers(g_ndk_vm);
+#endif
     if (jclass c = env->FindClass("java/lang/Runtime")) {
       JNINativeMethod m[] = {
           {const_cast<char*>("nativeLoad"),

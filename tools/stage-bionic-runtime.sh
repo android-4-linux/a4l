@@ -89,7 +89,7 @@ if [ "${ACL_BIONIC_ARCH:-x86_64}" = "arm64" ]; then
       "libGLESv1_CM.so:acl_gles_fwd.c:$SYS/libEGL.so" \
       ${ACL_WEBVIEW_VULKAN:+"libvulkan.so:acl_vulkan_fwd.c:$SYS/libEGL.so"} \
       "libjnigraphics.so:acl_libjnigraphics.c:" \
-      "libmediandk.so:acl_libmediandk.c:" \
+      "libmediandk.so:acl_libmediandk.c:$SYS/libandroid.so" \
       "libaaudio.so:acl_libaaudio.c:$SYS/libandroid.so" \
       "libwebviewchromium_plat_support.so:acl_libwebviewchromium_plat_support.c:" \
       "libOpenSLES.so:acl_libopensles.c:-fvisibility=hidden $SYS/libandroid.so -Wl,--version-script=$HERE/../src/ndk/bionic/acl_libopensles.map" \
@@ -246,7 +246,7 @@ for pair in "libEGL.so:acl_egl_fwd.c:" "libGLESv2.so:acl_gles_fwd.c:$SYS/libEGL.
             "libGLESv3.so:acl_gles_fwd.c:$SYS/libEGL.so" \
             "libGLESv1_CM.so:acl_gles_fwd.c:$SYS/libEGL.so" \
             "libjnigraphics.so:acl_libjnigraphics.c:" \
-            "libmediandk.so:acl_libmediandk.c:" \
+            "libmediandk.so:acl_libmediandk.c:$SYS/libandroid.so" \
             "libaaudio.so:acl_libaaudio.c:$SYS/libandroid.so" \
             "libwebviewchromium_plat_support.so:acl_libwebviewchromium_plat_support.c:" \
             ${VK_FWD:+"$VK_FWD"}; do

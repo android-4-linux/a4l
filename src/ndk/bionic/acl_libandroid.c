@@ -40,8 +40,9 @@
 #include <time.h>  // clock_gettime (ASurfaceTransactionStats_getLatchTime)
 #include <unistd.h>
 
-#include "acl_audio_in.h"   // acl_audio_in_ops, for libOpenSLES.so
-#include "acl_audio_out.h"  // acl_audio_out_ops, for libaaudio.so
+#include "acl_audio_in.h"      // acl_audio_in_ops, for libOpenSLES.so
+#include "acl_audio_out.h"     // acl_audio_out_ops, for libaaudio.so
+#include "acl_image_reader.h"  // acl_image_reader_ops, for libmediandk.so
 
 #include <android/api-level.h>  // android_get_device_api_level (AConfiguration)
 #include <android/hardware_buffer.h>  // AHardwareBuffer + AHardwareBuffer_Desc (NDK contract)
@@ -169,6 +170,9 @@ struct ALooper {
 // when this library is loaded, and libaaudio.so is opened later by whoever
 // wants it. NULL until then (see acl_audio_out.h).
 ACL_EXPORT const struct acl_audio_out_ops* acl_audio_out_ops = NULL;
+// libmediandk.so's image readers. NULL where the runtime gave none, and
+// AImageReader_new then fails.
+ACL_EXPORT const struct acl_image_reader_ops* acl_image_reader_ops = NULL;
 
 // PCM input for a4l's libOpenSLES.so, set the same way (see acl_audio_in.h).
 ACL_EXPORT const struct acl_audio_in_ops* acl_audio_in_ops = NULL;
@@ -828,6 +832,16 @@ ACL_EXPORT ANativeWindow* ANativeWindow_fromSurface(struct _JNIEnv* env,
       return (ANativeWindow*)anw;
   }
   return (ANativeWindow*)&g_anw_token;
+}
+// The Surface of a window that is an image reader (AImageReader_getWindow):
+// a codec is configured with it. Any other window has none to give.
+ACL_EXPORT struct _jobject* ANativeWindow_toSurface(struct _JNIEnv* env,
+                                                    ANativeWindow* w) {
+  (void)env;
+  if (w == NULL || w == (ANativeWindow*)&g_anw_token ||
+      acl_image_reader_ops == NULL)
+    return NULL;
+  return (struct _jobject*)acl_image_reader_ops->surface(w);
 }
 ACL_EXPORT void ANativeWindow_acquire(ANativeWindow* w) {
   (void)w;

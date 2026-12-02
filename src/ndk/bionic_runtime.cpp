@@ -5098,6 +5098,54 @@ void set_audio_out_ops(const acl_audio_out_ops* ops) {
   g_audio_out = ops;
 }
 
+// Image readers for libmediandk.so, the same way. The caller is an app's
+// thread, or the shim's listener thread, which waits in wait().
+const acl_image_reader_ops* g_image_reader = nullptr;
+const acl_image_reader_ops kImageReaderTramps = {
+    +[](std::int32_t w, std::int32_t h, std::uint64_t usage) -> void* {
+      return with_host_fs<void*>(
+          nullptr, [&] { return g_image_reader->create(w, h, usage); });
+    },
+    +[](void* reader) {
+      with_host_fs<int>(0, [&] {
+        g_image_reader->destroy(reader);
+        return 0;
+      });
+    },
+    +[](void* reader) -> void* {
+      return with_host_fs<void*>(
+          nullptr, [&] { return g_image_reader->surface(reader); });
+    },
+    +[](void* reader) -> void* {
+      return with_host_fs<void*>(
+          nullptr, [&] { return g_image_reader->acquire(reader); });
+    },
+    +[](void* reader, void* buffer) {
+      with_host_fs<int>(0, [&] {
+        g_image_reader->release(reader, buffer);
+        return 0;
+      });
+    },
+    +[](void* reader, int timeout_ms) -> int {
+      return with_host_fs<int>(
+          0, [&] { return g_image_reader->wait(reader, timeout_ms); });
+    },
+    +[](void* buffer, std::int32_t* w, std::int32_t* h) {
+      // Both set where the host %fs cannot be had: a caller reads them.
+      if (w != nullptr)
+        *w = 0;
+      if (h != nullptr)
+        *h = 0;
+      with_host_fs<int>(0, [&] {
+        g_image_reader->picture(buffer, w, h);
+        return 0;
+      });
+    },
+};
+void set_image_reader_ops(const acl_image_reader_ops* ops) {
+  g_image_reader = ops;
+}
+
 // PCM input for libOpenSLES.so, the same way. The caller is the shim's
 // recording thread, or the app's thread that starts and stops a recorder.
 const acl_audio_in_ops* g_audio_in = nullptr;
@@ -5354,6 +5402,12 @@ void* BionicRuntime::load_library(const char* abs_path,
             if (auto** ao = static_cast<const acl_audio_out_ops**>(
                     symbol(la, "acl_audio_out_ops")))
               *ao = &kAudioOutTramps;
+          }
+          // libmediandk.so's image readers: AImageReader_new then fails.
+          if (g_image_reader != nullptr) {
+            if (auto** ir = static_cast<const acl_image_reader_ops**>(
+                    symbol(la, "acl_image_reader_ops")))
+              *ir = &kImageReaderTramps;
           }
           // libOpenSLES.so's input, on the same terms: a recorder then fails
           // to realize.

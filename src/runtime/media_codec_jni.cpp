@@ -178,6 +178,10 @@ struct CodecCtx {
   std::mutex dmu;
   gfx::BufferQueue* out_queue =
       nullptr;  // the configured Surface's ImageReader BufferQueue (or null)
+  // Set when that queue is an NDK reader's (AImageReader): its frames are
+  // the reader's, converted to RGBA, and never the video plane's. The app's
+  // thread sets it and the driver reads it.
+  std::atomic<bool> out_reader_rgb{false};
   // Set when that Surface was made from a SurfaceTexture. The app's thread
   // sets it (configure, setOutputSurface) and the driver reads it: under
   // sink_mu.
@@ -274,6 +278,8 @@ constexpr std::size_t kMaxPendingPackets = 16;
 // Whether this codec's frames go to the video plane: a video decoder while a
 // View-tree window is up, which is where a SurfaceView's video is shown.
 wm::IPresenter* video_plane_for(const CodecCtx* ctx) {
+  if (ctx->out_reader_rgb.load(std::memory_order_acquire))
+    return nullptr;
   return ctx->mime.rfind("video/", 0) == 0 ? wm::active_video_presenter()
                                            : nullptr;
 }
@@ -292,6 +298,9 @@ void set_output(JNIEnv* env, CodecCtx* ctx, jobject surface) {
   ctx->out_queue = surface != nullptr
                        ? image_reader_queue_from_surface(env, surface)
                        : nullptr;
+  ctx->out_reader_rgb.store(
+      ctx->out_queue != nullptr && image_reader_queue_wants_rgb(ctx->out_queue),
+      std::memory_order_release);
   const jlong st =
       surface != nullptr ? image_reader_texture_from_surface(env, surface) : 0;
   std::lock_guard<std::mutex> lk(ctx->sink_mu);
@@ -499,6 +508,47 @@ void show_on_texture(TextureSink& sink,
   set(
       sink.st, &f, static_cast<jlong>(ts_ns),
       [](void* p) { delete static_cast<gfx::DmabufFrame*>(p); }, keep);
+}
+
+// A decoder's frame for a reader that takes RGBA (an NDK reader): converted
+// to XBGR8888 on the GPU by the shared converter for its size, as a frame for
+// a SurfaceTexture is. Takes the caller's reference to `ahb` and returns one
+// to the converted buffer, which holds the converter's buffer until it is
+// released; nullptr when the frame could not be converted. Timed-release
+// thread.
+::AHardwareBuffer* to_rgb(::AHardwareBuffer* ahb) {
+  if (ahb == nullptr || !ahb->buffer)
+    return ahb;
+  const gfx::DmabufFrame& frame = ahb->buffer->frame();
+  const std::shared_ptr<SharedConverter> c =
+      st_converter(frame.width, frame.height);
+  ::AHardwareBuffer* out = nullptr;
+  if (c != nullptr) {
+    std::string err;
+    gfx::DmabufFrame rgb{};
+    bool converted = false;
+    {
+      std::lock_guard<std::mutex> lk(c->mu);
+      converted =
+          c->converter->convert(frame, &rgb, &err, frame.width, frame.height);
+    }
+    if (converted) {
+      out = gfx::ahb_import(rgb);
+      // What the reader's consumer does with it: an import says nothing of
+      // its own (AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE).
+      if (out != nullptr)
+        out->desc.usage |= 0x100;
+    } else {
+      static std::atomic<bool> said{false};
+      if (!said.exchange(true))
+        log::w(kTag,
+               "video: a frame for an image reader was not converted ({}); "
+               "dropped",
+               err);
+    }
+  }
+  gfx::ahb_release(ahb);
+  return out;
 }
 
 // Put a decoded frame on the video plane. A compositor that has turned the
@@ -1509,11 +1559,13 @@ void JNICALL MC_releaseOutputBuffer(JNIEnv* env,
     // shows it at once, for comparison.
     static const bool now = std::getenv("ACL_VIDEO_RELEASE_NOW") != nullptr;
     gfx::BufferQueue* queue = ctx->out_queue;
-    ctx->present.at(now ? 0 : timeNs, [queue, ahb](bool due) {
-      if (due)
-        queue->queue_imported(ahb);
+    const bool rgb = ctx->out_reader_rgb.load(std::memory_order_acquire);
+    ctx->present.at(now ? 0 : timeNs, [queue, ahb, rgb](bool due) {
+      ::AHardwareBuffer* out = due && rgb ? to_rgb(ahb) : ahb;
+      if (due && out != nullptr)
+        queue->queue_imported(out);
       else
-        gfx::ahb_release(ahb);
+        gfx::ahb_release(out);
     });
   } else {
     gfx::ahb_release(ahb);  // not rendered (or no surface) — drop
