@@ -94,7 +94,12 @@ void (*g_on_sync)(int, void*) = nullptr;
 void (*g_init_vk)(int, void*) = nullptr;
 void (*g_draw_vk)(int, void*) = nullptr;
 void (*g_post_draw_vk)(int, void*) = nullptr;
-bool g_vk_inited = false;
+// One per functor: each WebView has its own, and Chromium draws nothing for
+// one that was never given the device. Read and written on the present thread
+// only. The size is the functor table's
+// (acl_libwebviewchromium_plat_support.c), which never hands a slot out twice.
+constexpr int kMaxFunctors = 64;
+bool g_vk_inited[kMaxFunctors] = {};
 
 // gpu_dmabuf.cpp: the present VkDevice handles for InitVk.
 extern "C" bool acl_gpu_vk_handles(void** inst,
@@ -106,11 +111,13 @@ extern "C" bool acl_gpu_vk_handles(void** inst,
                                    uint32_t* n_exts,
                                    void** features2);
 
-// Build + deliver InitVkParams once (Chromium DCHECKs a single InitVk per
-// functor). Returns false if the device or the hooks aren't up yet (the WebView
-// draw is then skipped this frame, not crashed).
+// Build + deliver InitVkParams once to each functor (Chromium DCHECKs a single
+// InitVk per functor). Returns false if the device or the hooks aren't up yet
+// (the WebView draw is then skipped this frame, not crashed).
 bool ensure_init_vk(int functor) {
-  if (g_vk_inited)
+  if (functor <= 0 || functor >= kMaxFunctors)
+    return false;
+  if (g_vk_inited[functor])
     return true;
   if (g_init_vk == nullptr)
     return false;
@@ -136,7 +143,7 @@ bool ensure_init_vk(int functor) {
   p.device_features = nullptr;
   p.device_features_2 = static_cast<VkPhysicalDeviceFeatures2*>(feat2);
   g_init_vk(functor, &p);
-  g_vk_inited = true;
+  g_vk_inited[functor] = true;
   std::fprintf(stderr, "acl-webview: functor init_vk delivered (functor=%d)\n",
                functor);
   return true;
