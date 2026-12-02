@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 #include "GrBackendDrawableInfo.h"
 #include "SkCanvas.h"
@@ -138,8 +139,17 @@ bool ensure_init_vk(int functor) {
   p.api_version = VK_API_VERSION_1_1;
   p.enabled_instance_extension_names = nullptr;
   p.enabled_instance_extension_names_length = 0;
-  p.enabled_device_extension_names = exts;
-  p.enabled_device_extension_names_length = n_exts;
+  // The device's extensions, and the AHardwareBuffer import, which the
+  // Vulkan forwarder (bionic_runtime.cpp) answers in the driver's place: a
+  // WebView imports a video frame only where this names it. Kept: the
+  // WebView may hold the pointers.
+  static const char* names[16];
+  uint32_t n_names = 0;
+  for (; n_names < n_exts && n_names < std::size(names) - 1; ++n_names)
+    names[n_names] = exts[n_names];
+  names[n_names++] = "VK_ANDROID_external_memory_android_hardware_buffer";
+  p.enabled_device_extension_names = names;
+  p.enabled_device_extension_names_length = n_names;
   p.device_features = nullptr;
   p.device_features_2 = static_cast<VkPhysicalDeviceFeatures2*>(feat2);
   g_init_vk(functor, &p);

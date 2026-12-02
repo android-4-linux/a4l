@@ -9513,6 +9513,18 @@ class ArtVm final : public JniVm {
         reinterpret_cast<void (*)(const void*, void*)>(&acl::gfx::ahb_describe),
         reinterpret_cast<void (*)(void*)>(&acl::gfx::ahb_acquire),
         reinterpret_cast<void (*)(void*)>(&acl::gfx::ahb_release));
+    // And as the dma-buf each is, for an import into Vulkan.
+    acl::ndk::set_ahb_dmabuf_op(
+        +[](const void* p, acl::ndk::AhbDmabuf* out) -> bool {
+          const auto* ahb = static_cast<const ::AHardwareBuffer*>(p);
+          if (ahb == nullptr || !ahb->buffer || out == nullptr)
+            return false;
+          const acl::gfx::DmabufFrame& f = ahb->buffer->frame();
+          *out = acl::ndk::AhbDmabuf{
+              f.fd,       f.buffer_width(), f.buffer_height(), f.drm_format,
+              f.modifier, f.plane_count,    f.stride(),        f.offset()};
+          return f.fd >= 0;
+        });
 #endif
   }
 

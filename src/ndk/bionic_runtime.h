@@ -103,6 +103,22 @@ void set_ahb_ops(void (*describe)(const void* ahb, void* desc),
                  void (*acquire)(void* ahb),
                  void (*release)(void* ahb));
 
+// An AHardwareBuffer as the dma-buf it is, for the Vulkan forwarder: an app
+// imports one with VK_ANDROID_external_memory_android_hardware_buffer, which
+// the host's driver does not have, and the forwarder imports the dma-buf.
+// `fd` stays the buffer's.
+struct AhbDmabuf {
+  int fd;
+  std::uint32_t width;  // the buffer's, not the picture's
+  std::uint32_t height;
+  std::uint32_t drm_format;
+  std::uint64_t modifier;
+  std::uint32_t plane_count;
+  std::uint32_t stride;  // plane 0, in bytes
+  std::uint32_t offset;
+};
+void set_ahb_dmabuf_op(bool (*dmabuf)(const void* ahb, AhbDmabuf* out));
+
 // ANativeWindow producer over the ImageReader BufferQueue (Flutter external
 // textures; ultimately MediaCodec setVideoSurface). A native producer resolves
 // the producer Surface via ANativeWindow_fromSurface ->

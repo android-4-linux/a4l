@@ -1833,10 +1833,293 @@ void* vk_shared_entry(const char* name, void* host) {
   return host;
 }
 
+// ── AHardwareBuffer import
+// (VK_ANDROID_external_memory_android_hardware_buffer) A WebView drawing with
+// Vulkan imports each video frame, an AHardwareBuffer from an image reader,
+// into its device. The host's driver knows dma-bufs, not AHardwareBuffers, and
+// a4l's AHardwareBuffer is a dma-buf, so the three calls of an import are
+// answered here:
+//   vkGetAndroidHardwareBufferPropertiesANDROID  the dma-buf's size and
+//       memory types, and the Vulkan format of its layout;
+//   vkCreateImage  an image for that handle type becomes one with the
+//       dma-buf's modifier and plane layout;
+//   vkAllocateMemory  an AHardwareBuffer import becomes a dma-buf import.
+// vkCreateImage is not told which buffer the image is for, so it uses the
+// last one its thread asked the properties of, which is the order an import
+// goes in. Single-plane RGBA only: what a4l hands an image reader.
+bool (*g_ahb_dmabuf_fn)(const void*, AhbDmabuf*) = nullptr;
+
+constexpr int kVkSuccess = 0;
+constexpr int kVkErrorFormatNotSupported = -11;
+constexpr int kVkErrorInvalidExternalHandle = -1000072003;
+constexpr std::uint32_t kVkStructExternalMemoryImageCreateInfo = 1000072001;
+constexpr std::uint32_t kVkStructImportMemoryFdInfo = 1000074000;
+constexpr std::uint32_t kVkStructMemoryFdProperties = 1000074001;
+constexpr std::uint32_t kVkStructMemoryDedicatedAllocateInfo = 1000127001;
+constexpr std::uint32_t kVkStructAhbFormatProperties = 1000129002;
+constexpr std::uint32_t kVkStructImportAhbInfo = 1000129003;
+constexpr std::uint32_t kVkStructDrmModifierExplicitCreateInfo = 1000158004;
+constexpr std::uint32_t kVkHandleTypeDmaBuf = 0x200;
+constexpr std::uint32_t kVkHandleTypeAhb = 0x400;
+constexpr std::uint32_t kVkFormatR8G8B8A8Unorm = 37;
+constexpr std::uint32_t kVkTilingDrmFormatModifier = 1000158000;
+constexpr std::uint32_t kDrmFormatAbgr8888 = 0x34324241;  // 'AB24'
+constexpr std::uint32_t kDrmFormatXbgr8888 = 0x34324258;  // 'XB24'
+
+struct VkAhbChain {
+  std::uint32_t s_type;
+  const VkAhbChain* next;
+};
+struct VkAhbProperties {
+  std::uint32_t s_type;
+  VkAhbChain* next;
+  std::uint64_t allocation_size;
+  std::uint32_t memory_type_bits;
+};
+struct VkAhbFormatProperties {
+  std::uint32_t s_type;
+  VkAhbChain* next;
+  std::uint32_t format;
+  std::uint64_t external_format;
+  std::uint32_t format_features;
+  std::uint32_t components[4];
+  std::uint32_t ycbcr_model;
+  std::uint32_t ycbcr_range;
+  std::uint32_t x_chroma_offset;
+  std::uint32_t y_chroma_offset;
+};
+struct VkAhbMemoryFdProperties {
+  std::uint32_t s_type;
+  void* next;
+  std::uint32_t memory_type_bits;
+};
+struct VkAhbImageCreateInfo {
+  std::uint32_t s_type;
+  const VkAhbChain* next;
+  std::uint32_t flags;
+  std::uint32_t image_type;
+  std::uint32_t format;
+  std::uint32_t extent[3];
+  std::uint32_t mip_levels;
+  std::uint32_t array_layers;
+  std::uint32_t samples;
+  std::uint32_t tiling;
+  std::uint32_t usage;
+  std::uint32_t sharing_mode;
+  std::uint32_t queue_family_count;
+  const std::uint32_t* queue_families;
+  std::uint32_t initial_layout;
+};
+struct VkAhbExternalMemoryImageCreateInfo {
+  std::uint32_t s_type;
+  const void* next;
+  std::uint32_t handle_types;
+};
+struct VkAhbSubresourceLayout {
+  std::uint64_t offset;
+  std::uint64_t size;
+  std::uint64_t row_pitch;
+  std::uint64_t array_pitch;
+  std::uint64_t depth_pitch;
+};
+struct VkAhbDrmModifierExplicitCreateInfo {
+  std::uint32_t s_type;
+  const void* next;
+  std::uint64_t modifier;
+  std::uint32_t plane_count;
+  const VkAhbSubresourceLayout* plane_layouts;
+};
+struct VkAhbMemoryAllocateInfo {
+  std::uint32_t s_type;
+  const VkAhbChain* next;
+  std::uint64_t allocation_size;
+  std::uint32_t memory_type_index;
+};
+struct VkAhbImportInfo {
+  std::uint32_t s_type;
+  const void* next;
+  const void* buffer;
+};
+struct VkAhbImportMemoryFdInfo {
+  std::uint32_t s_type;
+  const void* next;
+  std::uint32_t handle_type;
+  int fd;
+};
+struct VkAhbDedicatedAllocateInfo {
+  std::uint32_t s_type;
+  const void* next;
+  std::uint64_t image;
+  std::uint64_t buffer;
+};
+
+// The buffer `ahb` is, if it is one this import handles.
+bool vk_ahb_dmabuf(const void* ahb, AhbDmabuf* out) {
+  if (ahb == nullptr || g_ahb_dmabuf_fn == nullptr ||
+      !g_ahb_dmabuf_fn(ahb, out) || out->fd < 0)
+    return false;
+  return out->plane_count == 1 && (out->drm_format == kDrmFormatAbgr8888 ||
+                                   out->drm_format == kDrmFormatXbgr8888);
+}
+
+// The buffer this thread last asked the properties of.
+thread_local AhbDmabuf t_vk_ahb_last{-1, 0, 0, 0, 0, 0, 0, 0};
+
+int vk_ahb_get_properties(void* device, const void* ahb, void* out) {
+  auto* props = static_cast<VkAhbProperties*>(out);
+  AhbDmabuf buf{};
+  if (props == nullptr || !vk_ahb_dmabuf(ahb, &buf)) {
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true))
+      log::w(kTag,
+             "vulkan: an AHardwareBuffer that is not single-plane RGBA "
+             "cannot be imported");
+    return kVkErrorInvalidExternalHandle;
+  }
+  auto fd_props = reinterpret_cast<int (*)(void*, std::uint32_t, int, void*)>(
+      g_mesa_vk_gdpa(device, "vkGetMemoryFdPropertiesKHR"));
+  const off_t size = lseek(buf.fd, 0, SEEK_END);
+  if (fd_props == nullptr || size <= 0)
+    return kVkErrorInvalidExternalHandle;
+  VkAhbMemoryFdProperties mp{kVkStructMemoryFdProperties, nullptr, 0};
+  const int r = fd_props(device, kVkHandleTypeDmaBuf, buf.fd, &mp);
+  if (r != kVkSuccess)
+    return r;
+  props->allocation_size = static_cast<std::uint64_t>(size);
+  props->memory_type_bits = mp.memory_type_bits;
+  for (VkAhbChain* c = props->next; c != nullptr;
+       c = const_cast<VkAhbChain*>(c->next)) {
+    if (c->s_type != kVkStructAhbFormatProperties)
+      continue;
+    auto* fp = reinterpret_cast<VkAhbFormatProperties*>(c);
+    fp->format = kVkFormatR8G8B8A8Unorm;
+    fp->external_format = buf.drm_format;
+    // Sampled, with linear filtering.
+    fp->format_features = 0x1 | 0x1000;
+    for (std::uint32_t& swizzle : fp->components)
+      swizzle = 0;        // identity
+    fp->ycbcr_model = 0;  // RGB identity
+    fp->ycbcr_range = 0;  // full
+    fp->x_chroma_offset = 0;
+    fp->y_chroma_offset = 0;
+  }
+  t_vk_ahb_last = buf;
+  return kVkSuccess;
+}
+
+// The image's handle types, if it is for an AHardwareBuffer.
+bool vk_ahb_image(const VkAhbImageCreateInfo* ci) {
+  for (const VkAhbChain* c = ci != nullptr ? ci->next : nullptr; c != nullptr;
+       c = c->next) {
+    if (c->s_type == kVkStructExternalMemoryImageCreateInfo)
+      return (reinterpret_cast<const VkAhbExternalMemoryImageCreateInfo*>(c)
+                  ->handle_types &
+              kVkHandleTypeAhb) != 0;
+  }
+  return false;
+}
+
+std::atomic<void*> g_vk_host_create_image[2];
+template <int Level>
+int vk_ahb_create_image(void* device,
+                        const void* info,
+                        const void* alloc,
+                        void* out) {
+  auto host = reinterpret_cast<int (*)(void*, const void*, const void*, void*)>(
+      g_vk_host_create_image[Level].load(std::memory_order_acquire));
+  const auto* ci = static_cast<const VkAhbImageCreateInfo*>(info);
+  if (!vk_ahb_image(ci))
+    return host(device, info, alloc, out);
+  const AhbDmabuf buf = t_vk_ahb_last;
+  if (buf.fd < 0 || ci->format != kVkFormatR8G8B8A8Unorm ||
+      ci->extent[0] > buf.width || ci->extent[1] > buf.height)
+    return kVkErrorFormatNotSupported;
+  const VkAhbSubresourceLayout plane{buf.offset, 0, buf.stride, 0, 0};
+  const VkAhbDrmModifierExplicitCreateInfo layout{
+      kVkStructDrmModifierExplicitCreateInfo, nullptr, buf.modifier, 1, &plane};
+  const VkAhbExternalMemoryImageCreateInfo ext{
+      kVkStructExternalMemoryImageCreateInfo, &layout, kVkHandleTypeDmaBuf};
+  VkAhbImageCreateInfo mine = *ci;
+  mine.next = reinterpret_cast<const VkAhbChain*>(&ext);
+  mine.tiling = kVkTilingDrmFormatModifier;
+  int r = host(device, &mine, alloc, out);
+  if (r != kVkSuccess) {
+    // A driver that takes fewer uses of an image with a modifier: sampling
+    // and copying from, which is what a video frame is for.
+    mine.usage &= 0x1 | 0x4;  // TRANSFER_SRC | SAMPLED
+    r = host(device, &mine, alloc, out);
+  }
+  return r;
+}
+
+std::atomic<void*> g_vk_host_allocate_memory[2];
+template <int Level>
+int vk_ahb_allocate_memory(void* device,
+                           const void* info,
+                           const void* alloc,
+                           void* out) {
+  auto host = reinterpret_cast<int (*)(void*, const void*, const void*, void*)>(
+      g_vk_host_allocate_memory[Level].load(std::memory_order_acquire));
+  const auto* ai = static_cast<const VkAhbMemoryAllocateInfo*>(info);
+  const VkAhbImportInfo* import = nullptr;
+  const VkAhbDedicatedAllocateInfo* dedicated = nullptr;
+  for (const VkAhbChain* c = ai != nullptr ? ai->next : nullptr; c != nullptr;
+       c = c->next) {
+    if (c->s_type == kVkStructImportAhbInfo)
+      import = reinterpret_cast<const VkAhbImportInfo*>(c);
+    else if (c->s_type == kVkStructMemoryDedicatedAllocateInfo)
+      dedicated = reinterpret_cast<const VkAhbDedicatedAllocateInfo*>(c);
+  }
+  if (import == nullptr)
+    return host(device, info, alloc, out);
+  AhbDmabuf buf{};
+  if (!vk_ahb_dmabuf(import->buffer, &buf))
+    return kVkErrorInvalidExternalHandle;
+  // The driver owns the descriptor of an import that succeeds.
+  const int fd = fcntl(buf.fd, F_DUPFD_CLOEXEC, 0);
+  if (fd < 0)
+    return kVkErrorInvalidExternalHandle;
+  VkAhbImportMemoryFdInfo fd_info{kVkStructImportMemoryFdInfo, nullptr,
+                                  kVkHandleTypeDmaBuf, fd};
+  VkAhbDedicatedAllocateInfo mine_dedicated{};
+  if (dedicated != nullptr) {
+    mine_dedicated = *dedicated;
+    mine_dedicated.next = nullptr;
+    fd_info.next = &mine_dedicated;
+  }
+  VkAhbMemoryAllocateInfo mine = *ai;
+  mine.next = reinterpret_cast<const VkAhbChain*>(&fd_info);
+  const int r = host(device, &mine, alloc, out);
+  if (r != kVkSuccess)
+    close(fd);
+  return r;
+}
+
+// The host's `name`, or the AHardwareBuffer import's entry in front of it.
+// Level 0 is the instance's pointer and level 1 a device's own, kept as one:
+// the devices of a process are one driver's.
+template <int Level>
+void* vk_ahb_entry(const char* name, void* host) {
+  if (std::strcmp(name, "vkGetAndroidHardwareBufferPropertiesANDROID") == 0)
+    return reinterpret_cast<void*>(&vk_ahb_get_properties);
+  if (host == nullptr)
+    return nullptr;
+  if (std::strcmp(name, "vkCreateImage") == 0) {
+    g_vk_host_create_image[Level].store(host, std::memory_order_release);
+    return reinterpret_cast<void*>(&vk_ahb_create_image<Level>);
+  }
+  if (std::strcmp(name, "vkAllocateMemory") == 0) {
+    g_vk_host_allocate_memory[Level].store(host, std::memory_order_release);
+    return reinterpret_cast<void*>(&vk_ahb_allocate_memory<Level>);
+  }
+  return host;
+}
+
 void* acl_vk_get_device_proc_addr(void* device, const char* name) {
   if (g_mesa_vk_gdpa == nullptr || name == nullptr)
     return nullptr;
   void* host = reinterpret_cast<void*>(g_mesa_vk_gdpa(device, name));
+  host = vk_ahb_entry<1>(name, host);
   if (device != nullptr && device == g_vk_shared.device.load()) {
     if (host == nullptr)
       host = vk_no_swapchain_fn(name);
@@ -1861,7 +2144,7 @@ void* acl_vk_get_instance_proc_addr(void* instance, const char* name) {
     return gl_jit_wrap(reinterpret_cast<void*>(&acl_vk_get_device_proc_addr));
   }
   void* host = reinterpret_cast<void*>(g_mesa_vk_gipa(instance, name));
-  void* entry = vk_shared_entry<0>(name, host);
+  void* entry = vk_shared_entry<0>(name, vk_ahb_entry<0>(name, host));
   if (host != nullptr && std::strcmp(name, "vkCreateDevice") == 0) {
     g_vk_host_create_device.store(host, std::memory_order_release);
     entry = reinterpret_cast<void*>(&vk_shared_create_device);
@@ -5210,6 +5493,10 @@ void set_ahb_ops(void (*describe)(const void*, void*),
   g_ahb_describe_fn = describe;
   g_ahb_acquire_fn = acquire;
   g_ahb_release_fn = release;
+}
+
+void set_ahb_dmabuf_op(bool (*dmabuf)(const void*, AhbDmabuf*)) {
+  g_ahb_dmabuf_fn = dmabuf;
 }
 
 void set_anw_ops(void* (*from_native_obj)(void*),

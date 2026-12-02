@@ -41,7 +41,7 @@ rebuilt. The CPU-render path (S3b) is unaffected.
 Applies to the **Chromium** checkout (`/mnt/dev/chromium/src`, the `system_webview_apk` build), not
 AOSP. Lets Chromium's WebView `AwDrawFn` **Vulkan functor** composite directly into a4l's
 Ganesh-Vulkan present frame (direct mode: viz + functor share a4l's `VkDevice`, no AHardwareBuffer
-round-trip). Eight changes across the render, GPU-raster, shared-image, and shared-memory paths:
+round-trip). Ten changes across the render, GPU-raster, shared-image, and shared-memory paths:
 
 - `aw_draw_fn_impl.cc` — `CreateDrawContext` derives the `SkColorType` from `params->format` instead
   of hardcoded `MakeN32Premul` (a4l's present target is **BGRA**, the Wayland/DRM-native byte order;
@@ -78,6 +78,14 @@ round-trip). Eight changes across the render, GPU-raster, shared-image, and shar
   a GL write ends, on the GPU thread. Upstream copies at the next Vulkan read, which under a4l is
   the display compositor's on a4l's render thread, where that GL context cannot be made current.
   The copy is a `glReadPixels` per written frame.
+- `gpu/vulkan/android/vulkan_implementation_android.cc` and
+  `gpu/command_buffer/service/shared_image/android_video_image_backing.cc` — an RGBA video frame has
+  no YCbCr conversion. Chromium takes a `MediaCodec` frame from an NDK `AImageReader` as an
+  `AHardwareBuffer` and assumes it is YUV with an external format, as on every Android device. a4l
+  converts a decoder's picture to RGBA on the GPU before the reader has it, and its Vulkan forwarder
+  reports `VK_FORMAT_R8G8B8A8_UNORM` for the buffer. `GetSamplerYcbcrConversionInfo` passes that
+  format on and `GetYcbcrInfo` then returns no info, so the display compositor asks Skia for a plain
+  RGBA texture. Without this every frame logged `Failed to create the promise sk image`.
 (An earlier `cc/trees/presentation_time_callback_buffer.cc` bound-workaround was **removed**: it
 guarded a `DCHECK_LE(size, kMaxBufferSize)` FATAL from a buffer that grew unbounded when the WebView
 was not swapping — a symptom of the pre-`on_sync` render path. With the `on_sync` frame-pull wired,
@@ -90,6 +98,35 @@ answers that thread's `vkCreateDevice` with a4l's device, and holds a4l's queue 
 `vkQueueSubmit` and `vkQueueWaitIdle`. With two devices V3DV failed the submits (`MESA: error: Draw
 call returned ...`) and the presenter stopped. The swapchain functions Chromium looks up and never
 calls are stubs when a4l's device has no swapchain.
+
+Video: H.264 has one decoder in an Android build, `MediaCodec`, whatever
+`--disable-accelerated-video-decode` says. With Vulkan Chromium takes its frames from an
+`AImageReader` (a4l's `libmediandk.so`) and imports each `AHardwareBuffer` with
+`VK_ANDROID_external_memory_android_hardware_buffer`, which the forwarder answers with a dma-buf
+import. A build without `proprietary_codecs` plays no H.264 or AAC at all ("the format is not
+supported").
+
+Build (`out/webview-arm64/args.gn`; `target_cpu = "x64"` for the x86 one):
+
+```
+target_os = "android"
+target_cpu = "arm64"
+is_debug = false
+is_component_build = false
+dcheck_always_on = false
+symbol_level = 1
+treat_warnings_as_errors = false
+fatal_linker_warnings = false
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+```
+
+then `third_party/ninja/ninja -C out/webview-arm64 system_webview_apk`. Chromium 109's build
+scripts want Python 3.8: put depot_tools' own (`third_party/depot_tools/.cipd_bin/3.8/bin`) first
+on `PATH` as `python3` and `python`. With gperf 3.2 on the host, put a `gperf` wrapper there too
+that drops the fallthrough block gperf 3.2 writes (the `#if (defined __cplusplus ...` to `#endif`
+lines): Chromium's `gperf.py` adds `[[fallthrough]]` itself and two in a row do not compile. The
+APK is `out/webview-arm64/apks/SystemWebView.apk`.
 
 Runtime (see `tools/run-apk.sh`): `ACL_WEBVIEW_VULKAN=1` auto-adds `--webview-draw-functor-uses-vulkan
 --disable-vulkan-surface --disable-accelerated-video-decode` (video is decoded in software; set
