@@ -18,6 +18,8 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <memory>
 #include <mutex>
@@ -65,6 +67,12 @@ struct ReaderCtx {
   // The SurfaceTexture this producer was made from (new
   // Surface(SurfaceTexture)): its id in graphics_jni, 0 otherwise.
   jlong surface_texture_id = 0;
+  // An NDK reader (AImageReader): no Java ImageReader. Its listener's thread
+  // waits here for frames.
+  bool ndk = false;
+  std::mutex frame_mu;
+  std::condition_variable frame_cv;
+  bool frame_arrived = false;
 };
 
 // Live ImageReader contexts, so an ANativeWindow producer can validate that a
@@ -667,6 +675,145 @@ jlong image_reader_make_producer(JNIEnv* env,
          "make_producer {}x{} -> ReaderCtx (MediaCodec-decodable Surface{})", w,
          h, surface_texture_id != 0 ? ", for a SurfaceTexture" : "");
   return reinterpret_cast<jlong>(ctx);
+}
+
+// ── NDK image readers (libmediandk's AImageReader, acl_image_reader.h) ─────
+// The calls arrive on the app's threads with the host %fs restored.
+namespace {
+void* ndk_reader_create(std::int32_t w, std::int32_t h, std::uint64_t usage) {
+  // The pool is nominal, as make_producer's is: a decoder's frames come in
+  // by queue_imported() at their own size.
+  std::string err;
+  auto q = gfx::BufferQueue::create(
+      static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h),
+      /*R8G8B8A8_UNORM*/ 1u, usage | /*GPU_SAMPLED_IMAGE*/ 0x100ull,
+      /*count*/ 1, &err);
+  if (!q) {
+    log::w(kTag, "NDK reader {}x{} failed: {}", w, h, err);
+    return nullptr;
+  }
+  auto* ctx = new ReaderCtx();
+  ctx->queue = std::move(q);
+  ctx->ndk = true;
+  ctx->vm = g_anw_vm;
+  ReaderCtx* c = ctx;
+  ctx->queue->set_on_frame_available([c] {
+    {
+      std::lock_guard<std::mutex> lk(c->frame_mu);
+      c->frame_arrived = true;
+    }
+    c->frame_cv.notify_one();
+  });
+  {
+    std::lock_guard<std::mutex> lk(g_readers_mu);
+    g_readers.insert(ctx);
+  }
+  log::i(kTag, "NDK reader {}x{} -> ReaderCtx", w, h);
+  return ctx;
+}
+
+void ndk_reader_destroy(void* reader) {
+  auto* ctx = static_cast<ReaderCtx*>(reader);
+  {
+    std::lock_guard<std::mutex> lk(g_readers_mu);
+    if (g_readers.erase(ctx) == 0)
+      return;
+  }
+  delete ctx;
+}
+
+void* ndk_reader_surface(void* reader) {
+  auto* ctx = static_cast<ReaderCtx*>(reader);
+  if (!reader_live(ctx) || g_anw_vm == nullptr)
+    return nullptr;
+  JNIEnv* env = nullptr;
+  if (g_anw_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) !=
+      JNI_OK)
+    return nullptr;
+  // The Surface class is looked up here when no Java reader has been made
+  // yet, which is when register_image_reader_natives does it.
+  jclass cls = g_surface_cls;
+  jmethodID ctor = g_surface_ctor;
+  jclass local = nullptr;
+  if (cls == nullptr || ctor == nullptr) {
+    local = env->FindClass("android/view/Surface");
+    ctor =
+        local != nullptr ? env->GetMethodID(local, "<init>", "(J)V") : nullptr;
+    cls = local;
+  }
+  jobject surf = nullptr;
+  if (cls != nullptr && ctor != nullptr) {
+    jvalue a;
+    a.j = reinterpret_cast<jlong>(ctx);
+    surf = env->NewObjectA(cls, ctor, &a);
+  }
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+  if (local != nullptr)
+    env->DeleteLocalRef(local);
+  return surf;
+}
+
+void* ndk_reader_acquire(void* reader) {
+  auto* ctx = static_cast<ReaderCtx*>(reader);
+  return reader_live(ctx) ? ctx->queue->acquire_latest() : nullptr;
+}
+
+void ndk_reader_release(void* reader, void* buffer) {
+  auto* ctx = static_cast<ReaderCtx*>(reader);
+  if (reader_live(ctx) && buffer != nullptr)
+    ctx->queue->release(static_cast<::AHardwareBuffer*>(buffer));
+}
+
+int ndk_reader_wait(void* reader, int timeout_ms) {
+  auto* ctx = static_cast<ReaderCtx*>(reader);
+  if (!reader_live(ctx))
+    return 0;
+  std::unique_lock<std::mutex> lk(ctx->frame_mu);
+  if (!ctx->frame_cv.wait_for(lk, std::chrono::milliseconds(timeout_ms),
+                              [ctx] { return ctx->frame_arrived; }))
+    return 0;
+  ctx->frame_arrived = false;
+  return 1;
+}
+
+void ndk_reader_picture(void* buffer, std::int32_t* w, std::int32_t* h) {
+  const auto* b = static_cast<const ::AHardwareBuffer*>(buffer);
+  ::AHardwareBuffer_Desc d{};
+  if (b != nullptr)
+    gfx::ahb_describe(b, &d);
+  std::uint32_t pw = d.width, ph = d.height;
+  if (b != nullptr && b->buffer && b->buffer->frame().width != 0) {
+    pw = b->buffer->frame().width;
+    ph = b->buffer->frame().height;
+  }
+  if (w != nullptr)
+    *w = static_cast<std::int32_t>(pw);
+  if (h != nullptr)
+    *h = static_cast<std::int32_t>(ph);
+}
+
+constexpr acl_image_reader_ops kNdkReaderOps = {
+    &ndk_reader_create,  &ndk_reader_destroy, &ndk_reader_surface,
+    &ndk_reader_acquire, &ndk_reader_release, &ndk_reader_wait,
+    &ndk_reader_picture,
+};
+}  // namespace
+
+void install_ndk_image_readers(JavaVM* vm) {
+  if (vm == nullptr)
+    return;
+  g_anw_vm = vm;
+  ndk::set_image_reader_ops(&kNdkReaderOps);
+}
+
+bool image_reader_queue_wants_rgb(const gfx::BufferQueue* queue) {
+  std::lock_guard<std::mutex> lk(g_readers_mu);
+  for (const ReaderCtx* ctx : g_readers) {
+    if (ctx->queue.get() == queue)
+      return ctx->ndk;
+  }
+  return false;
 }
 
 }  // namespace acl::runtime

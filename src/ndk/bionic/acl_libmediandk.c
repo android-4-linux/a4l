@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: signatures and error values from the NDK <media/NdkMediaCodec.h>,
-// <media/NdkMediaExtractor.h>, <media/NdkMediaFormat.h> and
-// <media/NdkMediaError.h> stable API (AOSP, Apache-2.0). No GPL-3.0 sources.
+// <media/NdkMediaExtractor.h>, <media/NdkMediaFormat.h>,
+// <media/NdkImageReader.h>, <media/NdkImage.h> and <media/NdkMediaError.h>
+// stable API (AOSP, Apache-2.0). No GPL-3.0 sources.
 //
 // Staged as bionic libmediandk.so. An app's native library that DT_NEEDs it
 // does not load at all without one, and takes with it whatever else the
 // library does: Spotify's libfull-jni-spotify.so holds its sign-in and its
 // playback, and needs AMediaCodec and AMediaFormat.
 //
+// AImageReader is a4l's buffer queue (acl_image_reader.h, through
+// libandroid.so). A WebView drawing with Vulkan takes its video frames from
+// one, as AHardwareBuffers. A frame is a GPU buffer only: the calls that map
+// an image's planes are not here.
+//
 // AMediaFormat is whole: a list of typed values by key. AMediaCodec has no
 // codec behind it yet. The create functions return NULL, which the NDK
 // documents for a codec that cannot be made, and every call says so once on
 // stderr, so a run shows what an app asks for. AOSP's own libmediandk is a
 // device library (Binder, mediaserver) and cannot stand in here.
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -21,7 +28,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
+
+#include "acl_image_reader.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -901,4 +911,296 @@ EXPORT media_status_t AMediaExtractor_seekTo(AMediaExtractor* x,
                                              SeekMode mode) {
   (void)seekPosUs, (void)mode;
   return x == NULL ? AMEDIA_ERROR_INVALID_OBJECT : AMEDIA_ERROR_UNSUPPORTED;
+}
+
+// ── AImageReader, AImage ────────────────────────────────────────────────────
+#define AMEDIA_ERROR_UNKNOWN (-10000)
+#define AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE (-30001)
+#define AMEDIA_IMGREADER_MAX_IMAGES_ACQUIRED (-30002)
+
+// libandroid.so's, set by the runtime.
+extern const struct acl_image_reader_ops* acl_image_reader_ops;
+
+typedef struct ANativeWindow ANativeWindow;
+typedef struct AHardwareBuffer AHardwareBuffer;
+typedef struct AImageReader AImageReader;
+typedef void (*AImageReader_ImageCallback)(void* context, AImageReader* reader);
+typedef struct AImageReader_ImageListener {
+  void* context;
+  AImageReader_ImageCallback onImageAvailable;
+} AImageReader_ImageListener;
+typedef struct AImageCropRect {
+  int32_t left;
+  int32_t top;
+  int32_t right;
+  int32_t bottom;
+} AImageCropRect;
+
+struct AImageReader {
+  void* host;  // the runtime's reader, and the reader's ANativeWindow
+  int32_t width, height, format, max_images;
+  pthread_mutex_t lock;  // everything below
+  int32_t acquired;
+  AImageReader_ImageListener listener;
+  int has_thread;
+  int stop;
+  pthread_t thread;
+};
+typedef struct AImage {
+  AImageReader* reader;
+  void* buffer;
+  int64_t timestamp_ns;
+} AImage;
+
+// The reader's own thread: calls the listener for each frame that arrives,
+// as the NDK's reader does from a thread of its own.
+static void* image_reader_thread(void* arg) {
+  AImageReader* r = (AImageReader*)arg;
+  for (;;) {
+    const int got = acl_image_reader_ops->wait(r->host, 100);
+    pthread_mutex_lock(&r->lock);
+    const int stop = r->stop;
+    const AImageReader_ImageListener l = r->listener;
+    pthread_mutex_unlock(&r->lock);
+    if (stop)
+      break;
+    if (got == 1 && l.onImageAvailable != NULL)
+      l.onImageAvailable(l.context, r);
+  }
+  return NULL;
+}
+
+EXPORT media_status_t AImageReader_newWithUsage(int32_t width,
+                                                int32_t height,
+                                                int32_t format,
+                                                uint64_t usage,
+                                                int32_t maxImages,
+                                                AImageReader** reader) {
+  if (reader == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  *reader = NULL;
+  if (width < 1 || height < 1 || maxImages < 1)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  if (acl_image_reader_ops == NULL)
+    return AMEDIA_ERROR_UNKNOWN;
+  AImageReader* r = (AImageReader*)calloc(1, sizeof *r);
+  if (r == NULL)
+    return AMEDIA_ERROR_UNKNOWN;
+  r->host = acl_image_reader_ops->create(width, height, usage);
+  if (r->host == NULL) {
+    free(r);
+    return AMEDIA_ERROR_UNKNOWN;
+  }
+  r->width = width;
+  r->height = height;
+  r->format = format;
+  r->max_images = maxImages;
+  pthread_mutex_init(&r->lock, NULL);
+  *reader = r;
+  return AMEDIA_OK;
+}
+
+EXPORT media_status_t AImageReader_new(int32_t width,
+                                       int32_t height,
+                                       int32_t format,
+                                       int32_t maxImages,
+                                       AImageReader** reader) {
+  // AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, the NDK's default.
+  return AImageReader_newWithUsage(width, height, format, 3, maxImages, reader);
+}
+
+EXPORT void AImageReader_delete(AImageReader* r) {
+  if (r == NULL)
+    return;
+  pthread_mutex_lock(&r->lock);
+  r->stop = 1;
+  const int joined = r->has_thread;
+  pthread_mutex_unlock(&r->lock);
+  if (joined)
+    pthread_join(r->thread, NULL);
+  acl_image_reader_ops->destroy(r->host);
+  pthread_mutex_destroy(&r->lock);
+  free(r);
+}
+
+EXPORT media_status_t AImageReader_getWindow(AImageReader* r,
+                                             ANativeWindow** window) {
+  if (r == NULL || window == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  *window = (ANativeWindow*)r->host;
+  return AMEDIA_OK;
+}
+
+EXPORT media_status_t AImageReader_getWidth(const AImageReader* r, int32_t* v) {
+  if (r == NULL || v == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  *v = r->width;
+  return AMEDIA_OK;
+}
+EXPORT media_status_t AImageReader_getHeight(const AImageReader* r,
+                                             int32_t* v) {
+  if (r == NULL || v == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  *v = r->height;
+  return AMEDIA_OK;
+}
+EXPORT media_status_t AImageReader_getFormat(const AImageReader* r,
+                                             int32_t* v) {
+  if (r == NULL || v == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  *v = r->format;
+  return AMEDIA_OK;
+}
+EXPORT media_status_t AImageReader_getMaxImages(const AImageReader* r,
+                                                int32_t* v) {
+  if (r == NULL || v == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  *v = r->max_images;
+  return AMEDIA_OK;
+}
+
+EXPORT media_status_t
+AImageReader_setImageListener(AImageReader* r,
+                              AImageReader_ImageListener* listener) {
+  if (r == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  pthread_mutex_lock(&r->lock);
+  if (listener != NULL)
+    r->listener = *listener;
+  else
+    memset(&r->listener, 0, sizeof r->listener);
+  media_status_t st = AMEDIA_OK;
+  if (listener != NULL && !r->has_thread) {
+    if (pthread_create(&r->thread, NULL, image_reader_thread, r) == 0)
+      r->has_thread = 1;
+    else
+      st = AMEDIA_ERROR_UNKNOWN;
+  }
+  pthread_mutex_unlock(&r->lock);
+  return st;
+}
+
+// The buffers are the producer's, not a pool of the reader's: there is none
+// to report as removed.
+EXPORT media_status_t AImageReader_setBufferRemovedListener(AImageReader* r,
+                                                            void* listener) {
+  (void)listener;
+  return r == NULL ? AMEDIA_ERROR_INVALID_PARAMETER : AMEDIA_OK;
+}
+
+// The reader's queue keeps the newest frame only, so the next image and the
+// latest are the same one. A frame is ready when it is queued: no fence.
+static media_status_t image_reader_acquire(AImageReader* r,
+                                           AImage** image,
+                                           int* fence) {
+  if (fence != NULL)
+    *fence = -1;
+  if (r == NULL || image == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  *image = NULL;
+  pthread_mutex_lock(&r->lock);
+  const int full = r->acquired >= r->max_images;
+  if (!full)
+    ++r->acquired;
+  pthread_mutex_unlock(&r->lock);
+  if (full)
+    return AMEDIA_IMGREADER_MAX_IMAGES_ACQUIRED;
+  AImage* img = (AImage*)calloc(1, sizeof *img);
+  void* buffer = img != NULL ? acl_image_reader_ops->acquire(r->host) : NULL;
+  if (buffer == NULL) {
+    free(img);
+    pthread_mutex_lock(&r->lock);
+    --r->acquired;
+    pthread_mutex_unlock(&r->lock);
+    return img == NULL ? AMEDIA_ERROR_UNKNOWN
+                       : AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE;
+  }
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  img->reader = r;
+  img->buffer = buffer;
+  img->timestamp_ns = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+  *image = img;
+  return AMEDIA_OK;
+}
+EXPORT media_status_t AImageReader_acquireNextImage(AImageReader* r,
+                                                    AImage** image) {
+  return image_reader_acquire(r, image, NULL);
+}
+EXPORT media_status_t AImageReader_acquireLatestImage(AImageReader* r,
+                                                      AImage** image) {
+  return image_reader_acquire(r, image, NULL);
+}
+EXPORT media_status_t AImageReader_acquireNextImageAsync(AImageReader* r,
+                                                         AImage** image,
+                                                         int* fence) {
+  return image_reader_acquire(r, image, fence);
+}
+EXPORT media_status_t AImageReader_acquireLatestImageAsync(AImageReader* r,
+                                                           AImage** image,
+                                                           int* fence) {
+  return image_reader_acquire(r, image, fence);
+}
+
+// An image is deleted before its reader, as the NDK requires.
+EXPORT void AImage_delete(AImage* image) {
+  if (image == NULL)
+    return;
+  AImageReader* r = image->reader;
+  acl_image_reader_ops->release(r->host, image->buffer);
+  pthread_mutex_lock(&r->lock);
+  --r->acquired;
+  pthread_mutex_unlock(&r->lock);
+  free(image);
+}
+// The fence says when the caller's use of the buffer ends. The buffer is not
+// written again, so there is nothing to hold back for it.
+EXPORT void AImage_deleteAsync(AImage* image, int releaseFenceFd) {
+  if (releaseFenceFd >= 0)
+    close(releaseFenceFd);
+  AImage_delete(image);
+}
+
+EXPORT media_status_t AImage_getHardwareBuffer(const AImage* image,
+                                               AHardwareBuffer** buffer) {
+  if (image == NULL || buffer == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  *buffer = (AHardwareBuffer*)image->buffer;
+  return AMEDIA_OK;
+}
+EXPORT media_status_t AImage_getWidth(const AImage* image, int32_t* width) {
+  if (image == NULL || width == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  int32_t h = 0;
+  acl_image_reader_ops->picture(image->buffer, width, &h);
+  return AMEDIA_OK;
+}
+EXPORT media_status_t AImage_getHeight(const AImage* image, int32_t* height) {
+  if (image == NULL || height == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  int32_t w = 0;
+  acl_image_reader_ops->picture(image->buffer, &w, height);
+  return AMEDIA_OK;
+}
+EXPORT media_status_t AImage_getFormat(const AImage* image, int32_t* format) {
+  if (image == NULL || format == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  *format = image->reader->format;
+  return AMEDIA_OK;
+}
+EXPORT media_status_t AImage_getCropRect(const AImage* image,
+                                         AImageCropRect* rect) {
+  if (image == NULL || rect == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  rect->left = 0;
+  rect->top = 0;
+  acl_image_reader_ops->picture(image->buffer, &rect->right, &rect->bottom);
+  return AMEDIA_OK;
+}
+EXPORT media_status_t AImage_getTimestamp(const AImage* image,
+                                          int64_t* timestampNs) {
+  if (image == NULL || timestampNs == NULL)
+    return AMEDIA_ERROR_INVALID_PARAMETER;
+  *timestampNs = image->timestamp_ns;
+  return AMEDIA_OK;
 }

@@ -805,6 +805,10 @@ long AMediaExtractor_readSampleData(AMediaExtractor*, uint8_t*, size_t);
 int64_t AMediaExtractor_getSampleTime(AMediaExtractor*);
 bool AMediaExtractor_advance(AMediaExtractor*);
 int32_t AMediaExtractor_seekTo(AMediaExtractor*, int64_t, int);
+typedef struct AImageReader AImageReader;
+int32_t AImageReader_newWithUsage(int32_t, int32_t, int32_t, uint64_t, int32_t, AImageReader**);
+int32_t AImageReader_getWidth(const AImageReader*, int32_t*);
+void AImageReader_delete(AImageReader*);
 
 // 77 when every step holds; a negative number names the step that did not.
 __attribute__((visibility("default")))
@@ -880,6 +884,16 @@ int Java_com_acl_ndktest_Main_mediaFormatTest(void* e, void* c) {
       AMediaExtractor_getSampleTime(x) != -1 || AMediaExtractor_advance(x) ||
       AMediaExtractor_seekTo(x, 0, 0) == 0) return -28;
   if (AMediaExtractor_delete(x) != 0) return -29;
+  // An image reader is the runtime's buffer queue. This probe has no runtime: a reader cannot
+  // be made, and says so. Bad arguments are refused before that.
+  AImageReader* r = (AImageReader*)&got;
+  if (AImageReader_newWithUsage(0, 1, 0x23, 0x100, 1, &r) != -10004 || r != NULL) return -30;
+  if (AImageReader_newWithUsage(1, 1, 0x23, 0x100, 1, NULL) != -10004) return -31;
+  r = (AImageReader*)&got;
+  if (AImageReader_newWithUsage(1, 1, 0x23, 0x100, 1, &r) != -10000 || r != NULL) return -32;
+  int32_t rw = 0;
+  if (AImageReader_getWidth(NULL, &rw) != -10004) return -33;
+  AImageReader_delete(NULL);
   return 77;
 }
 EOF
