@@ -479,7 +479,10 @@ public final class HostBootstrap {
                     java.util.zip.ZipEntry e = zf.getEntry("lib/" + abi + "/" + so);
                     if (e == null) continue;
                     java.io.File out = new java.io.File(libDir, so);
-                    if (!out.exists() || out.length() != e.getSize()) {
+                    // Extracted again when the APK is newer as well: a rebuilt engine can be
+                    // the same size to the byte.
+                    if (!out.exists() || out.length() != e.getSize()
+                            || out.lastModified() < apk.lastModified()) {
                         try (java.io.InputStream in = zf.getInputStream(e);
                              java.io.OutputStream os = new java.io.FileOutputStream(out)) {
                             byte[] buf = new byte[1 << 16]; int n;
