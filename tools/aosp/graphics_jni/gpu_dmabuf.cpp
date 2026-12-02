@@ -331,6 +331,23 @@ std::string shader_cache_dir(VkPhysicalDevice phys) {
   return make_dirs(dir) ? dir : std::string();
 }
 
+// Whether Skia may draw paths into multisampled targets. ACL_GPU_MSAA=0 turns
+// that off and =1 turns it on; unset, it is off only for the driver seen to
+// fail. VeriSilicon's 6.4.11 on the GC7000UL drops Skia's instanced path draws
+// into a 4x target (tinted vector icons go missing) and garbles the frames
+// around them; without multisampling Skia picks its other path renderers,
+// which that driver draws correctly. Later releases are untested: raise the
+// bound, or set ACL_GPU_MSAA=1 to try one.
+bool msaa_allowed(VkPhysicalDevice phys) {
+  if (const char* v = std::getenv("ACL_GPU_MSAA"); v != nullptr && *v != '\0')
+    return std::strcmp(v, "0") != 0;
+  constexpr uint32_t kVeriSilicon = 0x10002;
+  constexpr uint32_t kLastSeenBroken = VK_MAKE_VERSION(6, 4, 11);
+  VkPhysicalDeviceProperties p{};
+  VKD.vkGetPhysicalDeviceProperties(phys, &p);
+  return !(p.vendorID == kVeriSilicon && p.driverVersion <= kLastSeenBroken);
+}
+
 // The present format. ARGB (not XRGB) so the compositor honors the alpha
 // channel: the video SurfaceView hole-punch clears its rect to transparent and
 // the video wl_subsurface below shows through. Opaque apps render alpha=255 so
@@ -1044,6 +1061,10 @@ bool ensure_ready(int w, int h) {
   if (!cache_dir.empty() || g_frame_stats) {
     g_shader_cache.open(cache_dir);
     options.fPersistentCache = &g_shader_cache;
+  }
+  if (!msaa_allowed(g.phys)) {
+    options.fInternalMultisampleCount = 0;
+    std::fprintf(stderr, "acl-gpu: multisampling off\n");
   }
   g.gr = GrDirectContext::MakeVulkan(bc, options);
   if (!g.gr) {
