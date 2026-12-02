@@ -484,7 +484,34 @@ bool make_wl_surface() {
   return true;
 }
 
+// The queue is a WebView's as well as a4l's when the WebView draws through the
+// Vulkan functor, and a queue takes one caller at a time. Every submit of
+// a4l's holds this, Skia's included; the forwarder a WebView's calls come
+// through holds it by the two exports.
+std::mutex g_queue_mu;
+VkResult locked_queue_submit(VkQueue q,
+                             uint32_t n,
+                             const VkSubmitInfo* s,
+                             VkFence f) {
+  std::lock_guard<std::mutex> lk(g_queue_mu);
+  return VKD.vkQueueSubmit(q, n, s, f);
+}
+VkResult locked_queue_wait_idle(VkQueue q) {
+  std::lock_guard<std::mutex> lk(g_queue_mu);
+  return VKD.vkQueueWaitIdle(q);
+}
+VkResult locked_queue_present(VkQueue q, const VkPresentInfoKHR* pi) {
+  std::lock_guard<std::mutex> lk(g_queue_mu);
+  return VKD.vkQueuePresentKHR(q, pi);
+}
+
+// A WebView's GPU thread may ask for the device before the first frame does.
+std::mutex g_init_mu;
+
 bool init_device() {
+  std::lock_guard<std::mutex> init_lk(g_init_mu);
+  if (g.device != VK_NULL_HANDLE)
+    return true;
   // This vulkan-headers has no no-arg init(); feed it the loader's
   // vkGetInstanceProcAddr, then re-init at instance and device scope so ALL
   // dispatch is consistent.
@@ -573,24 +600,39 @@ bool init_device() {
   // VK_KHR_external_semaphore_fd + the ycbcr-conversion feature mirror what
   // hwui's VulkanManager enables and what Chromium's per-frame semaphore
   // handshake / AHardwareBuffer sampling need.
-  // VK_KHR_swapchain is last and counted only in swapchain mode.
-  static const char* const kDeviceExts[] = {
+  // VK_KHR_swapchain is counted only in swapchain mode, and
+  // VK_EXT_queue_family_foreign only where the driver has it: a WebView's GPU
+  // thread shares this device (the Vulkan forwarder in bionic_runtime.cpp) and
+  // passes its tile images as foreign-queue ones.
+  static const char* kDeviceExts[] = {
       VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
       VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
       VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
       VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME,
       VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
-      VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+      nullptr,
+      nullptr,
   };
+  uint32_t ext_count = static_cast<uint32_t>(std::size(kDeviceExts)) - 2;
   const bool with_swapchain = want_surface && make_wl_surface();
+  if (with_swapchain)
+    kDeviceExts[ext_count++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+  {
+    uint32_t en = 0;
+    VKD.vkEnumerateDeviceExtensionProperties(g.phys, nullptr, &en, nullptr);
+    std::vector<VkExtensionProperties> have(en);
+    VKD.vkEnumerateDeviceExtensionProperties(g.phys, nullptr, &en, have.data());
+    have.resize(std::min<size_t>(have.size(), en));
+    if (has_extension(have, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME))
+      kDeviceExts[ext_count++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
+  }
   static VkPhysicalDeviceSamplerYcbcrConversionFeatures kYcbcr{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
       nullptr, VK_TRUE};
   static VkPhysicalDeviceFeatures2 kFeatures2{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &kYcbcr, {}};
   g.device_exts = kDeviceExts;
-  g.device_ext_count =
-      static_cast<uint32_t>(std::size(kDeviceExts)) - (with_swapchain ? 0 : 1);
+  g.device_ext_count = ext_count;
   g.features2 = &kFeatures2;
 
   const float prio = 1.0f;
@@ -616,6 +658,18 @@ bool init_device() {
   return true;
 }
 
+// For the Vulkan forwarder (bionic_runtime.cpp): the device, made now if no
+// frame has made it yet, and the queue lock around a WebView's own submits.
+extern "C" bool acl_gpu_vk_ensure_device() {
+  return init_device();
+}
+extern "C" void acl_gpu_vk_queue_lock() {
+  g_queue_mu.lock();
+}
+extern "C" void acl_gpu_vk_queue_unlock() {
+  g_queue_mu.unlock();
+}
+
 // Hand the present VkDevice + enabled extensions/features to the WebView
 // AwDrawFn InitVk builder (webview_functor.cpp). Chromium renders its Skia into
 // a secondary command buffer on THIS device, so its device must be the same one
@@ -628,6 +682,8 @@ extern "C" bool acl_gpu_vk_handles(void** inst,
                                    const char* const** exts,
                                    uint32_t* n_exts,
                                    void** features2) {
+  // Not a device another thread is still making.
+  std::lock_guard<std::mutex> init_lk(g_init_mu);
   if (g.device == VK_NULL_HANDLE)
     return false;
   *inst = g.instance;
@@ -784,6 +840,7 @@ extern "C" void acl_graphics_gpu_set_modifiers(const uint64_t* mods, size_t n) {
 // a frame with no dma-buf (fd -1).
 extern "C" bool acl_graphics_gpu_set_wayland_surface(void* wl_display,
                                                      void* wl_surface) {
+  std::lock_guard<std::mutex> init_lk(g_init_mu);
   if (g.ready || g.device != VK_NULL_HANDLE || wl_display == nullptr ||
       wl_surface == nullptr)
     return false;
@@ -952,8 +1009,15 @@ bool ensure_ready(int w, int h) {
   // dispatch.
   GrVkGetProc gp = [](const char* name, VkInstance inst,
                       VkDevice dev) -> PFN_vkVoidFunction {
-    if (dev != VK_NULL_HANDLE)
+    if (dev != VK_NULL_HANDLE) {
+      if (std::strcmp(name, "vkQueueSubmit") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&locked_queue_submit);
+      if (std::strcmp(name, "vkQueueWaitIdle") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&locked_queue_wait_idle);
+      if (std::strcmp(name, "vkQueuePresentKHR") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&locked_queue_present);
       return VKD.vkGetDeviceProcAddr(dev, name);
+    }
     return VKD.vkGetInstanceProcAddr(inst, name);
   };
   // Skia is told of one device extension, the DRM format modifier one: it
@@ -1077,7 +1141,7 @@ bool copy_opt_to(VkImage dst,
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   submit.commandBufferCount = 1;
   submit.pCommandBuffers = &g.cmd;
-  if (VKD.vkQueueSubmit(g.queue, 1, &submit, g.fence) != VK_SUCCESS)
+  if (locked_queue_submit(g.queue, 1, &submit, g.fence) != VK_SUCCESS)
     return false;
   VKD.vkWaitForFences(g.device, 1, &g.fence, VK_TRUE, UINT64_MAX);
   VKD.vkResetFences(g.device, 1, &g.fence);
@@ -1214,7 +1278,7 @@ bool present_swapchain() {
   pi.swapchainCount = 1;
   pi.pSwapchains = &g.swapchain;
   pi.pImageIndices = &idx;
-  r = VKD.vkQueuePresentKHR(g.queue, &pi);
+  r = locked_queue_present(g.queue, &pi);
   if (r == VK_ERROR_OUT_OF_DATE_KHR) {
     destroy_swapchain();  // remade at the next frame
     return true;

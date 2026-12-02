@@ -1567,10 +1567,283 @@ void* (*g_mesa_vk_gipa)(void*,
 void* (*g_mesa_vk_gdpa)(void*, const char*) =
     nullptr;  // host vkGetDeviceProcAddr (resolved lazily)
 
+// ── One VkDevice for a4l and a WebView's GPU thread ────────────────────────
+// A WebView drawing through the Vulkan functor rasters its tiles on its GPU
+// thread, on a device that thread makes, and draws them into a4l's frame on
+// a4l's device. Its a4l patch passes the tile images between the two as if
+// they were one device, which they have to be: with two, V3DV fails the
+// submits and the presenter stops. So that thread's vkCreateDevice is given
+// a4l's device, and every use of its queue holds a4l's queue lock
+// (graphics_jni's gpu_dmabuf.cpp), since a queue takes one caller at a time.
+struct VkSharedDevice {
+  std::atomic<void*> device{nullptr};
+  std::atomic<void*> queue{nullptr};
+  void (*lock)() = nullptr;
+  void (*unlock)() = nullptr;
+};
+VkSharedDevice g_vk_shared;
+std::mutex g_vk_shared_mu;
+
+struct VkSharedQueueLock {
+  explicit VkSharedQueueLock(bool on) : on_(on) {
+    if (on_)
+      g_vk_shared.lock();
+  }
+  ~VkSharedQueueLock() {
+    if (on_)
+      g_vk_shared.unlock();
+  }
+  VkSharedQueueLock(const VkSharedQueueLock&) = delete;
+  VkSharedQueueLock& operator=(const VkSharedQueueLock&) = delete;
+
+ private:
+  bool on_;
+};
+
+// The calls that need the queue lock. Each has two host pointers: the
+// instance's, which takes any device, and the shared device's own.
+enum VkSharedFn {
+  kVkQueueSubmit,
+  kVkQueueSubmit2,
+  kVkQueueSubmit2Khr,
+  kVkQueueWaitIdle,
+  kVkDeviceWaitIdle,
+  kVkSharedFnCount
+};
+constexpr const char* kVkSharedFnNames[kVkSharedFnCount] = {
+    "vkQueueSubmit", "vkQueueSubmit2", "vkQueueSubmit2KHR", "vkQueueWaitIdle",
+    "vkDeviceWaitIdle"};
+std::atomic<void*> g_vk_shared_host[2][kVkSharedFnCount];
+
+// vkQueueSubmit and vkQueueSubmit2: (queue, count, infos, fence).
+template <VkSharedFn Fn, int Level>
+int vk_shared_submit(void* queue, unsigned n, const void* infos, void* fence) {
+  auto host = reinterpret_cast<int (*)(void*, unsigned, const void*, void*)>(
+      g_vk_shared_host[Level][Fn].load(std::memory_order_acquire));
+  VkSharedQueueLock lk(queue != nullptr && queue == g_vk_shared.queue.load());
+  return host(queue, n, infos, fence);
+}
+// vkQueueWaitIdle (a queue) and vkDeviceWaitIdle (a device, all its queues).
+template <VkSharedFn Fn, int Level>
+int vk_shared_wait_idle(void* handle) {
+  auto host = reinterpret_cast<int (*)(void*)>(
+      g_vk_shared_host[Level][Fn].load(std::memory_order_acquire));
+  VkSharedQueueLock lk(handle != nullptr &&
+                       (handle == g_vk_shared.queue.load() ||
+                        handle == g_vk_shared.device.load()));
+  return host(handle);
+}
+template <int Level>
+void* vk_shared_wrapper(int fn) {
+  switch (fn) {
+    case kVkQueueSubmit:
+      return reinterpret_cast<void*>(&vk_shared_submit<kVkQueueSubmit, Level>);
+    case kVkQueueSubmit2:
+      return reinterpret_cast<void*>(&vk_shared_submit<kVkQueueSubmit2, Level>);
+    case kVkQueueSubmit2Khr:
+      return reinterpret_cast<void*>(
+          &vk_shared_submit<kVkQueueSubmit2Khr, Level>);
+    case kVkQueueWaitIdle:
+      return reinterpret_cast<void*>(
+          &vk_shared_wait_idle<kVkQueueWaitIdle, Level>);
+    case kVkDeviceWaitIdle:
+      return reinterpret_cast<void*>(
+          &vk_shared_wait_idle<kVkDeviceWaitIdle, Level>);
+    default:
+      return nullptr;
+  }
+}
+
+// The start of VkDeviceCreateInfo, as far as the extension names.
+struct VkSharedDeviceCreateInfo {
+  int s_type;
+  const void* next;
+  unsigned flags;
+  unsigned queue_count;
+  const void* queues;
+  unsigned layer_count;
+  const char* const* layers;
+  unsigned ext_count;
+  const char* const* exts;
+};
+
+// Whether a4l's device will do for one made with these extensions. Those in
+// core 1.1 need no enabling on a4l's 1.1 device, and the swapchain is asked
+// for but not used: the WebView draws into a4l's frame.
+bool vk_shared_device_covers(const VkSharedDeviceCreateInfo* ci,
+                             const char* const* have,
+                             std::uint32_t n_have) {
+  static constexpr const char* kNotNeeded[] = {
+      "VK_KHR_swapchain",
+      "VK_KHR_bind_memory2",
+      "VK_KHR_dedicated_allocation",
+      "VK_KHR_descriptor_update_template",
+      "VK_KHR_external_fence",
+      "VK_KHR_external_memory",
+      "VK_KHR_external_semaphore",
+      "VK_KHR_get_memory_requirements2",
+      "VK_KHR_maintenance1",
+      "VK_KHR_maintenance2",
+      "VK_KHR_maintenance3",
+      "VK_KHR_sampler_ycbcr_conversion",
+  };
+  for (unsigned i = 0; ci != nullptr && i < ci->ext_count; ++i) {
+    const char* want = ci->exts[i];
+    if (want == nullptr)
+      return false;
+    bool ok = false;
+    for (const char* k : kNotNeeded)
+      ok = ok || std::strcmp(want, k) == 0;
+    for (std::uint32_t j = 0; !ok && j < n_have; ++j)
+      ok = std::strcmp(want, have[j]) == 0;
+    if (!ok) {
+      log::w(kTag,
+             "vulkan: the WebView's device wants {}, which a4l's has not; "
+             "it gets its own device",
+             want);
+      return false;
+    }
+  }
+  return true;
+}
+
+// a4l's device for the calling thread, or nullptr for a device of its own:
+// only a WebView's GPU thread shares, and only on the Vulkan functor path.
+void* vk_shared_device_for_caller(const void* create_info) {
+  static const bool vk_mode = getenv("ACL_WEBVIEW_VULKAN") != nullptr;
+  if (!vk_mode)
+    return nullptr;
+  char thread[16] = {};
+  pthread_getname_np(pthread_self(), thread, sizeof(thread));
+  if (std::strncmp(thread, "Chrome_InProcGp", 15) != 0)
+    return nullptr;
+  std::lock_guard<std::mutex> lk(g_vk_shared_mu);
+  using Handles = bool (*)(void**, void**, void**, void**, std::uint32_t*,
+                           const char* const**, std::uint32_t*, void**);
+  auto handles =
+      reinterpret_cast<Handles>(dlsym(RTLD_DEFAULT, "acl_gpu_vk_handles"));
+  auto ensure = reinterpret_cast<bool (*)()>(
+      dlsym(RTLD_DEFAULT, "acl_gpu_vk_ensure_device"));
+  auto lock = reinterpret_cast<void (*)()>(
+      dlsym(RTLD_DEFAULT, "acl_gpu_vk_queue_lock"));
+  auto unlock = reinterpret_cast<void (*)()>(
+      dlsym(RTLD_DEFAULT, "acl_gpu_vk_queue_unlock"));
+  // Without the lock the queue cannot be shared.
+  if (handles == nullptr || ensure == nullptr || lock == nullptr ||
+      unlock == nullptr || !ensure())
+    return nullptr;
+  void *inst = nullptr, *phys = nullptr, *dev = nullptr, *queue = nullptr,
+       *features2 = nullptr;
+  std::uint32_t qfam = 0, n = 0;
+  const char* const* exts = nullptr;
+  if (!handles(&inst, &phys, &dev, &queue, &qfam, &exts, &n, &features2) ||
+      dev == nullptr || queue == nullptr)
+    return nullptr;
+  if (!vk_shared_device_covers(
+          static_cast<const VkSharedDeviceCreateInfo*>(create_info), exts, n))
+    return nullptr;
+  g_vk_shared.lock = lock;
+  g_vk_shared.unlock = unlock;
+  g_vk_shared.queue.store(queue);
+  g_vk_shared.device.store(dev);
+  log::i(kTag, "vulkan: the WebView's GPU thread shares a4l's device");
+  return dev;
+}
+
+std::atomic<void*> g_vk_host_create_device{nullptr};
+int vk_shared_create_device(void* phys,
+                            const void* info,
+                            const void* alloc,
+                            void** out) {
+  if (out != nullptr) {
+    if (void* dev = vk_shared_device_for_caller(info)) {
+      *out = dev;
+      return 0;  // VK_SUCCESS
+    }
+  }
+  auto host =
+      reinterpret_cast<int (*)(void*, const void*, const void*, void**)>(
+          g_vk_host_create_device.load(std::memory_order_acquire));
+  return host(phys, info, alloc, out);
+}
+// The shared device is a4l's to destroy.
+std::atomic<void*> g_vk_host_destroy_device[2];
+template <int Level>
+void vk_shared_destroy_device(void* dev, const void* alloc) {
+  if (dev != nullptr && dev == g_vk_shared.device.load())
+    return;
+  auto host = reinterpret_cast<void (*)(void*, const void*)>(
+      g_vk_host_destroy_device[Level].load(std::memory_order_acquire));
+  host(dev, alloc);
+}
+
+// a4l's device has no swapchain when it presents dma-bufs. The WebView looks
+// the functions up, and fails its setup on a missing one, without ever
+// calling them.
+constexpr int kVkErrorExtensionNotPresent = -7;
+int vk_no_create_swapchain(void*, const void*, const void*, void*) {
+  return kVkErrorExtensionNotPresent;
+}
+void vk_no_destroy_swapchain(void*, std::uint64_t, const void*) {}
+int vk_no_get_swapchain_images(void*, std::uint64_t, std::uint32_t*, void*) {
+  return kVkErrorExtensionNotPresent;
+}
+int vk_no_acquire_next_image(void*,
+                             std::uint64_t,
+                             std::uint64_t,
+                             std::uint64_t,
+                             std::uint64_t,
+                             std::uint32_t*) {
+  return kVkErrorExtensionNotPresent;
+}
+int vk_no_queue_present(void*, const void*) {
+  return kVkErrorExtensionNotPresent;
+}
+void* vk_no_swapchain_fn(const char* name) {
+  if (std::strcmp(name, "vkCreateSwapchainKHR") == 0)
+    return reinterpret_cast<void*>(&vk_no_create_swapchain);
+  if (std::strcmp(name, "vkDestroySwapchainKHR") == 0)
+    return reinterpret_cast<void*>(&vk_no_destroy_swapchain);
+  if (std::strcmp(name, "vkGetSwapchainImagesKHR") == 0)
+    return reinterpret_cast<void*>(&vk_no_get_swapchain_images);
+  if (std::strcmp(name, "vkAcquireNextImageKHR") == 0)
+    return reinterpret_cast<void*>(&vk_no_acquire_next_image);
+  if (std::strcmp(name, "vkQueuePresentKHR") == 0)
+    return reinterpret_cast<void*>(&vk_no_queue_present);
+  return nullptr;
+}
+
+// The host's `name`, or a4l's entry in front of it. Level 0 is the
+// instance's pointer, which takes any device; level 1 is the shared
+// device's own.
+template <int Level>
+void* vk_shared_entry(const char* name, void* host) {
+  if (host == nullptr)
+    return nullptr;
+  for (int fn = 0; fn < kVkSharedFnCount; ++fn) {
+    if (std::strcmp(name, kVkSharedFnNames[fn]) == 0) {
+      g_vk_shared_host[Level][fn].store(host, std::memory_order_release);
+      return vk_shared_wrapper<Level>(fn);
+    }
+  }
+  if (std::strcmp(name, "vkDestroyDevice") == 0) {
+    g_vk_host_destroy_device[Level].store(host, std::memory_order_release);
+    return reinterpret_cast<void*>(&vk_shared_destroy_device<Level>);
+  }
+  return host;
+}
+
 void* acl_vk_get_device_proc_addr(void* device, const char* name) {
   if (g_mesa_vk_gdpa == nullptr || name == nullptr)
     return nullptr;
-  return gl_jit_wrap(reinterpret_cast<void*>(g_mesa_vk_gdpa(device, name)));
+  void* host = reinterpret_cast<void*>(g_mesa_vk_gdpa(device, name));
+  if (device != nullptr && device == g_vk_shared.device.load()) {
+    if (host == nullptr)
+      host = vk_no_swapchain_fn(name);
+    else
+      host = vk_shared_entry<1>(name, host);
+  }
+  return gl_jit_wrap(host);
 }
 
 void* acl_vk_get_instance_proc_addr(void* instance, const char* name) {
@@ -1588,7 +1861,12 @@ void* acl_vk_get_instance_proc_addr(void* instance, const char* name) {
     return gl_jit_wrap(reinterpret_cast<void*>(&acl_vk_get_device_proc_addr));
   }
   void* host = reinterpret_cast<void*>(g_mesa_vk_gipa(instance, name));
-  void* w = gl_jit_wrap(host);
+  void* entry = vk_shared_entry<0>(name, host);
+  if (host != nullptr && std::strcmp(name, "vkCreateDevice") == 0) {
+    g_vk_host_create_device.store(host, std::memory_order_release);
+    entry = reinterpret_cast<void*>(&vk_shared_create_device);
+  }
+  void* w = gl_jit_wrap(entry);
   if (getenv("ACL_VK_DIAG") != nullptr)
     log::i(kTag, "vkGetInstanceProcAddr({}) -> host={} wrap={}", name, host, w);
   return w;
