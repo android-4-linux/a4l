@@ -84,6 +84,13 @@ was not swapping — a symptom of the pre-`on_sync` render path. With the `on_sy
 the output device swaps and `PopPendingCallbacks` drains the buffer normally — measured peak size 4
 over 840 frames — so the workaround is no longer needed.)
 
+The two backing changes above assume one `VkDevice`. Chromium's GPU thread makes a device of its
+own (`VulkanInProcessContextProvider`), so a4l's Vulkan forwarder (`src/ndk/bionic_runtime.cpp`)
+answers that thread's `vkCreateDevice` with a4l's device, and holds a4l's queue lock around its
+`vkQueueSubmit` and `vkQueueWaitIdle`. With two devices V3DV failed the submits (`MESA: error: Draw
+call returned ...`) and the presenter stopped. The swapchain functions Chromium looks up and never
+calls are stubs when a4l's device has no swapchain.
+
 Runtime (see `tools/run-apk.sh`): `ACL_WEBVIEW_VULKAN=1` auto-adds `--webview-draw-functor-uses-vulkan
 --disable-vulkan-surface --disable-accelerated-video-decode` (video is decoded in software; set
 `ACL_WEBVIEW_HW_VIDEO=1` to leave MediaCodec decode on). On a multi-ICD host, pin the loader to the GPU's ICD via
