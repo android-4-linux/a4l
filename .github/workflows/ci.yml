@@ -411,6 +411,33 @@ jobs:
           ACL_TEST_REQUIRE_CONFINE: "1"   # split-confine fails, not skips, if it cannot sandbox
         run: meson test -C build-present --print-errorlogs
 
+      # Every build above is Meson's default type, which does not optimize. A distribution
+      # builds a4l optimized: Yocto hands Meson -O2 with buildtype=plain. That build once
+      # crashed in the first app library to call GetEnv, where the compiler computed the
+      # address of a thread-local on the far side of a thread-pointer swap, and nothing here
+      # compiled the code that way. This leg compiles the same configuration at -O2, holds it
+      # to the zero-warning gate (an optimizing compiler sees warnings the other does not) and
+      # runs the tests on it.
+      #
+      # What a green run does not mean: the runner has no ART and no app, so the JNI wrappers
+      # that swap the thread pointer are compiled here and not run. _FORTIFY_SOURCE is not
+      # passed because the image's GCC already defines it when it optimizes, and a second
+      # definition is a warning in every file.
+      - name: Configure the optimized build (-O2, buildtype=plain)
+        env:
+          CFLAGS: -O2 -fstack-protector-strong
+          CXXFLAGS: -O2 -fstack-protector-strong
+        run: meson setup build-o2 --buildtype=plain -Dskia_prefix="$HOME/skia-prefix"
+      - name: Compile the optimized build
+        shell: bash
+        run: meson compile -C build-o2 2>&1 | tee compile-o2.log
+      - name: Zero warnings in the optimized build (Gate G0.e)
+        run: ./scripts/check-warnings.sh compile-o2.log
+      - name: Test the optimized build
+        env:
+          ACL_TEST_REQUIRE_CONFINE: "1"
+        run: meson test -C build-o2 --print-errorlogs
+
       # The --split broker reads what a confined app process sends it, so its input is the
       # attack surface ADR-0009 C5 is about. The harness (tests/fuzz/broker_fuzz.cpp) feeds
       # the broker byte strings as that child would, under ASan and UBSan. It runs in this

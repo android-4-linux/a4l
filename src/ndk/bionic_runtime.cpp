@@ -66,6 +66,18 @@
 
 namespace acl::ndk {
 namespace {
+
+// A diagnostic line to stderr from a signal handler or a crash path: only
+// write(2), all of it or as much as goes. There is nobody to tell if it fails.
+[[maybe_unused]] void write_stderr(const char* p, std::size_t n) {
+  while (n > 0) {
+    const ssize_t w = ::write(2, p, n);
+    if (w <= 0)
+      return;
+    p += w;
+    n -= static_cast<std::size_t>(w);
+  }
+}
 constexpr std::string_view kTag = "acl.ndk";
 
 #if defined(__aarch64__)
@@ -276,7 +288,11 @@ bool map_pie(const char* path, Mapped& out) {
     ::close(fd);
     return false;
   }
-  ::pread(fd, ph, eh.e_phnum * sizeof(Elf64_Phdr), eh.e_phoff);
+  const std::size_t ph_bytes = eh.e_phnum * sizeof(Elf64_Phdr);
+  if (::pread(fd, ph, ph_bytes, eh.e_phoff) != static_cast<ssize_t>(ph_bytes)) {
+    ::close(fd);
+    return false;
+  }
   std::uintptr_t maxv = 0;
   for (int i = 0; i < eh.e_phnum; ++i)
     if (ph[i].p_type == PT_LOAD)
@@ -419,12 +435,17 @@ void* build_kab(const Mapped& lk,
   }
   for (std::size_t i = 0; i < std::size(kLocaleEnv); ++i) {
     const char* v = std::getenv(kLocaleEnv[i]);
-    if (v == nullptr || *v == '\0' ||
-        std::strlen(kLocaleEnv[i]) + std::strlen(v) + 2 >
-            sizeof(g_locale_env[i]))
+    if (v == nullptr || *v == '\0')
       continue;
-    std::snprintf(g_locale_env[i], sizeof(g_locale_env[i]), "%s=%s",
-                  kLocaleEnv[i], v);
+    // NAME=value, copied by length: the fit is checked here, and snprintf's
+    // own check of the same thing is a truncation warning at -O2.
+    const std::size_t name_len = std::strlen(kLocaleEnv[i]);
+    const std::size_t value_len = std::strlen(v);
+    if (name_len + value_len + 2 > sizeof(g_locale_env[i]))
+      continue;
+    std::memcpy(g_locale_env[i], kLocaleEnv[i], name_len);
+    g_locale_env[i][name_len] = '=';
+    std::memcpy(g_locale_env[i] + name_len + 1, v, value_len + 1);
     g_block[k++] = reinterpret_cast<std::uintptr_t>(g_locale_env[i]);
   }
   g_block[k++] = 0;
@@ -2805,7 +2826,7 @@ void acl_signal_trampoline(int sig, siginfo_t* info, void* uctx) {
       *q++ = *h2++;
     q = hex(q, rip);
     *q++ = '\n';
-    write(2, hdr, q - hdr);
+    write_stderr(hdr, static_cast<std::size_t>(q - hdr));
     // scan /proc/self/maps for the line whose range covers rip; write just that
     // line. Fixed buffers, no allocation (a std::string here could deadlock if
     // the fault is inside malloc).
@@ -2842,9 +2863,9 @@ void acl_signal_trampoline(int sig, siginfo_t* info, void* uctx) {
           if (m[i] == '\n') {
             if (covers()) {
               const char* p = "[acl.fault] map: ";
-              write(2, p, 17);
-              write(2, line, ll);
-              write(2, "\n", 1);
+              write_stderr(p, 17);
+              write_stderr(line, static_cast<std::size_t>(ll));
+              write_stderr("\n", 1);
             }
             ll = 0;
           } else if (ll < sizeof line - 1) {
@@ -2907,7 +2928,7 @@ void acl_signal_trampoline(int sig, siginfo_t* info, void* uctx) {
       *q++ = *p4++;
     *q++ = swap ? '1' : '0';
     *q++ = '\n';
-    write(2, b, q - b);
+    write_stderr(b, static_cast<std::size_t>(q - b));
   }
   if (swap)
     set_fs(target);
@@ -3155,11 +3176,11 @@ void acl_wv_fault_catch(int sig, siginfo_t* info, void* uctx) {
     *q++ = *h1++;
   q = hex(q, rip);
   *q++ = '\n';
-  write(2, hdr, q - hdr);
+  write_stderr(hdr, static_cast<std::size_t>(q - hdr));
   const char* mp = "[acl.wvfault] map: ";
-  write(2, mp, 19);
-  write(2, covline, covlen);
-  write(2, "\n", 1);
+  write_stderr(mp, 19);
+  write_stderr(covline, static_cast<std::size_t>(covlen));
+  write_stderr("\n", 1);
   KSigaction dfl{};
   raw_rt_sigaction(sig, nullptr, &dfl);
   dfl.handler = nullptr;  // SIG_DFL — keep the kernel restorer/mask/flags so
