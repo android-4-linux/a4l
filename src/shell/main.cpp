@@ -1036,6 +1036,9 @@ int cmd_run(const std::vector<std::string>& args) {
 #ifdef ACL_DEFAULT_ANDROID_JAR
     split_opt.ro_paths.emplace_back(ACL_DEFAULT_ANDROID_JAR);
 #endif
+    // What a4l installs for ART to load (libsoundpool.so): the app process
+    // opens it from here by path (runtime/jvm_vm.cpp).
+    split_opt.ro_paths.emplace_back(ACL_PKGLIBDIR);
     if (!cache_dir.empty())
       split_opt.rw_paths.push_back(absolute_list(cache_dir));
     return run_split(*apk, apk_path, args, split_opt);

@@ -159,6 +159,10 @@ meson setup build --buildtype=plain \
     -Dskia=enabled -Dskia_prefix=/path/to/skia -Dvulkan=enabled -Dwayland=enabled
 ```
 
+`meson install --skip-subprojects` installs a4l alone: `bin/a4l`, and with FFmpeg
+`<libdir>/a4l/libsoundpool.so`, which a4l opens from there itself. Without the flag a
+subproject built from a wrap installs its own files too (wayland-cxx-scanner's headers).
+
 ## On an ivi-shell compositor
 
 An ivi-shell compositor (Weston's `ivi-shell.so` with a layer-manager controller) shows a

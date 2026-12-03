@@ -8,6 +8,9 @@ catch2_dep = dependency(
   'catch2-with-main',
   fallback : ['catch2', 'catch2_with_main_dep'],
   required : false,
+  # A test dependency: `meson install` of a4l is not to install it, and its own
+  # tests are not a4l's to build.
+  default_options : ['install=false', 'tests=false'],
 )
 
 unit_test_sources = files(
