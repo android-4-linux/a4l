@@ -152,6 +152,14 @@ bool populate(const std::string& root,
   return ok;
 }
 
+// Into `dir`, or to / if not. On the paths where nothing else can be done
+// about a failure, which / always is.
+void chdir_or_root(const char* dir) {
+  if (::chdir(dir) != 0 && ::chdir("/") != 0) {
+    // Nothing is left to go to.
+  }
+}
+
 bool pivot_here() {
   return ::syscall(SYS_pivot_root, ".", ".") == 0 &&
          ::umount2(".", MNT_DETACH) == 0;
@@ -192,11 +200,17 @@ bool bind_system_root(const std::string& system_dir,
   if (::chdir("/tmp") != 0 || !make_dir("newroot") || !make_dir("oldroot") ||
       ::syscall(SYS_pivot_root, ".", "oldroot") != 0) {
     why = err("pivot onto the tmpfs");
-    ::chdir("/");
+    chdir_or_root("/");
     ::umount2("/tmp", MNT_DETACH);
     return false;
   }
-  ::chdir("/");
+  if (::chdir("/") != 0) {
+    why = err("chdir / on the tmpfs");
+    chdir_or_root("/oldroot");
+    pivot_here();
+    chdir_or_root("/");
+    return false;
+  }
   const std::string root = "/newroot";
   const std::string old = "/oldroot";
   // pivot_root wants the new root to be a mount: bind it onto itself.
@@ -219,11 +233,10 @@ bool bind_system_root(const std::string& system_dir,
   if (!ok) {
     if (::chdir(old.c_str()) == 0)
       pivot_here();
-    ::chdir("/");
+    chdir_or_root("/");
     return false;
   }
-  if (::chdir(cwd != nullptr ? cwd : "/") != 0)
-    ::chdir("/");
+  chdir_or_root(cwd != nullptr ? cwd : "/");
   return true;
 }
 
