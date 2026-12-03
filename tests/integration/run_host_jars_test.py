@@ -36,7 +36,9 @@ def main() -> int:
     try:
         root = os.path.join(work, "root")
         os.makedirs(os.path.join(root, "tools"))
-        shutil.copy2(os.path.join(src_root, "tools", "run-apk.sh"), os.path.join(root, "tools"))
+        # run-apk.sh and the script it builds the jars with.
+        for tool in ("run-apk.sh", "build-host-jars.sh"):
+            shutil.copy2(os.path.join(src_root, "tools", tool), os.path.join(root, "tools"))
         host = os.path.join(root, "framework", "acl_host")
         shutil.copytree(os.path.join(src_root, "framework", "acl_host"), host)
         with open(os.path.join(host, "org", "acl", "internal", "Broken.java"), "w") as fh:

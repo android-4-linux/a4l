@@ -58,8 +58,9 @@ the framework natives.
 ### An app on the real framework
 
 Build five more outputs the same way, with the a4l JNI modules in `vendor/acl` as on x86-64
-(`tools/sync-aosp-jni.sh` puts them there; `tools/aosp/graphics_jni/README.md`), and assemble
-again:
+(`tools/sync-aosp-jni.sh` puts them there; `tools/aosp/graphics_jni/README.md`). Then
+`tools/stage-runtime.sh --arch aarch64 --out <dir>` stages all of it with the framework and the
+bionic side in one directory; or assemble the ART tree alone again:
 
 ```sh
   $I/frameworks/base/core/jni/libandroid_runtime/linux_glibc_arm64_shared/libandroid_runtime.so \

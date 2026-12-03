@@ -161,38 +161,16 @@ jars_stale() {
   [ -f "$ACLSHIMS" ] && [ -f "$HOSTBOOT" ] || return 0
   [ -n "$(find "$ACLROOT/framework/acl_host" -name '*.java' -newer "$ACLSHIMS" -print -quit 2>/dev/null)" ]
 }
-# Built under a lock, as tests run this script in parallel, into new files that replace the
-# jars only once both are made. A build that fails leaves the jars as they were and stops the
-# run: started without them, the app dies in its first call into them, far from the cause.
+# Built under a lock, as tests run this script in parallel. A build that fails leaves the jars
+# as they were and stops the run: started without them, the app dies in its first call into
+# them, far from the cause.
 build_jars() {
-  local log="$W/host-jars.log" ok=1 bootcls appcls
-  rm -rf "$W/hbcls" "$W/bootdex" "$W/appdex"; mkdir -p "$W/hbcls" "$W/bootdex" "$W/appdex"
-  # Compile all of framework/acl_host once (against the real framework + core), at --release 8 so
-  # the host javac's newer class-file version is accepted by this ART's d8.
-  "$JAVAC" -cp "$FWCLASSES${CORECLASSES:+:$CORECLASSES}" --release 8 -d "$W/hbcls" \
-    $(find "$ACLROOT/framework/acl_host" -name '*.java') > "$log" 2>&1 || ok=0
-  if [ "$ok" = 1 ]; then
-    # Split the compiled classes (see header): framework-facing -> boot jar, the rest -> app jar.
-    bootcls=$( { find "$W/hbcls/android" -name '*.class' 2>/dev/null
-                 find "$W/hbcls/org/acl/internal" -name 'BluetoothBridge*.class' 2>/dev/null
-                 find "$W/hbcls/org/acl/internal" -name 'NsdBridge*.class' 2>/dev/null; } )
-    appcls=$(find "$W/hbcls/org" -name '*.class' 2>/dev/null | grep -vE '/(BluetoothBridge|NsdBridge)')
-    "$D8" --min-api 24 --output "$W/bootdex" $bootcls >> "$log" 2>&1 \
-      && "$D8" --min-api 24 --output "$W/appdex" $appcls >> "$log" 2>&1 || ok=0
-  fi
-  if [ "$ok" = 1 ]; then
-    rm -f "$ACLSHIMS.new" "$HOSTBOOT.new"
-    { ( cd "$W/bootdex" && zip -X -0 -q "$ACLSHIMS.new" classes*.dex ) \
-        && ( cd "$W/appdex" && zip -X -0 -q "$HOSTBOOT.new" classes*.dex ); } >> "$log" 2>&1 \
-      || ok=0
-  fi
-  if [ "$ok" != 1 ]; then
-    rm -f "$ACLSHIMS.new" "$HOSTBOOT.new"
-    printf 'run-apk: the host jars (framework/acl_host) did not build:\n' >&2
-    tail -n 40 "$log" >&2
+  # tools/build-host-jars.sh makes both under new names and moves them into place only when
+  # both exist, from the tree the host ART build is in.
+  if ! ACL_AOSP_ROOT="$ROOT" "$ACLROOT/tools/build-host-jars.sh" "$JARDIR"; then
+    printf 'run-apk: the host jars (framework/acl_host) did not build\n' >&2
     return 1
   fi
-  mv -f "$ACLSHIMS.new" "$ACLSHIMS" && mv -f "$HOSTBOOT.new" "$HOSTBOOT" || return 1
   # The jars changed, so any previously built boot image no longer matches them.
   rm -rf "$JARDIR/x86_64" 2>/dev/null
 }

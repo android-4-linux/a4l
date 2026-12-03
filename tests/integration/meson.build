@@ -50,6 +50,19 @@ if py3.found()
     timeout : 120,
   )
 
+  # tools/stage-runtime.sh: one directory, one layout, of what a4l needs of an AOSP tree.
+  # Without a tree it checks the refusals (no tree named, an unbuilt tree, a directory that is
+  # not a runtime), which is what CI runs; with one it stages for this machine with a boot
+  # image and checks the result and that damage to it is found. It writes a few hundred MB
+  # under the temporary directory.
+  test(
+    'stage-runtime',
+    py3,
+    args : [files('stage_runtime_test.py'), meson.project_source_root()],
+    timeout : 900,
+    is_parallel : false,
+  )
+
   # The bionic linker bootstraps in-process and a library it loads answers, on the
   # architecture a4l is built for (x86_64, or arm64 under qemu-user when cross built).
   # Needs a built AOSP; SKIPs (exit 77) without one.
