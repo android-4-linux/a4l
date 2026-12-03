@@ -26,8 +26,11 @@ struct RuntimeDirPlan {
   std::vector<std::pair<std::string, std::string>> env;
   // To go in front of LD_LIBRARY_PATH: where ART's own libraries are.
   std::string lib_dir;
-  // Whether the directory has the fonts tree Android code reads at /system.
+  // Whether the directory has the fonts tree Android code reads at /system,
+  // and where it and the ART home are.
   bool has_system = false;
+  std::string system_dir;
+  std::string art_dir;
 };
 
 // What `dir` gives, for a machine of architecture `arch`. False with `error`

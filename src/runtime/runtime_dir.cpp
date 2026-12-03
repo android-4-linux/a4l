@@ -123,7 +123,10 @@ bool runtime_dir_plan(const std::string& dir_in,
     env.emplace_back("ACL_ART_GLES_LIB", art + "/lib64/libacl_gles_jni.so");
   // The image is named without its instruction-set directory, as ART wants.
   const std::string isa = arch == "aarch64" ? "arm64" : std::string(arch);
-  if (is_file(fw + "/" + isa + "/boot.art"))
+  // ACL_USE_BOOT_IMAGE=0 runs without it, as for tools/run-apk.sh.
+  const char* use_image = std::getenv("ACL_USE_BOOT_IMAGE");
+  const bool no_image = use_image != nullptr && std::string(use_image) == "0";
+  if (!no_image && is_file(fw + "/" + isa + "/boot.art"))
     env.emplace_back("ACL_ART_BOOT_IMAGE", fw + "/boot.art");
   if (is_file(dir + "/bionic/linker64")) {
     env.emplace_back("ACL_BIONIC_LINKER", dir + "/bionic/linker64");
@@ -134,6 +137,8 @@ bool runtime_dir_plan(const std::string& dir_in,
     env.emplace_back("ACL_WEBVIEW_APK", dir + "/webview/webview.apk");
   plan.lib_dir = art + "/lib64";
   plan.has_system = is_file(dir + "/system/etc/fonts.xml");
+  plan.system_dir = dir + "/system";
+  plan.art_dir = art;
   return true;
 }
 

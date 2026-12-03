@@ -196,10 +196,15 @@ a4l run app.apk --runtime=/usr/lib/a4l --present     # or ACL_RUNTIME=/usr/lib/a
 ```
 
 A variable set already (`ACL_ART_HOME`, `ACL_ART_BOOT_IMAGE`, ...) wins over what the directory
-gives. Android code and native engines read fonts and the CA store at `/system`, which a4l does
-not make: bind the directory's `system/` there (`tools/run-apk.sh` does it with bubblewrap).
-Without it a WebView app crashes as Chromium starts, and a native engine (Flutter) draws no
-text; a4l says so at start when nothing is at `/system`.
+gives; `ACL_USE_BOOT_IMAGE=0` runs without the staged boot image.
+
+Android code and native engines read fonts and the CA store at `/system`: without them a
+WebView app crashes as Chromium starts, and a native engine (Flutter) draws no text. When the
+machine has no `/system/etc/fonts.xml`, a4l gives the app a root of its own with the directory's
+`system/` at `/system` and its fonts at `/fonts`, read-only, and everything else as it is. Nothing
+changes on the machine. As root it does this in its own process; as another user it needs
+unprivileged user namespaces, and runs the app in a child it waits for. `ACL_NO_SYSTEM=1` does
+without it, and a4l says at start when there is no `/system` and why.
 
 The two JNI libraries Soong builds (`libacl_graphics_jni.so`, `libacl_gles_jni.so`) carry a
 stamp of their sources, and a4l one of the sources it was built beside. To check a staged
