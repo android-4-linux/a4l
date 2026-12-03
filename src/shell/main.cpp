@@ -46,6 +46,7 @@
 #include "pkg/manifest.h"
 #include "runtime/jni_stamp.h"
 #include "runtime/runtime_dir.h"
+#include "runtime/system_root.h"
 #include "runtime/time_zone.h"
 #include "runtime/vm.h"
 #include "wm/present.h"
@@ -1507,6 +1508,95 @@ int cmd_tone(const std::vector<std::string>& args) {
   return kOk;
 }
 
+// The child a4l runs the app in when /system needs a user namespace, and
+// what it is sent: the parent passes on what would end it.
+pid_t g_system_child = -1;
+void forward_to_system_child(int sig) {
+  if (g_system_child > 0)
+    ::kill(g_system_child, sig);
+}
+
+// Run a4l again in a child of its own with /system made in a user namespace
+// (runtime/system_root.h), and wait for it. False, with `why`, when the child
+// could not make it; nothing is running then. True: the app ran, and its
+// exit status is `status`.
+bool run_in_system_child(char** argv,
+                         const std::string& dir,
+                         const acl::runtime::RuntimeDirPlan& plan,
+                         const std::string& tz,
+                         int& status,
+                         std::string& why) {
+  int report[2];
+  if (::pipe2(report, O_CLOEXEC) != 0) {
+    why = std::string("pipe: ") + std::strerror(errno);
+    return false;
+  }
+  char self[4096];
+  const ssize_t n = ::readlink("/proc/self/exe", self, sizeof(self) - 1);
+  if (n <= 0) {
+    why = "cannot resolve /proc/self/exe";
+    return false;
+  }
+  self[n] = '\0';
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    why = std::string("fork: ") + std::strerror(errno);
+    return false;
+  }
+  if (pid == 0) {
+    // One thread here, which a user namespace needs.
+    ::close(report[0]);
+    std::string err;
+    if (acl::runtime::bind_system_root(plan.system_dir, tz, true, err)) {
+      ::setenv("ACL_RUNTIME_REEXEC", "1", 1);
+      ::setenv("ACL_RUNTIME", dir.c_str(), 1);
+      ::execv(self, argv);
+      err = std::string("exec: ") + std::strerror(errno);
+    }
+    // The pipe closes on a successful exec; anything read is a failure.
+    (void)!::write(report[1], err.data(), err.size());
+    ::_exit(125);
+  }
+  ::close(report[1]);
+  std::string got;
+  char buf[512];
+  for (;;) {
+    const ssize_t r = ::read(report[0], buf, sizeof(buf));
+    if (r > 0) {
+      got.append(buf, static_cast<std::size_t>(r));
+      continue;
+    }
+    if (r < 0 && errno == EINTR)
+      continue;
+    break;
+  }
+  ::close(report[0]);
+  if (!got.empty()) {
+    int ignored = 0;
+    ::waitpid(pid, &ignored, 0);
+    why = got;
+    return false;
+  }
+  g_system_child = pid;
+  acl::log::i(kTag,
+              "runtime {}: {}/system is at /system for this app, in a user "
+              "namespace (a4l waits for it as pid {})",
+              dir, dir, static_cast<int>(pid));
+  struct sigaction sa{};
+  sa.sa_handler = forward_to_system_child;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = SA_RESTART;
+  for (const int sig : {SIGTERM, SIGINT, SIGHUP, SIGQUIT})
+    ::sigaction(sig, &sa, nullptr);
+  int wstatus = 0;
+  while (::waitpid(pid, &wstatus, 0) < 0 && errno == EINTR) {
+  }
+  status = WIFEXITED(wstatus)     ? WEXITSTATUS(wstatus)
+           : WIFSIGNALED(wstatus) ? 128 + WTERMSIG(wstatus)
+                                  : kRuntimeError;
+  return true;
+}
+
 // a4l run --runtime=DIR (or ACL_RUNTIME=DIR): a runtime staged by
 // tools/stage-runtime.sh is the one thing a4l is told, and it works out the
 // ART home, the boot classpath, the bionic side, the boot image and the
@@ -1546,22 +1636,51 @@ int use_runtime_dir(char** argv, std::vector<std::string>& args) {
   const std::string path_before = before != nullptr ? before : "";
   std::vector<std::string> kept;
   r::runtime_dir_apply(plan, &kept);
+  // /system, which a4l makes for the app when the machine has none: in a
+  // root of the process's own (runtime/system_root.h). ACL_NO_SYSTEM=1 does
+  // without it. Made once, in the first turn; the second finds it there.
+  bool made_system = false;
+  std::error_code ec;
+  const bool machine_has_system =
+      std::filesystem::exists("/system/etc/fonts.xml", ec);
+  if (!again && plan.has_system && !machine_has_system) {
+    const char* no = std::getenv("ACL_NO_SYSTEM");
+    std::string why;
+    if (no != nullptr && *no != '\0' && std::strcmp(no, "0") != 0) {
+      why = "ACL_NO_SYSTEM is set";
+    } else {
+      std::string tz = std::string(plan.art_dir) + "/com.android.tzdata";
+      if (!std::filesystem::exists(tz + "/etc/tz/tzdata", ec))
+        tz.clear();
+      // Root makes it in place. Anyone else, or root without the right, in a
+      // child: a user namespace wants a process of one thread.
+      std::string in_place;
+      if (::geteuid() == 0)
+        made_system = r::bind_system_root(plan.system_dir, tz, false, in_place);
+      if (!made_system) {
+        int status = 0;
+        if (run_in_system_child(argv, dir, plan, tz, status, why))
+          return status;  // the app ran in the child, with /system
+        if (!in_place.empty())
+          why = in_place + "; " + why;
+      }
+    }
+    if (made_system)
+      acl::log::i(kTag, "runtime {}: {}/system is at /system for this app", dir,
+                  dir);
+    else
+      acl::log::w(kTag,
+                  "runtime {}: nothing is at /system ({}): a WebView crashes "
+                  "without its fonts there, and a native engine (Flutter) "
+                  "draws no text. Bind {}/system there",
+                  dir, why, dir);
+  }
   if (!again) {
     for (const std::string& k : kept)
       acl::log::i(kTag, "runtime {}: {} is set, and is used as it is", dir, k);
-    if (plan.has_system) {
-      std::error_code ec;
-      if (!std::filesystem::exists("/system/etc/fonts.xml", ec))
-        acl::log::i(
-            kTag,
-            "runtime {}: nothing is at /system: a WebView crashes without "
-            "its fonts there, and a native engine (Flutter) draws no "
-            "text. Bind {}/system there",
-            dir, dir);
-    }
   }
   const char* after = std::getenv("LD_LIBRARY_PATH");
-  if (again || path_before == (after != nullptr ? after : ""))
+  if (again || (!made_system && path_before == (after != nullptr ? after : "")))
     return -1;
   // Again, from the start, with the environment complete. The marker stops a
   // second turn; the directory is named in the environment for the new one.
@@ -1581,10 +1700,17 @@ int use_runtime_dir(char** argv, std::vector<std::string>& args) {
 }
 
 int main(int argc, char** argv) {
+  std::vector<std::string> args(argv + (argc > 0 ? 1 : 0), argv + argc);
+  // A staged runtime (--runtime) is taken first, while this process has one
+  // thread: it may give the process a mount namespace of its own, which a
+  // user namespace allows only then, and it may run a4l again.
+  if (!args.empty() && args.front() == "run") {
+    if (const int rc = use_runtime_dir(argv, args); rc >= 0)
+      return rc;
+  }
   // Before any other thread: SIGTERM and SIGINT go to one thread of a4l's
   // own from here on, never to one inside a device driver (log/shutdown.h).
   acl::shutdown::begin();
-  std::vector<std::string> args(argv + (argc > 0 ? 1 : 0), argv + argc);
 
   if (args.empty()) {
     print_version();
@@ -1602,8 +1728,6 @@ int main(int argc, char** argv) {
     return kOk;
   }
   if (cmd == "run") {
-    if (const int rc = use_runtime_dir(argv, args); rc >= 0)
-      return rc;
     if (!adopt_split_child())
       return kRuntimeError;
     return cmd_run({args.begin() + 1, args.end()});

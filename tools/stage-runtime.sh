@@ -50,8 +50,8 @@
 #   MANIFEST  what it was staged from, key=value a line
 #
 # On the target: `a4l run app.apk --runtime=<prefix>` (or ACL_RUNTIME=<prefix>) takes the rest
-# from the directory (src/runtime/runtime_dir.cpp). /system is not a4l's to make: bind system/
-# there for native engines.
+# from the directory (src/runtime/runtime_dir.cpp), and puts system/ at /system for the app when
+# the machine has none (src/runtime/system_root.cpp).
 set -euo pipefail
 unset -f grep egrep fgrep sed awk ls find 2>/dev/null || true
 
