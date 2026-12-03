@@ -14,8 +14,8 @@
 framework_boot_classes = disabler()
 framework_default_dir = ''
 
-javac_prog = have_jni ? find_program(java_home / 'bin' / 'javac', required : false) \
-                      : disabler()
+javac_prog = (have_jni and java_home != '') \
+  ? find_program(java_home / 'bin' / 'javac', required : false) : disabler()
 
 if javac_prog.found()
   # Discover every .java across both layers (absolute paths). Adding or removing a
@@ -56,7 +56,11 @@ endif
 framework_android_jar = ''
 fs = import('fs')
 android_jar_src = get_option('android_jar')
-if android_jar_src == ''
+# `none`: look for no android.jar, in no AOSP checkout. For a build that must not pick up
+# what happens to be on the build machine.
+if android_jar_src == 'none'
+  android_jar_src = '/nonexistent/android.jar'
+elif android_jar_src == ''
   aosp_root = run_command('sh', '-c', 'echo -n "${ACL_AOSP_ROOT:-/mnt/dev/aosp}"',
                           check : false).stdout()
   android_jar_src = aosp_root / 'prebuilts' / 'sdk' / '33' / 'public' / 'android.jar'

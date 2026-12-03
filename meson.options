@@ -34,7 +34,7 @@ option(
   'android_jar',
   type : 'string',
   value : '',
-  description : 'Path to the api-33 public android.jar (stub API, ADR-0002 base boot-classpath layer beneath the acl shims). Empty tries $ACL_AOSP_ROOT/prebuilts/sdk/33/public/android.jar (default /mnt/dev/aosp). When present it is staged and baked in as the default framework, so `acl run <apk>` resolves the whole android.* surface (stub bodies throw on call = demand-driven).',
+  description : 'Path to the api-33 public android.jar (stub API, ADR-0002 base boot-classpath layer beneath the acl shims). Empty tries $ACL_AOSP_ROOT/prebuilts/sdk/33/public/android.jar (default /mnt/dev/aosp); `none` looks nowhere. When present it is staged and baked in as the default framework, so `acl run <apk>` resolves the whole android.* surface (stub bodies throw on call = demand-driven).',
 )
 
 option(
@@ -47,3 +47,40 @@ option(
 # libFuzzer harnesses (tests/fuzz). Needs clang; see tests/fuzz/meson.build for the setup line.
 option('fuzzers', type : 'boolean', value : false,
        description : 'Build the libFuzzer harnesses in tests/fuzz (clang only)')
+
+# The JNI headers and the two JDK paths a4l records. With none of these set, the JDK of the
+# `java` on PATH supplies all three.
+option('jni_include', type : 'string', value : '',
+       description : 'Directory with jni.h (jni_md.h there or in linux/). Set, no JDK is looked for: the headers are all the ART backend needs. For a build machine with no JDK, and for a cross build.')
+option('javac', type : 'string', value : '',
+       description : 'Path of javac to record for the DEX-to-JVM converter (--vm=jvm). Empty records the detected JDK\'s, which is a build-machine path.')
+option('libjvm', type : 'string', value : '',
+       description : 'libjvm.so to record for --vm=jvm, which dlopen()s it. Empty records the detected JDK\'s path; `libjvm.so` leaves it to the loader on the target.')
+
+# One per optional part. auto: built when its dependencies are found. enabled: a missing
+# dependency is an error. disabled: left out whatever is installed.
+option('wayland', type : 'feature', value : 'auto',
+       description : 'The Wayland presenter (wayland-client, wayland-protocols, xkbcommon, wayland-cxx-scanner). Without it wm/ is a stub.')
+option('skia', type : 'feature', value : 'auto',
+       description : 'The Skia-backed gfx surface, from the prefix at -Dskia_prefix.')
+option('vulkan', type : 'feature', value : 'auto',
+       description : 'The Ganesh Vulkan present path (vulkan, vulkan-hpp, libdrm). Needs skia.')
+option('gl', type : 'feature', value : 'auto',
+       description : 'The host GL device for GLSurfaceView (egl, glesv2, gbm, wayland-egl, libdrm).')
+option('dmabuf_codec', type : 'feature', value : 'auto',
+       description : 'Hardware video decode through dmabuf-codec (V4L2, OpenMAX, VA-API).')
+option('gstreamer', type : 'feature', value : 'auto',
+       description : 'Video decode through GStreamer.')
+option('ffmpeg', type : 'feature', value : 'auto',
+       description : 'Software decode and SoundPool through FFmpeg (libsoundpool.so).')
+option('drm_cxx', type : 'feature', value : 'auto',
+       description : 'KMS scanout sink of the split-process path (drm-cxx).')
+option('alsa', type : 'feature', value : 'auto', description : 'ALSA audio output.')
+option('pipewire', type : 'feature', value : 'auto', description : 'PipeWire audio output.')
+option('libcamera', type : 'feature', value : 'auto', description : 'Cameras through libcamera.')
+option('sdbus', type : 'feature', value : 'auto',
+       description : 'Every D-Bus service backend (sdbus-c++ 2.x): network, Bluetooth, battery, storage, location, notifications, portals.')
+option('secret', type : 'feature', value : 'auto',
+       description : 'AndroidKeyStore on the Secret Service (libsecret).')
+option('crypto', type : 'feature', value : 'auto',
+       description : 'APK signature verification (libcrypto 3 headers).')
