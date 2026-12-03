@@ -45,6 +45,7 @@
 #include "pkg/art_profile.h"
 #include "pkg/manifest.h"
 #include "runtime/jni_stamp.h"
+#include "runtime/runtime_dir.h"
 #include "runtime/time_zone.h"
 #include "runtime/vm.h"
 #include "wm/present.h"
@@ -83,7 +84,11 @@ void print_usage() {
       "usage: a4l <command> [options]\n"
       "\n"
       "commands:\n"
-      "  run <app.apk>        inspect and launch an APK\n"
+      "  run <app.apk>        inspect and launch an APK; --runtime=<dir> "
+      "(or\n"
+      "                       $ACL_RUNTIME) takes ART, the framework and the "
+      "rest\n"
+      "                       from a directory tools/stage-runtime.sh made\n"
       "  dex <file>           dump classes/methods of a .dex or .apk\n"
       "  verify <app.apk>     check the APK's v2/v3 signature and print its "
       "signer\n"
@@ -1502,6 +1507,79 @@ int cmd_tone(const std::vector<std::string>& args) {
   return kOk;
 }
 
+// a4l run --runtime=DIR (or ACL_RUNTIME=DIR): a runtime staged by
+// tools/stage-runtime.sh is the one thing a4l is told, and it works out the
+// ART home, the boot classpath, the bionic side, the boot image and the
+// WebView APK from it, which a launcher script set one variable at a time.
+// A variable already set wins, so one piece can still be pointed elsewhere.
+//
+// Libraries ART loads by a bare name are found through LD_LIBRARY_PATH as it
+// was when the process started, so when the directory adds to it a4l runs
+// itself again, once, with the environment complete. Returns -1 to go on,
+// else the exit status. `args` loses the --runtime option.
+int use_runtime_dir(char** argv, std::vector<std::string>& args) {
+  namespace r = acl::runtime;
+  std::string dir;
+  for (auto it = args.begin() + 1; it != args.end(); ++it) {
+    std::string v;
+    if (match_opt(*it, "--runtime", v)) {
+      dir = v;
+      args.erase(it);
+      break;
+    }
+  }
+  if (dir.empty()) {
+    const char* e = std::getenv("ACL_RUNTIME");
+    if (e == nullptr || *e == '\0')
+      return -1;
+    dir = e;
+  }
+  r::RuntimeDirPlan plan;
+  std::string error;
+  if (!r::runtime_dir_plan(dir, r::runtime_dir_host_arch(), plan, error)) {
+    std::fprintf(stderr, "run: --runtime: %s\n", error.c_str());
+    return kUsage;
+  }
+  const bool again = std::getenv("ACL_RUNTIME_REEXEC") != nullptr;
+  ::unsetenv("ACL_RUNTIME_REEXEC");
+  const char* before = std::getenv("LD_LIBRARY_PATH");
+  const std::string path_before = before != nullptr ? before : "";
+  std::vector<std::string> kept;
+  r::runtime_dir_apply(plan, &kept);
+  if (!again) {
+    for (const std::string& k : kept)
+      acl::log::i(kTag, "runtime {}: {} is set, and is used as it is", dir, k);
+    if (plan.has_system) {
+      std::error_code ec;
+      if (!std::filesystem::exists("/system/etc/fonts.xml", ec))
+        acl::log::i(
+            kTag,
+            "runtime {}: nothing is at /system: a WebView crashes without "
+            "its fonts there, and a native engine (Flutter) draws no "
+            "text. Bind {}/system there",
+            dir, dir);
+    }
+  }
+  const char* after = std::getenv("LD_LIBRARY_PATH");
+  if (again || path_before == (after != nullptr ? after : ""))
+    return -1;
+  // Again, from the start, with the environment complete. The marker stops a
+  // second turn; the directory is named in the environment for the new one.
+  ::setenv("ACL_RUNTIME_REEXEC", "1", 1);
+  ::setenv("ACL_RUNTIME", dir.c_str(), 1);
+  char self[4096];
+  const ssize_t n = ::readlink("/proc/self/exe", self, sizeof(self) - 1);
+  if (n <= 0) {
+    std::fprintf(stderr, "run: --runtime: cannot resolve /proc/self/exe\n");
+    return kRuntimeError;
+  }
+  self[n] = '\0';
+  ::execv(self, argv);
+  std::fprintf(stderr, "run: --runtime: cannot run %s again: %s\n", self,
+               std::strerror(errno));
+  return kRuntimeError;
+}
+
 int main(int argc, char** argv) {
   // Before any other thread: SIGTERM and SIGINT go to one thread of a4l's
   // own from here on, never to one inside a device driver (log/shutdown.h).
@@ -1524,6 +1602,8 @@ int main(int argc, char** argv) {
     return kOk;
   }
   if (cmd == "run") {
+    if (const int rc = use_runtime_dir(argv, args); rc >= 0)
+      return rc;
     if (!adopt_split_child())
       return kRuntimeError;
     return cmd_run({args.begin() + 1, args.end()});
