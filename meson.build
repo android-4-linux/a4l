@@ -437,6 +437,7 @@ conf.set10('ACL_HAVE_GBM_SURFACE_MODIFIERS2',
            have_gl and cxx.has_function('gbm_surface_create_with_modifiers2',
                                         prefix : '#include <gbm.h>', dependencies : gbm_dep))
 conf.set10('ACL_HAVE_SDBUS', have_sdbus)
+conf.set10('ACL_FILE_CHOOSER_ZENITY', get_option('file_chooser') == 'zenity')
 # The GLSurfaceView present path (jvm_vm.cpp, media_codec_jni.cpp) calls wm::present_gl_loop,
 # wm::active_video_presenter and create_gl_session_core, which exist only with the wcs
 # presenter and the Ganesh Vulkan device. Host GL alone is not enough to compile it.
@@ -527,4 +528,5 @@ summary({
   'automotive profile' : profile_automotive,
   'tests'              : build_tests,
   'cpp_std'            : get_option('cpp_std'),
+  'file chooser'       : get_option('file_chooser'),
 }, section : 'a4l')

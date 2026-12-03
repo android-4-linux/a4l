@@ -688,11 +688,20 @@ if py3.found() and have_gl and have_ffmpeg
         timeout : 300,
       )
     endif
-    # A file to open, a place to save one, several, and a cancel go to the desktop's file
-    # chooser portal and come back to the app as files it reads and writes. Runs a private
-    # session bus with a stand-in portal on it, and a headless Weston.
-    # Needs host ART and sdbus-c++; SKIPs otherwise, which includes CI.
-    if have_sdbus
+    # A file to open, a place to save one, several, and a cancel go to the build's file
+    # chooser and come back to the app as files it reads and writes. For portal: a private
+    # session bus with a stand-in portal on it; for zenity: a stand-in zenity. And a
+    # headless Weston. Needs host ART, and sdbus-c++ for portal; SKIPs otherwise, which
+    # includes CI.
+    if get_option('file_chooser') == 'zenity'
+      test(
+        'file-chooser',
+        py3,
+        args : [files('run_file_chooser_test.py'), acl_exe, framework_android_jar, 'zenity'],
+        depends : [acl_exe],
+        timeout : 300,
+      )
+    elif have_sdbus
       file_chooser_stub = executable(
         'acl-file-chooser-stub',
         files('file_chooser_stub_main.cpp'),
@@ -702,7 +711,7 @@ if py3.found() and have_gl and have_ffmpeg
       test(
         'file-chooser',
         py3,
-        args : [files('run_file_chooser_test.py'), acl_exe, framework_android_jar,
+        args : [files('run_file_chooser_test.py'), acl_exe, framework_android_jar, 'portal',
                 file_chooser_stub],
         depends : [acl_exe, file_chooser_stub],
         timeout : 300,
