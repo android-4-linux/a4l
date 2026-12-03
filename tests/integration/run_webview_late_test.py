@@ -91,7 +91,7 @@ def main():
         return skip("XDG_RUNTIME_DIR not set")
     if not os.path.isfile(android_jar):
         return skip("no staged android.jar")
-    root = os.path.abspath(os.environ.get("AOSP", os.path.join(home, "..", "..", "..")))
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
     webview = os.environ.get("ACL_WEBVIEW_APK", "") or os.path.join(
         root, "external/chromium-webview/prebuilt/x86_64/webview.apk")
     if not os.path.isfile(webview):

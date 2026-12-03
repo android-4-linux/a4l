@@ -27,7 +27,7 @@
 # automotive pairing or the Skia pairing has drifted away from it.
 #
 # The AOSP checkout is NOT vendored in-tree; create it once (see `check` output) at
-# $ACL_AOSP_ROOT, defaulting to METADATA's local_checkout. Then classes land in the
+# $ACL_AOSP_ROOT (or --aosp-root). Then classes land in the
 # boot classpath automatically (framework/meson.build compiles the layer).
 import argparse
 import os
@@ -41,7 +41,7 @@ import fw_extract  # noqa: E402
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 METADATA = os.path.join(REPO_ROOT, "third_party", "aosp", "METADATA")
 # Keys the tooling cannot run without, as "<block>.<key>" (see read_pin).
-REQUIRED_PIN = ("platform.branch", "platform.local_checkout", "platform.pinned_manifest")
+REQUIRED_PIN = ("platform.branch", "platform.pinned_manifest")
 _SCALAR = re.compile(r'^(\s*)([A-Za-z_][A-Za-z0-9_]*):(.*)$')
 _QUOTED = re.compile(r'\s*"([^"]*)"')
 
@@ -90,7 +90,6 @@ def read_pin(path=METADATA):
 
 PIN = read_pin()
 TAG = PIN["platform.branch"]
-DEFAULT_AOSP_ROOT = PIN["platform.local_checkout"]
 # AOSP frameworks/base Java source roots, relative to the checkout root.
 DEFAULT_SRC_REL = [
     "frameworks/base/core/java",
@@ -125,6 +124,10 @@ def resolve_roots(aosp_root, src_rel):
 
 
 def aosp_hint(aosp_root):
+    if not aosp_root:
+        return (
+            f"No AOSP checkout named (pin {TAG}): set $ACL_AOSP_ROOT or give --aosp-root.\n"
+        )
     return (
         f"AOSP checkout not found under {aosp_root} (pin {TAG}).\n"
         f"  Create it:\n"
@@ -347,7 +350,7 @@ def cmd_pin(args):
     rel = PIN["platform.pinned_manifest"]
     manifest = os.path.join(REPO_ROOT, rel)
     print(f"pin        {TAG}   (third_party/aosp/METADATA platform.branch)")
-    print(f"checkout   {DEFAULT_AOSP_ROOT}   ($ACL_AOSP_ROOT overrides)")
+    print(f"checkout   {os.environ.get('ACL_AOSP_ROOT') or '(none: set $ACL_AOSP_ROOT)'}")
     print(f"manifest   {rel}")
     bad = []
 
@@ -387,7 +390,7 @@ def cmd_pin(args):
 def main():
     ap = argparse.ArgumentParser(description="ADR-0002 framework vendoring orchestrator")
     ap.add_argument("command", choices=["check", "size", "vendor", "plan", "pin"])
-    ap.add_argument("--aosp-root", default=os.environ.get("ACL_AOSP_ROOT", DEFAULT_AOSP_ROOT))
+    ap.add_argument("--aosp-root", default=os.environ.get("ACL_AOSP_ROOT", ""))
     ap.add_argument("--src-rel", default=":".join(DEFAULT_SRC_REL),
                     help="colon-separated java roots relative to the AOSP checkout")
     ap.add_argument("--seed", default=",".join(DEFAULT_SEED),

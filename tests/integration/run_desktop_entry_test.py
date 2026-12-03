@@ -49,7 +49,7 @@ def main():
     home = os.environ.get("ACL_ART_HOME", "")
     if not home or not os.path.isdir(home):
         return skip("ACL_ART_HOME not set")
-    root = os.path.abspath(os.environ.get("AOSP", os.path.join(home, "..", "..", "..")))
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
     zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
     if not zipalign:
         return skip("zipalign not found")

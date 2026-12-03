@@ -38,10 +38,8 @@ platform:
   # Apply tools/aosp/patches/libcore-host-musl-sigrtmin.patch and
   # tools/aosp/patches/external-skia-host-vulkan.patch after syncing. Both verified to
   # 'git apply --check -R' clean against the checkout on 2026-11-11.
-  # Local checkout the extraction/vendoring tooling runs against. Configurable via
-  # $ACL_AOSP_ROOT; tools/vendor_framework.py reads this value as its default rather
-  # than carrying a second copy of the path.
-  local_checkout: "/mnt/dev/aosp"
+  # The checkout the extraction/vendoring tooling runs against is named by $ACL_AOSP_ROOT
+  # (or --aosp-root). No path is recorded here: it is a fact about one machine.
   # Create it from the pinned manifest rather than from the tag, so the result is the
   # same tree rather than the same release. Full recipe in tools/aosp/manifests/README.md:
   #   repo init -u https://android.googlesource.com/platform/manifest -b android-13.0.0_r84

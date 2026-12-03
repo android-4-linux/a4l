@@ -213,7 +213,7 @@ def main() -> int:
         return SKIP
 
     # AOSP tree root is three levels above out/host/linux-x86; $AOSP may point elsewhere.
-    root = os.path.abspath(os.environ.get("AOSP", os.path.join(home, "..", "..", "..")))
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
     d8 = os.path.join(home, "bin", "d8")
     # linux*-x86 only — prebuilts/build-tools also ships darwin-x86 (sorts first).
     zipalign = first_executable(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
@@ -246,7 +246,7 @@ def main() -> int:
     work = tempfile.mkdtemp(prefix="acl-art-ndk-")
     try:
         tools = os.path.join(src_root, "tools")
-        tool_env = dict(os.environ, AOSP=root, ACL_BIONIC_ARCH=arch)
+        tool_env = dict(os.environ, ACL_AOSP_ROOT=root, ACL_BIONIC_ARCH=arch)
         # 1. the bionic runtime a4l bootstraps (linker64 + sysroot + stub), and the app's
         #    bionic-ABI .so. Both need a built bionic in $AOSP -> SKIP, not FAIL, if missing.
         stage = os.path.join(work, "bionic-runtime")

@@ -27,7 +27,7 @@ later.
 ## Use
 
 ```sh
-export ACL_AOSP_ROOT=/mnt/dev/aosp
+export ACL_AOSP_ROOT=/path/to/aosp
 export ACL_ARM64_SYSROOT=/path/to/arm64-sysroot   # Debian multiarch layout, with GCC's crt and libgcc
 export LLVM_SRC=/path/to/llvm-project             # at llvmorg-14.0.6
 

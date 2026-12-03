@@ -5,8 +5,7 @@ Provenance: a4l-authored bookkeeping. No GPL-3.0 sources.
 
 # The AOSP pin, as a manifest
 
-`a4l` builds its runtime against a local AOSP checkout at `$ACL_AOSP_ROOT`
-(`third_party/aosp/METADATA:local_checkout`). Until now the repository recorded
+`a4l` builds its runtime against a local AOSP checkout at `$ACL_AOSP_ROOT`. Until now the repository recorded
 *which release* that was but had no way to state *which tree*: a 64 GB checkout
 is not publishable, and `repo init -b android-13.0.0_r84` resolves differently
 depending on when it runs, because a release tag pins project revisions only for
@@ -57,7 +56,7 @@ not to this tree.
 
 ## Verified on 2026-11-11
 
-Against the checkout at `/mnt/dev/aosp`:
+Against the checkout at `$ACL_AOSP_ROOT`:
 
 - **1145 of 1145** projects in the generated manifest are present locally.
 - **0** projects carry local commits: every project's `HEAD` equals its own

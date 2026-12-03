@@ -9,11 +9,12 @@
 # bootstrapped in-process (ADR-5 / R-6), not called via glibc dlopen.
 #
 # Usage: tools/build-ndk-repro.sh [out_dir]
-#   AOSP=/path/to/aosp   AOSP checkout root (default /mnt/dev/aosp)
+#   ACL_AOSP_ROOT=/path/to/aosp   AOSP checkout root (required)
 #   out_dir              where to place libndktest.so + dltest (default: mktemp)
 set -euo pipefail
 
-AOSP="${AOSP:-/mnt/dev/aosp}"
+AOSP="${ACL_AOSP_ROOT:-}"
+[ -n "$AOSP" ] || { echo "$(basename "$0"): set ACL_AOSP_ROOT to a built AOSP tree" >&2; exit 1; }
 OUT="${1:-$(mktemp -d /tmp/ndk-repro.XXXXXX)}"
 mkdir -p "$OUT"
 

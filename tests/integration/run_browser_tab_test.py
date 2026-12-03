@@ -279,7 +279,7 @@ def main():
         return skip("no staged android.jar")
     if not glob.glob("/dev/dri/renderD*"):
         return skip("no render node")
-    root = os.path.abspath(os.environ.get("AOSP", os.path.join(home, "..", "..", "..")))
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
     webview = os.environ.get("ACL_WEBVIEW_APK", "") or os.path.join(
         root, "external/chromium-webview/prebuilt/x86_64/webview.apk")
     if not os.path.isfile(webview):

@@ -20,14 +20,15 @@
 # map 1:1 onto those paths; --print-env emits them ready to eval.
 #
 # Usage: tools/stage-bionic-runtime.sh [outdir] [--print-env]
-#   AOSP=/path/to/aosp   AOSP checkout root (default /mnt/dev/aosp), must be built for x86_64
+#   ACL_AOSP_ROOT=/path/to/aosp   AOSP checkout root (required), must be built for x86_64
 #   outdir               stage destination (default: build/bionic-runtime under the repo)
 #
 #   eval "$(tools/stage-bionic-runtime.sh build/bionic-runtime --print-env)"
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-AOSP="${AOSP:-/mnt/dev/aosp}"
+AOSP="${ACL_AOSP_ROOT:-}"
+[ -n "$AOSP" ] || { echo "$(basename "$0"): set ACL_AOSP_ROOT to a built AOSP tree" >&2; exit 1; }
 OUT="${1:-$HERE/../build/bionic-runtime}"
 [ "${1:-}" = "--print-env" ] && OUT="$HERE/../build/bionic-runtime"
 PRINT_ENV=0

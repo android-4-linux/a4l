@@ -3,7 +3,7 @@
 
 # AOSP-tree patches for a4l
 
-Changes to the vendored AOSP tree (`$ACL_AOSP_ROOT`, default `/mnt/dev/aosp`, pinned
+Changes to the vendored AOSP tree (`$ACL_AOSP_ROOT`, pinned
 android-13.0.0_r84) that a4l's host build needs. Kept here so the build is reproducible and the
 modifications are reviewable (clean-room provenance). Apply into the AOSP checkout, then rebuild.
 

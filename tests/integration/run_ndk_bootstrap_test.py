@@ -43,7 +43,13 @@ def main() -> int:
     arch = EM.get(machine)
     if arch is None:
         return skip(f"no bionic loader for ELF machine {machine}")
-    aosp = os.environ.get("AOSP", "/mnt/dev/aosp")
+    aosp = os.environ.get("ACL_AOSP_ROOT", "")
+    if not aosp and os.environ.get("ACL_ART_HOME"):
+        # The tree the host ART build is in: three levels above out/host/linux-x86.
+        aosp = os.path.abspath(os.path.join(os.environ["ACL_ART_HOME"], "..", "..", ".."))
+    if not aosp:
+        sys.stdout.write("SKIP: neither ACL_AOSP_ROOT nor ACL_ART_HOME is set\n")
+        return SKIP
     clang = os.path.join(aosp, "prebuilts/clang/host/linux-x86/clang-r450784d/bin/clang")
     inter = os.path.join(aosp, "out/soong/.intermediates")
     variant = "android_x86_64" if arch == "x86_64" else "linux_bionic_arm64"
@@ -68,7 +74,8 @@ def main() -> int:
         stage = os.path.join(work, "stage")
         st = subprocess.run(
             [os.path.join(src_root, "tools/stage-bionic-runtime.sh"), stage],
-            env=dict(os.environ, ACL_BIONIC_ARCH=arch), capture_output=True, text=True)
+            env=dict(os.environ, ACL_AOSP_ROOT=aosp, ACL_BIONIC_ARCH=arch),
+            capture_output=True, text=True)
         if st.returncode != 0:
             return skip("staging failed: " + (st.stderr.strip().splitlines() or ["?"])[-1])
         triple = "x86_64-linux-android31" if arch == "x86_64" else "aarch64-linux-android31"

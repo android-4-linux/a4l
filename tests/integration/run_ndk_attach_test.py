@@ -31,7 +31,13 @@ def main() -> int:
         sys.stderr.write("usage: run_ndk_attach_test.py <acl-ndk-probe> <source_root>\n")
         return 2
     probe, src_root = sys.argv[1], sys.argv[2]
-    aosp = os.environ.get("AOSP", "/mnt/dev/aosp")
+    aosp = os.environ.get("ACL_AOSP_ROOT", "")
+    if not aosp and os.environ.get("ACL_ART_HOME"):
+        # The tree the host ART build is in: three levels above out/host/linux-x86.
+        aosp = os.path.abspath(os.path.join(os.environ["ACL_ART_HOME"], "..", "..", ".."))
+    if not aosp:
+        sys.stdout.write("SKIP: neither ACL_AOSP_ROOT nor ACL_ART_HOME is set\n")
+        return SKIP
     linker = os.path.join(
         aosp, "out/target/product/generic_x86_64/apex/com.android.runtime/bin/linker64")
     if not os.path.exists(linker):
@@ -41,7 +47,7 @@ def main() -> int:
     work = tempfile.mkdtemp(prefix="acl-ndk-attach-")
     try:
         tools = os.path.join(src_root, "tools")
-        env = dict(os.environ, AOSP=aosp)
+        env = dict(os.environ, ACL_AOSP_ROOT=aosp)
         stage = os.path.join(work, "bionic-runtime")
         so_dir = os.path.join(work, "repro")
         try:

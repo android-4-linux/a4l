@@ -58,7 +58,7 @@ def main() -> int:
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
     if not runtime_dir or not os.path.isdir(runtime_dir):
         return skip("XDG_RUNTIME_DIR not set")
-    root = os.path.abspath(os.environ.get("AOSP", os.path.join(home, "..", "..", "..")))
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
     d8 = os.path.join(home, "bin", "d8")
     zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
     javac = first(os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/javac"),

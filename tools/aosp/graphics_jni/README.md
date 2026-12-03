@@ -19,7 +19,7 @@ handle; normal/`@FastNative` ones keep `(env, clazz, …)`. Matches the annotati
 
 ## Build (Soong)
 
-Copied into the AOSP tree at **`$AOSP/vendor/acl/graphics_jni/`**, then:
+Copied into the AOSP tree at **`$ACL_AOSP_ROOT/vendor/acl/graphics_jni/`**, then:
 
 ```sh
 lunch aosp_x86_64-eng

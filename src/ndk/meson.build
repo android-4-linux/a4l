@@ -22,8 +22,8 @@ endif
 #   -Dbionic_offsets=<file>   that header, made by the script where the AOSP tree is. Nothing
 #                             on this machine is read. For a4l built apart from the tree its
 #                             bionic is staged from.
-#   otherwise                 the script, at build time, from $AOSP (else $ACL_AOSP_ROOT, else
-#                             /mnt/dev/aosp). With no usable tree it writes
+#   otherwise                 the script, at build time, from $ACL_AOSP_ROOT. Unset, or with
+#                             no usable tree there, it writes
 #                             ACL_BIONIC_OFFSETS_AVAILABLE 0 and attach compiles out; with
 #                             -Dbionic_attach=enabled that is an error and not a quiet loss.
 #   -Dbionic_attach=disabled  no layout, and no tree looked at.
@@ -83,8 +83,8 @@ else
     build_by_default : true,
   )
   summary({'bionic thread attach' : bionic_attach.enabled()
-    ? 'required; offsets measured at build time from $AOSP'
-    : 'if $AOSP has a built tree (measured at build time)'})
+    ? 'required; offsets measured at build time from $ACL_AOSP_ROOT'
+    : 'if $ACL_AOSP_ROOT has a built tree (measured at build time)'})
 endif
 
 acl_ndk = static_library(

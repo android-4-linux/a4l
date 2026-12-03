@@ -69,7 +69,7 @@ def main() -> int:
     try:
         # 1. No AOSP: must still succeed, and must say offsets are unavailable.
         out = os.path.join(work, "absent.h")
-        p = subprocess.run([gen, out], env=dict(os.environ, AOSP="/nonexistent"),
+        p = subprocess.run([gen, out], env=dict(os.environ, ACL_AOSP_ROOT="/nonexistent"),
                            capture_output=True, text=True, timeout=120)
         if p.returncode != 0:
             sys.stderr.write(f"FAIL: no-AOSP run must succeed, exit {p.returncode}\n{p.stderr}\n")
@@ -82,7 +82,7 @@ def main() -> int:
 
         # 1b. --require: the same absence is an error, and leaves no header to build with.
         out = os.path.join(work, "required.h")
-        p = subprocess.run([gen, "--require", out], env=dict(os.environ, AOSP="/nonexistent"),
+        p = subprocess.run([gen, "--require", out], env=dict(os.environ, ACL_AOSP_ROOT="/nonexistent"),
                            capture_output=True, text=True, timeout=120)
         if p.returncode == 0 or os.path.exists(out):
             sys.stderr.write("FAIL: --require with no AOSP must fail and write no header\n")
@@ -100,13 +100,15 @@ def main() -> int:
             sys.stdout.write("OK: --disabled -> offsets unavailable\n")
 
         # 2. With AOSP (skip that half when there is none — CI has no checkout).
-        aosp = os.environ.get("AOSP", "/mnt/dev/aosp")
-        if not os.path.isdir(os.path.join(aosp, "bionic", "libc", "private")):
+        aosp = os.environ.get("ACL_AOSP_ROOT", "")
+        if not aosp and os.environ.get("ACL_ART_HOME"):
+            aosp = os.path.abspath(os.path.join(os.environ["ACL_ART_HOME"], "..", "..", ".."))
+        if not aosp or not os.path.isdir(os.path.join(aosp, "bionic", "libc", "private")):
             sys.stdout.write(f"(no bionic sources under {aosp}: offset checks skipped)\n")
             return 0 if ok else 1
 
         out = os.path.join(work, "present.h")
-        p = subprocess.run([gen, out], env=dict(os.environ, AOSP=aosp),
+        p = subprocess.run([gen, out], env=dict(os.environ, ACL_AOSP_ROOT=aosp),
                            capture_output=True, text=True, timeout=300)
         if p.returncode != 0:
             sys.stderr.write(f"FAIL: gen failed, exit {p.returncode}\n{p.stderr}\n")
@@ -122,7 +124,7 @@ def main() -> int:
             sys.stderr.write("FAIL: the x86_64 header must say it is x86_64's and only that\n")
             ok = False
         arm = os.path.join(work, "arm64.h")
-        pa = subprocess.run([gen, "--require", arm, "aarch64"], env=dict(os.environ, AOSP=aosp),
+        pa = subprocess.run([gen, "--require", arm, "aarch64"], env=dict(os.environ, ACL_AOSP_ROOT=aosp),
                             capture_output=True, text=True, timeout=300)
         adefs = parse(arm) if pa.returncode == 0 else {}
         if adefs.get("ACL_BIONIC_OFFSETS_FOR_AARCH64") != 1 or "ACL_BIONIC_OFFSETS_FOR_X86_64" in adefs:

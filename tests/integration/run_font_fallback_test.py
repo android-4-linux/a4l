@@ -67,7 +67,7 @@ def main() -> int:
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
     if not runtime_dir or not os.path.isdir(runtime_dir):
         return skip("XDG_RUNTIME_DIR not set")
-    root = os.path.abspath(os.environ.get("AOSP", os.path.join(home, "..", "..", "..")))
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
     cjk = os.path.join(root, "external/noto-fonts/cjk/NotoSansCJK-Regular.ttc")
     if not os.path.isfile(cjk):
         return skip("no Noto Sans CJK in the AOSP tree")

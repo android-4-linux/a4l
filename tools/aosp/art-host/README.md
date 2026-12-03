@@ -15,12 +15,12 @@ changes** — it's the stock `linux_bionic-arm64` host toolchain that already bu
 Copy the sources into the AOSP tree and build the host-cross variant:
 
 ```sh
-mkdir -p $AOSP/external/acl-art-host/ipc
-cp src/runtime/art_host_main.cpp $AOSP/external/acl-art-host/art_host_main.cpp
-cp src/ipc/ipc.{h,cpp}           $AOSP/external/acl-art-host/ipc/
-cp tools/aosp/art-host/Android.bp $AOSP/external/acl-art-host/Android.bp
+mkdir -p $ACL_AOSP_ROOT/external/acl-art-host/ipc
+cp src/runtime/art_host_main.cpp $ACL_AOSP_ROOT/external/acl-art-host/art_host_main.cpp
+cp src/ipc/ipc.{h,cpp}           $ACL_AOSP_ROOT/external/acl-art-host/ipc/
+cp tools/aosp/art-host/Android.bp $ACL_AOSP_ROOT/external/acl-art-host/Android.bp
 
-cd $AOSP && source build/envsetup.sh && lunch aosp_x86_64-eng
+cd $ACL_AOSP_ROOT && source build/envsetup.sh && lunch aosp_x86_64-eng
 HOST_CROSS_OS=linux_bionic HOST_CROSS_ARCH=arm64 m \
   out/soong/.intermediates/external/acl-art-host/acl-art-host/linux_bionic_arm64/acl-art-host
 ```
