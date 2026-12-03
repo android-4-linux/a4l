@@ -6,7 +6,7 @@
 # "open in the desktop's handler"). Built only when sdbus-c++ + JNI are present.
 share_lib = static_library(
   'acl_svc_share',
-  files('share_jni.cpp'),
+  files('share_jni.cpp', 'file_chooser.cpp'),
   include_directories : [config_inc, core_inc],
   dependencies : [fmt_dep, sdbus_dep, jni_dep],  # jni_dep: jni.h for the HostShare seam
 )

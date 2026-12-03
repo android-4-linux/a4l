@@ -15,6 +15,11 @@ namespace acl::share {
 // call once at host-ART boot. Built only with sdbus-c++.
 void register_share_natives(JNIEnv* env);
 
+// RegisterNatives on org.acl.internal.HostFiles (nChoose): an app's request
+// to pick a file to open, or a place to save one, asks the host's
+// xdg-desktop-portal FileChooser. Called by register_share_natives.
+void register_file_chooser_natives(JNIEnv* env);
+
 }  // namespace acl::share
 
 #endif  // ACL_SVC_SHARE_SHARE_JNI_H

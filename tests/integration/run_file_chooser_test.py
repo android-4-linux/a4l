@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: original a4l test harness; tests/fixtures/file_chooser/Main.java. No GPL-3.0
+# sources.
+#
+# An app's request for a file goes to the desktop's file chooser portal, and the file the user
+# chooses reaches the app. A fixture app asks four times: a file to open, a place to save one,
+# several files from a chooser, and once more, which the user cancels. The test runs a private
+# session bus with a stand-in portal (acl-file-chooser-stub) that answers each in turn. The
+# checks: the app reads the chosen file by its name, size and type and keeps it; what it writes
+# lands in the file chosen to save; it reads both of several; a cancel is a cancel; an address
+# it was not given is refused; and the portal was asked with the app's types and name.
+#
+# Needs a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node, a Wayland
+# compositor and dbus-daemon. It starts a headless Weston on its own socket unless
+# ACL_TEST_WAYLAND_DISPLAY names one. Exits 77 (skip) where any of these is missing.
+#
+# Usage: run_file_chooser_test.py <a4l> <android.jar> <acl-file-chooser-stub>
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from run_notify_test import first, skip, start_bus, start_weston, stop
+
+SKIP = 77
+
+PACKAGE = "com.acl.files"
+
+# Lines the fixture logs, in order.
+CHECKS = [
+    "FILES: resolves true",
+    "FILES: open true hello world.txt 6 type text/plain says 'hello' persisted 1",
+    "FILES: save true notes.txt 19",
+    "FILES: several true 2 say first,second",
+    "FILES: cancelled true data false",
+    "FILES: other refused true",
+    "FILES: PASS",
+]
+# What the stand-in portal was asked, in order.
+ASKED = [
+    "STUB: OpenFile 1 title=Open multiple=0 modal=1 filters=1:text/plain current_name=-",
+    "STUB: SaveFile 2 title=Save multiple=0 modal=1 filters=1:text/plain "
+    "current_name=notes.txt",
+    "STUB: OpenFile 3 title=Pick multiple=1 modal=1 filters=- current_name=-",
+    "STUB: OpenFile 4 title=Open multiple=0 modal=1 filters=1:image/* current_name=-",
+]
+
+
+def main():
+    if len(sys.argv) != 4:
+        sys.stderr.write("usage: run_file_chooser_test.py <a4l> <android.jar> "
+                         "<acl-file-chooser-stub>\n")
+        return 2
+    acl, android_jar, stub_exe = sys.argv[1], sys.argv[2], sys.argv[3]
+    src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    home = os.environ.get("ACL_ART_HOME", "")
+    if not home or not os.path.isdir(home):
+        return skip("ACL_ART_HOME not set")
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
+    if not runtime_dir or not os.path.isdir(runtime_dir):
+        return skip("XDG_RUNTIME_DIR not set")
+    if not os.path.isfile(android_jar):
+        return skip("no staged android.jar")
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
+    d8 = os.path.join(home, "bin", "d8")
+    zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
+    javac = first(os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/javac"),
+                  os.path.join(root, "prebuilts/jdk/jdk17/linux-x86/bin/javac"))
+    for name, tool in (("d8", d8), ("zipalign", zipalign), ("javac", javac)):
+        if not tool or not os.access(tool, os.X_OK):
+            return skip(f"{name} not found")
+
+    def run(cmd, **kw):
+        subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
+
+    fixtures = os.path.join(src_root, "tests/fixtures")
+    work = tempfile.mkdtemp(prefix="a4l-files-")
+    weston = bus = stub = None
+    try:
+        sys.path.insert(0, fixtures)
+        from make_axml import build_axml  # noqa: E402
+        app = os.path.join(work, "app")
+        cls = os.path.join(work, "cls")
+        dexdir = os.path.join(work, "dex")
+        chosen = os.path.join(work, "chosen")
+        for d in (app, cls, dexdir, chosen):
+            os.makedirs(d)
+        for name, body in (("hello world.txt", "hello\n"), ("a.txt", "first\n"),
+                           ("b.txt", "second\n")):
+            with open(os.path.join(chosen, name), "w", encoding="utf-8") as fh:
+                fh.write(body)
+        run([javac, "--release", "8", "-cp", android_jar, "-d", cls,
+             os.path.join(fixtures, "file_chooser/Main.java")])
+        run([d8, "--min-api", "26", "--lib", android_jar, "--output", dexdir]
+            + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
+        run(["cp", os.path.join(dexdir, "classes.dex"), app])
+        with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
+            fh.write(build_axml(utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main"))
+        unaligned = os.path.join(work, "u.apk")
+        apk = os.path.join(work, "files.apk")
+        run(["zip", "-X", "-0", "-j", "-q", unaligned,
+             os.path.join(app, "AndroidManifest.xml"), os.path.join(app, "classes.dex")])
+        run([zipalign, "-f", "4", unaligned, apk])
+
+        bus, address = start_bus(work)
+        if bus is None:
+            return skip(address)
+        bus_env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address)
+        stub_log = os.path.join(work, "stub.log")
+        with open(stub_log, "wb") as log:
+            stub = subprocess.Popen([stub_exe, chosen], env=bus_env, stdout=log,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+        for _ in range(50):
+            with open(stub_log) as fh:
+                if "STUB: ready" in fh.read():
+                    break
+            if stub.poll() is not None:
+                with open(stub_log) as fh:
+                    sys.stderr.write(f"FAIL: the stand-in portal exited\n{fh.read()}\n")
+                return 1
+            time.sleep(0.1)
+
+        display = os.environ.get("ACL_TEST_WAYLAND_DISPLAY", "")
+        if not display:
+            weston, display = start_weston(runtime_dir, os.path.join(work, "weston.log"))
+            if weston is None:
+                return skip(display)
+
+        data = os.path.join(work, "data")
+        env = dict(bus_env, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
+                   ACL_PRESENT_GPU="1",
+                   XDG_CACHE_HOME=os.path.join(work, "cache"),
+                   XDG_DATA_HOME=data)
+        p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
+                            "--present"], env=env, capture_output=True, text=True, timeout=240)
+        out = p.stdout + p.stderr
+        if p.returncode == SKIP:
+            return skip("run-apk.sh (vendored framework not built)", out[-2000:])
+        story = "\n".join(ln for ln in out.splitlines()
+                          if "FILES: " in ln or "HostFiles" in ln or "svc.files" in ln)
+        pos = 0
+        for c in CHECKS:
+            at = out.find(c, pos)
+            if at < 0:
+                sys.stderr.write(f"FAIL: missing '{c}'\n{story}\n{out[-4000:]}\n")
+                return 1
+            pos = at + len(c)
+        with open(os.path.join(chosen, "notes.txt"), encoding="utf-8") as fh:
+            saved = fh.read()
+        if saved != "written by the app\n":
+            sys.stderr.write(f"FAIL: the saved file holds {saved!r}\n")
+            return 1
+        with open(stub_log) as fh:
+            seen = [ln.strip() for ln in fh if ln.startswith("STUB: ") and "ready" not in ln]
+        if seen != ASKED:
+            sys.stderr.write("FAIL: the portal saw\n  " + "\n  ".join(seen)
+                             + "\nnot\n  " + "\n  ".join(ASKED) + f"\n{story}\n")
+            return 1
+        kept = glob.glob(os.path.join(data, "a4l", PACKAGE, "a4l-chosen-files"))
+        if not kept:
+            sys.stderr.write("FAIL: the chosen files were not kept in the app's data\n")
+            return 1
+    except subprocess.CalledProcessError as e:
+        sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
+        return 1
+    finally:
+        stop(stub)
+        stop(bus)
+        # SIGTERM, so Weston removes its socket and lock file.
+        stop(weston)
+        shutil.rmtree(work, ignore_errors=True)
+
+    sys.stdout.write("OK: the app opened, saved and cancelled through the file chooser portal\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
