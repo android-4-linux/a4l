@@ -7963,6 +7963,11 @@ public final class HostBootstrap {
         // An Activity makes its SearchManager when a menu holds a SearchView; a no-op service
         // answers that no Activity is searchable.
         svc.put("search", "android.app.ISearchManager");
+        // android.hardware.Camera finds AppOps by name as it opens a camera, watches whether
+        // it may play its shutter sound, and asks once; with nothing published the watch
+        // threw and no camera opened. Every op is allowed, as getSystemService("appops")
+        // answers, and a watch is taken and never called.
+        svc.put("appops", "com.android.internal.app.IAppOpsService");
         Class<?> ism = Class.forName("android.os.IServiceManager");
         Object proxy = java.lang.reflect.Proxy.newProxyInstance(
                 ism.getClassLoader(), new Class<?>[]{ism},
