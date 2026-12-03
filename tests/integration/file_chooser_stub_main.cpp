@@ -10,7 +10,8 @@
 //   1. OpenFile: "hello world.txt" in the directory it is given
 //   2. SaveFile: the name the app proposed, in that directory
 //   3. OpenFile: "a.txt" and "b.txt"
-//   4. and after: cancelled
+//   4. OpenFile for a directory: "folder"
+//   5. and after: cancelled
 // Each answer is the Response signal on the request's own path. It prints
 // each call.
 #include <sdbus-c++/sdbus-c++.h>
@@ -94,11 +95,11 @@ int main(int argc, char** argv) {
     const std::string path = "/org/freedesktop/portal/desktop/request/" + id +
                              "/" + text(options, "handle_token");
     std::printf(
-        "STUB: %s %d title=%s multiple=%d modal=%d filters=%s "
+        "STUB: %s %d title=%s multiple=%d directory=%d modal=%d filters=%s "
         "current_name=%s\n",
         method, calls, title.c_str(), flag(options, "multiple") ? 1 : 0,
-        flag(options, "modal") ? 1 : 0, filters(options).c_str(),
-        text(options, "current_name").c_str());
+        flag(options, "directory") ? 1 : 0, flag(options, "modal") ? 1 : 0,
+        filters(options).c_str(), text(options, "current_name").c_str());
     std::fflush(stdout);
 
     std::uint32_t response = 0;
@@ -110,6 +111,8 @@ int main(int argc, char** argv) {
     } else if (calls == 3) {
       uris.push_back("file://" + dir + "/a.txt");
       uris.push_back("file://" + dir + "/b.txt");
+    } else if (calls == 4) {
+      uris.push_back("file://" + dir + "/folder");
     } else {
       response = 1;
     }
