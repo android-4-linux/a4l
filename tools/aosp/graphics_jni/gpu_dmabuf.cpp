@@ -439,6 +439,9 @@ std::atomic<bool> g_draws_yuv{false};
 // null: the dma-buf path.
 void* g_wl_display = nullptr;
 void* g_wl_surface = nullptr;
+// The surface was offered, not asked for: the swapchain is used only where
+// the driver does not stand behind its dma-buf export (dmabuf_export_stated).
+bool g_wl_fallback_only = false;
 bool g_swapchain_mode = false;  // the surface was made and can be presented to
 
 bool has_extension(const std::vector<VkExtensionProperties>& exts,
@@ -465,6 +468,59 @@ using CreateWaylandSurfaceFn = VkResult (*)(VkInstance,
                                             const WaylandSurfaceCreateInfo*,
                                             const VkAllocationCallbacks*,
                                             VkSurfaceKHR*);
+
+// Whether the driver lists dma-buf among the handle types of an image it lets
+// a4l export as one, for some single-plane modifier it renders to in either
+// present format. Mesa does. VeriSilicon's 6.4.11 creates such an image and
+// hands out an fd for it, but lists only the opaque fd, and a compositor shows
+// its buffers scrambled; its own WSI presents correctly. Needs g.phys.
+bool dmabuf_export_stated() {
+  if (VKD.vkGetPhysicalDeviceImageFormatProperties2 == nullptr)
+    return true;  // nothing to ask: keep the dma-buf path
+  constexpr VkFormatFeatureFlags need = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
+                                        VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+  for (const VkFormat format :
+       {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
+    VkDrmFormatModifierPropertiesListEXT list{
+        VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT};
+    VkFormatProperties2 fp2{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &list};
+    VKD.vkGetPhysicalDeviceFormatProperties2(g.phys, format, &fp2);
+    std::vector<VkDrmFormatModifierPropertiesEXT> mods(
+        list.drmFormatModifierCount);
+    list.pDrmFormatModifierProperties = mods.data();
+    VKD.vkGetPhysicalDeviceFormatProperties2(g.phys, format, &fp2);
+    mods.resize(std::min<size_t>(mods.size(), list.drmFormatModifierCount));
+    for (const auto& m : mods) {
+      if ((m.drmFormatModifierTilingFeatures & need) != need ||
+          m.drmFormatModifierPlaneCount != 1)
+        continue;
+      VkPhysicalDeviceImageDrmFormatModifierInfoEXT mi{
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT};
+      mi.drmFormatModifier = m.drmFormatModifier;
+      mi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+      VkPhysicalDeviceExternalImageFormatInfo ei{
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO, &mi,
+          VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+      VkPhysicalDeviceImageFormatInfo2 ii{
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2, &ei};
+      ii.format = format;
+      ii.type = VK_IMAGE_TYPE_2D;
+      ii.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+      ii.usage =
+          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+      VkExternalImageFormatProperties ep{
+          VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES};
+      VkImageFormatProperties2 ip{VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
+                                  &ep};
+      if (VKD.vkGetPhysicalDeviceImageFormatProperties2(g.phys, &ii, &ip) ==
+              VK_SUCCESS &&
+          (ep.externalMemoryProperties.compatibleHandleTypes &
+           VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) != 0)
+        return true;
+    }
+  }
+  return false;
+}
 
 // A VkSurfaceKHR on a4l's wl_surface that the device and its graphics queue
 // can present to. Needs the instance, the physical device and the queue
@@ -609,6 +665,14 @@ bool init_device() {
     }
   if (g.qfam == UINT32_MAX)
     return false;
+  if (want_surface && g_wl_fallback_only) {
+    if (dmabuf_export_stated())
+      want_surface = false;
+    else
+      std::fprintf(stderr,
+                   "acl-gpu: the driver does not list dma-buf for the images "
+                   "it exports; presenting through a swapchain\n");
+  }
 
   // Kept STATIC: the Chromium WebView AwDrawFn Vulkan functor's InitVk takes
   // the host's device + enabled extension list + features2 and builds Skia's
@@ -863,6 +927,22 @@ extern "C" bool acl_graphics_gpu_set_wayland_surface(void* wl_display,
     return false;
   g_wl_display = wl_display;
   g_wl_surface = wl_surface;
+  g_wl_fallback_only = false;
+  return true;
+}
+
+// The same surface as a fallback: a4l keeps presenting its own dma-bufs, and
+// takes the swapchain only on a driver that does not list dma-buf for the
+// images it exports. Same rules for when to call and what is returned.
+extern "C" bool acl_graphics_gpu_offer_wayland_surface(void* wl_display,
+                                                       void* wl_surface) {
+  std::lock_guard<std::mutex> init_lk(g_init_mu);
+  if (g.ready || g.device != VK_NULL_HANDLE || wl_display == nullptr ||
+      wl_surface == nullptr)
+    return false;
+  g_wl_display = wl_display;
+  g_wl_surface = wl_surface;
+  g_wl_fallback_only = true;
   return true;
 }
 

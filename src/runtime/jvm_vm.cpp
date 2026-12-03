@@ -1949,7 +1949,9 @@ struct PresentSession {
       false;  // ACL_PRESENT_RT: record on UI thread, render on rthread
   bool swapchain_asked =
       false;  // ACL_PRESENT_SWAPCHAIN: the graphics library has the toplevel
-  bool egl_window_asked = false;  // ACL_PRESENT_EGL: present through EGL
+  bool swapchain_offered = false;  // the library has the toplevel, to use if
+                                   // its dma-bufs are no good
+  bool egl_window_asked = false;   // ACL_PRESENT_EGL: present through EGL
 #if ACL_HAVE_GL
   std::unique_ptr<gfx::EglBlit> egl_blit;  // made at the first frame
 #endif
@@ -3108,6 +3110,23 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
   // SA8155P board, hardware compression). One more GPU pass per frame. The
   // swapchain wins where both are asked for, --split has no surface here, and
   // ACL_PRESENT_LINEAR_ONLY asks for a4l's own dma-bufs at the compositor.
+  // Without any of these variables the library is still offered the toplevel:
+  // it keeps presenting dma-bufs, and takes a swapchain only on a driver that
+  // does not list dma-buf for the images it exports (VeriSilicon's 6.4.11,
+  // whose exported buffers a compositor shows scrambled). An older library
+  // has no such entry point.
+  if (!s->swapchain_asked && std::getenv("ACL_PRESENT_SWAPCHAIN") == nullptr &&
+      std::getenv("ACL_PRESENT_EGL") == nullptr &&
+      std::getenv("ACL_PRESENT_LINEAR_ONLY") == nullptr &&
+      !wm::split_child_active()) {
+    if (auto offer = reinterpret_cast<bool (*)(void*, void*)>(
+            ::dlsym(RTLD_DEFAULT, "acl_graphics_gpu_offer_wayland_surface"))) {
+      void* const dpy = s->presenter->gl_display();
+      void* const surf = s->presenter->gl_surface();
+      s->swapchain_offered =
+          dpy != nullptr && surf != nullptr && offer(dpy, surf);
+    }
+  }
   if (std::getenv("ACL_PRESENT_EGL") != nullptr && !s->swapchain_asked &&
       std::getenv("ACL_PRESENT_LINEAR_ONLY") == nullptr &&
       !wm::split_child_active()) {
@@ -3697,7 +3716,8 @@ static bool present_submit(PresentSession* s,
                            int slot) {
   // A frame with no dma-buf from a producer that was given the surface is
   // already on it (acl_graphics_gpu_set_wayland_surface).
-  if (f.fd < 0 && s->swapchain_asked && f.width > 0 && f.height > 0) {
+  if (f.fd < 0 && (s->swapchain_asked || s->swapchain_offered) && f.width > 0 &&
+      f.height > 0) {
     if (!s->presenter->submit_external(static_cast<int>(f.width),
                                        static_cast<int>(f.height)))
       return false;
