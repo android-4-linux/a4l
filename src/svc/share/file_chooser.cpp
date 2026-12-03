@@ -40,6 +40,8 @@ struct Ask {
   std::vector<std::string> mime_types;
 };
 
+#if ACL_HAVE_SDBUS
+
 // A file:// URI's path, its escapes undone. Anything else is not a file a4l
 // can open, and gives nothing.
 std::optional<std::string> file_path(std::string_view uri) {
@@ -77,8 +79,6 @@ std::optional<std::string> file_path(std::string_view uri) {
   }
   return path;
 }
-
-#if ACL_HAVE_SDBUS
 
 // The portal answers the call at once with a request handle; the answer itself
 // comes later, as a Response signal, once the user has chosen. A portal that
