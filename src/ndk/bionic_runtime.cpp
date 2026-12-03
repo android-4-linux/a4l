@@ -27,6 +27,16 @@
 // at build time, and attach then compiles out.
 #include "bionic_offsets.h"
 
+// The layout is one architecture's. A header measured for the other one
+// compiles and then builds a TCB with every field in the wrong place.
+#if ACL_BIONIC_OFFSETS_AVAILABLE
+#if defined(__aarch64__) && !defined(ACL_BIONIC_OFFSETS_FOR_AARCH64)
+#error "bionic_offsets.h was not measured for aarch64"
+#elif defined(__x86_64__) && !defined(ACL_BIONIC_OFFSETS_FOR_X86_64)
+#error "bionic_offsets.h was not measured for x86_64"
+#endif
+#endif
+
 #include <atomic>
 #include <cstdarg>
 #include <cstdlib>
