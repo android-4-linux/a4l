@@ -140,6 +140,25 @@ meson setup build-phone -Dprofile_automotive=false
 meson setup build-rk3588 --cross-file cross/rk3588.ini
 ```
 
+### Packaging
+
+Each optional part has a Meson feature option of its name: `wayland`, `skia`, `vulkan`, `gl`,
+`dmabuf_codec`, `gstreamer`, `ffmpeg`, `drm_cxx`, `alsa`, `pipewire`, `libcamera`, `sdbus`,
+`secret`, `crypto`. The default, `auto`, builds a part when its dependencies are found;
+`enabled` makes a missing dependency a configure error, and `disabled` leaves the part out
+whatever is installed. `meson configure build` lists them.
+
+`jni.h` is required. It comes from the JDK whose `java` is on `PATH`, and a4l records that
+JDK's `javac` and `libjvm.so` paths for `--vm=jvm`. A build with no JDK, or one whose
+build machine is not where a4l will run, gives the headers and the paths itself, and can
+turn off the search for an AOSP checkout's `android.jar`:
+
+```sh
+meson setup build --buildtype=plain \
+    -Djni_include=/path/to/jni-headers -Dlibjvm=libjvm.so -Dandroid_jar=none \
+    -Dskia=enabled -Dskia_prefix=/path/to/skia -Dvulkan=enabled -Dwayland=enabled
+```
+
 ## On an ivi-shell compositor
 
 An ivi-shell compositor (Weston's `ivi-shell.so` with a layer-manager controller) shows a

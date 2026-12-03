@@ -154,8 +154,8 @@ if catch2_dep.found()
   # JDK (have_jni) and javac are available; otherwise it SKIPs at runtime.
   # Use the javac from the SAME java_home as the detected libjvm — a javac from a
   # newer JDK on PATH would emit class files the embedded (older) VM cannot load.
-  javac = have_jni ? find_program(java_home / 'bin' / 'javac', required : false) \
-                   : disabler()
+  javac = (have_jni and java_home != '') \
+    ? find_program(java_home / 'bin' / 'javac', required : false) : disabler()
   if have_jni and javac.found()
     jvm_classes = custom_target(
       'jvm-fixture-classes',

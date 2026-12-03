@@ -37,7 +37,7 @@ bool have_fixtures() {
          fs::exists(fixture("ok-v3.apk"));
 }
 
-std::vector<char> slurp(const std::string& path) {
+[[maybe_unused]] std::vector<char> slurp(const std::string& path) {
   std::ifstream in(path, std::ios::binary);
   return {std::istreambuf_iterator<char>(in), {}};
 }

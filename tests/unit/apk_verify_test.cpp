@@ -30,7 +30,7 @@ std::string env(const char* name) {
   return p ? p : std::string{};
 }
 
-std::vector<Expected> load_manifest() {
+[[maybe_unused]] std::vector<Expected> load_manifest() {
   std::vector<Expected> out;
   std::ifstream in(env("ACL_SIGNED_APKS_MANIFEST"));
   for (std::string line; std::getline(in, line);) {
@@ -49,7 +49,7 @@ std::vector<Expected> load_manifest() {
   return out;
 }
 
-SigResult verify_file(const std::string& file) {
+[[maybe_unused]] SigResult verify_file(const std::string& file) {
   ZipError err;
   auto apk = Apk::open(env("ACL_SIGNED_APKS_DIR") + "/" + file, err);
   REQUIRE(apk.has_value());
