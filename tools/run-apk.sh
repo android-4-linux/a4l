@@ -44,7 +44,7 @@ ROOT=$(cd "$HOME_DIR/../../.." && pwd)
 # The repo root is two levels above this script (tools/run-apk.sh).
 ACLROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 ACL_BIN="${ACL_BIN:-$ACLROOT/build/src/shell/a4l}"
-[ -x "$ACL_BIN" ] || die_skip "a4l binary not built at $ACL_BIN (meson compile -C build a4l)"
+[ -x "$ACL_BIN" ] || die_skip "no a4l binary at $ACL_BIN (build it, or name another with ACL_BIN)"
 
 APK="${1:-${ACL_APK:-}}"
 [ -n "$APK" ] && [ -f "$APK" ] || { printf 'usage: %s <app.apk> [acl args...]\n' "$0" >&2; exit 2; }
@@ -388,9 +388,13 @@ RUNNER=(env
 # Where System.loadLibrary finds a4l's supplemental native libs (libsoundpool.so etc.). ART's
 # boot-classloader loader resolves via both java.library.path (ACL_ART_LIBPATH) and the dynamic
 # linker path, so set both.
-if [ -f "$ACLROOT/build/src/audio/libsoundpool.so" ]; then
-  RUNNER+=(ACL_ART_LIBPATH="$ACLROOT/build/src/audio"
-           LD_LIBRARY_PATH="$ACLROOT/build/src/audio:${LD_LIBRARY_PATH:-}")
+# From the build ACL_BIN is in (<build>/src/shell/a4l, so <build>/src/audio), not from
+# <repo>/build whatever is run: that paired a new a4l with an old library when the build under
+# test was elsewhere. An installed a4l has none there and loads its installed one itself.
+SOUNDPOOL_DIR="$(cd "$(dirname "$ACL_BIN")/.." 2>/dev/null && pwd)/audio"
+if [ -f "$SOUNDPOOL_DIR/libsoundpool.so" ]; then
+  RUNNER+=(ACL_ART_LIBPATH="$SOUNDPOOL_DIR"
+           LD_LIBRARY_PATH="$SOUNDPOOL_DIR:${LD_LIBRARY_PATH:-}")
 fi
 [ -n "${FRES:-}" ] && RUNNER+=(ACL_ART_FRAMEWORK_RES="$FRES")
 # Config-split resource APKs (from an app-bundle input) -> a4l loads base + these via the framework

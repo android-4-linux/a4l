@@ -140,7 +140,9 @@ def main() -> int:
             run(["zip", "-X", "-0", "-q", unaligned, "assets/raw.h264", "assets/clip.mp4",
                  "assets/turned.mp4"], cwd=app)
             run([zipalign, "-f", "4", unaligned, apk])
-            env = dict(os.environ, XDG_CACHE_HOME=os.path.join(work, f"cache-{tag}"))
+            # ACL_BIN: the a4l this test was given, not whatever is under <repo>/build.
+            env = dict(os.environ, ACL_BIN=acl,
+                       XDG_CACHE_HOME=os.path.join(work, f"cache-{tag}"))
             p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk],
                                env=env, capture_output=True, text=True, timeout=300)
             return p.returncode, p.stdout + p.stderr
