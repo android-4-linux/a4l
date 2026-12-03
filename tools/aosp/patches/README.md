@@ -38,7 +38,7 @@ rebuilt. The CPU-render path (S3b) is unaffected.
 
 ## `chromium-webview-vulkan-functor.patch` (WebView hardware present)
 
-Applies to the **Chromium** checkout (`/mnt/dev/chromium/src`, the `system_webview_apk` build), not
+Applies to a **Chromium** checkout (its `src/`, the `system_webview_apk` build), not
 AOSP. Lets Chromium's WebView `AwDrawFn` **Vulkan functor** composite directly into a4l's
 Ganesh-Vulkan present frame (direct mode: viz + functor share a4l's `VkDevice`, no AHardwareBuffer
 round-trip). Ten changes across the render, GPU-raster, shared-image, and shared-memory paths:

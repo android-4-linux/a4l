@@ -10,14 +10,14 @@
 # Usage:   ./apply.sh [AOSP_ROOT]         apply
 #          ./apply.sh --revert [AOSP_ROOT] revert every touched file
 # Also (re)integrates the built runtime .a/.o into the clang prebuilt from the staged tree
-# (default /mnt/dev/aarch64-musl-runtimes; override with ACL_B2_RUNTIMES).
+# (default $AOSP_ROOT/../aarch64-musl-runtimes; override with ACL_B2_RUNTIMES).
 set -eu
 REVERT=""; [ "${1:-}" = "--revert" ] && { REVERT=1; shift; }
 AOSP="${1:-${ACL_AOSP_ROOT:-}}"
 [ -n "$AOSP" ] || { echo "$(basename "$0"): give the AOSP tree as an argument or in ACL_AOSP_ROOT" >&2; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PATCH="$HERE/soong-musl-arm64.patch"
-RUNTIMES="${ACL_B2_RUNTIMES:-/mnt/dev/aarch64-musl-runtimes}"
+RUNTIMES="${ACL_B2_RUNTIMES:-$AOSP/../aarch64-musl-runtimes}"
 CLANGRES="$AOSP/prebuilts/clang/host/linux-x86/clang-r450784d/lib64/clang/14.0.6/lib/linux"
 
 # The repos the patch touches (must match the "### repo:" headers in soong-musl-arm64.patch).
