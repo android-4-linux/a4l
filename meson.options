@@ -24,6 +24,14 @@ option(
 )
 
 option(
+  'file_chooser',
+  type : 'combo',
+  choices : ['portal', 'zenity'],
+  value : 'portal',
+  description : 'What answers an app that asks for a file to open or a place to save one (ACTION_OPEN_DOCUMENT, ACTION_GET_CONTENT, ACTION_CREATE_DOCUMENT). portal asks xdg-desktop-portal\'s FileChooser over sdbus-c++ (a desktop, Flatpak); zenity runs zenity --file-selection (a bare compositor with no portal, as on a board). With neither there, the request is answered as cancelled.',
+)
+
+option(
   'wcs_root',
   type : 'string',
   value : '',
