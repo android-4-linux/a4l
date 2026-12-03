@@ -7527,6 +7527,25 @@ class ArtVm final : public JniVm {
     ::setenv("ANDROID_ART_ROOT", (home + "/apex/com.android.art").c_str(), 1);
     ::setenv("ANDROID_I18N_ROOT", (home + "/com.android.i18n").c_str(), 1);
     ::setenv("ANDROID_TZDATA_ROOT", (home + "/com.android.tzdata").c_str(), 1);
+    // What `meson install` put in ACL_PKGLIBDIR for ART to load by name:
+    // libsoundpool.so, for SoundPool's static initializer. A boot class's
+    // System.loadLibrary reaches the dynamic linker with the bare name, and
+    // the linker searched LD_LIBRARY_PATH as it was when a4l started; neither
+    // -Djava.library.path nor a setenv now is consulted. Opened here by its
+    // path, the library is already loaded when that name is asked for, and
+    // the linker hands the same one back. Nothing in it runs until ART calls
+    // its JNI_OnLoad. An installed a4l then needs no launcher to name the
+    // directory; ACL_ART_LIBPATH and LD_LIBRARY_PATH still come first for a
+    // build tree, where there is nothing installed to open.
+    {
+      static void* soundpool = nullptr;
+      const std::string lib = std::string(ACL_PKGLIBDIR) + "/libsoundpool.so";
+      if (soundpool == nullptr && ::access(lib.c_str(), R_OK) == 0) {
+        soundpool = ::dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (soundpool == nullptr)
+          log::w(kTag, "{}: {}", lib, ::dlerror());
+      }
+    }
     if (std::getenv("ANDROID_DATA") == nullptr) {
       // What Environment.getDataDirectory() names. It has to exist: an app
       // measures it with StatFs to learn how much room its data has. So it is

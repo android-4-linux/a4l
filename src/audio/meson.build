@@ -52,7 +52,11 @@ if have_ffmpeg
     link_with : [audio_lib, acl_log],
     dependencies : sp_deps,
     name_prefix : 'lib',
-    install : false,
+    # Not a library anything links: ART loads it by name. Beside a4l's other private
+    # files and out of the linker's path; a4l opens it from there itself, before ART
+    # asks for it by name (ACL_PKGLIBDIR, runtime/jvm_vm.cpp).
+    install : true,
+    install_dir : get_option('libdir') / 'a4l',
   )
 endif
 

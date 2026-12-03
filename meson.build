@@ -407,6 +407,9 @@ endif
 
 conf = configuration_data()
 conf.set('ACL_VERSION', '"' + meson.project_version() + '"')
+# Where `meson install` puts what a4l loads by name at run time (libsoundpool.so). An
+# install path, so the same on the machine that runs a4l as on the one that built it.
+conf.set('ACL_PKGLIBDIR', '"' + get_option('prefix') / get_option('libdir') / 'a4l' + '"')
 conf.set10('ACL_PROFILE_AUTOMOTIVE', profile_automotive)
 conf.set10('ACL_HAVE_JNI', have_jni)
 conf.set10('ACL_HAVE_PIPEWIRE', have_pipewire)
