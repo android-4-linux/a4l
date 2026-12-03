@@ -3042,6 +3042,8 @@ public final class HostBootstrap {
             if (!own.isEmpty()) return own.get(0);
             if (intent != null && intent.getComponent() != null) return null;
             if (isEmailIntent(intent)) return emailResolveInfo();
+            // A file to open or save: the desktop's file chooser.
+            if (HostFiles.pickRequest(intent) != null) return HostFiles.resolveInfo();
             // A web link has a handler too, the host's: an app that asks before it opens one
             // (and does nothing when there is none) goes on to start it.
             return isWebLinkIntent(intent) ? webLinkResolveInfo() : null;
@@ -3059,6 +3061,11 @@ public final class HostBootstrap {
             if (isEmailIntent(intent)) {
                 java.util.List<android.content.pm.ResolveInfo> l = new java.util.ArrayList<>(1);
                 l.add(emailResolveInfo());
+                return l;
+            }
+            if (HostFiles.pickRequest(intent) != null) {
+                java.util.List<android.content.pm.ResolveInfo> l = new java.util.ArrayList<>(1);
+                l.add(HostFiles.resolveInfo());
                 return l;
             }
             return java.util.Collections.emptyList();
@@ -3857,6 +3864,8 @@ public final class HostBootstrap {
         // Application.onCreate — androidx.startup's InitializationProvider bootstraps WorkManager/
         // Firebase from there, so it must run first.
         installContentProviders(base, pkg);
+        // The files the user chose in an earlier run open again (HostFiles).
+        HostFiles.installAtStart(base);
         // Run the app's own init (sets its singleton). A failure here (unsupported API, missing
         // native lib — e.g. React Native's SoLoader) must NOT discard the Application: the
         // Activity still needs a non-null getApplication(). Log and continue with the object.
@@ -5578,12 +5587,21 @@ public final class HostBootstrap {
                 android.content.Context who, android.os.IBinder contextThread, android.os.IBinder token,
                 android.app.Activity target, android.content.Intent intent, int requestCode,
                 android.os.Bundle options) {
+            // A file to open or a place to save one: the desktop's file chooser answers.
+            if (who instanceof android.app.Activity
+                    && HostFiles.pick((android.app.Activity) who, null, intent, requestCode)) {
+                return null;
+            }
             return suppress(intent, token, requestCode);
         }
         @Override public android.app.Instrumentation.ActivityResult execStartActivity(
                 android.content.Context who, android.os.IBinder contextThread, android.os.IBinder token,
                 String target, android.content.Intent intent, int requestCode, android.os.Bundle options) {
             if (grantPermissionRequest(who, target, intent, requestCode)) return null;
+            if (who instanceof android.app.Activity
+                    && HostFiles.pick((android.app.Activity) who, target, intent, requestCode)) {
+                return null;
+            }
             return suppress(intent, token, requestCode);
         }
 
@@ -7968,6 +7986,9 @@ public final class HostBootstrap {
         // threw and no camera opened. Every op is allowed, as getSystemService("appops")
         // answers, and a watch is taken and never called.
         svc.put("appops", "com.android.internal.app.IAppOpsService");
+        // ContentResolver.takePersistableUriPermission and getPersistedUriPermissions, which an
+        // app calls on a file the user chose (HostFiles): kept, and listed back.
+        svc.put("uri_grants", "android.app.IUriGrantsManager");
         Class<?> ism = Class.forName("android.os.IServiceManager");
         Object proxy = java.lang.reflect.Proxy.newProxyInstance(
                 ism.getClassLoader(), new Class<?>[]{ism},
@@ -7991,6 +8012,7 @@ public final class HostBootstrap {
                                 : "activity".equals(name) ? makeActivityManagerHandler(iface)
                                 : "window".equals(name) ? makeWindowManagerHandler(iface)
                                 : "location".equals(name) ? AclLocationManager.newService()
+                                : "uri_grants".equals(name) ? HostFiles.uriGrants(iface)
                                 : noop(iface);
                         final String descriptor = ifaceName;  // AIDL DESCRIPTOR == interface FQN
                         // Proxy IBinder (an interface) rather than new Binder() — the latter

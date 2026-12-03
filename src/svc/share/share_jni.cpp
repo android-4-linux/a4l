@@ -232,6 +232,7 @@ jboolean JNICALL n_compose_email(JNIEnv* env,
 }  // namespace
 
 void register_share_natives(JNIEnv* env) {
+  register_file_chooser_natives(env);
   jclass cls = env->FindClass("org/acl/internal/HostShare");
   if (cls == nullptr) {
     env->ExceptionClear();
