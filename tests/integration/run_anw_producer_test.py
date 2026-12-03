@@ -137,7 +137,8 @@ def main() -> int:
 
         # 5. run it on host ART with the REAL framework via run-apk.sh (SKIPs, exit 77, if the
         #    vendored framework isn't built). Keep lib extraction + cache inside the sandbox.
-        env = dict(os.environ, XDG_CACHE_HOME=os.path.join(work, "cache"))
+        # ACL_BIN: the a4l this test was given, not whatever is under <repo>/build.
+        env = dict(os.environ, ACL_BIN=acl, XDG_CACHE_HOME=os.path.join(work, "cache"))
         p = subprocess.run([os.path.join(tools, "run-apk.sh"), apk],
                            env=env, capture_output=True, text=True, timeout=300)
         out = p.stdout + p.stderr
