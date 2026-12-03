@@ -15,7 +15,9 @@
 #      or a JNI library's stamp, is gone. SKIPs (exit 77) without a tree, or where the tree's
 #      JNI libraries are not from this checkout's sources (tools/sync-aosp-jni.sh).
 #
-# It does not run an app from the staged directory: that needs a compositor.
+# It works in the directory it is run in (meson: the build directory), where it needs a few
+# hundred MB while it runs. It does not run an app from the staged directory: that needs a
+# compositor.
 #
 # Usage: stage_runtime_test.py <source_root>
 import os
@@ -48,7 +50,9 @@ def main():
         p = subprocess.run([tool] + args, env=env, capture_output=True, text=True, timeout=900)
         return p.returncode, p.stdout + p.stderr
 
-    work = tempfile.mkdtemp(prefix="acl-stage-runtime-")
+    # In the directory meson runs the test in (the build directory), not the temporary
+    # one: a staged runtime is several hundred MB, and /tmp is often a small tmpfs.
+    work = tempfile.mkdtemp(prefix="acl-stage-runtime-", dir=os.getcwd())
     try:
         base = {k: v for k, v in os.environ.items() if k != "ACL_AOSP_ROOT"}
 

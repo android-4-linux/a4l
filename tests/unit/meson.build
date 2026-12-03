@@ -42,6 +42,7 @@ unit_test_sources = files(
   'art_profile_test.cpp',
   'time_zone_test.cpp',
   'jni_stamp_test.cpp',
+  'runtime_dir_test.cpp',
   'keysym_text_test.cpp',
   'apk_stage_test.cpp',
   'apk_verify_test.cpp',

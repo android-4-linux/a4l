@@ -35,7 +35,7 @@ jni_stamp_expected_cpp = custom_target(
              '--inputs', '@INPUT@'],
   depend_files : files('../../tools/stamp_jni.py'),
 )
-runtime_sources += files('jni_stamp.cpp')
+runtime_sources += files('jni_stamp.cpp', 'runtime_dir.cpp')
 runtime_sources += jni_stamp_expected_cpp
 runtime_deps = [fmt_dep]   # via log/log.h; split_vm.cpp uses acl_ipc (header-only here, linked below)
 

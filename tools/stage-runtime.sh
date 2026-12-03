@@ -48,6 +48,10 @@
 #   webview/  webview.apk, with --webview
 #   licenses/ NOTICE files of the AOSP projects most of it is built from (not all of them)
 #   MANIFEST  what it was staged from, key=value a line
+#
+# On the target: `a4l run app.apk --runtime=<prefix>` (or ACL_RUNTIME=<prefix>) takes the rest
+# from the directory (src/runtime/runtime_dir.cpp). /system is not a4l's to make: bind system/
+# there for native engines.
 set -euo pipefail
 unset -f grep egrep fgrep sed awk ls find 2>/dev/null || true
 

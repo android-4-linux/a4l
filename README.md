@@ -189,6 +189,18 @@ staged from. `--prefix` is where the directory will be on the target; the boot i
 for the jars at that path. The bionic layout a4l is compiled with is written beside the
 directory, for `-Dbionic_offsets`.
 
+On the target, a4l is given the directory and works out the rest itself:
+
+```sh
+a4l run app.apk --runtime=/usr/lib/a4l --present     # or ACL_RUNTIME=/usr/lib/a4l
+```
+
+A variable set already (`ACL_ART_HOME`, `ACL_ART_BOOT_IMAGE`, ...) wins over what the directory
+gives. Android code and native engines read fonts and the CA store at `/system`, which a4l does
+not make: bind the directory's `system/` there (`tools/run-apk.sh` does it with bubblewrap).
+Without it a WebView app crashes as Chromium starts, and a native engine (Flutter) draws no
+text; a4l says so at start when nothing is at `/system`.
+
 The two JNI libraries Soong builds (`libacl_graphics_jni.so`, `libacl_gles_jni.so`) carry a
 stamp of their sources, and a4l one of the sources it was built beside. To check a staged
 runtime against the a4l it will run with, on any machine:
