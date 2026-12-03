@@ -9,7 +9,7 @@
 #
 # Usage:  tools/assemble-arm64-art.sh [DEST_DIR] [AOSP_ROOT]
 #   DEST_DIR   default /tmp/acl-art-arm64
-#   AOSP_ROOT  default $ACL_AOSP_ROOT or /mnt/dev/aosp
+#   AOSP_ROOT  default $ACL_AOSP_ROOT; one of the two is required
 # Env: ACL_ART_STRIP=1 strips the libs (much smaller; loses crash symbols).
 #      ACL_ART_LIBC=bionic|glibc  which host-cross variant to collect (default bionic). glibc is the
 #      linux_glibc_arm64 target added by tools/aosp/glibc-arm64; that tree loads into the a4l process.
@@ -17,7 +17,8 @@ set -u
 LIBC="${ACL_ART_LIBC:-bionic}"
 case "$LIBC" in bionic|glibc) ;; *) echo "ACL_ART_LIBC must be bionic or glibc" >&2; exit 2 ;; esac
 V="linux_${LIBC}_arm64"
-R="${2:-${ACL_AOSP_ROOT:-/mnt/dev/aosp}}"
+R="${2:-${ACL_AOSP_ROOT:-}}"
+[ -n "$R" ] || { echo "$(basename "$0"): give AOSP_ROOT as the second argument or in ACL_AOSP_ROOT" >&2; exit 1; }
 INT="$R/out/soong/.intermediates"
 DEST="${1:-/tmp/acl-art-arm64}"
 STRIP="${ACL_ART_STRIP:-}"; STRIP_TOOL="${CROSS_STRIP:-aarch64-linux-gnu-strip}"

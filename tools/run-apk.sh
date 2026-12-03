@@ -361,15 +361,16 @@ esac
 # a4l's in-process bionic linker. Stage the runtime (linker + sysroot incl. a4l's libandroid.so +
 # libz + the PIE stub) and point ACL_BIONIC_* at it. a4l's Runtime.nativeLoad hook is gated on
 # ACL_BIONIC_LINKER, so without this a native app (React Native, Flutter, …) fails on the first
-# System.loadLibrary. Best-effort: if a bionic runtime can't be staged (no built bionic in $AOSP),
+# System.loadLibrary. Best-effort: if a bionic runtime can't be staged (no built bionic in the AOSP tree),
 # skip it — Java-only apps still run. See tools/stage-bionic-runtime.sh + docs/ndk-scope.md.
 BIONIC_ARGS=()
-if "$ACLROOT/tools/stage-bionic-runtime.sh" "$W/bionic-runtime" >/dev/null 2>&1; then
+# The tree the host ART build is in, unless another is named.
+if ACL_AOSP_ROOT="${ACL_AOSP_ROOT:-$ROOT}" "$ACLROOT/tools/stage-bionic-runtime.sh" "$W/bionic-runtime" >/dev/null 2>&1; then
   BIONIC_ARGS=(ACL_BIONIC_LINKER="$W/bionic-runtime/linker64"
                ACL_BIONIC_SYSROOT="$W/bionic-runtime/bionic"
                ACL_BIONIC_STUB="$W/bionic-runtime/stub")
 else
-  printf 'run-apk: no bionic runtime staged (no built bionic in $AOSP?); native libs will not load\n' >&2
+  printf 'run-apk: no bionic runtime staged (no built bionic in the AOSP tree?); native libs will not load\n' >&2
 fi
 
 # Provision a CA trust store so app HTTPS works: a4l points ANDROID_ROOT at $HOME_DIR, and AOSP

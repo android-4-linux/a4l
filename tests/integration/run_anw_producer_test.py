@@ -53,7 +53,7 @@ def main() -> int:
         sys.stdout.write("SKIP: no staged android.jar (framework stub layer)\n")
         return SKIP
 
-    root = os.path.abspath(os.environ.get("AOSP", os.path.join(home, "..", "..", "..")))
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
     clang = first_executable(
         os.path.join(root, "prebuilts/clang/host/linux-x86/clang-r450784d/bin/clang"))
     d8 = os.path.join(home, "bin", "d8")
@@ -91,7 +91,7 @@ def main() -> int:
     work = tempfile.mkdtemp(prefix="acl-anw-")
     try:
         tools = os.path.join(src_root, "tools")
-        tool_env = dict(os.environ, AOSP=root)
+        tool_env = dict(os.environ, ACL_AOSP_ROOT=root)
         # 1. stage the bionic runtime (linker + sysroot + a4l's libandroid.so the .so links).
         stage = os.path.join(work, "bionic-runtime")
         try:

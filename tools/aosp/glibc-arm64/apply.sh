@@ -9,7 +9,8 @@
 #         ACL_ARM64_RUNTIMES  output of build-runtimes.sh (default: $AOSP_ROOT/../glibc-arm64-runtimes)
 set -eu
 REVERT=""; [ "${1:-}" = "--revert" ] && { REVERT=1; shift; }
-AOSP="${1:-${ACL_AOSP_ROOT:-/mnt/dev/aosp}}"
+AOSP="${1:-${ACL_AOSP_ROOT:-}}"
+[ -n "$AOSP" ] || { echo "$(basename "$0"): give the AOSP tree as an argument or in ACL_AOSP_ROOT" >&2; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 RUNTIMES="${ACL_ARM64_RUNTIMES:-$AOSP/../glibc-arm64-runtimes}"
 RES="$AOSP/prebuilts/clang/host/linux-x86/clang-r450784d/lib64/clang/14.0.6/lib/linux"

@@ -19,7 +19,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests", "fixtures"))
 from make_axml import build_axml  # noqa: E402
 
-AOSP = os.environ.get("ACL_AOSP_ROOT", "/mnt/dev/aosp")
+AOSP = os.environ.get("ACL_AOSP_ROOT", "")
+if not AOSP:
+    sys.exit("set ACL_AOSP_ROOT to a built AOSP tree")
 ANDROID_JAR = os.path.join(AOSP, "prebuilts/sdk/33/public/android.jar")
 
 

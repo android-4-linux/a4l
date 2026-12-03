@@ -49,7 +49,7 @@ def main() -> int:
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
     if not runtime_dir or not os.path.isdir(runtime_dir):
         return skip("XDG_RUNTIME_DIR not set")
-    root = os.path.abspath(os.environ.get("AOSP", os.path.join(home, "..", "..", "..")))
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
     d8 = os.path.join(home, "bin", "d8")
     clang = first(os.path.join(root, "prebuilts/clang/host/linux-x86/clang-r450784d/bin/clang"))
     zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
@@ -87,7 +87,7 @@ def main() -> int:
         stage = os.path.join(work, "bionic-runtime")
         try:
             run([os.path.join(tools, "stage-bionic-runtime.sh"), stage],
-                env=dict(os.environ, AOSP=root))
+                env=dict(os.environ, ACL_AOSP_ROOT=root))
         except subprocess.CalledProcessError as e:
             return skip("stage-bionic-runtime failed", e.stderr[-600:])
         staged = [os.path.join(stage, "bionic", n)

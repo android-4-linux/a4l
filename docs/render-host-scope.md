@@ -123,7 +123,7 @@ device-container model (contradicts ADR-1/host-ART, single-process, no-Binder).
   libpiex, liblog, libbase, libcutils — `static_libs:["libskia"]` does NOT auto-pull them). So the
   Skia-on-host linking is solved; the remaining S3 work is the natives themselves.
   **S3 DONE (2026-07-12):** `libacl_graphics_jni` (Soong `cc_library_shared` host,
-  `tools/aosp/graphics_jni/` → `$AOSP/vendor/acl/graphics_jni/`) implements a4l's minimal
+  `tools/aosp/graphics_jni/` → `$ACL_AOSP_ROOT/vendor/acl/graphics_jni/`) implements a4l's minimal
   `android.graphics` natives (Bitmap/Canvas/BaseCanvas/Paint/ColorSpace$Rgb) over core Skia, the
   `@CriticalNative` methods in the **device convention** (handle-only) to match the annotation host
   ART honors. a4l (`ArtVm::load_acl_graphics`, gated `ACL_ART_GRAPHICS_LIB`) `dlopen`s it and calls
@@ -283,7 +283,7 @@ deterministic CI coverage. Then V3 (android.graphics natives compose onto the gf
 The architecture settled (user, 2026-07-12): a4l is a **host translation layer**, so we **re-own
 android.graphics** rather than register host `libandroid_runtime`'s graphics natives (its layoutlib
 build compiles the framework's `@CriticalNative` methods with the wrong ABI → crash). `libacl_graphics_jni`
-(Soong `cc_library_shared`, host; source in `tools/aosp/graphics_jni/`, built in `$AOSP/vendor/acl/`)
+(Soong `cc_library_shared`, host; source in `tools/aosp/graphics_jni/`, built in `$ACL_AOSP_ROOT/vendor/acl/`)
 provides ~22 a4l-owned Bitmap/Canvas/Paint/ColorSpace natives over **Android's optimized host Skia**,
 with the `@CriticalNative` methods written **handle-only (device convention)** to match the annotation
 host ART honors — no `@CriticalNative` surgery, no AOSP patch. a4l `dlopen`s it and calls

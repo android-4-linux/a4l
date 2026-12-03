@@ -51,7 +51,7 @@ def main() -> int:
         return skip("no staged android.jar")
     if not glob.glob("/dev/dri/renderD*"):
         return skip("no render node")
-    root = os.path.abspath(os.environ.get("AOSP", os.path.join(home, "..", "..", "..")))
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
     d8 = os.path.join(home, "bin", "d8")
     zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
     javac = first(os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/javac"),

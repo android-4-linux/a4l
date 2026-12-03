@@ -504,7 +504,7 @@ Build it the way bionic does instead — the pieces are all reachable:
 
 That couples us to bionic's internal `pthread_internal_t` / `bionic_tls` / `StaticTlsLayout` /
 `TlsModules` layout. Keep it honest by **generating the offsets at stage time** — compile a probe
-against the private headers of the *pinned* bionic in `$AOSP` (`tools/stage-bionic-runtime.sh`
+against the private headers of the *pinned* bionic in `$ACL_AOSP_ROOT` (`tools/stage-bionic-runtime.sh`
 already owns that pairing) and emit a header of `offsetof`s, rather than hand-copying structs that
 drift. Thread exit also needs `__libc_register_thread_exit_callback` (or an explicit detach) to run
 `__free_dynamic_tls` and unmap, or every attached thread leaks its block.

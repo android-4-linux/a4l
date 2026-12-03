@@ -9,7 +9,7 @@
 # here is dex or data, so it comes from the x86-64 build.
 #
 # Usage:  tools/stage-arm64-framework.sh DEST_DIR [AOSP_ROOT]
-#   AOSP_ROOT default $ACL_AOSP_ROOT or /mnt/dev/aosp
+#   AOSP_ROOT default $ACL_AOSP_ROOT; one of the two is required
 # Needs build/framework/artjars/{aclshims,hostboot}.jar, which tools/run-apk.sh writes on its
 # first run on the build machine.
 #
@@ -17,7 +17,8 @@
 #   sh R/fw/run.sh R app.apk [a4l args]
 set -eu
 DEST="${1:?usage: stage-arm64-framework.sh DEST_DIR [AOSP_ROOT]}"
-R="${2:-${ACL_AOSP_ROOT:-/mnt/dev/aosp}}"
+R="${2:-${ACL_AOSP_ROOT:-}}"
+[ -n "$R" ] || { echo "$(basename "$0"): give AOSP_ROOT as the second argument or in ACL_AOSP_ROOT" >&2; exit 1; }
 ACLROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 JARS="$ACLROOT/build/framework/artjars"
 for j in aclshims hostboot; do

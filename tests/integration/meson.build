@@ -30,7 +30,7 @@ if py3.found()
 
   # The bionic struct offsets the per-thread attach path needs (docs/ndk-scope.md). The no-AOSP
   # half runs everywhere and pins that a checkout-less build stays green; the measuring half runs
-  # only where $AOSP has bionic sources, and pins the slot ABI + struct bounds — a wrong offset
+  # only where $ACL_AOSP_ROOT has bionic sources, and pins the slot ABI + struct bounds — a wrong offset
   # would not fail a build, it would corrupt a hand-built TCB.
   test(
     'bionic-offsets',
@@ -164,7 +164,7 @@ if py3.found()
   )
 
   # Push-button: size the AOSP frameworks/base subset for a seed against the real
-  # checkout ($ACL_AOSP_ROOT, default /mnt/dev/aosp). Manual (not a gating test):
+  # checkout ($ACL_AOSP_ROOT). Manual (not a gating test):
   #   ninja -C build framework-size            # default seed (android.util)
   #   tools/vendor_framework.py size --seed android.app,android.os --budget 400
   run_target(

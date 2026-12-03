@@ -41,7 +41,7 @@ def main():
         return skip("XDG_RUNTIME_DIR not set")
     if not os.path.isfile(android_jar):
         return skip("no staged android.jar")
-    root = os.path.abspath(os.environ.get("AOSP", os.path.join(home, "..", "..", "..")))
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
     d8 = os.path.join(home, "bin", "d8")
     aapt2 = os.path.join(home, "bin", "aapt2")
     zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))

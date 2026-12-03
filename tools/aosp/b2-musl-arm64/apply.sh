@@ -13,7 +13,8 @@
 # (default /mnt/dev/aarch64-musl-runtimes; override with ACL_B2_RUNTIMES).
 set -eu
 REVERT=""; [ "${1:-}" = "--revert" ] && { REVERT=1; shift; }
-AOSP="${1:-${ACL_AOSP_ROOT:-/mnt/dev/aosp}}"
+AOSP="${1:-${ACL_AOSP_ROOT:-}}"
+[ -n "$AOSP" ] || { echo "$(basename "$0"): give the AOSP tree as an argument or in ACL_AOSP_ROOT" >&2; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PATCH="$HERE/soong-musl-arm64.patch"
 RUNTIMES="${ACL_B2_RUNTIMES:-/mnt/dev/aarch64-musl-runtimes}"

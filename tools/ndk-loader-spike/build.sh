@@ -12,7 +12,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-AOSP="${AOSP:-/mnt/dev/aosp}"
+AOSP="${ACL_AOSP_ROOT:-}"
+[ -n "$AOSP" ] || { echo "$(basename "$0"): set ACL_AOSP_ROOT to a built AOSP tree" >&2; exit 1; }
 OUT="$HERE/out"
 mkdir -p "$OUT"
 
@@ -36,12 +37,12 @@ done
 # real run path bootstrap identical bits (tools/stage-bionic-runtime.sh owns what that means).
 # Must come FIRST: the target .so links a4l's libandroid.so out of this sysroot.
 echo "== [1/4] bionic sysroot + [2/4] stub exe =="
-AOSP="$AOSP" "$HERE/../stage-bionic-runtime.sh" "$OUT" >/dev/null
+ACL_AOSP_ROOT="$AOSP" "$HERE/../stage-bionic-runtime.sh" "$OUT" >/dev/null
 SYS="$OUT/bionic"
 
 # 3. target .so, built against that sysroot
 echo "== [3/4] target .so =="
-AOSP="$AOSP" ACL_BIONIC_SYSROOT="$SYS" "$HERE/../build-ndk-repro.sh" "$OUT/repro" >/dev/null
+ACL_AOSP_ROOT="$AOSP" ACL_BIONIC_SYSROOT="$SYS" "$HERE/../build-ndk-repro.sh" "$OUT/repro" >/dev/null
 SO="$OUT/repro/libndktest.so"
 SYM="Java_com_acl_ndktest_Main_nativeAnswer"
 

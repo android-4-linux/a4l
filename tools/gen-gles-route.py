@@ -13,7 +13,10 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-GL2H = "/mnt/dev/aosp/frameworks/native/opengl/include/GLES2/gl2.h"
+AOSP = os.environ.get("ACL_AOSP_ROOT", "")
+if not AOSP:
+    sys.exit("set ACL_AOSP_ROOT to an AOSP tree")
+GL2H = os.path.join(AOSP, "frameworks/native/opengl/include/GLES2/gl2.h")
 OUT = os.path.join(ROOT, "tools/aosp/gles_jni/acl_gles_route.c")
 
 # Non-greedy return type up to GL_APIENTRY. No \s+ before GL_APIENTRY: a pointer return glues it

@@ -52,7 +52,8 @@ endif
 # build tree and baked in as a default boot-classpath entry AFTER build/framework/
 # classes, so the a4l shims/vendored classes resolve first (real behavior) and the
 # jar fills every other android.* class (stub — throws on call, not on load). Located
-# via -Dandroid_jar=..., else $ACL_AOSP_ROOT/prebuilts/sdk/33/public/android.jar.
+# via -Dandroid_jar=..., else $ACL_AOSP_ROOT/prebuilts/sdk/33/public/android.jar. With neither,
+# none: no path is tried that the builder did not name.
 framework_android_jar = ''
 fs = import('fs')
 android_jar_src = get_option('android_jar')
@@ -61,9 +62,17 @@ android_jar_src = get_option('android_jar')
 if android_jar_src == 'none'
   android_jar_src = '/nonexistent/android.jar'
 elif android_jar_src == ''
-  aosp_root = run_command('sh', '-c', 'echo -n "${ACL_AOSP_ROOT:-/mnt/dev/aosp}"',
+  aosp_root = run_command('sh', '-c', 'echo -n "${ACL_AOSP_ROOT:-}"',
                           check : false).stdout()
-  android_jar_src = aosp_root / 'prebuilts' / 'sdk' / '33' / 'public' / 'android.jar'
+  if aosp_root != ''
+    summary({'AOSP tree' : aosp_root + ' ($ACL_AOSP_ROOT)'})
+  else
+    summary({'AOSP tree' : 'none named: $ACL_AOSP_ROOT is not set'})
+  endif
+  android_jar_src = '/nonexistent/android.jar'
+  if aosp_root != ''
+    android_jar_src = aosp_root / 'prebuilts' / 'sdk' / '33' / 'public' / 'android.jar'
+  endif
 endif
 if fs.exists(android_jar_src)
   android_jar_staged = custom_target(

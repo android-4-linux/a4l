@@ -42,7 +42,7 @@ tools/ndk-loader-spike/build.sh   # builds the repro .so, the bionic stub exe, a
 tools/ndk-loader-spike/out/spike  # expect: nativeAnswer() = 42
 ```
 
-`AOSP=/path` overrides the AOSP checkout (default /mnt/dev/aosp). Success = `42` printed from the
+`ACL_AOSP_ROOT=/path` names the AOSP checkout (required). Success = `42` printed from the
 glibc side after an in-process bionic `dlopen`. Milestone ladder + current rung: see STATUS below.
 
 ## STATUS

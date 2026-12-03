@@ -18,11 +18,12 @@
 # The image is exactly what a4l drew (the app's surface, no desktop chrome), at the size a4l
 # presents (the compositor's output size, e.g. 1280x720).
 #
-# Env: ACL_ART_HOME (host ART build; defaults to /mnt/dev/aosp/out/host/linux-x86)
+# Env: ACL_ART_HOME (host ART build; defaults to $ACL_AOSP_ROOT/out/host/linux-x86)
 #      ACL_SHOT_SETTLE  seconds to wait for the first frame before grabbing (default 20)
 set -u
 
-ACL_ART_HOME="${ACL_ART_HOME:-/mnt/dev/aosp/out/host/linux-x86}"
+ACL_ART_HOME="${ACL_ART_HOME:-${ACL_AOSP_ROOT:+$ACL_AOSP_ROOT/out/host/linux-x86}}"
+[ -n "$ACL_ART_HOME" ] || { echo "shot-app: set ACL_ART_HOME, or ACL_AOSP_ROOT to a built AOSP tree" >&2; exit 1; }
 export ACL_ART_HOME
 SETTLE="${ACL_SHOT_SETTLE:-20}"
 

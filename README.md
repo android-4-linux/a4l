@@ -68,10 +68,15 @@ source build/envsetup.sh && lunch aosp_x86_64-eng && m dalvikvm dex2oat libart
 With that and a Wayland session:
 
 ```sh
+export ACL_AOSP_ROOT=<aosp>          # the build and the tools read the tree from here
 meson setup build && meson compile -C build
-export ACL_ART_HOME=<aosp>/out/host/linux-x86
+export ACL_ART_HOME=$ACL_AOSP_ROOT/out/host/linux-x86
 ACL_PRESENT_GPU=1 ACL_RUN_TIMEOUT=0 tools/run-apk.sh app.apk --present
 ```
+
+No path is tried for the AOSP tree that you did not name. With `ACL_AOSP_ROOT` unset the build
+still configures: it says so in its summary, leaves out what needs the tree (the stub
+`android.jar`, attaching app threads to bionic), and the tests that need it skip.
 
 `ACL_PRESENT_GPU=1` selects the zero-copy path that real apps need. Without it a4l uses `wl_shm`,
 and a first run usually looks empty. `tools/run-apk.sh` builds the framework jars on first use
@@ -160,9 +165,8 @@ meson setup build --buildtype=plain \
 ```
 
 Attaching an app's own threads to bionic needs bionic's internal layout, measured from the
-AOSP tree the bionic is staged from. By default the build measures it from `$AOSP` (else
-`$ACL_AOSP_ROOT`, else `/mnt/dev/aosp`) and leaves attach out, without failing, when there is
-no tree. A build made apart from that tree takes the layout as a file, and can require it:
+AOSP tree the bionic is staged from. By default the build measures it from `$ACL_AOSP_ROOT`
+and leaves attach out, without failing, when that is unset or has no tree. A build made apart from that tree takes the layout as a file, and can require it:
 
 ```sh
 tools/gen-bionic-offsets.sh --require bionic_offsets.h aarch64    # where the AOSP tree is

@@ -8,11 +8,12 @@
 # build refers to the profile runtime, so those three are built here.
 #
 # Usage:  build-runtimes.sh [OUT_DIR]     default: $AOSP_ROOT/../glibc-arm64-runtimes
-# Env:    ACL_AOSP_ROOT      default /mnt/dev/aosp
+# Env:    ACL_AOSP_ROOT      the AOSP tree (required)
 #         ACL_ARM64_SYSROOT  aarch64 glibc sysroot (required)
 #         LLVM_SRC           llvm-project at llvmorg-14.0.6, the prebuilt clang's revision (required)
 set -eu
-AOSP="${ACL_AOSP_ROOT:-/mnt/dev/aosp}"
+AOSP="${ACL_AOSP_ROOT:-}"
+[ -n "$AOSP" ] || { echo "$(basename "$0"): set ACL_AOSP_ROOT to a built AOSP tree" >&2; exit 1; }
 OUT="${1:-$AOSP/../glibc-arm64-runtimes}"
 : "${ACL_ARM64_SYSROOT:?set ACL_ARM64_SYSROOT to an aarch64 glibc sysroot}"
 : "${LLVM_SRC:?set LLVM_SRC to an llvm-project checkout at llvmorg-14.0.6}"
