@@ -1617,11 +1617,14 @@ public class Main extends Activity {
     // 39. The cameras, through android.hardware.Camera: how many, and what each is. a4l had no
     //     native side for them, and Zoom, asking from its native code, ended. On any host
     //     (none, a webcam, a camera module) each listed camera describes itself, and an id
-    //     past the last is refused as getCameraInfo documents.
+    //     past the last is refused as getCameraInfo documents. Opening one first finds
+    //     AppOps by name, as Camera.open does on any host with a camera; with no camera
+    //     that is asked here directly.
     @SuppressWarnings("deprecation")
     void cameras() {
         String line;
         try {
+            final boolean appOps = appOpsAsCameraAsks();
             final int n = android.hardware.Camera.getNumberOfCameras();
             boolean described = n >= 0;
             for (int i = 0; i < n; i++) {
@@ -1666,14 +1669,37 @@ public class Main extends Activity {
             } catch (RuntimeException e) {
                 refused = true;
             }
-            line = "described=" + described + " past the last refused=" + refused;
+            line = "described=" + described + " past the last refused=" + refused
+                    + " appops=" + appOps;
             android.util.Log.i("acl", "SERVICE: cameras listed " + n);
         } catch (Throwable t) {
             line = t.getClass().getSimpleName() + ": " + t.getMessage();
         }
         log("cameras " + line);
-        expect(line.equals("described=true past the last refused=true"), "cameras");
+        expect(line.equals("described=true past the last refused=true appops=true"),
+                "cameras");
         next();
+    }
+
+    // What Camera.initAppOps does: the service by name, a watch on OP_PLAY_AUDIO, and whether
+    // the shutter sound may play (MODE_ALLOWED).
+    private boolean appOpsAsCameraAsks() throws Exception {
+        final Object binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String.class).invoke(null, "appops");
+        final Class<?> iface = Class.forName("com.android.internal.app.IAppOpsService");
+        final Object svc = Class.forName("com.android.internal.app.IAppOpsService$Stub")
+                .getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
+        if (svc == null)
+            return false;
+        final int opPlayAudio = 28;
+        iface.getMethod("startWatchingMode", int.class, String.class,
+                Class.forName("com.android.internal.app.IAppOpsCallback"))
+                .invoke(svc, opPlayAudio, getPackageName(), null);
+        final int mode = (Integer) iface.getMethod("checkAudioOperation", int.class, int.class,
+                int.class, String.class).invoke(svc, opPlayAudio,
+                android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION,
+                android.os.Process.myUid(), getPackageName());
+        return mode == android.app.AppOpsManager.MODE_ALLOWED;
     }
 
     // 38. What an RSA key of the AndroidKeyStore is, through its KeyFactory, as Microsoft's

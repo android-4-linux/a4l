@@ -145,7 +145,7 @@ CHECKS = [
     " a started activity=true",
     "SERVICE: webview package before one is made: com.android.webview",
     "SERVICE: key info size=2048 pkcs1=true",
-    "SERVICE: cameras described=true past the last refused=true",
+    "SERVICE: cameras described=true past the last refused=true appops=true",
     "SERVICE: window focus first true lost and back true now true",
     "SERVICE: resources for application own true by info true system true"
     " unknown refused true",
