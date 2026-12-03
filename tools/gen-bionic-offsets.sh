@@ -17,21 +17,41 @@
 # refusing unattached threads, which is exactly the pre-existing behavior. That keeps a plain
 # `meson setup && meson compile` green on a machine with no AOSP checkout.
 #
-# Usage: gen-bionic-offsets.sh <out.h>
-#   AOSP=/path/to/aosp   AOSP checkout root (default /mnt/dev/aosp)
+# Usage: gen-bionic-offsets.sh [--require | --disabled] <out.h> [x86_64|aarch64]
+#   --require    no offsets is an error (exit 1), not a header that says so
+#                (-Dbionic_attach=enabled)
+#   --disabled   write the header that says so and look at no tree
+#                (-Dbionic_attach=disabled)
+#   AOSP=/path/to/aosp   AOSP checkout root (default $ACL_AOSP_ROOT, else /mnt/dev/aosp)
+#
+# A packager who builds a4l on a machine with no AOSP tree runs this where the tree is, for
+# the architecture staged, ships <out.h> with the staged bionic and builds a4l with
+# -Dbionic_offsets=<out.h>: offsets and bionic then come from one tree by construction.
 set -euo pipefail
 
-OUT="${1:?usage: gen-bionic-offsets.sh <out.h> [x86_64|aarch64]}"
+REQUIRE=0
+DISABLED=0
+case "${1:-}" in
+  --require) REQUIRE=1; shift ;;
+  --disabled) DISABLED=1; shift ;;
+esac
+OUT="${1:?usage: gen-bionic-offsets.sh [--require | --disabled] <out.h> [x86_64|aarch64]}"
 # The architecture a4l is being built for; the layout differs between them.
 case "${2:-x86_64}" in
-  aarch64|arm64) TRIPLE=aarch64-linux-android31; ASM=asm-arm64 ;;
-  *) TRIPLE=x86_64-linux-android31; ASM=asm-x86 ;;
+  aarch64|arm64) TRIPLE=aarch64-linux-android31; ASM=asm-arm64; FOR=AARCH64 ;;
+  *) TRIPLE=x86_64-linux-android31; ASM=asm-x86; FOR=X86_64 ;;
 esac
-AOSP="${AOSP:-/mnt/dev/aosp}"
+AOSP="${AOSP:-${ACL_AOSP_ROOT:-/mnt/dev/aosp}}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CLANG="$AOSP/prebuilts/clang/host/linux-x86/clang-r450784d/bin/clang++"
 
 unavailable() {  # $1 = why
+  if [ "$REQUIRE" = 1 ]; then
+    echo "gen-bionic-offsets: $1" >&2
+    echo "gen-bionic-offsets: -Dbionic_attach=enabled needs the offsets: a built AOSP tree in" \
+         "\$AOSP, or a header made where one is, given with -Dbionic_offsets=<file>" >&2
+    exit 1
+  fi
   mkdir -p "$(dirname "$OUT")"
   cat >"$OUT" <<EOF
 // SPDX-License-Identifier: Apache-2.0
@@ -48,6 +68,7 @@ EOF
   exit 0
 }
 
+[ "$DISABLED" = 0 ] || unavailable "turned off (-Dbionic_attach=disabled)"
 [ -x "$CLANG" ] || unavailable "no AOSP clang at $CLANG"
 [ -d "$AOSP/bionic/libc/private" ] || unavailable "no bionic sources under $AOSP"
 
@@ -97,6 +118,9 @@ mkdir -p "$(dirname "$OUT")"
   echo "// Must match the bionic staged by tools/stage-bionic-runtime.sh (same \$AOSP)."
   echo "#pragma once"
   echo "#define ACL_BIONIC_OFFSETS_AVAILABLE 1"
+  # The architecture measured. src/ndk refuses to compile against the other one's, and
+  # -Dbionic_offsets refuses a header without this line.
+  echo "#define ACL_BIONIC_OFFSETS_FOR_$FOR 1"
   echo "$DEFS"
 } >"$OUT"
 echo "gen-bionic-offsets: $(echo "$DEFS" | wc -l) offsets from $AOSP/bionic -> $OUT"

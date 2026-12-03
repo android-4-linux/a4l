@@ -17,16 +17,75 @@ endif
 
 # Per-thread attach builds a bionic TCB by hand, which needs bionic's INTERNAL struct layout.
 # Measure it from the headers of the bionic we stage rather than hand-copying structs that drift
-# (a moved field would not fail a build — it would corrupt the TCB). Without a usable $AOSP the
-# script still succeeds, emitting ACL_BIONIC_OFFSETS_AVAILABLE 0, and attach compiles out.
-# See tools/gen-bionic-offsets.sh + docs/ndk-scope.md.
-bionic_offsets_h = custom_target(
-  'bionic-offsets-h',
-  output : 'bionic_offsets.h',
-  command : [files('../../tools/gen-bionic-offsets.sh'), '@OUTPUT@', host_machine.cpu_family()],
-  depend_files : files('../../tools/bionic_offsets_probe.cpp'),
-  build_by_default : true,
-)
+# (a moved field would not fail a build — it would corrupt the TCB). See
+# tools/gen-bionic-offsets.sh + docs/ndk-scope.md. Where the layout comes from:
+#   -Dbionic_offsets=<file>   that header, made by the script where the AOSP tree is. Nothing
+#                             on this machine is read. For a4l built apart from the tree its
+#                             bionic is staged from.
+#   otherwise                 the script, at build time, from $AOSP (else $ACL_AOSP_ROOT, else
+#                             /mnt/dev/aosp). With no usable tree it writes
+#                             ACL_BIONIC_OFFSETS_AVAILABLE 0 and attach compiles out; with
+#                             -Dbionic_attach=enabled that is an error and not a quiet loss.
+#   -Dbionic_attach=disabled  no layout, and no tree looked at.
+bionic_attach = get_option('bionic_attach')
+bionic_offsets_file = get_option('bionic_offsets')
+bionic_for = host_machine.cpu_family() == 'aarch64' ? 'AARCH64' : 'X86_64'
+if bionic_attach.disabled()
+  if bionic_offsets_file != ''
+    error('-Dbionic_offsets is given and -Dbionic_attach is disabled')
+  endif
+  bionic_offsets_h = custom_target(
+    'bionic-offsets-h',
+    output : 'bionic_offsets.h',
+    command : [files('../../tools/gen-bionic-offsets.sh'), '--disabled', '@OUTPUT@',
+               host_machine.cpu_family()],
+    build_by_default : true,
+  )
+  summary({'bionic thread attach' : 'disabled'})
+elif bionic_offsets_file != ''
+  if not fs.is_file(bionic_offsets_file)
+    error('-Dbionic_offsets=' + bionic_offsets_file + ': no such file')
+  endif
+  _offsets = fs.read(bionic_offsets_file)
+  if not _offsets.contains('#define ACL_BIONIC_OFFSETS_AVAILABLE 1')
+    error('-Dbionic_offsets=' + bionic_offsets_file
+      + ': not a header with offsets (ACL_BIONIC_OFFSETS_AVAILABLE 1); make it with tools/gen-bionic-offsets.sh --require')
+  endif
+  if not _offsets.contains('#define ACL_BIONIC_OFFSETS_FOR_' + bionic_for + ' 1')
+    error('-Dbionic_offsets=' + bionic_offsets_file + ': not measured for '
+      + host_machine.cpu_family() + ' by this checkout\'s tools/gen-bionic-offsets.sh (no ACL_BIONIC_OFFSETS_FOR_'
+      + bionic_for + ')')
+  endif
+  bionic_offsets_h = configure_file(
+    input : bionic_offsets_file,
+    output : 'bionic_offsets.h',
+    copy : true,
+  )
+  summary({'bionic thread attach' : 'offsets from ' + bionic_offsets_file})
+else
+  if bionic_attach.enabled()
+    # Measured once here as well, so that a tree that is not there stops the configure
+    # with the reason, and not the build some minutes in.
+    _try = run_command(files('../../tools/gen-bionic-offsets.sh'), '--require',
+                       meson.current_build_dir() / 'bionic_offsets.check.h',
+                       host_machine.cpu_family(), check : false)
+    if _try.returncode() != 0
+      error('-Dbionic_attach=enabled: ' + _try.stderr().strip())
+    endif
+  endif
+  bionic_offsets_h = custom_target(
+    'bionic-offsets-h',
+    output : 'bionic_offsets.h',
+    command : [files('../../tools/gen-bionic-offsets.sh')]
+              + (bionic_attach.enabled() ? ['--require'] : [])
+              + ['@OUTPUT@', host_machine.cpu_family()],
+    depend_files : files('../../tools/bionic_offsets_probe.cpp'),
+    build_by_default : true,
+  )
+  summary({'bionic thread attach' : bionic_attach.enabled()
+    ? 'required; offsets measured at build time from $AOSP'
+    : 'if $AOSP has a built tree (measured at build time)'})
+endif
 
 acl_ndk = static_library(
   'acl_ndk',

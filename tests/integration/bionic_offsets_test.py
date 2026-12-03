@@ -80,6 +80,25 @@ def main() -> int:
         else:
             sys.stdout.write("OK: no AOSP -> offsets unavailable, build stays green\n")
 
+        # 1b. --require: the same absence is an error, and leaves no header to build with.
+        out = os.path.join(work, "required.h")
+        p = subprocess.run([gen, "--require", out], env=dict(os.environ, AOSP="/nonexistent"),
+                           capture_output=True, text=True, timeout=120)
+        if p.returncode == 0 or os.path.exists(out):
+            sys.stderr.write("FAIL: --require with no AOSP must fail and write no header\n")
+            ok = False
+        else:
+            sys.stdout.write("OK: --require with no AOSP fails\n")
+
+        # 1c. --disabled: says unavailable, whatever tree is there.
+        out = os.path.join(work, "disabled.h")
+        p = subprocess.run([gen, "--disabled", out], capture_output=True, text=True, timeout=120)
+        if p.returncode != 0 or parse(out).get("ACL_BIONIC_OFFSETS_AVAILABLE") != 0:
+            sys.stderr.write(f"FAIL: --disabled must write an unavailable header\n{p.stderr}\n")
+            ok = False
+        else:
+            sys.stdout.write("OK: --disabled -> offsets unavailable\n")
+
         # 2. With AOSP (skip that half when there is none — CI has no checkout).
         aosp = os.environ.get("AOSP", "/mnt/dev/aosp")
         if not os.path.isdir(os.path.join(aosp, "bionic", "libc", "private")):
@@ -96,6 +115,19 @@ def main() -> int:
         if defs.get("ACL_BIONIC_OFFSETS_AVAILABLE") != 1:
             sys.stderr.write(f"FAIL: probe did not measure {aosp}/bionic:\n{p.stderr}\n")
             return 1
+
+        # The header names the architecture it was measured for, which is what keeps one
+        # architecture's layout out of the other's build.
+        if defs.get("ACL_BIONIC_OFFSETS_FOR_X86_64") != 1 or "ACL_BIONIC_OFFSETS_FOR_AARCH64" in defs:
+            sys.stderr.write("FAIL: the x86_64 header must say it is x86_64's and only that\n")
+            ok = False
+        arm = os.path.join(work, "arm64.h")
+        pa = subprocess.run([gen, "--require", arm, "aarch64"], env=dict(os.environ, AOSP=aosp),
+                            capture_output=True, text=True, timeout=300)
+        adefs = parse(arm) if pa.returncode == 0 else {}
+        if adefs.get("ACL_BIONIC_OFFSETS_FOR_AARCH64") != 1 or "ACL_BIONIC_OFFSETS_FOR_X86_64" in adefs:
+            sys.stderr.write(f"FAIL: the aarch64 header must say it is aarch64's\n{pa.stderr}\n")
+            ok = False
 
         for name, want in EXPECTED.items():
             got = defs.get(name)

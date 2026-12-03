@@ -84,3 +84,9 @@ option('secret', type : 'feature', value : 'auto',
        description : 'AndroidKeyStore on the Secret Service (libsecret).')
 option('crypto', type : 'feature', value : 'auto',
        description : 'APK signature verification (libcrypto 3 headers).')
+
+# The bionic layout per-thread attach is built from (src/ndk/meson.build).
+option('bionic_attach', type : 'feature', value : 'auto',
+       description : 'Per-thread attach of app threads to bionic, which needs bionic\'s internal layout. auto: when an AOSP tree is found at build time, else compiled out. enabled: no layout is an error. disabled: no tree is looked at.')
+option('bionic_offsets', type : 'string', value : '',
+       description : 'A header from tools/gen-bionic-offsets.sh, run where the AOSP tree the bionic is staged from is. Set, nothing on the build machine is read for the layout.')

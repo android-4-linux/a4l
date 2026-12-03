@@ -159,6 +159,17 @@ meson setup build --buildtype=plain \
     -Dskia=enabled -Dskia_prefix=/path/to/skia -Dvulkan=enabled -Dwayland=enabled
 ```
 
+Attaching an app's own threads to bionic needs bionic's internal layout, measured from the
+AOSP tree the bionic is staged from. By default the build measures it from `$AOSP` (else
+`$ACL_AOSP_ROOT`, else `/mnt/dev/aosp`) and leaves attach out, without failing, when there is
+no tree. A build made apart from that tree takes the layout as a file, and can require it:
+
+```sh
+tools/gen-bionic-offsets.sh --require bionic_offsets.h aarch64    # where the AOSP tree is
+meson setup build -Dbionic_offsets=/path/to/bionic_offsets.h      # where a4l is built
+meson setup build -Dbionic_attach=enabled                         # or: no tree is an error
+```
+
 `meson install --skip-subprojects` installs a4l alone: `bin/a4l`, and with FFmpeg
 `<libdir>/a4l/libsoundpool.so`, which a4l opens from there itself. Without the flag a
 subproject built from a wrap installs its own files too (wayland-cxx-scanner's headers).
