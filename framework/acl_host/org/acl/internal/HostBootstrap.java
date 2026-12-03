@@ -318,6 +318,7 @@ public final class HostBootstrap {
         seedTimeZone();
         seedTelephonyFrameworkInitializer();
         seedMediaFrameworkInitializer();
+        seedMimeMap();
         seedSqliteDefaults();
         // Register the AndroidKeyStore JCE provider before app code runs: apps do
         // KeyStore.getInstance("AndroidKeyStore") / KeyGenerator.getInstance(_, "AndroidKeyStore")
@@ -7907,6 +7908,29 @@ public final class HostBootstrap {
                     .invoke(null, msm.getConstructor().newInstance());
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: media framework init seed skipped: " + t);
+        }
+    }
+
+    // The MIME types the framework knows, as RuntimeInit.commonInit installs them on Android:
+    // its android.mime.types over the Debian table, from framework.jar's resources. Without
+    // this MimeTypeMap and URLConnection answer from libcore's few built-in types, and some
+    // differently: text/plain's extension was "text", not "txt".
+    private static void seedMimeMap() {
+        try {
+            final java.lang.reflect.Method create =
+                    Class.forName("android.content.type.DefaultMimeMapFactory").getMethod("create");
+            final Class<?> mimeMap = Class.forName("libcore.content.type.MimeMap");
+            final java.util.function.Supplier<Object> supplier = () -> {
+                try {
+                    return create.invoke(null);
+                } catch (ReflectiveOperationException e) {
+                    throw new IllegalStateException(e);
+                }
+            };
+            mimeMap.getMethod("setDefaultSupplier", java.util.function.Supplier.class)
+                    .invoke(null, supplier);
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: MIME map not installed: " + t);
         }
     }
 

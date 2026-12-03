@@ -51,6 +51,7 @@ constexpr std::string_view kTag = "svc.files";
 struct Ask {
   bool save = false;
   bool multiple = false;
+  bool directory = false;  // a folder, not a file
   std::string title;
   std::string current_name;
   std::vector<std::string> mime_types;
@@ -132,6 +133,10 @@ std::vector<std::string> globs_for(const std::vector<std::string>& types) {
 std::vector<std::string> zenity_args(const Ask& ask) {
   std::vector<std::string> a = {"zenity", "--file-selection",
                                 "--title=" + ask.title};
+  if (ask.directory) {
+    a.emplace_back("--directory");
+    return a;  // no file name filter for a folder
+  }
   if (ask.save) {
     a.emplace_back("--save");
     a.emplace_back("--confirm-overwrite");
@@ -435,6 +440,8 @@ std::optional<std::vector<std::string>> choose(const Ask& ask) {
     if (ask.save) {
       if (!ask.current_name.empty())
         options.emplace("current_name", sdbus::Variant{ask.current_name});
+    } else if (ask.directory) {
+      options.emplace("directory", sdbus::Variant{true});
     } else if (ask.multiple) {
       options.emplace("multiple", sdbus::Variant{true});
     }
@@ -525,10 +532,12 @@ jobjectArray JNICALL n_choose(JNIEnv* env,
                               jstring title,
                               jobjectArray mime_types,
                               jboolean multiple,
-                              jstring current_name) {
+                              jstring current_name,
+                              jboolean directory) {
   Ask ask;
   ask.save = save == JNI_TRUE;
   ask.multiple = multiple == JNI_TRUE;
+  ask.directory = directory == JNI_TRUE;
   ask.title = utf(env, title);
   ask.current_name = utf(env, current_name);
   if (mime_types != nullptr) {
@@ -572,7 +581,7 @@ void register_file_chooser_natives(JNIEnv* env) {
   const JNINativeMethod m[] = {
       {const_cast<char*>("nChoose"),
        const_cast<char*>("(ZLjava/lang/String;[Ljava/lang/String;ZLjava/lang/"
-                         "String;)[Ljava/lang/String;"),
+                         "String;Z)[Ljava/lang/String;"),
        reinterpret_cast<void*>(&n_choose)},
   };
   if (env->RegisterNatives(cls, m, 1) != JNI_OK) {

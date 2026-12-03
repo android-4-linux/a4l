@@ -39,17 +39,25 @@ CHECKS = [
     "FILES: open true hello world.txt 6 type text/plain says 'hello' persisted 1",
     "FILES: save true notes.txt 19",
     "FILES: several true 2 say first,second",
+    "FILES: folder true has [old.txt, readme.txt]",
+    "FILES: folder made made.txt 19 reads 'made in the folder' renamed kept.txt 0 deleted true"
+    " sub []",
+    "FILES: folder now has [kept.txt, made.txt, readme.txt, sub/] persisted 2",
+    "FILES: folder outside refused true",
     "FILES: cancelled true data false",
     "FILES: other refused true",
     "FILES: PASS",
 ]
 # What the stand-in portal was asked, in order.
 ASKED = [
-    "STUB: OpenFile 1 title=Open multiple=0 modal=1 filters=1:text/plain current_name=-",
-    "STUB: SaveFile 2 title=Save multiple=0 modal=1 filters=1:text/plain "
+    "STUB: OpenFile 1 title=Open multiple=0 directory=0 modal=1 filters=1:text/plain current_name=-",
+    "STUB: SaveFile 2 title=Save multiple=0 directory=0 modal=1 filters=1:text/plain "
     "current_name=notes.txt",
-    "STUB: OpenFile 3 title=Pick multiple=1 modal=1 filters=- current_name=-",
-    "STUB: OpenFile 4 title=Open multiple=0 modal=1 filters=1:image/* current_name=-",
+    "STUB: OpenFile 3 title=Pick multiple=1 directory=0 modal=1 filters=- current_name=-",
+    "STUB: OpenFile 4 title=Choose a folder multiple=0 directory=1 modal=1 filters=- "
+    "current_name=-",
+    "STUB: OpenFile 5 title=Open multiple=0 directory=0 modal=1 filters=1:image/* "
+    "current_name=-",
 ]
 # What the stand-in zenity was run with, in order, and the MIME table it is given.
 ZENITY_ASKED = [
@@ -57,6 +65,7 @@ ZENITY_ASKED = [
     ["--file-selection", "--title=Save", "--save", "--confirm-overwrite",
      "--filename=notes.txt", "--file-filter=text/plain | *.txt"],
     ["--file-selection", "--title=Pick", "--multiple", "--separator=\n"],
+    ["--file-selection", "--title=Choose a folder", "--directory"],
     ["--file-selection", "--title=Open", "--file-filter=image/* | *.jpg *.png"],
 ]
 GLOBS2 = "50:text/plain:*.txt\n50:image/png:*.png\n50:image/jpeg:*.jpg\n50:audio/ogg:*.ogg\n"
@@ -78,6 +87,8 @@ elif n == 2:
     print(os.path.join(d, name))
 elif n == 3:
     print(os.path.join(d, "a.txt") + "\\n" + os.path.join(d, "b.txt"))
+elif n == 4:
+    print(os.path.join(d, "folder"))
 else:
     sys.exit(1)
 """
@@ -124,8 +135,10 @@ def main():
         chosen = os.path.join(work, "chosen")
         for d in (app, cls, dexdir, chosen):
             os.makedirs(d)
+        os.makedirs(os.path.join(chosen, "folder"))
         for name, body in (("hello world.txt", "hello\n"), ("a.txt", "first\n"),
-                           ("b.txt", "second\n")):
+                           ("b.txt", "second\n"), ("folder/readme.txt", "inside\n"),
+                           ("folder/old.txt", "to go\n"), ("outside.txt", "not for the app\n")):
             with open(os.path.join(chosen, name), "w", encoding="utf-8") as fh:
                 fh.write(body)
         run([javac, "--release", "8", "-cp", android_jar, "-d", cls,
@@ -199,6 +212,13 @@ def main():
                 sys.stderr.write(f"FAIL: missing '{c}'\n{story}\n{out[-4000:]}\n")
                 return 1
             pos = at + len(c)
+        with open(os.path.join(chosen, "folder", "made.txt"), encoding="utf-8") as fh:
+            made = fh.read()
+        if made != "made in the folder\n" or os.path.exists(os.path.join(chosen, "folder",
+                                                                          "old.txt")):
+            sys.stderr.write(f"FAIL: the folder holds {sorted(os.listdir(os.path.join(chosen, 'folder')))}"
+                             f", made.txt {made!r}\n")
+            return 1
         with open(os.path.join(chosen, "notes.txt"), encoding="utf-8") as fh:
             saved = fh.read()
         if saved != "written by the app\n":

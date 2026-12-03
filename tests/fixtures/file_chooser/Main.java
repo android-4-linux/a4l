@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 
 import java.io.ByteArrayOutputStream;
@@ -17,9 +18,11 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Asks for files the four ways an app does: one to open (OPEN_DOCUMENT, read and kept), a place
- * to save one (CREATE_DOCUMENT, written), several (GET_CONTENT with EXTRA_ALLOW_MULTIPLE, in a
- * chooser), and one the user backs out of. The test's stand-in portal answers each in turn.
+ * Asks for files the ways an app does: one to open (OPEN_DOCUMENT, read and kept), a place to
+ * save one (CREATE_DOCUMENT, written), several (GET_CONTENT with EXTRA_ALLOW_MULTIPLE, in a
+ * chooser), a folder (OPEN_DOCUMENT_TREE, listed, written to and tidied through
+ * DocumentsContract), and one the user backs out of. The test's stand-in chooser answers each
+ * in turn.
  */
 public final class Main extends Activity {
     private static void log(String s) { System.out.println("FILES: " + s); }
@@ -52,6 +55,23 @@ public final class Main extends Activity {
             for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
             return out.toString("UTF-8").trim();
         }
+    }
+
+    // The names in a folder, sorted, with "/" after a folder's.
+    private String children(Uri tree, Uri folder) {
+        final Uri list = DocumentsContract.buildChildDocumentsUriUsingTree(tree,
+                DocumentsContract.getDocumentId(folder));
+        final java.util.List<String> names = new java.util.ArrayList<>();
+        try (Cursor c = getContentResolver().query(list, new String[] {
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
+            while (c != null && c.moveToNext()) {
+                names.add(c.getString(0) + (DocumentsContract.Document.MIME_TYPE_DIR
+                        .equals(c.getString(1)) ? "/" : ""));
+            }
+        }
+        java.util.Collections.sort(names);
+        return names.toString();
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
@@ -87,11 +107,51 @@ public final class Main extends Activity {
                         says += (i > 0 ? "," : "") + read(data.getClipData().getItemAt(i).getUri());
                     }
                     log("several " + (result == RESULT_OK) + " " + n + " say " + says);
-                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                            .setType("image/*"), 4);
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 4);
                     break;
                 }
-                case 4:
+                case 4: {
+                    final Uri tree = data.getData();
+                    cr.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    final Uri root = DocumentsContract.buildDocumentUriUsingTree(tree,
+                            DocumentsContract.getTreeDocumentId(tree));
+                    log("folder " + (result == RESULT_OK) + " has " + children(tree, root));
+                    // A file made in it, written and read back; a folder made in it; a name
+                    // taken twice; one renamed; one deleted.
+                    final Uri made = DocumentsContract.createDocument(cr, root, "text/plain",
+                            "made");
+                    try (OutputStream out = cr.openOutputStream(made, "wt")) {
+                        out.write("made in the folder\n".getBytes(StandardCharsets.UTF_8));
+                    }
+                    final Uri again = DocumentsContract.createDocument(cr, root, "text/plain",
+                            "made.txt");
+                    final Uri sub = DocumentsContract.createDocument(cr, root,
+                            DocumentsContract.Document.MIME_TYPE_DIR, "sub");
+                    final Uri renamed = DocumentsContract.renameDocument(cr, again, "kept.txt");
+                    final boolean deleted = DocumentsContract.deleteDocument(cr,
+                            DocumentsContract.buildDocumentUriUsingTree(tree,
+                                    DocumentsContract.getTreeDocumentId(tree) + "/old.txt"));
+                    log("folder made " + nameAndSize(made) + " reads '" + read(made)
+                            + "' renamed " + nameAndSize(renamed) + " deleted " + deleted
+                            + " sub " + children(tree, sub));
+                    log("folder now has " + children(tree, root) + " persisted "
+                            + cr.getPersistedUriPermissions().size());
+                    // A document outside the folder is not reached through it.
+                    boolean outside = false;
+                    try {
+                        cr.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree,
+                                DocumentsContract.getTreeDocumentId(tree) + "/../outside.txt"))
+                                .close();
+                    } catch (Exception e) {
+                        outside = true;
+                    }
+                    log("folder outside refused " + outside);
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .setType("image/*"), 5);
+                    break;
+                }
+                case 5:
                     log("cancelled " + (result == RESULT_CANCELED) + " data " + (data != null));
                     // An address the app did not get is not served.
                     boolean refused = false;
