@@ -11896,6 +11896,20 @@ extern "C" std::uint64_t acl_graphics_profile_drawops() {
   return g_draw_ops.load(std::memory_order_relaxed);
 }
 
+// What this library was compiled from (the stamp genrule in Android.bp). a4l
+// asks for it by name after loading the library. The marker is the same value
+// in a form a tool can read out of the file without loading it.
+#include "acl_jni_stamp.h"
+extern "C" {
+__attribute__((
+    used,
+    visibility("default"))) extern const char acl_graphics_jni_stamp_marker[] =
+    "A4L_JNI_STAMP:graphics:" ACL_JNI_STAMP;
+__attribute__((visibility("default"))) const char* acl_graphics_jni_stamp() {
+  return ACL_JNI_STAMP;
+}
+}
+
 // a4l calls this after dlopen. Returns JNI_OK when the minimal graphics floor
 // is bound.
 extern "C" jint register_acl_graphics(JNIEnv* env) {

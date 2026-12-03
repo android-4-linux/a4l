@@ -33,6 +33,20 @@ int AndroidRuntime::registerNativeMethods(JNIEnv* env,
 }
 }  // namespace android
 
+// What this library was compiled from (the stamp genrule in Android.bp). a4l
+// asks for it by name after loading the library. The marker is the same value
+// in a form a tool can read out of the file without loading it.
+#include "acl_jni_stamp.h"
+extern "C" {
+__attribute__((
+    used,
+    visibility("default"))) extern const char acl_gles_jni_stamp_marker[] =
+    "A4L_JNI_STAMP:gles:" ACL_JNI_STAMP;
+__attribute__((visibility("default"))) const char* acl_gles_jni_stamp() {
+  return ACL_JNI_STAMP;
+}
+}
+
 // a4l entry: register the android.opengl.GLES20/GLES30 natives. Returns 0 on
 // success, or the first failing register's JNI_ERR. The class's <clinit> then
 // runs _nativeClassInit.

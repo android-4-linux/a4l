@@ -5,6 +5,38 @@
 # Null plumbing backend), class-loader plumbing, DEX/OAT cache, JNI registration
 # tables. Consumes prebuilt AOSP `art` (host build) once R-1 lands.
 runtime_sources = files('runtime.cpp', 'vm.cpp', 'split_vm.cpp', 'time_zone.cpp')
+
+# The stamps this a4l expects of the two JNI libraries Soong builds from
+# tools/aosp/graphics_jni and tools/aosp/gles_jni (tools/stamp_jni.py). In a source file
+# of their own, so that a change to one of those files recompiles this and relinks, and
+# nothing else. The list is what the stamp genrules in the two Android.bp name; the
+# script fails the build if the two differ, so a file added there is tracked here.
+jni_stamp_inputs = files(
+  '../../tools/aosp/graphics_jni/Android.bp',
+  '../../tools/aosp/graphics_jni/asset_fd.cpp',
+  '../../tools/aosp/graphics_jni/gpu_dmabuf.cpp',
+  '../../tools/aosp/graphics_jni/graphics_jni.cpp',
+  '../../tools/aosp/graphics_jni/st_frame.h',
+  '../../tools/aosp/graphics_jni/webview_functor.cpp',
+  '../../tools/aosp/gles_jni/Android.bp',
+  '../../tools/aosp/gles_jni/acl_gles_route.c',
+  '../../tools/aosp/gles_jni/android_opengl_GLUtils.cpp',
+  '../../tools/aosp/gles_jni/gles_shim.cpp',
+  '../../tools/aosp/gles_jni/shim/android_runtime/AndroidRuntime.h',
+  '../../tools/aosp/gles_jni/shim/utils/misc.h',
+)
+jni_stamp_expected_cpp = custom_target(
+  'jni-stamp-expected',
+  input : jni_stamp_inputs,
+  output : 'jni_stamp_expected.cpp',
+  command : [find_program('python3'), files('../../tools/stamp_jni.py'), 'gen', '@OUTPUT@',
+             meson.project_source_root() / 'tools' / 'aosp' / 'graphics_jni',
+             meson.project_source_root() / 'tools' / 'aosp' / 'gles_jni',
+             '--inputs', '@INPUT@'],
+  depend_files : files('../../tools/stamp_jni.py'),
+)
+runtime_sources += files('jni_stamp.cpp')
+runtime_sources += jni_stamp_expected_cpp
 runtime_deps = [fmt_dep]   # via log/log.h; split_vm.cpp uses acl_ipc (header-only here, linked below)
 
 # The two JNI-Invocation-API backends (OpenJDK fallback + host-ART target), compiled

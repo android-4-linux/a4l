@@ -19,12 +19,24 @@ handle; normal/`@FastNative` ones keep `(env, clazz, …)`. Matches the annotati
 
 ## Build (Soong)
 
-Copied into the AOSP tree at **`$ACL_AOSP_ROOT/vendor/acl/graphics_jni/`**, then:
+Copied into the AOSP tree at **`$ACL_AOSP_ROOT/vendor/acl/graphics_jni/`**, then built there:
 
 ```sh
+tools/sync-aosp-jni.sh    # this directory and gles_jni, into the tree
 lunch aosp_x86_64-eng
 m libacl_graphics_jni     # -> out/host/linux-x86/lib64/libacl_graphics_jni.so
 ```
+
+The build stamps the library with the sources it compiled: a genrule in `Android.bp` hashes
+them, and `tools/stamp_jni.py` computes the same value for the directory here. a4l is built with
+that value and compares when it loads the library. A library from other sources still loads; a4l
+says so once, and `ACL_JNI_STAMP=strict` makes it stop. `a4l check-runtime <file>...` reads the
+stamp out of a library file without loading it, so it works on a file for another architecture.
+
+The stamp is the library's own statement. It finds a library that is out of date; it is no
+check of where a library came from. A source file added to this directory has to be added to
+the genrule's `srcs` (a test fails otherwise) and to `jni_stamp_inputs` in
+`src/runtime/meson.build` (the build fails otherwise).
 
 It links Android's host `libskia` + the exact dep closure (webp/sfntly/wuffs static; png/jpeg/z/
 expat/ft2/icu/harfbuzz/dng/piex/log/base/cutils shared). See `Android.bp`.

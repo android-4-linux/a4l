@@ -5,8 +5,31 @@
 // register_acl_gles). Mirrors libacl_graphics_jni: a4l dlopens it and calls register_acl_gles.
 // Host-only. No GPL-3.0 sources.
 
+// The stamp of the sources this library is compiled from, which a4l compares with the
+// stamp of the sources it was built beside (tools/stamp_jni.py has the definition, and
+// reads this list). Every a4l file of this directory but the README
+// is named, and a test fails when one is not. The three glgen files copied in from AOSP
+// are not a4l's; the AOSP tag pins them.
+// It is made here, from what Soong compiles, so that a copy of this directory edited or
+// refreshed by hand cannot keep an older stamp.
+genrule {
+    name: "libacl_gles_jni_stamp",
+    srcs: [
+        "Android.bp",
+        "acl_gles_route.c",
+        "android_opengl_GLUtils.cpp",
+        "gles_shim.cpp",
+        "shim/android_runtime/AndroidRuntime.h",
+        "shim/utils/misc.h",
+    ],
+    out: ["acl_jni_stamp.h"],
+    cmd: "h=$$(sha256sum $(in) | cut -d' ' -f1 | LC_ALL=C sort | sha256sum | cut -c1-64) && " +
+        "printf '#define ACL_JNI_STAMP \"%s\"\\n' \"$$h\" > $(out)",
+}
+
 cc_library_shared {
     name: "libacl_gles_jni",
+    generated_headers: ["libacl_gles_jni_stamp"],
     host_supported: true,
     device_supported: false,
     compile_multilib: "64",  // ART host runs 64-bit

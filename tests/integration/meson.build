@@ -39,6 +39,17 @@ if py3.found()
     timeout : 300,
   )
 
+  # The source stamp of the two JNI libraries Soong builds (tools/stamp_jni.py): the tool
+  # agrees with the genrule's shell pipeline, every file of each directory is stamped, and
+  # `a4l check-runtime` tells a current library from a stale and an unstamped one. Needs no
+  # AOSP tree, so it runs in CI, where the libraries themselves cannot be built.
+  test(
+    'jni-stamp',
+    py3,
+    args : [files('jni_stamp_test.py'), meson.project_source_root(), acl_exe],
+    timeout : 120,
+  )
+
   # The bionic linker bootstraps in-process and a library it loads answers, on the
   # architecture a4l is built for (x86_64, or arm64 under qemu-user when cross built).
   # Needs a built AOSP; SKIPs (exit 77) without one.

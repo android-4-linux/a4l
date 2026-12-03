@@ -5,8 +5,30 @@
 // libskia, compiled with the device @CriticalNative convention. a4l dlopens it and calls
 // register_acl_graphics. Host-only.
 
+// The stamp of the sources this library is compiled from, which a4l compares with the
+// stamp of the sources it was built beside (tools/stamp_jni.py has the definition, and
+// reads this list). Every file of this directory but the README is
+// named, and a test fails when one is not.
+// It is made here, from what Soong compiles, so that a copy of this directory edited or
+// refreshed by hand cannot keep an older stamp.
+genrule {
+    name: "libacl_graphics_jni_stamp",
+    srcs: [
+        "Android.bp",
+        "asset_fd.cpp",
+        "gpu_dmabuf.cpp",
+        "graphics_jni.cpp",
+        "st_frame.h",
+        "webview_functor.cpp",
+    ],
+    out: ["acl_jni_stamp.h"],
+    cmd: "h=$$(sha256sum $(in) | cut -d' ' -f1 | LC_ALL=C sort | sha256sum | cut -c1-64) && " +
+        "printf '#define ACL_JNI_STAMP \"%s\"\\n' \"$$h\" > $(out)",
+}
+
 cc_library_shared {
     name: "libacl_graphics_jni",
+    generated_headers: ["libacl_graphics_jni_stamp"],
     host_supported: true,
     device_supported: false,
     compile_multilib: "64",  // ART host runs 64-bit; libandroidfw host is 64-only
