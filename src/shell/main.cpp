@@ -44,6 +44,7 @@
 #include "pkg/apk_verify.h"
 #include "pkg/art_profile.h"
 #include "pkg/manifest.h"
+#include "runtime/jni_stamp.h"
 #include "runtime/time_zone.h"
 #include "runtime/vm.h"
 #include "wm/present.h"
@@ -99,6 +100,13 @@ void print_usage() {
       "(manual\n"
       "                       audio check); streams to PipeWire, else silent "
       "null sink\n"
+      "  check-runtime <lib>...\n"
+      "                       read the source stamp of libacl_graphics_jni.so "
+      "and\n"
+      "                       libacl_gles_jni.so files (they are not loaded) "
+      "and\n"
+      "                       compare with this a4l's; exit 0 only if all "
+      "match\n"
       "  (no command)         print version and build profile\n"
       "\n"
       "run options:\n"
@@ -1426,6 +1434,50 @@ int cmd_dex(const std::vector<std::string>& args) {
 
 }  // namespace
 
+// a4l check-runtime <lib>...: whether each JNI library file was built from
+// the sources this a4l was built beside. The files are read, not loaded, so
+// they may be for another machine and nothing in them runs. For a packager,
+// and for a staging script. A stamp is the library's own statement: this
+// finds a library that is out of date, and is no check of its origin.
+int cmd_check_runtime(const std::vector<std::string>& args) {
+  namespace r = acl::runtime;
+  if (args.empty()) {
+    std::fprintf(stderr,
+                 "usage: a4l check-runtime <libacl_graphics_jni.so> "
+                 "[<libacl_gles_jni.so>]\n");
+    return kUsage;
+  }
+  int rc = kOk;
+  for (const std::string& path : args) {
+    const auto found = r::jni_stamp_read_file(path);
+    if (!found) {
+      std::printf(
+          "%s: no source stamp (unreadable, older than the stamp, "
+          "or not one of a4l's JNI libraries)\n",
+          path.c_str());
+      rc = kRuntimeError;
+      continue;
+    }
+    const std::string_view want = r::jni_stamp_expected(found->kind);
+    if (want.empty()) {
+      std::printf("%s: stamped as '%s', a kind this a4l does not know\n",
+                  path.c_str(), found->kind.c_str());
+      rc = kRuntimeError;
+    } else if (want == found->stamp) {
+      std::printf("%s: %s, matches this a4l (%s)\n", path.c_str(),
+                  found->kind.c_str(), found->stamp.c_str());
+    } else {
+      std::printf(
+          "%s: %s, built from other sources than this a4l\n"
+          "  library %s\n  a4l     %.*s\n",
+          path.c_str(), found->kind.c_str(), found->stamp.c_str(),
+          static_cast<int>(want.size()), want.data());
+      rc = kRuntimeError;
+    }
+  }
+  return rc;
+}
+
 int cmd_tone(const std::vector<std::string>& args) {
   acl::audio::ToneSpec spec;
   std::string v;
@@ -1493,6 +1545,9 @@ int main(int argc, char** argv) {
   }
   if (cmd == "tone") {
     return cmd_tone({args.begin() + 1, args.end()});
+  }
+  if (cmd == "check-runtime") {
+    return cmd_check_runtime({args.begin() + 1, args.end()});
   }
 
   std::fprintf(stderr, "a4l: unknown command '%s'\n\n", cmd.c_str());

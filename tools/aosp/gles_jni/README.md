@@ -28,15 +28,17 @@ and not checked into a4l's repo (size). This directory holds only the a4l-author
 ## Build (Soong), mirroring libacl_graphics_jni
 
 ```sh
-# 1. sync this dir into the AOSP vendor tree
-cp -r tools/aosp/gles_jni $ACL_AOSP_ROOT/vendor/acl/
-# 2. copy the verbatim AOSP glgen passthrough (NOT vendored into a4l's repo)
-cp $ACL_AOSP_ROOT/frameworks/base/core/jni/android_opengl_GLES20.cpp $ACL_AOSP_ROOT/vendor/acl/gles_jni/
-cp $ACL_AOSP_ROOT/frameworks/base/core/jni/android_opengl_GLES30.cpp $ACL_AOSP_ROOT/vendor/acl/gles_jni/
-# 3. build (2-part lunch on this branch)
+# 1. copy this directory and graphics_jni into the tree's vendor/acl, with the three
+#    glgen files of the tree's own frameworks/base (not vendored into a4l's repo)
+tools/sync-aosp-jni.sh
+# 2. build (2-part lunch on this branch)
 cd $ACL_AOSP_ROOT && source build/envsetup.sh && lunch aosp_x86_64-eng && m libacl_gles_jni
 # -> out/host/linux-x86/lib64/libacl_gles_jni.so
 ```
+
+The build stamps the library with the sources it compiled (`Android.bp`, `tools/stamp_jni.py`).
+a4l warns at start when a library's stamp is not that of the sources a4l was built beside, and
+`a4l check-runtime <file>` says the same of a file without loading it.
 
 `tools/run-apk.sh` passes it as `ACL_ART_GLES_LIB` when present; `jvm_vm.cpp load_acl_gles`
 dlopens it and calls `register_acl_gles` at VM boot. See also `tools/aosp/graphics_jni/`.

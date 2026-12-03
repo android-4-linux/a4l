@@ -41,6 +41,7 @@
 #include <unistd.h>
 
 #include "acl_config.h"
+#include "runtime/jni_stamp.h"
 // These register with or without sdbus-c++: the D-Bus half of each is gated
 // inside the module, and a class whose natives were left unbound throws
 // UnsatisfiedLinkError at the app.
@@ -8958,6 +8959,48 @@ class ArtVm final : public JniVm {
   // android.graphics.Bitmap/Canvas/Paint execute on our (Android's) Skia.
   // Opt-in via ACL_ART_GRAPHICS_LIB (path to libacl_graphics_jni.so);
   // best-effort.
+  // Whether a JNI library Soong built is from the sources this a4l was built
+  // beside (runtime/jni_stamp.h). An older one loads and runs with whatever
+  // a4l asks of it by name quietly missing, so say so: once, as a warning.
+  // ACL_JNI_STAMP=strict makes it a refusal, and a4l stops.
+  static bool check_jni_stamp(void* handle,
+                              const char* kind,
+                              const char* stamp_fn,
+                              const char* lib) {
+    auto fn = reinterpret_cast<const char* (*)()>(::dlsym(handle, stamp_fn));
+    const JniStampVerdict v =
+        jni_stamp_judge(kind, fn != nullptr ? fn() : nullptr);
+    if (v == JniStampVerdict::Match) {
+      log::d(kTag, "acl {}: {} is from this a4l's sources", kind, lib);
+      return true;
+    }
+    const char* strict_env = std::getenv("ACL_JNI_STAMP");
+    const bool strict =
+        strict_env != nullptr && std::strcmp(strict_env, "strict") == 0;
+    const std::string_view want = jni_stamp_expected(kind);
+    if (v == JniStampVerdict::Unstamped) {
+      log::w(kTag,
+             "acl {}: {} has no source stamp: it is from before a4l stamped "
+             "its JNI libraries, or is not one. Expected {}. Run "
+             "tools/sync-aosp-jni.sh and rebuild it.",
+             kind, lib, want);
+    } else {
+      // Valid here: jni_stamp_judge has checked it is 64 hex digits.
+      log::w(kTag,
+             "acl {}: {} was built from other sources than this a4l "
+             "(library {}, a4l {}). Parts may be missing. Run "
+             "tools/sync-aosp-jni.sh and rebuild it.",
+             kind, lib, std::string_view(fn(), 64), want);
+    }
+    if (strict) {
+      // Not to go on without the library: the app would start and then fail
+      // on the first class that needs it, far from the reason.
+      log::e(kTag, "acl {}: refused (ACL_JNI_STAMP=strict); stopping", kind);
+      shutdown::exit_now(3);
+    }
+    return true;
+  }
+
   void load_acl_graphics(JNIEnv* env) {
     const char* lib = std::getenv("ACL_ART_GRAPHICS_LIB");
     if (lib == nullptr || *lib == '\0')
@@ -8968,6 +9011,8 @@ class ArtVm final : public JniVm {
       log::w(kTag, "acl graphics: dlopen({}) failed: {}", lib, e ? e : "?");
       return;
     }
+    if (!check_jni_stamp(h, "graphics", "acl_graphics_jni_stamp", lib))
+      return;
     auto reg = reinterpret_cast<jint (*)(JNIEnv*)>(
         ::dlsym(h, "register_acl_graphics"));
     if (reg == nullptr) {
@@ -9083,6 +9128,8 @@ class ArtVm final : public JniVm {
       log::w(kTag, "acl gles: dlopen({}) failed: {}", lib, e ? e : "?");
       return;
     }
+    if (!check_jni_stamp(h, "gles", "acl_gles_jni_stamp", lib))
+      return;
     auto reg =
         reinterpret_cast<jint (*)(JNIEnv*)>(::dlsym(h, "register_acl_gles"));
     if (reg == nullptr) {

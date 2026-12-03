@@ -174,6 +174,14 @@ meson setup build -Dbionic_offsets=/path/to/bionic_offsets.h      # where a4l is
 meson setup build -Dbionic_attach=enabled                         # or: no tree is an error
 ```
 
+The two JNI libraries Soong builds (`libacl_graphics_jni.so`, `libacl_gles_jni.so`) carry a
+stamp of their sources, and a4l one of the sources it was built beside. To check a staged
+runtime against the a4l it will run with, on any machine:
+
+```sh
+a4l check-runtime path/to/libacl_graphics_jni.so path/to/libacl_gles_jni.so   # exit 0: both match
+```
+
 `meson install` installs a4l alone: `bin/a4l`, and with FFmpeg
 `<libdir>/a4l/libsoundpool.so`, which a4l opens from there itself. Nothing of a subproject
 built from a wrap is installed.

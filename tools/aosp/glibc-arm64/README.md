@@ -58,7 +58,8 @@ the framework natives.
 ### An app on the real framework
 
 Build five more outputs the same way, with the a4l JNI modules in `vendor/acl` as on x86-64
-(`tools/aosp/graphics_jni/README.md`), and assemble again:
+(`tools/sync-aosp-jni.sh` puts them there; `tools/aosp/graphics_jni/README.md`), and assemble
+again:
 
 ```sh
   $I/frameworks/base/core/jni/libandroid_runtime/linux_glibc_arm64_shared/libandroid_runtime.so \
