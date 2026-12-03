@@ -174,6 +174,21 @@ meson setup build -Dbionic_offsets=/path/to/bionic_offsets.h      # where a4l is
 meson setup build -Dbionic_attach=enabled                         # or: no tree is an error
 ```
 
+What a4l needs of the AOSP tree to run apps on another machine is staged into one directory:
+
+```sh
+tools/stage-runtime.sh --arch aarch64 --out runtime --prefix /usr/lib/a4l \
+    --boot-image --webview --cacerts --tar runtime-aarch64.tar.zst
+tools/stage-runtime.sh --check runtime      # the same checks, on a directory staged earlier
+```
+
+It builds nothing in the tree and first names everything the tree lacks. The directory holds
+ART (`art/`), the framework jars and a4l's two (`fw/`), the bionic side (`bionic/`), the fonts
+and the CA store Android code reads at `/system` (`system/`), and a `MANIFEST` of what it was
+staged from. `--prefix` is where the directory will be on the target; the boot image is built
+for the jars at that path. The bionic layout a4l is compiled with is written beside the
+directory, for `-Dbionic_offsets`.
+
 The two JNI libraries Soong builds (`libacl_graphics_jni.so`, `libacl_gles_jni.so`) carry a
 stamp of their sources, and a4l one of the sources it was built beside. To check a staged
 runtime against the a4l it will run with, on any machine:

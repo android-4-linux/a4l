@@ -43,7 +43,36 @@ INT="$AOSP/out/soong/.intermediates"
 
 # ACL_BIONIC_ARCH=arm64: the runtime for an arm64 host, from the tree's linux_bionic_arm64
 # outputs (bionic built for a Linux arm64 host; the tree has no Android arm64 target built).
-# a4l's shim libraries are built for it too. libdl_android, ICU and libstdc++ are not staged.
+# a4l's shim libraries are built for it too, and libstdc++ comes from an NDK as on x86-64.
+# libdl_android and ICU are not staged.
+# libstdc++.so is NOT in the AOSP tree (AOSP builds libc++_shared.so; the legacy gnustl-era
+# libstdc++.so lives only in the NDK sysroot). A few old-toolchain apps (libGDX games) still
+# DT_NEEDED it purely for the 5 C++ ABI symbols (__cxa_guard_*/__cxa_pure_virtual/std::nothrow).
+# Best-effort: take the real bionic libstdc++.so from an NDK if one is present, else skip.
+# ACL_NDK_LIBSTDCXX overrides the path outright; ACL_NDK points at an NDK root to search.
+find_ndk_libstdcxx() {  # $1 = the NDK's triple directory for the architecture staged
+  local ndk libdir cand
+  if [ -n "${ACL_NDK_LIBSTDCXX:-}" ]; then printf '%s\n' "$ACL_NDK_LIBSTDCXX"; return; fi
+  for ndk in "${ACL_NDK:-}" "$HOME"/Android/Sdk/ndk/* /opt/android-ndk-*; do
+    [ -n "$ndk" ] && [ -d "$ndk" ] || continue
+    libdir="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$1"
+    [ -d "$libdir" ] || continue
+    # any api level ships the same 5 C++ ABI symbols; take the lowest (widest compat)
+    cand="$(ls -1v "$libdir"/*/libstdc++.so 2>/dev/null | head -1)"
+    [ -n "$cand" ] && { printf '%s\n' "$cand"; return; }
+  done
+}
+stage_libstdcxx() {  # $1 = the triple directory, $2 = where the staged libraries are
+  local from
+  from="$(find_ndk_libstdcxx "$1")"
+  if [ -n "$from" ] && [ -e "$from" ]; then
+    cp -f "$from" "$2/libstdc++.so"   # NDK gnustl-era C++ ABI stub; old libGDX games NEED it
+    say "   libstdc++.so <- $from"
+  else
+    say "   libstdc++.so: no NDK found (set ACL_NDK or ACL_NDK_LIBSTDCXX) — libGDX apps stay blocked"
+  fi
+}
+
 if [ "${ACL_BIONIC_ARCH:-x86_64}" = "arm64" ]; then
   V=linux_bionic_arm64
   A_LINKER="$INT/bionic/linker/linker/$V/linker64"
@@ -102,6 +131,7 @@ if [ "${ACL_BIONIC_ARCH:-x86_64}" = "arm64" ]; then
       -mno-outline-atomics -O2 -Wl,-soname,"$so" -Wl,-z,now "${A_INC[@]}" -o "$SYS/$so" \
       "$A_CRTB_SO" "$HERE/../src/ndk/bionic/$src" "$A_CRTE_SO" "$SYS/libc.so" $extra -fuse-ld=lld
   done
+  stage_libstdcxx aarch64-linux-android "$SYS"
   if [ "$PRINT_ENV" = 1 ]; then
     echo "export ACL_BIONIC_LINKER=$OUT/linker64"
     echo "export ACL_BIONIC_SYSROOT=$SYS"
@@ -122,23 +152,6 @@ BLIBCXX="$INT/external/libcxx/libc++/android_x86_64_shared/libc++.so"
 BLIBZ="$INT/external/zlib/libz/android_x86_64_shared/libz.so"
 CRTBEGIN="$INT/bionic/libc/crtbegin_dynamic/android_x86_64/crtbegin_dynamic.o"
 CRTEND="$INT/bionic/libc/crtend_android/android_x86_64/obj/bionic/libc/arch-common/bionic/crtend.o"
-
-# libstdc++.so is NOT in the AOSP tree (AOSP builds libc++_shared.so; the legacy gnustl-era
-# libstdc++.so lives only in the NDK sysroot). A few old-toolchain apps (libGDX games) still
-# DT_NEEDED it purely for the 5 C++ ABI symbols (__cxa_guard_*/__cxa_pure_virtual/std::nothrow).
-# Best-effort: take the real bionic libstdc++.so from an NDK if one is present, else skip.
-# ACL_NDK_LIBSTDCXX overrides the path outright; ACL_NDK points at an NDK root to search.
-BLIBSTDCXX="${ACL_NDK_LIBSTDCXX:-}"
-if [ -z "$BLIBSTDCXX" ]; then
-  for ndk in "${ACL_NDK:-}" "$HOME"/Android/Sdk/ndk/* /opt/android-ndk-*; do
-    [ -n "$ndk" ] && [ -d "$ndk" ] || continue
-    libdir="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android"
-    [ -d "$libdir" ] || continue
-    # any api level ships the same 5 C++ ABI symbols; take the lowest (widest compat)
-    cand="$(ls -1v "$libdir"/*/libstdc++.so 2>/dev/null | head -1)"
-    [ -n "$cand" ] && { BLIBSTDCXX="$cand"; break; }
-  done
-fi
 
 for f in "$CLANG" "$LINKER" "$BLIBC" "$BLIBM" "$BLIBDL" "$BLIBLOG" "$LDANDROID" "$BLIBCXX" \
          "$BLIBZ" "$CRTBEGIN" "$CRTEND"; do
@@ -182,12 +195,7 @@ ICUDIR="$AOSP/out/target/product/generic_x86_64/apex/com.android.i18n/lib64"
 for icu in libandroidicu.so libicuuc.so libicui18n.so; do
   [ -f "$ICUDIR/$icu" ] && cp -f "$ICUDIR/$icu" "$SYS/$icu"
 done
-if [ -n "$BLIBSTDCXX" ] && [ -e "$BLIBSTDCXX" ]; then
-  cp -f "$BLIBSTDCXX" "$SYS/libstdc++.so"   # NDK gnustl-era C++ ABI stub; old libGDX games NEED it
-  say "   libstdc++.so <- $BLIBSTDCXX"
-else
-  say "   libstdc++.so: no NDK found (set ACL_NDK or ACL_NDK_LIBSTDCXX) — libGDX apps stay blocked"
-fi
+stage_libstdcxx x86_64-linux-android "$SYS"
 
 # 2b. a4l's libandroid.so. AOSP's is a device library (Binder, SurfaceFlinger, logd); on a host the
 # NDK API belongs to a4l, so this one is ours — compiled for bionic here rather than by meson,
