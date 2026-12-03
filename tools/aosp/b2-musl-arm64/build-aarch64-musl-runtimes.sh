@@ -12,11 +12,11 @@
 AOSP="${ACL_AOSP_ROOT:-}"
 [ -n "$AOSP" ] || { echo "$(basename "$0"): set ACL_AOSP_ROOT to a built AOSP tree" >&2; exit 1; }
 CLANG="$AOSP/prebuilts/clang/host/linux-x86/clang-r450784d"   # 14.0.6 / r450784d
-LLVM_SRC="${LLVM_SRC:-/mnt/dev/llvm-project-src}"             # git clone --branch llvmorg-14.0.6 (matches the prebuilt)
+LLVM_SRC="${LLVM_SRC:-$AOSP/../llvm-project-src}"             # git clone --branch llvmorg-14.0.6 (matches the prebuilt)
 NINJA="$AOSP/prebuilts/build-tools/linux-x86/bin/ninja"
 CMAKE="${CMAKE:-/usr/bin/cmake}"
 TRIPLE=aarch64-linux-musl
-WORK="${WORK:-/mnt/dev/b2-runtimes}"
+WORK="${WORK:-$AOSP/../b2-runtimes}"
 SYSROOT="$WORK/musl-sysroot"
 STAGE="$WORK/stage/lib64/clang/14.0.6/lib/linux"             # mirrors the clang prebuilt layout
 set -eu

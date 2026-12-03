@@ -31,8 +31,8 @@ def probe_arch(probe, aosp):
     wrapper = []
     if host != arch:
         qemu = shutil.which("qemu-aarch64-static") if arch == "arm64" else None
-        sysroot = os.environ.get("ACL_ARM64_SYSROOT", "/mnt/dev/sysroot-bullseye-arm64")
-        if not qemu or not os.path.isdir(sysroot):
-            return None, None, f"a {arch} probe on a {host} machine needs qemu-user and a sysroot"
+        sysroot = os.environ.get("ACL_ARM64_SYSROOT", "")
+        if not qemu or not sysroot or not os.path.isdir(sysroot):
+            return None, None, f"a {arch} probe on a {host} machine needs qemu-user and a sysroot (ACL_ARM64_SYSROOT)"
         wrapper = [qemu, "-L", sysroot]
     return arch, wrapper, None

@@ -11,7 +11,7 @@
 # a JNI_OnLoad through a4l's wrapped JNIEnv, and registered natives through the down-call stub.
 #
 # An arm64 probe on an x86_64 machine runs under qemu-aarch64-static with the sysroot named by
-# ACL_ARM64_SYSROOT (default /mnt/dev/sysroot-bullseye-arm64).
+# ACL_ARM64_SYSROOT. Without that variable, or without qemu, it SKIPs.
 #
 # Needs a built AOSP (bionic for the probe's architecture). SKIPs (exit 77) without one.
 #
@@ -64,9 +64,9 @@ def main() -> int:
     wrapper = []
     if host != arch:
         qemu = shutil.which("qemu-aarch64-static") if arch == "arm64" else None
-        sysroot = os.environ.get("ACL_ARM64_SYSROOT", "/mnt/dev/sysroot-bullseye-arm64")
-        if not qemu or not os.path.isdir(sysroot):
-            return skip(f"a {arch} probe on a {host} machine needs qemu-user and a sysroot")
+        sysroot = os.environ.get("ACL_ARM64_SYSROOT", "")
+        if not qemu or not sysroot or not os.path.isdir(sysroot):
+            return skip(f"a {arch} probe on a {host} machine needs qemu-user and a sysroot (ACL_ARM64_SYSROOT)")
         wrapper = [qemu, "-L", sysroot]
 
     work = tempfile.mkdtemp(prefix="a4l-ndk-boot-")

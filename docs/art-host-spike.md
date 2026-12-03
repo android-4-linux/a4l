@@ -104,7 +104,7 @@ critical path (keep it for `acl dex` inspection).
 
 ## Ground truth (this machine, checked)
 
-- `/mnt/dev/aosp` has only `frameworks` + `prebuilts`. **Missing:** `art`, `libcore`,
+- The AOSP checkout has only `frameworks` + `prebuilts`. **Missing:** `art`, `libcore`,
   `build/soong`, `build/make`, `prebuilts/clang/host`, `bionic`, `external/*`,
   `system/core` — i.e. everything needed to *build* ART.
 - No prebuilt host ART / `dalvikvm` / `dex2oat` / `libart.so` anywhere on disk or PATH.
@@ -191,7 +191,7 @@ artifacts with distinct purposes:
   by `a4l` in any real run** — throwaway once the seam is proven.
 - **Production track (version-locked):** a **release-tag** build. The lock is
   **`android-13.0.0_r84` (API 33 / Tiramisu)** — matches `plan.md`'s target API and the tag
-  already synced at `/mnt/dev/aosp`. The production host ART is built from the **full,
+  already synced in the AOSP checkout. The production host ART is built from the **full,
   coherent** platform tree at that tag (a full `repo sync`, not the partial+prune tree — the
   partial tree fought android-13's mainline/APEX entanglement; see
   scratchpad/partial-tree-adaptations.md). The `com.android.art` host apex, boot image, and

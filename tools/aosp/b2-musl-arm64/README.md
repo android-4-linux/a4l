@@ -169,8 +169,8 @@ turn-by-turn.
 
 Everything is preserved for resumption: `soong-musl-arm64.patch` (full cross-repo set), `apply.sh`
 (apply/`--revert` + runtime re-integration), `build-aarch64-musl-runtimes.sh` (rebuilds the runtimes), and
-the staged artifacts (`/mnt/dev/aarch64-musl-runtimes`, `/mnt/dev/llvm-project-src`,
-`/mnt/dev/musl-sysroot-aarch64`). The AOSP tree is reverted after each session (the Soong changes fail
+the staged artifacts beside the AOSP tree (`aarch64-musl-runtimes`, `llvm-project-src`,
+`musl-sysroot-aarch64`). The AOSP tree is reverted after each session (the Soong changes fail
 bp2build golden tests on a normal `m`). Once ART links, `tools/assemble-arm64-art.sh` (swap the
 `linux_bionic_arm64` glob → `linux_musl_arm64`) yields the single-libc `ACL_ART_HOME` that
 `a4l run --vm=art` can `dlopen` on the Pi without the two-libc SIGTRAP.
