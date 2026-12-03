@@ -5,7 +5,8 @@
 # name. A tag would also be wrong mechanically, since v1.0.1 is annotated and a shallow clone
 # of one makes git warn that the ref "is not a commit".
 #
-# This is v1.0.1 plus the Skia pin fix (wcs #133). acl reads SKIA_REF out of this commit's
+# This is v1.0.1 plus the Skia pin fix (wcs #133) and the install_headers option (wcs #134),
+# which lets a4l install nothing of wcs. acl reads SKIA_REF out of this commit's
 # scripts/build-skia.sh to key its Skia cache, so the wcs pin and the Skia pin move together
 # by construction, and CI fails if that value and third_party/skia/METADATA disagree.
 #
@@ -15,5 +16,5 @@
 [wrap-git]
 directory = wayland-cxx-scanner
 url = https://github.com/jwinarske/wayland-cxx-scanner.git
-revision = 8778c1c394170f0f48dd3205d2b4b0b3c691bf68
+revision = 1f2048ebc810cfad156bde42f0150f6361499e05
 depth = 1
