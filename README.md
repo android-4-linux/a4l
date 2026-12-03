@@ -170,9 +170,9 @@ meson setup build -Dbionic_offsets=/path/to/bionic_offsets.h      # where a4l is
 meson setup build -Dbionic_attach=enabled                         # or: no tree is an error
 ```
 
-`meson install --skip-subprojects` installs a4l alone: `bin/a4l`, and with FFmpeg
-`<libdir>/a4l/libsoundpool.so`, which a4l opens from there itself. Without the flag a
-subproject built from a wrap installs its own files too (wayland-cxx-scanner's headers).
+`meson install` installs a4l alone: `bin/a4l`, and with FFmpeg
+`<libdir>/a4l/libsoundpool.so`, which a4l opens from there itself. Nothing of a subproject
+built from a wrap is installed.
 
 ## On an ivi-shell compositor
 

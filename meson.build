@@ -205,7 +205,10 @@ if wayland_dep.found() and wl_scanner_dep.found() and wp_dep.found() and xkbcomm
       'wayland-cxx-scanner',
       required : false,
       default_options : [
-        'tests=false', 'examples=false', 'install_tool=false',
+        'tests=false', 'examples=false',
+        # Nothing of wcs is a4l's to install: not the scanner, and not the wl/ headers
+        # and wayland-cxx.pc.
+        'install_tool=false', 'install_headers=false',
         'ime_backend=text-input-v3',  # a4l selects the facade itself (src/wm/meson.build)
         'werror=false',               # an upstream warning must not fail a consumer build
       ],
