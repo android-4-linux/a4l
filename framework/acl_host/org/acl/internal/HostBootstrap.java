@@ -3920,8 +3920,11 @@ public final class HostBootstrap {
     }
 
     static void installContentProviders(android.content.Context base, String pkg) {
-        // {className, authorities, exported, grantUriPermissions} — the last two decide whether
-        // FileProvider (exported=false + grantUriPermissions=true, else it throws in attachInfo).
+        // {className, authorities, exported, grantUriPermissions, readPermission,
+        // writePermission}. exported and grantUriPermissions decide whether FileProvider
+        // starts (exported=false + grantUriPermissions=true, else it throws in attachInfo);
+        // a DocumentsProvider throws in attachInfo unless both permissions are
+        // MANAGE_DOCUMENTS.
         java.util.List<String[]> providers = new java.util.ArrayList<String[]>();
         android.content.res.XmlResourceParser xml = null;
         try {
@@ -3961,9 +3964,15 @@ public final class HostBootstrap {
                                     // Keep what the attribute gave.
                                 }
                             }
+                            // android:permission covers both; readPermission and
+                            // writePermission each override their half.
+                            final String both = xml.getAttributeValue(NS, "permission");
+                            final String read = xml.getAttributeValue(NS, "readPermission");
+                            final String write = xml.getAttributeValue(NS, "writePermission");
                             providers.add(new String[]{name, authorities,
                                     Boolean.toString(xml.getAttributeBooleanValue(NS, "exported", false)),
-                                    Boolean.toString(xml.getAttributeBooleanValue(NS, "grantUriPermissions", false))});
+                                    Boolean.toString(xml.getAttributeBooleanValue(NS, "grantUriPermissions", false)),
+                                    read != null ? read : both, write != null ? write : both});
                         }
                     } else if ("service".equals(tag)) {
                         String name = xml.getAttributeValue(NS, "name");
@@ -4051,6 +4060,8 @@ public final class HostBootstrap {
                 info.metaData = sProviderMeta.get(cls);
                 info.exported = Boolean.parseBoolean(p[2]);
                 info.grantUriPermissions = Boolean.parseBoolean(p[3]);
+                info.readPermission = p[4];
+                info.writePermission = p[5];
                 cp.attachInfo(base, info);  // → ContentProvider.onCreate()
                 // android:authorities is a ';'-separated list; register each so the resolver routes.
                 if (auth != null) {

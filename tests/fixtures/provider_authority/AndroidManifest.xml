@@ -17,5 +17,17 @@
             android:name=".Main$Files"
             android:authorities="@string/authority"
             android:exported="false" />
+        <!-- A documents provider, which starts only when the manifest protects it with
+             MANAGE_DOCUMENTS. -->
+        <provider
+            android:name=".Main$Docs"
+            android:authorities="com.acl.authres.docs"
+            android:permission="android.permission.MANAGE_DOCUMENTS"
+            android:exported="true"
+            android:grantUriPermissions="true">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
     </application>
 </manifest>
