@@ -260,29 +260,48 @@ void maybe_store_pipeline_cache(GrDirectContext* gr) {
 }
 const bool g_frame_stats = std::getenv("ACL_FRAME_STATS") != nullptr;
 
+// Where one frame's end went. acquire and present are the swapchain's own
+// (zero on the dma-buf path).
+struct FrameEnd {
+  std::chrono::steady_clock::duration replay{}, render{}, acquire{}, copy{},
+      present{};
+};
+
 // ACL_FRAME_STATS: where a frame's end goes, averaged over 120 frames: the
 // replay of the recorded frame onto the GPU canvas (CPU), the flush and the
-// wait for the GPU to finish it, and the copy into the dma-buf with its wait.
-// Called on whichever thread ends frames (the RenderThread when deferred).
-void note_frame_end(std::chrono::steady_clock::duration replay,
-                    std::chrono::steady_clock::duration render,
-                    std::chrono::steady_clock::duration copy) {
+// wait for the GPU to finish it, and the copy into the dma-buf or swapchain
+// image with its wait. On the swapchain path also the wait for a free image
+// (where a FIFO swapchain paces) and the present call. Called on whichever
+// thread ends frames (the RenderThread when deferred).
+void note_frame_end(const FrameEnd& f, bool swapchain) {
   static std::uint64_t n = 0;
-  static double replay_ms = 0, render_ms = 0, copy_ms = 0, worst_ms = 0;
+  static double replay_ms = 0, render_ms = 0, acquire_ms = 0, copy_ms = 0,
+                present_ms = 0, worst_ms = 0;
   const auto ms = [](std::chrono::steady_clock::duration d) {
     return std::chrono::duration<double, std::milli>(d).count();
   };
-  replay_ms += ms(replay);
-  render_ms += ms(render);
-  copy_ms += ms(copy);
-  worst_ms = std::max(worst_ms, ms(replay) + ms(render) + ms(copy));
+  replay_ms += ms(f.replay);
+  render_ms += ms(f.render);
+  acquire_ms += ms(f.acquire);
+  copy_ms += ms(f.copy);
+  present_ms += ms(f.present);
+  worst_ms = std::max(worst_ms, ms(f.replay) + ms(f.render) + ms(f.acquire) +
+                                    ms(f.copy) + ms(f.present));
   if (++n % 120 != 0)
     return;
-  std::fprintf(stderr,
-               "[acl.gfx] gpu-stats: 120 frames: replay %.2fms, flush+GPU "
-               "%.2fms, copy+wait %.2fms avg; worst frame end %.1fms\n",
-               replay_ms / 120, render_ms / 120, copy_ms / 120, worst_ms);
-  replay_ms = render_ms = copy_ms = worst_ms = 0;
+  if (swapchain)
+    std::fprintf(stderr,
+                 "[acl.gfx] gpu-stats: 120 frames (swapchain): replay %.2fms, "
+                 "flush+GPU %.2fms, acquire %.2fms, copy+wait %.2fms, present "
+                 "%.2fms avg; worst frame end %.1fms\n",
+                 replay_ms / 120, render_ms / 120, acquire_ms / 120,
+                 copy_ms / 120, present_ms / 120, worst_ms);
+  else
+    std::fprintf(stderr,
+                 "[acl.gfx] gpu-stats: 120 frames: replay %.2fms, flush+GPU "
+                 "%.2fms, copy+wait %.2fms avg; worst frame end %.1fms\n",
+                 replay_ms / 120, render_ms / 120, copy_ms / 120, worst_ms);
+  replay_ms = render_ms = acquire_ms = copy_ms = present_ms = worst_ms = 0;
 }
 
 #define VKD VULKAN_HPP_DEFAULT_DISPATCHER  // the one dispatcher everything uses
@@ -1349,8 +1368,10 @@ bool make_swapchain(int w, int h) {
 
 // Copy the flushed render target into the next swapchain image and present
 // it. The driver attaches the buffer to the wl_surface and commits it. False:
-// the frame was not shown.
-bool present_swapchain() {
+// the frame was not shown. Times its three parts into `f`.
+bool present_swapchain(FrameEnd& f) {
+  using Clock = std::chrono::steady_clock;
+  const Clock::time_point t0 = Clock::now();
   if ((g.swapchain == VK_NULL_HANDLE || g.sc_w != g.w || g.sc_h != g.h) &&
       !make_swapchain(g.w, g.h))
     return false;
@@ -1372,14 +1393,19 @@ bool present_swapchain() {
   VKD.vkResetFences(g.device, 1, &g.sc_fence);
   if (idx >= g.sc_images.size())
     return false;
+  const Clock::time_point t1 = Clock::now();
   if (!copy_opt_to(g.sc_images[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                    VK_IMAGE_LAYOUT_PRESENT_SRC_KHR))
     return false;
+  const Clock::time_point t2 = Clock::now();
   VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
   pi.swapchainCount = 1;
   pi.pSwapchains = &g.swapchain;
   pi.pImageIndices = &idx;
   r = locked_queue_present(g.queue, &pi);
+  f.acquire = t1 - t0;
+  f.copy = t2 - t1;
+  f.present = Clock::now() - t2;
   if (r == VK_ERROR_OUT_OF_DATE_KHR) {
     destroy_swapchain();  // remade at the next frame
     return true;
@@ -1655,16 +1681,24 @@ extern "C" void acl_graphics_present_replay_onto(void* sk_canvas);
 extern "C" bool acl_graphics_gpu_end_frame(int buffer_index, AclDmabuf* out) {
   if (out == nullptr || !g.ready || !g.opt)
     return false;
+  using Clock = std::chrono::steady_clock;
+  FrameEnd f;
   if (g_swapchain_mode) {
+    const Clock::time_point t0 = Clock::now();
     acl_graphics_present_replay_onto(g.opt->getCanvas());
+    const Clock::time_point t1 = Clock::now();
     GrBackendSurfaceMutableState toSrc(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                        g.qfam);
     g.opt->flush(GrFlushInfo{}, &toSrc);
     g.gr->submit(/*syncCpu=*/true);
+    f.replay = t1 - t0;
+    f.render = Clock::now() - t1;
     maybe_dump_frame();
     maybe_check_frame();
-    if (!present_swapchain())
+    if (!present_swapchain(f))
       return false;
+    if (g_frame_stats)
+      note_frame_end(f, /*swapchain=*/true);
     // No dma-buf: the frame is already on the surface.
     std::memset(out, 0, sizeof(*out));
     out->fd = -1;
@@ -1678,7 +1712,6 @@ extern "C" bool acl_graphics_gpu_end_frame(int buffer_index, AclDmabuf* out) {
   Target& t = g.targets[buffer_index];
   if (!t.allocated && !make_target(t, g.w, g.h))
     return false;
-  using Clock = std::chrono::steady_clock;
   const Clock::time_point t0 = Clock::now();
   acl_graphics_present_replay_onto(g.opt->getCanvas());
   const Clock::time_point t1 = Clock::now();
@@ -1692,8 +1725,12 @@ extern "C" bool acl_graphics_gpu_end_frame(int buffer_index, AclDmabuf* out) {
   const Clock::time_point t3 = Clock::now();
   if (!copy_to_dmabuf(t))
     return false;
-  if (g_frame_stats)
-    note_frame_end(t1 - t0, t2 - t1, Clock::now() - t3);
+  if (g_frame_stats) {
+    f.replay = t1 - t0;
+    f.render = t2 - t1;
+    f.copy = Clock::now() - t3;
+    note_frame_end(f, /*swapchain=*/false);
+  }
   maybe_store_pipeline_cache(g.gr.get());
   *out = t.info;
   return out->fd >= 0;
