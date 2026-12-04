@@ -6,6 +6,7 @@ package org.acl.internal;
 import android.app.ActionBar;
 import android.app.Activity;
 import android.content.ContentProvider;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -18,6 +19,8 @@ import android.provider.DocumentsContract.Root;
 import android.provider.DocumentsProvider;
 import android.text.format.Formatter;
 import android.util.Log;
+import android.provider.OpenableColumns;
+import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
@@ -27,6 +30,8 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -44,12 +49,16 @@ import java.util.concurrent.Executors;
  *
  * <p>Folders open in place and Back goes up. A file is not opened: that would need a copy of
  * it outside the provider, and a provider that keeps its files encrypted gives them out in
- * the clear. The provider is asked on a thread of this Activity's own, and the log tells
- * only how many entries a folder has, never their names.
+ * the clear. Files are added the other way: in a folder the provider lets files be made in,
+ * "Add files" asks the desktop's file chooser for them and copies each into a document the
+ * provider makes, as the Files app's copy does. The provider is asked on a thread of this
+ * Activity's own, and the log tells only how many entries a folder has and how many files
+ * were added, never their names.
  */
 public final class FilesActivity extends Activity {
     static final String CLASS = "org.acl.internal.FilesActivity";
     private static final String TAG = "acl";
+    private static final int ADD = 1;  // the menu item, and the chooser's request code
     private static final String[] FILES_APPS = {
         "com.android.documentsui", "com.google.android.documentsui"};
 
@@ -82,6 +91,8 @@ public final class FilesActivity extends Activity {
     private Uri mAsked;
     private int mLoads;  // a load's answer is used only if no later load was started
     private boolean mGone;
+    private boolean mCanAdd;  // the folder shown lets files be made in it
+    private boolean mAdding;  // the chooser is up, or chosen files are being copied
     private TextView mEmpty;
     private BaseAdapter mAdapter;
 
@@ -169,6 +180,7 @@ public final class FilesActivity extends Activity {
                 List<Level> start = null;
                 List<Entry> entries = null;
                 String failed = null;
+                boolean canAdd = false;
                 try {
                     if (path.isEmpty()) {
                         start = start();
@@ -182,12 +194,16 @@ public final class FilesActivity extends Activity {
                     } else {
                         entries = children(path.get(path.size() - 1).id);
                     }
+                    final List<Level> at = start != null ? start : path;
+                    final String here = at.get(at.size() - 1).id;
+                    canAdd = here != null && takesFiles(here);
                 } catch (RuntimeException e) {
                     failed = e.getClass().getSimpleName();
                 }
                 final List<Level> s = start;
                 final List<Entry> got = entries;
                 final String why = failed;
+                final boolean add = canAdd;
                 mMain.post(new Runnable() {
                     @Override public void run() {
                         if (mGone || load != mLoads) return;
@@ -195,6 +211,8 @@ public final class FilesActivity extends Activity {
                             mPath.clear();
                             mPath.addAll(s);
                         }
+                        mCanAdd = add;
+                        invalidateOptionsMenu();
                         show(got, why);
                     }
                 });
@@ -290,6 +308,125 @@ public final class FilesActivity extends Activity {
         return out;
     }
 
+    // Whether the provider lets files be made in folder `id`.
+    private boolean takesFiles(String id) {
+        try (Cursor c = getContentResolver().query(
+                DocumentsContract.buildDocumentUri(mAuthority, id),
+                new String[] {Document.COLUMN_MIME_TYPE, Document.COLUMN_FLAGS},
+                null, null, null)) {
+            if (c == null || !c.moveToFirst()) return false;
+            final int f = c.getColumnIndex(Document.COLUMN_FLAGS);
+            return Document.MIME_TYPE_DIR.equals(string(c, Document.COLUMN_MIME_TYPE))
+                    && f >= 0 && (c.getInt(f) & Document.FLAG_DIR_SUPPORTS_CREATE) != 0;
+        }
+    }
+
+    @Override public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(Menu.NONE, ADD, Menu.NONE, "Add files")
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS | MenuItem.SHOW_AS_ACTION_WITH_TEXT);
+        return true;
+    }
+
+    @Override public boolean onPrepareOptionsMenu(Menu menu) {
+        final MenuItem add = menu.findItem(ADD);
+        if (add != null) {
+            add.setVisible(mCanAdd);
+            add.setEnabled(mCanAdd && !mAdding);
+        }
+        return true;
+    }
+
+    // Ask the desktop's file chooser for files to add to the folder shown.
+    private void chooseFilesToAdd() {
+        if (mAdding || !mCanAdd || mPath.isEmpty()) return;
+        mAdding = true;
+        invalidateOptionsMenu();
+        final Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(Intent.createChooser(open, "Add files"), ADD);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request != ADD) return;
+        final List<Uri> chosen = new ArrayList<>();
+        if (result == RESULT_OK && data != null) {
+            if (data.getClipData() != null) {
+                for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                    final Uri u = data.getClipData().getItemAt(i).getUri();
+                    if (u != null) chosen.add(u);
+                }
+            } else if (data.getData() != null) {
+                chosen.add(data.getData());
+            }
+        }
+        if (chosen.isEmpty() || mPath.isEmpty() || mPath.get(mPath.size() - 1).id == null) {
+            mAdding = false;
+            invalidateOptionsMenu();
+            return;
+        }
+        final String folder = mPath.get(mPath.size() - 1).id;
+        mWorker.execute(new Runnable() {
+            @Override public void run() {
+                int added = 0;
+                for (Uri u : chosen) {
+                    if (Thread.currentThread().isInterrupted()) break;
+                    if (copyIn(u, folder)) added++;
+                }
+                final int n = added;
+                Log.i(TAG, "files: " + mAuthority + ", added " + n + " of " + chosen.size());
+                mMain.post(new Runnable() {
+                    @Override public void run() {
+                        if (mGone) return;
+                        mAdding = false;
+                        Toast.makeText(FilesActivity.this, n == chosen.size()
+                                ? (n == 1 ? "Added 1 file" : "Added " + n + " files")
+                                : "Added " + n + " of " + chosen.size() + " files",
+                                Toast.LENGTH_SHORT).show();
+                        load();
+                    }
+                });
+            }
+        });
+    }
+
+    // Copy the chosen file `from` into a document the provider makes in `folder`. A document
+    // that was made but not filled is deleted.
+    private boolean copyIn(Uri from, String folder) {
+        final ContentResolver cr = getContentResolver();
+        Uri made = null;
+        try {
+            String name = null;
+            try (Cursor c = cr.query(from, new String[] {OpenableColumns.DISPLAY_NAME},
+                    null, null, null)) {
+                if (c != null && c.moveToFirst()) name = c.getString(0);
+            }
+            if (name == null || name.isEmpty()) name = from.getLastPathSegment();
+            String type = cr.getType(from);
+            if (type == null) type = "application/octet-stream";
+            made = DocumentsContract.createDocument(cr,
+                    DocumentsContract.buildDocumentUri(mAuthority, folder), type, name);
+            if (made == null) return false;
+            try (InputStream in = cr.openInputStream(from);
+                 OutputStream out = cr.openOutputStream(made, "w")) {
+                if (in == null || out == null) throw new java.io.IOException("not opened");
+                final byte[] buf = new byte[64 * 1024];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            }
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "files: a file was not added (" + e.getClass().getSimpleName() + ")");
+            if (made != null) {
+                try {
+                    DocumentsContract.deleteDocument(cr, made);
+                } catch (Exception ignored) {
+                    // The provider keeps what it has.
+                }
+            }
+            return false;
+        }
+    }
+
     private static String string(Cursor c, String column) {
         final int i = c.getColumnIndex(column);
         return i >= 0 ? c.getString(i) : null;
@@ -326,6 +463,10 @@ public final class FilesActivity extends Activity {
     @Override public boolean onOptionsItemSelected(MenuItem item) {
         if (item.getItemId() == android.R.id.home) {
             up();
+            return true;
+        }
+        if (item.getItemId() == ADD) {
+            chooseFilesToAdd();
             return true;
         }
         return super.onOptionsItemSelected(item);

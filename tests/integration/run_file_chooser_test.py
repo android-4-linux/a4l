@@ -19,6 +19,7 @@
 # Usage: run_file_chooser_test.py <a4l> <android.jar> portal <acl-file-chooser-stub>
 #        run_file_chooser_test.py <a4l> <android.jar> zenity
 import json
+import re
 import glob
 import os
 import shutil
@@ -46,6 +47,10 @@ CHECKS = [
     "FILES: folder outside refused true",
     "FILES: cancelled true data false",
     "FILES: other refused true",
+    "FILES: files screen resolves true",
+    "files: org.acl.folders, depth 1: 4 entries",
+    "files: org.acl.folders, added 1 of 1",
+    "FILES: folder after adding has [a.txt, kept.txt, made.txt, readme.txt, sub/]",
     "FILES: PASS",
 ]
 # What the stand-in portal was asked, in order.
@@ -58,6 +63,7 @@ ASKED = [
     "current_name=-",
     "STUB: OpenFile 5 title=Open multiple=0 directory=0 modal=1 filters=1:image/* "
     "current_name=-",
+    "STUB: OpenFile 6 title=Add files multiple=1 directory=0 modal=1 filters=- current_name=-",
 ]
 # What the stand-in zenity was run with, in order, and the MIME table it is given.
 ZENITY_ASKED = [
@@ -67,10 +73,17 @@ ZENITY_ASKED = [
     ["--file-selection", "--title=Pick", "--multiple", "--separator=\n"],
     ["--file-selection", "--title=Choose a folder", "--directory"],
     ["--file-selection", "--title=Open", "--file-filter=image/* | *.jpg *.png"],
+    ["--file-selection", "--title=Add files", "--multiple", "--separator=\n"],
 ]
+# The Files screen's "Add files", tapped where it sits at the right of the top bar of the
+# test's 1024x640 screen. It is tapped every second and a half, from before the screen is up
+# until well after: one tap that lands is what is needed. A tap after the file is added asks
+# again and is cancelled, which the check of the chooser's calls allows.
+ADD_TAPS = ";".join(f"985,28,{ms}" for ms in range(3000, 40000, 1500))
 GLOBS2 = "50:text/plain:*.txt\n50:image/png:*.png\n50:image/jpeg:*.jpg\n50:audio/ogg:*.ogg\n"
 # The stand-in zenity: it writes down its arguments, one call a line, and answers as the
-# portal stand-in does: a file, the proposed name, two files, then a cancel (exit 1).
+# portal stand-in does: a file, the proposed name, two files, a folder, a cancel (exit 1),
+# then a file to add to the folder; it cancels after that.
 FAKE_ZENITY = """#!/usr/bin/env python3
 import json, os, sys
 d = os.environ["A4L_TEST_CHOSEN"]
@@ -89,6 +102,8 @@ elif n == 3:
     print(os.path.join(d, "a.txt") + "\\n" + os.path.join(d, "b.txt"))
 elif n == 4:
     print(os.path.join(d, "folder"))
+elif n == 6:
+    print(os.path.join(d, "a.txt"))
 else:
     sys.exit(1)
 """
@@ -183,6 +198,13 @@ def main():
             os.chmod(os.path.join(bindir, "zenity"), 0o755)
             with open(os.path.join(mimedir, "globs2"), "w", encoding="utf-8") as fh:
                 fh.write(GLOBS2)
+            # XDG_DATA_DIRS names only this MIME table, and the Vulkan loader finds its
+            # drivers there too: without them a4l has no GPU, presents nothing, and the
+            # Files screen is never drawn to be tapped.
+            for d in ("/usr/share/vulkan", "/usr/local/share/vulkan"):
+                if os.path.isdir(d):
+                    os.symlink(d, os.path.join(work, "share", "vulkan"))
+                    break
             bus_env = dict(os.environ, PATH=bindir + os.pathsep + os.environ.get("PATH", ""),
                            XDG_DATA_DIRS=os.path.join(work, "share"),
                            A4L_TEST_CHOSEN=chosen, A4L_TEST_ZENITY_LOG=zenity_log)
@@ -195,7 +217,7 @@ def main():
 
         data = os.path.join(work, "data")
         env = dict(bus_env, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
-                   ACL_PRESENT_GPU="1",
+                   ACL_PRESENT_GPU="1", ACL_TEST_MS="1", ACL_TEST_TAP=ADD_TAPS,
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=data)
         p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
@@ -204,7 +226,8 @@ def main():
         if p.returncode == SKIP:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         story = "\n".join(ln for ln in out.splitlines()
-                          if "FILES: " in ln or "HostFiles" in ln or "svc.files" in ln)
+                          if "FILES: " in ln or "HostFiles" in ln or "svc.files" in ln
+                          or "files: " in ln)
         pos = 0
         for c in CHECKS:
             at = out.find(c, pos)
@@ -218,6 +241,11 @@ def main():
                                                                           "old.txt")):
             sys.stderr.write(f"FAIL: the folder holds {sorted(os.listdir(os.path.join(chosen, 'folder')))}"
                              f", made.txt {made!r}\n")
+            return 1
+        with open(os.path.join(chosen, "folder", "a.txt"), encoding="utf-8") as fh:
+            added = fh.read()
+        if added != "first\n":
+            sys.stderr.write(f"FAIL: the added file holds {added!r}\n")
             return 1
         with open(os.path.join(chosen, "notes.txt"), encoding="utf-8") as fh:
             saved = fh.read()
@@ -233,7 +261,13 @@ def main():
             with open(zenity_log, encoding="utf-8") as fh:
                 seen = [json.loads(ln) for ln in fh]
             expected = ZENITY_ASKED
-        if seen != expected:
+        # Taps that land after the file was added ask again; each is the same call, which
+        # the stand-in portal numbers on.
+        def same_call(s):
+            return re.sub(r"^STUB: OpenFile \d+ ", "STUB: OpenFile 6 ", s) \
+                if isinstance(s, str) else s
+        if seen[:len(expected)] != expected or any(same_call(s) != expected[-1]
+                                                   for s in seen[len(expected):]):
             sys.stderr.write(f"FAIL: the {mode} chooser saw\n  "
                              + "\n  ".join(map(str, seen))
                              + "\nnot\n  " + "\n  ".join(map(str, expected)) + f"\n{story}\n")

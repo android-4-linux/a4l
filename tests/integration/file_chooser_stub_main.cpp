@@ -11,7 +11,9 @@
 //   2. SaveFile: the name the app proposed, in that directory
 //   3. OpenFile: "a.txt" and "b.txt"
 //   4. OpenFile for a directory: "folder"
-//   5. and after: cancelled
+//   5. OpenFile: cancelled
+//   6. OpenFile: "a.txt", to be added to the folder
+//   7. and after: cancelled
 // Each answer is the Response signal on the request's own path. It prints
 // each call.
 #include <sdbus-c++/sdbus-c++.h>
@@ -113,6 +115,8 @@ int main(int argc, char** argv) {
       uris.push_back("file://" + dir + "/b.txt");
     } else if (calls == 4) {
       uris.push_back("file://" + dir + "/folder");
+    } else if (calls == 6) {
+      uris.push_back("file://" + dir + "/a.txt");
     } else {
       response = 1;
     }
