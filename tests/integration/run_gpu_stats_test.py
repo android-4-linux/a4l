@@ -16,7 +16,9 @@
 #     its frames repeat; the second loads them and compiles fewer; a damaged cache, or none,
 #     costs a compile and nothing else;
 #   - ACL_GPU_DUMP alone says that it dumps every frame; with ACL_GPU_DUMP_ON it dumps one
-#     frame when the file it names exists, removes the file, and dumps nothing without it.
+#     frame when the file it names exists, removes the file, and dumps nothing without it;
+#   - where each frame's end goes is reported for the dma-buf path and, in a run with
+#     ACL_PRESENT_SWAPCHAIN, for the swapchain path with its acquire and present.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, and a render node. Exits 77
 # (skip) where any is missing.
@@ -39,6 +41,12 @@ WRITTEN = (("Canvas", (0, 255, 255)), ("eraseColor", (0, 128, 255)),
            ("setPixels", (128, 0, 255)), ("setPixel", (0, 64, 128)),
            ("copyPixelsFromBuffer", (64, 0, 128)))
 BEFORE = (16, 32, 48)
+# Where frames' ends went, on the dma-buf path and on the swapchain path.
+FRAME_END = re.compile(r"gpu-stats: 120 frames: replay [\d.]+ms, flush\+GPU [\d.]+ms, "
+                       r"copy\+wait [\d.]+ms avg")
+SWAPCHAIN_END = re.compile(r"gpu-stats: 120 frames \(swapchain\): replay [\d.]+ms, "
+                           r"flush\+GPU [\d.]+ms, acquire [\d.]+ms, copy\+wait [\d.]+ms, "
+                           r"present [\d.]+ms avg")
 STATS = re.compile(r"gfx-stats: 120 frames: (\d+) bitmap images, (\d+) copied \([\d.]+ MB\); "
                    r"since start (\d+) programs compiled \([\d.]+ KB\), (\d+) of (\d+) cache "
                    r"loads found, pipeline cache saved (\d+) times")
@@ -120,7 +128,7 @@ def main() -> int:
                 return skip(display)
         cache = os.path.join(work, "gpu-cache")
 
-        def launch(tag, cache_dir, dump_on=None):
+        def launch(tag, cache_dir, dump_on=None, extra=None):
             dump = os.path.join(work, f"{tag}.ppm")
             env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", ACL_FRAME_STATS="1", ACL_GPU_CACHE_DIR=cache_dir,
@@ -129,6 +137,7 @@ def main() -> int:
             env.pop("ACL_GPU_DUMP_ON", None)
             if dump_on is not None:
                 env["ACL_GPU_DUMP_ON"] = dump_on
+            env.update(extra or {})
             p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk,
                                 "--verify=off", "--present"],
                                env=env, capture_output=True, text=True, timeout=180)
@@ -147,6 +156,8 @@ def main() -> int:
             if tag == "first" and "every frame is read back" not in out:
                 failed.append("ACL_GPU_DUMP without ACL_GPU_DUMP_ON did not say that it dumps "
                               "every frame")
+            if tag == "first" and not FRAME_END.search(out):
+                failed.append("the dma-buf run did not say where its frames' ends went")
         run1, dump = runs["first"]
         run2, _ = runs["again"]
         if len(run1) < 2 or len(run2) < 1:
@@ -220,12 +231,21 @@ def main() -> int:
             if dump_on != asked and os.path.exists(dumped):
                 failed.append(f"{tag}: dumped a frame nobody asked for")
 
+        # The swapchain path, where the host makes one (it falls back to dma-bufs where not).
+        p, out, _ = launch("swapchain", cache, extra={"ACL_PRESENT_SWAPCHAIN": "1"})
+        swapchain = "acl-gpu: swapchain present mode" in out
+        if "GS: done" not in out:
+            failed.append(f"swapchain: the run did not finish ({p.returncode})")
+        elif swapchain and not SWAPCHAIN_END.search(out):
+            failed.append("swapchain: did not say where its frames' ends went")
+
         if failed:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n")
             return 1
         sys.stdout.write(f"OK: {copied} of {images} bitmap draws copied (the repainted one's); "
                          f"programs compiled {compiled1} then {compiled2} with {found2} found "
-                         f"in the cache\n")
+                         f"in the cache; {'swapchain' if swapchain else 'no swapchain'} run "
+                         f"reported\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
