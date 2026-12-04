@@ -703,17 +703,20 @@ bool init_device() {
   // VK_KHR_swapchain is counted only in swapchain mode, and
   // VK_EXT_queue_family_foreign only where the driver has it: a WebView's GPU
   // thread shares this device (the Vulkan forwarder in bionic_runtime.cpp) and
-  // passes its tile images as foreign-queue ones.
+  // passes its tile images as foreign-queue ones. VK_KHR_image_format_list is
+  // core from Vulkan 1.2, and a driver that reports 1.2 or later may not list
+  // it (VeriSilicon 6.4.11.p4); asking for an unlisted extension fails
+  // vkCreateDevice, so it is asked for only where listed.
   static const char* kDeviceExts[] = {
       VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
       VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
       VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
-      VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME,
       VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
       nullptr,
       nullptr,
+      nullptr,
   };
-  uint32_t ext_count = static_cast<uint32_t>(std::size(kDeviceExts)) - 2;
+  uint32_t ext_count = static_cast<uint32_t>(std::size(kDeviceExts)) - 3;
   const bool with_swapchain = want_surface && make_wl_surface();
   if (with_swapchain)
     kDeviceExts[ext_count++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
@@ -725,6 +728,8 @@ bool init_device() {
     have.resize(std::min<size_t>(have.size(), en));
     if (has_extension(have, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME))
       kDeviceExts[ext_count++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
+    if (has_extension(have, VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME))
+      kDeviceExts[ext_count++] = VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME;
   }
   static VkPhysicalDeviceSamplerYcbcrConversionFeatures kYcbcr{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
