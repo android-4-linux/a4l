@@ -1289,6 +1289,11 @@ public final class HostBootstrap {
                 return;
             }
             if (composeEmailFromIntent(intent)) return;
+            if (FilesActivity.wants(intent)) {
+                startOwnActivity(new android.content.Intent(intent)
+                        .setClassName(getPackageName(), FilesActivity.CLASS));
+                return;
+            }
             if (BrowserActivity.isWeb(intent.getData())
                     && android.content.Intent.ACTION_VIEW.equals(intent.getAction())) {
                 openWebLink(intent);
@@ -3041,6 +3046,8 @@ public final class HostBootstrap {
             final java.util.List<android.content.pm.ResolveInfo> own =
                     queryOwnActivities(intent, flags);
             if (!own.isEmpty()) return own.get(0);
+            // The Files app, asked to open a documents provider of the app's own.
+            if (FilesActivity.wants(intent)) return filesResolveInfo();
             if (intent != null && intent.getComponent() != null) return unresolved(intent, null);
             if (isEmailIntent(intent)) return emailResolveInfo();
             // A file to open or save: the desktop's file chooser.
@@ -3062,11 +3069,22 @@ public final class HostBootstrap {
             System.out.println("acl HostBootstrap: no activity on a4l takes " + said);
             return none;
         }
+        private android.content.pm.ResolveInfo filesResolveInfo() {
+            final android.content.pm.ResolveInfo ri = new android.content.pm.ResolveInfo();
+            ri.activityInfo = ownActivityInfo(FilesActivity.CLASS, null);
+            ri.activityInfo.exported = true;
+            return ri;
+        }
         @Override public java.util.List<android.content.pm.ResolveInfo> queryIntentActivities(
                 android.content.Intent intent, int flags) {
             final java.util.List<android.content.pm.ResolveInfo> own =
                     queryOwnActivities(intent, flags);
             if (!own.isEmpty()) return own;
+            if (FilesActivity.wants(intent)) {
+                java.util.List<android.content.pm.ResolveInfo> l = new java.util.ArrayList<>(1);
+                l.add(filesResolveInfo());
+                return l;
+            }
             if (intent != null && intent.getComponent() != null) return unresolved(intent, own);
             if (isWebLinkIntent(intent)) {
                 java.util.List<android.content.pm.ResolveInfo> l = new java.util.ArrayList<>(1);
@@ -5270,9 +5288,11 @@ public final class HostBootstrap {
             // attachActivityContext (not attachActivity) also sets mApplication, so getApplication()
             // is non-null before onCreate -- androidx ComponentActivity.getDefaultViewModelProvider
             // Factory() throws "activity is not yet attached to the Application instance" otherwise.
-            // An Activity of a4l's own (BrowserActivity) is not the app's: see hostApplication.
+            // An Activity of a4l's own (BrowserActivity, FilesActivity) is not the app's: see
+            // hostApplication.
             attachActivityContext(a, sAppContext,
-                    a instanceof BrowserActivity ? hostApplication() : sApplication);  // pushes record
+                    a instanceof BrowserActivity || a instanceof FilesActivity
+                            ? hostApplication() : sApplication);  // pushes record
             try { setField(android.app.Activity.class, a, "mIntent", intent); } catch (Throwable ignored) {}
             final ActivityRecord rec = sTask.peek();
             final boolean own = rec != null && rec.activity == a;
@@ -5559,6 +5579,14 @@ public final class HostBootstrap {
             sPendingCallerToken = callerToken;
             sPendingRequestCode = requestCode;
             if (routeInternal(intent)) return null;  // internal transition handled
+            // The Files app, asked to open a documents provider of the app's own: a4l's. Made
+            // whether or not it can be shown yet (before the app's first frame it cannot);
+            // launchInternalActivity tells of a launch that failed.
+            if (FilesActivity.wants(intent)) {
+                launchInternalActivity(new android.content.Intent(intent).setClassName(
+                        sAppContext.getPackageName(), FilesActivity.CLASS));
+                return null;
+            }
             sPendingCallerToken = null; sPendingRequestCode = -1;  // not launched; don't leak to the next
             // An email launch (ACTION_SENDTO mailto:, or a SEND with recipients) -> the host's default
             // mail client via the xdg Email portal. Checked before Share so an email-share isn't

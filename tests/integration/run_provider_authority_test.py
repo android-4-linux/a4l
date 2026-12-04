@@ -5,7 +5,9 @@
 # authority the string holds. The fixture's manifest gives "@string/authority"; its Activity
 # asks the ContentResolver for the type of a URI under that authority, then lists the roots
 # of a documents provider the manifest protects with MANAGE_DOCUMENTS, and exits 0 when both
-# answered. A documents provider refuses to start unless that permission reaches it.
+# answered. A documents provider refuses to start unless that permission reaches it. The
+# Activity then asks the Files app to open that provider, and a4l's Files screen must list
+# the root's folder, a file and a folder in it.
 #
 # The fixture is built with aapt2, since it has a resource table; the other fixtures are a
 # manifest and a dex.
@@ -25,7 +27,9 @@ import tempfile
 from run_notify_test import first, skip, start_weston, stop
 
 SKIP = 77
-WANT = "AUTHORITY: com.acl.authres.files type=text/x-fixture documents root=fixture"
+WANT = ("AUTHORITY: com.acl.authres.files type=text/x-fixture documents root=fixture"
+        " files app=true")
+LISTED = "files: com.acl.authres.docs, depth 1: 2 entries"
 
 
 def main():
@@ -100,9 +104,10 @@ def main():
         if p.returncode == SKIP:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         story = "\n".join(ln for ln in out.splitlines()
-                          if "AUTHORITY: " in ln or "ContentProvider" in ln)
-        if WANT not in out or p.returncode != 0:
-            sys.stderr.write(f"FAIL: exit {p.returncode}; wanted '{WANT}'\n{story}\n")
+                          if "AUTHORITY: " in ln or "ContentProvider" in ln or "files: " in ln)
+        if WANT not in out or LISTED not in out or p.returncode != 0:
+            sys.stderr.write(f"FAIL: exit {p.returncode}; wanted '{WANT}' and '{LISTED}'\n"
+                             f"{story}\n")
             return 1
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
@@ -112,7 +117,8 @@ def main():
         shutil.rmtree(work, ignore_errors=True)
 
     sys.stdout.write("OK: a provider with a string-resource authority answered under the "
-                     "string's value, and a documents provider listed its roots\n")
+                     "string's value, a documents provider listed its roots, and the Files screen "
+                     "listed its folder\n")
     return 0
 
 
