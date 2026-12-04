@@ -5,7 +5,9 @@
 // ContentResolver for the type of a URI under the authority the string holds, which reaches
 // the provider only if it was installed under that name and not under the reference to it.
 // It then lists the roots of a documents provider, which starts only if the manifest's
-// android:permission reached it.
+// android:permission reached it, and asks the Files app to open that provider, as an app
+// whose files are kept behind one does from its launcher. a4l's own Files screen lists the
+// root's folder, and the provider ends the run once it has been asked for it.
 package com.acl.authres;
 
 import android.app.Activity;
@@ -15,7 +17,10 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.database.MatrixCursor;
 import android.os.Bundle;
+import android.content.Intent;
 import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsProvider;
@@ -37,14 +42,27 @@ public class Main extends Activity {
         @Override public boolean onCreate() { return true; }
         @Override public Cursor queryRoots(String[] projection) {
             final MatrixCursor c = new MatrixCursor(new String[] {
-                    DocumentsContract.Root.COLUMN_ROOT_ID, DocumentsContract.Root.COLUMN_TITLE});
-            c.addRow(new Object[] {"r", "fixture"});
+                    DocumentsContract.Root.COLUMN_ROOT_ID, DocumentsContract.Root.COLUMN_TITLE,
+                    DocumentsContract.Root.COLUMN_DOCUMENT_ID});
+            c.addRow(new Object[] {"r", "fixture", "top"});
             return c;
         }
         @Override public Cursor queryDocument(String id, String[] projection) { return null; }
+        // The root's folder holds a file and a folder. Once it has been listed, the run ends.
         @Override public Cursor queryChildDocuments(String parent, String[] projection,
                 String sort) {
-            return null;
+            final MatrixCursor c = new MatrixCursor(new String[] {
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE});
+            if ("top".equals(parent)) {
+                c.addRow(new Object[] {"top/notes.txt", "notes.txt", "text/plain", 5L});
+                c.addRow(new Object[] {"top/sub", "sub",
+                        DocumentsContract.Document.MIME_TYPE_DIR, null});
+                new Handler(Looper.getMainLooper()).postDelayed(() -> System.exit(0), 1500);
+            }
+            return c;
         }
         @Override public ParcelFileDescriptor openDocument(String id, String mode,
                 CancellationSignal signal) {
@@ -67,7 +85,17 @@ public class Main extends Activity {
         } catch (RuntimeException e) {
             root = e.toString();
         }
-        Log.i("acl", "AUTHORITY: " + authority + " type=" + type + " documents root=" + root);
-        System.exit("text/x-fixture".equals(type) && "fixture".equals(root) ? 0 : 1);
+        final Intent files = new Intent(Intent.ACTION_VIEW,
+                DocumentsContract.buildRootsUri("com.acl.authres.docs")).setClassName(
+                "com.android.documentsui", "com.android.documentsui.files.FilesActivity");
+        final boolean filesApp = getPackageManager().resolveActivity(files, 0) != null;
+        Log.i("acl", "AUTHORITY: " + authority + " type=" + type + " documents root=" + root
+                + " files app=" + filesApp);
+        if (!"text/x-fixture".equals(type) || !"fixture".equals(root) || !filesApp) {
+            System.exit(1);
+        }
+        startActivity(files);
+        // The provider ends the run when the Files screen lists its folder.
+        new Handler(Looper.getMainLooper()).postDelayed(() -> System.exit(1), 20000);
     }
 }
