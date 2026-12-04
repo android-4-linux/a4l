@@ -5,7 +5,9 @@
     package="com.acl.authres">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
     <application android:label="Example">
-        <activity android:name=".Main" android:exported="true">
+        <!-- Its own label, a string resource: the title the Activity starts with. -->
+        <activity android:name=".Main" android:label="@string/title"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
