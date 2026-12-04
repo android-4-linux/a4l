@@ -3041,19 +3041,33 @@ public final class HostBootstrap {
             final java.util.List<android.content.pm.ResolveInfo> own =
                     queryOwnActivities(intent, flags);
             if (!own.isEmpty()) return own.get(0);
-            if (intent != null && intent.getComponent() != null) return null;
+            if (intent != null && intent.getComponent() != null) return unresolved(intent, null);
             if (isEmailIntent(intent)) return emailResolveInfo();
             // A file to open or save: the desktop's file chooser.
             if (HostFiles.pickRequest(intent) != null) return HostFiles.resolveInfo();
             // A web link has a handler too, the host's: an app that asks before it opens one
             // (and does nothing when there is none) goes on to start it.
-            return isWebLinkIntent(intent) ? webLinkResolveInfo() : null;
+            return isWebLinkIntent(intent) ? webLinkResolveInfo() : unresolved(intent, null);
+        }
+        // An app that asks whether another app can take an Intent, and gives up when none
+        // can, never calls startActivity, so nothing else says why it stopped. Each Intent is
+        // told once (its toString keeps only a data URI's scheme and host), and only the first
+        // few.
+        private static final java.util.Set<String> sUnresolved = new java.util.HashSet<>();
+        private <T> T unresolved(android.content.Intent intent, T none) {
+            final String said = String.valueOf(intent);
+            synchronized (sUnresolved) {
+                if (sUnresolved.size() >= 32 || !sUnresolved.add(said)) return none;
+            }
+            System.out.println("acl HostBootstrap: no activity on a4l takes " + said);
+            return none;
         }
         @Override public java.util.List<android.content.pm.ResolveInfo> queryIntentActivities(
                 android.content.Intent intent, int flags) {
             final java.util.List<android.content.pm.ResolveInfo> own =
                     queryOwnActivities(intent, flags);
-            if (!own.isEmpty() || (intent != null && intent.getComponent() != null)) return own;
+            if (!own.isEmpty()) return own;
+            if (intent != null && intent.getComponent() != null) return unresolved(intent, own);
             if (isWebLinkIntent(intent)) {
                 java.util.List<android.content.pm.ResolveInfo> l = new java.util.ArrayList<>(1);
                 l.add(webLinkResolveInfo());
@@ -3069,7 +3083,7 @@ public final class HostBootstrap {
                 l.add(HostFiles.resolveInfo());
                 return l;
             }
-            return java.util.Collections.emptyList();
+            return unresolved(intent, java.util.Collections.emptyList());
         }
         // The app's own activities answer an Intent that names one, or that an address in a
         // scheme of the app's own sends to one (what startActivity launches), as an installed
