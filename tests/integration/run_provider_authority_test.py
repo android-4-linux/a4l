@@ -3,8 +3,9 @@
 #
 # A content provider whose android:authorities is a string resource is reached by the
 # authority the string holds. The fixture's manifest gives "@string/authority"; its Activity
-# asks the ContentResolver for the type of a URI under that authority and exits 0 when the
-# provider answered.
+# asks the ContentResolver for the type of a URI under that authority, then lists the roots
+# of a documents provider the manifest protects with MANAGE_DOCUMENTS, and exits 0 when both
+# answered. A documents provider refuses to start unless that permission reaches it.
 #
 # The fixture is built with aapt2, since it has a resource table; the other fixtures are a
 # manifest and a dex.
@@ -24,7 +25,7 @@ import tempfile
 from run_notify_test import first, skip, start_weston, stop
 
 SKIP = 77
-WANT = "AUTHORITY: com.acl.authres.files type=text/x-fixture"
+WANT = "AUTHORITY: com.acl.authres.files type=text/x-fixture documents root=fixture"
 
 
 def main():
@@ -111,7 +112,7 @@ def main():
         shutil.rmtree(work, ignore_errors=True)
 
     sys.stdout.write("OK: a provider with a string-resource authority answered under the "
-                     "string's value\n")
+                     "string's value, and a documents provider listed its roots\n")
     return 0
 
 
