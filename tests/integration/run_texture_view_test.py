@@ -131,12 +131,13 @@ def check_frame(path):
         return tuple(px[o:o + 3])
 
     # The TextureView is where the clip's colors are; the window has a bar of its own above
-    # the app's background.
+    # the app's background. The red, green and blue quadrants between them reach all four
+    # edges of the picture; white is left out, as the bar's title is drawn near white.
     xs, ys = [], []
     for y in range(h):
         for x in range(w):
             p = at(x, y)
-            if any(near(p, q) for q in QUADRANTS):
+            if any(near(p, q) for q in QUADRANTS[:3]):
                 xs.append(x)
                 ys.append(y)
     if not xs:

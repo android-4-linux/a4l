@@ -3,4 +3,5 @@
      Provenance: original a4l test fixture. No GPL-3.0 sources. -->
 <resources>
     <string name="authority">com.acl.authres.files</string>
+    <string name="title">Fixture title</string>
 </resources>

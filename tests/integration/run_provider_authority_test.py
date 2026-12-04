@@ -28,7 +28,7 @@ from run_notify_test import first, skip, start_weston, stop
 
 SKIP = 77
 WANT = ("AUTHORITY: com.acl.authres.files type=text/x-fixture documents root=fixture"
-        " files app=true")
+        " files app=true title=Fixture title")
 LISTED = "files: com.acl.authres.docs, depth 1: 2 entries"
 
 

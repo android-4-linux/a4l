@@ -90,8 +90,9 @@ public class Main extends Activity {
                 "com.android.documentsui", "com.android.documentsui.files.FilesActivity");
         final boolean filesApp = getPackageManager().resolveActivity(files, 0) != null;
         Log.i("acl", "AUTHORITY: " + authority + " type=" + type + " documents root=" + root
-                + " files app=" + filesApp);
-        if (!"text/x-fixture".equals(type) || !"fixture".equals(root) || !filesApp) {
+                + " files app=" + filesApp + " title=" + getTitle());
+        if (!"text/x-fixture".equals(type) || !"fixture".equals(root) || !filesApp
+                || !"Fixture title".equals(String.valueOf(getTitle()))) {
             System.exit(1);
         }
         startActivity(files);

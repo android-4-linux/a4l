@@ -2679,6 +2679,11 @@ public final class HostBootstrap {
                             String name = xml.getAttributeValue(NS, "name");
                             if (name == null) continue;
                             if (theme != 0) m.put(normalizeClass(name, p), theme);
+                            final int label = xml.getAttributeResourceValue(NS, "label", 0);
+                            final String text = label != 0 ? null : xml.getAttributeValue(NS, "label");
+                            if (label != 0 || text != null)
+                                sActivityLabel.put(normalizeClass(name, p),
+                                        label != 0 ? (Object) label : text);
                             if (xml.getAttributeBooleanValue(NS, "noHistory", false))
                                 sNoHistory.add(normalizeClass(name, p));
                             final int mode = xml.getAttributeIntValue(NS, "launchMode", 0);
@@ -2695,6 +2700,33 @@ public final class HostBootstrap {
         }
         final Integer own = sActivityTheme.get(activityClass);
         return own != null ? own : sManifestAppTheme;
+    }
+
+    // Activities declared with an android:label, by class: the string resource's id, or the
+    // label itself when given as text. Filled by manifestThemeFor's manifest pass.
+    private static final java.util.Map<String, Object> sActivityLabel =
+            new java.util.HashMap<String, Object>();
+    /**
+     * The title Android gives this Activity when it starts: its own android:label, else the
+     * application's, else the class name, as ActivityInfo.loadLabel gives it.
+     */
+    static CharSequence activityTitle(String activityClass) {
+        final Object own;
+        synchronized (HostBootstrap.class) {
+            manifestThemeFor(activityClass);  // makes sure the manifest has been read
+            own = sActivityLabel.get(activityClass);
+        }
+        if (own instanceof String) return (String) own;
+        final AppContext c = sAppContext;
+        if (own instanceof Integer && c != null) {
+            try {
+                final CharSequence t = c.getResources().getText((Integer) own);
+                if (t != null) return t;
+            } catch (RuntimeException ignored) {
+            }
+        }
+        final String app = appLabel();
+        return app != null ? app : activityClass;
     }
 
     // Activities declared with an android:launchMode other than standard, by class: 1 is
@@ -4739,6 +4771,12 @@ public final class HostBootstrap {
         String actClass = a.getClass().getName();
         ai.name = actClass;
         setField(android.app.Activity.class, a, "mActivityInfo", ai);
+        // getTitle(): an app's Toolbar set as its action bar shows it.
+        try {
+            setField(android.app.Activity.class, a, "mTitle", activityTitle(actClass));
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: activity title not set: " + t);
+        }
         // Activity.getComponentName() reads mComponent; real attach() sets it. Left null, any
         // getComponentName().getClassName() NPEs — androidx NavUtils.getParentActivityName does exactly
         // this, and so does e.g. octalsuntime's ClockActivity.onCreate.
