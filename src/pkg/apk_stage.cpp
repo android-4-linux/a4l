@@ -29,10 +29,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// Unused verified copies kept besides the one in use. A rebuild-and-run loop
-// makes a new copy per build; this bounds what it leaves behind.
-constexpr std::size_t kKeepUnused = 3;
-
 std::string errno_text(const std::string& what, const std::string& path) {
   return what + " " + path + ": " + std::strerror(errno);
 }
@@ -201,6 +197,10 @@ StageResult stage_verified(const Apk& source,
 #else  // ACL_HAVE_LIBCRYPTO
 
 namespace {
+
+// Unused verified copies kept besides the one in use. A rebuild-and-run loop
+// makes a new copy per build; this bounds what it leaves behind.
+constexpr std::size_t kKeepUnused = 3;
 
 std::string sha256_hex(std::span<const std::uint8_t> data) {
   std::uint8_t md[32];

@@ -812,7 +812,9 @@ void set_bionic_tz(const std::string&) {}  // no bionic runtime here
 // inlined into callers compiled with a stack protector.
 namespace {
 
-constexpr std::size_t kPage = 4096;
+#if defined(__x86_64__)
+constexpr std::size_t kPage = 4096;  // the down-call trampolines' page
+#endif
 
 // ── Per-thread bionic thread pointer
 // ───────────────────────────────────────────────────────── A bionic TCB
@@ -3320,8 +3322,9 @@ std::uintptr_t ndk_get_fs() {
 extern "C" __attribute__((visibility("default"))) int pthread_getattr_np(
     pthread_t thread,
     pthread_attr_t* attr) {
+  // attr is never null: glibc declares it nonnull, and dereferences it.
   const std::uintptr_t cur = get_fs();
-  if (cur != 0 && attr != nullptr) {
+  if (cur != 0) {
     for (int i = 0; i < kAttachDonorPool; ++i) {
       if (g_borrower_stacks[i].donor_fs.load(std::memory_order_acquire) != cur)
         continue;
