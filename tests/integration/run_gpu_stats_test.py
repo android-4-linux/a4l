@@ -18,7 +18,9 @@
 #   - ACL_GPU_DUMP alone says that it dumps every frame; with ACL_GPU_DUMP_ON it dumps one
 #     frame when the file it names exists, removes the file, and dumps nothing without it;
 #   - where each frame's end goes is reported for the dma-buf path and, in a run with
-#     ACL_PRESENT_SWAPCHAIN, for the swapchain path with its acquire and present.
+#     ACL_PRESENT_SWAPCHAIN, for the swapchain path with its acquire and present; that run
+#     starts with an empty cache and saves the driver's pipeline cache, as the dma-buf
+#     path does.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, and a render node. Exits 77
 # (skip) where any is missing.
@@ -232,12 +234,17 @@ def main() -> int:
                 failed.append(f"{tag}: dumped a frame nobody asked for")
 
         # The swapchain path, where the host makes one (it falls back to dma-bufs where not).
-        p, out, _ = launch("swapchain", cache, extra={"ACL_PRESENT_SWAPCHAIN": "1"})
+        p, out, _ = launch("swapchain", os.path.join(work, "gpu-cache-swapchain"),
+                           extra={"ACL_PRESENT_SWAPCHAIN": "1"})
         swapchain = "acl-gpu: swapchain present mode" in out
-        if "GS: done" not in out:
+        got = stats(out)
+        if "GS: done" not in out or not got:
             failed.append(f"swapchain: the run did not finish ({p.returncode})")
         elif swapchain and not SWAPCHAIN_END.search(out):
             failed.append("swapchain: did not say where its frames' ends went")
+        elif swapchain and (got[-1][2] < 1 or got[-1][5] < 1):
+            failed.append(f"swapchain: compiled {got[-1][2]} programs and saved the pipeline "
+                          f"cache {got[-1][5]} times")
 
         if failed:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n")

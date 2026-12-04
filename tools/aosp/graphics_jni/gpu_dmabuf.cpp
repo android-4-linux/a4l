@@ -1699,6 +1699,7 @@ extern "C" bool acl_graphics_gpu_end_frame(int buffer_index, AclDmabuf* out) {
       return false;
     if (g_frame_stats)
       note_frame_end(f, /*swapchain=*/true);
+    maybe_store_pipeline_cache(g.gr.get());
     // No dma-buf: the frame is already on the surface.
     std::memset(out, 0, sizeof(*out));
     out->fd = -1;
