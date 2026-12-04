@@ -22,10 +22,16 @@ import java.nio.charset.StandardCharsets;
  * save one (CREATE_DOCUMENT, written), several (GET_CONTENT with EXTRA_ALLOW_MULTIPLE, in a
  * chooser), a folder (OPEN_DOCUMENT_TREE, listed, written to and tidied through
  * DocumentsContract), and one the user backs out of. The test's stand-in chooser answers each
- * in turn.
+ * in turn. Last, it asks the Files app to show the folder, as an app whose files are kept
+ * behind a documents provider does, and waits for a file to be added there: the test taps
+ * a4l's Files screen's "Add files", and the stand-in chooser picks the file.
  */
 public final class Main extends Activity {
     private static void log(String s) { System.out.println("FILES: " + s); }
+
+    private Uri mTree;  // the folder chosen in step 4
+    private final android.os.Handler mMain = new android.os.Handler(android.os.Looper.getMainLooper());
+    private long mWaitUntil;
 
     private void fail(Throwable t) {
         log("FAIL " + t);
@@ -74,6 +80,23 @@ public final class Main extends Activity {
         return names.toString();
     }
 
+    // Until the file added through the Files screen is in the folder.
+    private void waitForAdded() {
+        final Uri root = DocumentsContract.buildDocumentUriUsingTree(mTree,
+                DocumentsContract.getTreeDocumentId(mTree));
+        final String has = children(mTree, root);
+        if (has.contains("a.txt")) {
+            log("folder after adding has " + has);
+            log("PASS");
+            System.exit(0);
+        }
+        if (android.os.SystemClock.uptimeMillis() > mWaitUntil) {
+            log("FAIL nothing was added; the folder has " + has);
+            System.exit(1);
+        }
+        mMain.postDelayed(this::waitForAdded, 300);
+    }
+
     @Override protected void onActivityResult(int code, int result, Intent data) {
         try {
             final ContentResolver cr = getContentResolver();
@@ -112,6 +135,7 @@ public final class Main extends Activity {
                 }
                 case 4: {
                     final Uri tree = data.getData();
+                    mTree = tree;
                     cr.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION
                             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                     final Uri root = DocumentsContract.buildDocumentUriUsingTree(tree,
@@ -161,8 +185,14 @@ public final class Main extends Activity {
                         refused = true;
                     }
                     log("other refused " + refused);
-                    log("PASS");
-                    System.exit(0);
+                    final Intent files = new Intent(Intent.ACTION_VIEW, mTree).setClassName(
+                            "com.android.documentsui",
+                            "com.android.documentsui.files.FilesActivity");
+                    log("files screen resolves "
+                            + (getPackageManager().resolveActivity(files, 0) != null));
+                    startActivity(files);
+                    mWaitUntil = android.os.SystemClock.uptimeMillis() + 45000;
+                    mMain.postDelayed(this::waitForAdded, 300);
                     break;
                 default:
                     break;
