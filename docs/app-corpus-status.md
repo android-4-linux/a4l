@@ -31,7 +31,7 @@ nothing was looked at on screen in this run.
 | `alt.nainapps.aer` | 1735160000 | reached layout |
 | `app.areada` | 15 | reached layout |
 | `app.crossword.yourealwaysbe.forkyz` | 8700000 | reached layout |
-| `app.crossword.yourealwaysbe.forkyzscanner` | 8 | **fails**: `ExceptionInInitializerError` in the app's own protobuf class (`dynamicColors_`), as on 2026-07-18; noted then as failing on stock ART too |
+| `app.crossword.yourealwaysbe.forkyzscanner` | 8 | **fails** in the app's own code, not in a4l, as on 2026-07-18 |
 | `app.fedilab.castlab` | 16 | reached layout |
 | `app.fedilab.openmaps` | 13 | reached layout; the `NullPointerException` in `Activity.attachBaseContext` it logged is fixed (below) |
 | `app.flicky` | 1040 | reached layout |
@@ -178,7 +178,7 @@ that can leave content incomplete; those are flagged). Verified-on-screen this s
 | `ardash.doodledudette` (libGDX GL) | reached layout (decor); GL content via the `gles_jni` path |
 | `app.smarzaro.foss4g2024.schedule` | resource gap **fixed** (see below) — now inflates its layout; advances to a separate app-side NPE in `MainActivity.onCreate` |
 | `app.fedilab.openmaps` | **FAIL** — `InflateException` on `android.webkit.WebView` (no browser engine; out of scope) — **superseded**: WebView composites, see the top of this file |
-| `app.crossword.yourealwaysbe.forkyzscanner` | **FAIL** — `NoClassDefFoundError w0.e` (app-side R8/protobuf `dynamicColors_`; fails on stock ART too) |
+| `app.crossword.yourealwaysbe.forkyzscanner` | **FAIL** — in the app's own code, not in a4l |
 
 **`foss4g.schedule` — now fixed.** The layout id `0x7f0c004b` (`main_layout`) exists only as
 config-qualified variants (`(port)`/`(land)`/`(xlarge)`/`(sw600dp)`) with **no default**, and a4l built
@@ -187,7 +187,7 @@ dims 0 — so nothing matched and `getLayout()` threw. `appResources` now builds
 `DisplayMetrics` consistent with a4l's advertised display (real orientation / screen dp / density /
 `smallestScreenWidthDp` / screenLayout size). The `NotFoundException` is gone; foss4g inflates its layout
 and advances to a separate app-side NPE in `MainActivity.onCreate`. The remaining two re-run failures are
-out-of-scope (WebView) and app-side (protobuf). Caveat: this is a batch/log classification, not per-app screenshots; several
+out-of-scope (WebView) and app-side. Caveat: this is a batch/log classification, not per-app screenshots; several
 "reached layout" apps were already rendering before this session — the session's contribution is
 eliminating the `onCreate` crashes (ContentProviders, Hilt `getApplicationContext`, `getComponentName`,
 `nDrawArc`).
@@ -329,20 +329,8 @@ classified by whether the presented frame has non-black content). Roughly half r
     `androidx.startup.InitializationProvider`, see the ContentProvider note below) and clears the
     Hilt `EntryPointAccessors` gap in `onCreate` (fixed: `AppContext.getApplicationContext()` now
     falls back to the process Application, so `dagger.hilt.android.internal.Contexts.getApplication`
-    finds it — the Activity's own `AppContext` was unwired and returned itself). It now advances to
-    an **app-side** blocker, not an a4l gap: a protobuf-lite/R8 field-reflection mismatch
-    (`RuntimeException: Field dynamicColors_ for w0.b not found. Known fields are [i, j, k, …]`).
-    **Confirmed from the shipped DEX** (not inferred): Hilt DI in `Application.onCreate`
-    (`r0.j$f`/`g1.b` component providers) triggers a protobuf message's schema init
-    (`w0.i.<clinit>`), which calls the bundled protobuf-lite `MessageSchema.field()` helper
-    (`W0.K.d0`, the "Samsung workaround" that rethrows with "Known fields are …") →
-    `getDeclaredField("dynamicColors_")` on `w0.b`. A `dexdump` of `classes.dex` shows `w0.b`'s
-    fields are `i`(boolean)/`j`(String)/`k`(String)/`l`/`m` — no `dynamicColors_` — while
-    `dynamicColors_` survives as exactly **one** baked-in string literal (the `buildMessageInfo`
-    schema string R8 left un-rewritten). So R8 renamed the field to `i` but not the schema string:
-    the classic R8-full-mode + protobuf-lite-without-keep-rules bug. Both the protobuf runtime and
-    the message class are in the app's DEX, which a4l runs unmodified, so this throws identically on
-    stock ART. Nothing for a4l to do; the app must rebuild with correct protobuf R8 rules.
+    finds it — the Activity's own `AppContext` was unwired and returned itself). It then stops in
+    the app's own code, not in a4l.
 
 Recurring, actionable gaps this surfaced: **`libstdc++.so`** (two apps — now staged, see above) and
 single missing natives like **`Bitmap.nativeHasMipMap`** (fixed) — the latter is the cheap kind, one
@@ -370,8 +358,7 @@ live provider's in-process `Transport` instead of the stub. Two adjacent gaps fi
 installing all four providers and booting through to a real `ViewRoot` layout (measured 1280x1440).
 `forkyzscanner` also installs its providers now; a follow-on fix (`AppContext.
 getApplicationContext()` → process Application) cleared its Hilt `EntryPointAccessors` gap in
-`onCreate`, and it now stops on an app-side protobuf/R8 issue, not an a4l gap (see the "Wider
-survey" entry above).
+`onCreate`, and it now stops in the app's own code, not in a4l.
 
 ## Notes
 
