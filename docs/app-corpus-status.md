@@ -31,7 +31,7 @@ nothing was looked at on screen in this run.
 | `alt.nainapps.aer` | 1735160000 | reached layout |
 | `app.areada` | 15 | reached layout |
 | `app.crossword.yourealwaysbe.forkyz` | 8700000 | reached layout |
-| `app.crossword.yourealwaysbe.forkyzscanner` | 8 | **fails**: `ExceptionInInitializerError` in the app's own protobuf class (`dynamicColors_`), as on 2026-07-18; noted then as failing on stock ART too |
+| `app.crossword.yourealwaysbe.forkyzscanner` | 8 | **fails, app defect**: `ExceptionInInitializerError` in the app's own protobuf class (`dynamicColors_`), as on 2026-07-18; see below |
 | `app.fedilab.castlab` | 16 | reached layout |
 | `app.fedilab.openmaps` | 13 | reached layout; the `NullPointerException` in `Activity.attachBaseContext` it logged is fixed (below) |
 | `app.flicky` | 1040 | reached layout |
@@ -47,6 +47,14 @@ nothing was looked at on screen in this run.
 Against 2026-07-18: `app.smarzaro.foss4g2024.schedule` and `app.fedilab.openmaps` now reach
 layout, and `forkyzscanner` fails as it did. No app that reached layout then fails now. Two apps
 log an exception that a4l caught and went past; their content may be incomplete.
+
+`forkyzscanner` is an app defect, not an a4l one (checked 2026-12-04). Its Application's
+`onCreate` builds a protobuf-lite message, and protobuf-lite finds a message's fields by the
+names in its schema string. The APK's dex has that string, naming `dynamicColors_`, but R8 has
+renamed the message class's fields (`w0.b`, a subclass of the renamed `GeneratedMessageLite`,
+has only `i` to `m`): "Field dynamicColors_ for w0.b not found". The lookup fails the same way
+on any runtime. The usual cause is a release build without protobuf-lite's keep rule for
+message fields. The same failure shows on x86 and on the i.MX board.
 
 That exception was a4l's: `PackageManager.getResourcesForApplication` answered null, and AppCompat
 reads a `Configuration` from the answer in `attachBaseContext`. It now gives the app's own
