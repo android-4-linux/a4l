@@ -6618,21 +6618,62 @@ extern "C" void acl_vsync_set_immediate(int on) {
   g_vsync_immediate = (on != 0);
 }
 
-// ── android.graphics.Interpolator (legacy keyframe interpolator)
-// ───────────────── Skia dropped SkInterpolator; a4l keeps the first keyframe's
-// values and returns them statically (animations don't advance in a
-// single-frame render). Enough to inflate views that reference an interpolator.
+// ── android.graphics.Interpolator (keyframe interpolator) ──────────────────
+// What android.graphics.Interpolator documents: up to frameCount keyframes,
+// each a time (uptimeMillis) and valueCount values, with an optional cubic
+// Bezier blend [x1, y1, x2, y2] for the move to the next keyframe (linear
+// [0, 0, 1, 1] when none); a repeat count, which may be fractional, and a
+// mirror flag. timeToValues answers 0 NORMAL inside the key times,
+// 1 FREEZE_START before the first and 2 FREEZE_END after the last repeat, and
+// writes the values in every case. View fades its scrollbars with one, and
+// stops redrawing them when it answers FREEZE_END: a constant NORMAL kept every
+// list redrawing at every frame, its scrollbars never faded.
 struct AclInterpolator {
+  struct Key {
+    bool set = false;
+    int msec = 0;
+    std::vector<float> values;
+    float blend[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+  };
   int valueCount = 1;
-  std::vector<float> firstValues;
+  std::vector<Key> keys;
+  float repeat = 1.0f;
+  bool mirror = false;
+
+  void reset(int values, int frames) {
+    valueCount = values > 0 ? values : 1;
+    keys.assign(frames > 0 ? static_cast<size_t>(frames) : 1, Key{});
+    repeat = 1.0f;
+    mirror = false;
+  }
 };
+
+// y at x on the cubic Bezier from (0, 0) to (1, 1) through (b[0], b[1]) and
+// (b[2], b[3]); x(t) rises with t for control x in [0, 1], so bisect for t.
+float interpolator_blend(const float b[4], float x) {
+  if (b[0] == 0.0f && b[1] == 0.0f && b[2] == 1.0f && b[3] == 1.0f)
+    return x;
+  const auto bez = [](float p1, float p2, float t) {
+    const float u = 1.0f - t;
+    return 3.0f * u * u * t * p1 + 3.0f * u * t * t * p2 + t * t * t;
+  };
+  float lo = 0.0f, hi = 1.0f, t = x;
+  for (int i = 0; i < 24; ++i) {
+    t = 0.5f * (lo + hi);
+    if (bez(b[0], b[2], t) < x)
+      lo = t;
+    else
+      hi = t;
+  }
+  return bez(b[1], b[3], t);
+}
+
 jlong Interpolator_nativeConstructor(JNIEnv*,
                                      jclass,
                                      jint valueCount,
-                                     jint /*frameCount*/) {
+                                     jint frameCount) {
   auto* it = new AclInterpolator();
-  it->valueCount = valueCount > 0 ? valueCount : 1;
-  it->firstValues.assign(it->valueCount, 0.0f);
+  it->reset(valueCount, frameCount);
   return reinterpret_cast<jlong>(it);
 }
 void Interpolator_nativeDestructor(JNIEnv*, jclass, jlong p) {
@@ -6642,45 +6683,110 @@ void Interpolator_nativeReset(JNIEnv*,
                               jclass,
                               jlong p,
                               jint valueCount,
-                              jint /*frameCount*/) {
-  if (auto* it = reinterpret_cast<AclInterpolator*>(p)) {
-    it->valueCount = valueCount > 0 ? valueCount : 1;
-    it->firstValues.assign(it->valueCount, 0.0f);
-  }
+                              jint frameCount) {
+  if (auto* it = reinterpret_cast<AclInterpolator*>(p))
+    it->reset(valueCount, frameCount);
 }
 void Interpolator_nativeSetKeyFrame(JNIEnv* env,
                                     jclass,
                                     jlong p,
                                     jint index,
-                                    jint /*msec*/,
+                                    jint msec,
                                     jfloatArray values,
-                                    jfloatArray /*blend*/) {
+                                    jfloatArray blend) {
   auto* it = reinterpret_cast<AclInterpolator*>(p);
-  if (it != nullptr && index == 0 && values != nullptr) {
-    const jsize n = env->GetArrayLength(values);
-    it->firstValues.resize(n);
-    env->GetFloatArrayRegion(values, 0, n, it->firstValues.data());
-  }
+  if (it == nullptr || values == nullptr || index < 0 ||
+      static_cast<size_t>(index) >= it->keys.size())
+    return;
+  AclInterpolator::Key& k = it->keys[static_cast<size_t>(index)];
+  k.set = true;
+  k.msec = msec;
+  const jsize n = std::min<jsize>(env->GetArrayLength(values), it->valueCount);
+  k.values.assign(static_cast<size_t>(n > 0 ? n : 0), 0.0f);
+  if (n > 0)
+    env->GetFloatArrayRegion(values, 0, n, k.values.data());
+  const float linear[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+  std::copy(linear, linear + 4, k.blend);
+  if (blend != nullptr && env->GetArrayLength(blend) >= 4)
+    env->GetFloatArrayRegion(blend, 0, 4, k.blend);
 }
 void Interpolator_nativeSetRepeatMirror(JNIEnv*,
                                         jclass,
-                                        jlong,
-                                        jfloat,
-                                        jboolean) {}
+                                        jlong p,
+                                        jfloat repeatCount,
+                                        jboolean mirror) {
+  if (auto* it = reinterpret_cast<AclInterpolator*>(p)) {
+    it->repeat = repeatCount >= 0.0f ? repeatCount : 0.0f;
+    it->mirror = mirror != JNI_FALSE;
+  }
+}
 jint Interpolator_nativeTimeToValues(JNIEnv* env,
                                      jclass,
                                      jlong p,
-                                     jint /*msec*/,
+                                     jint msec,
                                      jfloatArray values) {
   auto* it = reinterpret_cast<AclInterpolator*>(p);
-  if (it != nullptr && values != nullptr && !it->firstValues.empty()) {
-    const jsize n = env->GetArrayLength(values);
-    const jsize cnt = n < static_cast<jsize>(it->firstValues.size())
-                          ? n
-                          : static_cast<jsize>(it->firstValues.size());
-    env->SetFloatArrayRegion(values, 0, cnt, it->firstValues.data());
+  if (it == nullptr)
+    return 0;
+  std::vector<const AclInterpolator::Key*> k;
+  for (const auto& key : it->keys)
+    if (key.set)
+      k.push_back(&key);
+  if (k.empty())
+    return 0;  // nothing to interpolate; the values are left as they are
+  std::vector<float> out(static_cast<size_t>(it->valueCount), 0.0f);
+  const auto take = [&](const AclInterpolator::Key& a) {
+    for (size_t i = 0; i < out.size() && i < a.values.size(); ++i)
+      out[i] = a.values[i];
+  };
+  jint result = 0;
+  const int first = k.front()->msec;
+  const int last = k.back()->msec;
+  const double dur = static_cast<double>(last) - first;
+  if (msec < first) {
+    take(*k.front());
+    result = 1;
+  } else if (k.size() == 1 || dur <= 0.0) {
+    take(*k.back());
+    result = msec > last ? 2 : 0;
+  } else {
+    // Where msec falls in the run of repeats, folded back into one pass over
+    // the keys (reversed on odd passes when mirrored).
+    const double total = dur * it->repeat;
+    double off = static_cast<double>(msec) - first;
+    if (off > total) {
+      off = total;
+      result = 2;
+    }
+    double pass = std::floor(off / dur);
+    double within = off - pass * dur;
+    if (pass > 0.0 && within == 0.0 && off == total) {
+      pass -= 1.0;  // the end of a pass, not the start of the next
+      within = dur;
+    }
+    if (it->mirror && std::fmod(pass, 2.0) == 1.0)
+      within = dur - within;
+    const double at = first + within;
+    size_t i = 0;
+    while (i + 2 < k.size() && at >= k[i + 1]->msec)
+      ++i;
+    const AclInterpolator::Key& a = *k[i];
+    const AclInterpolator::Key& b = *k[i + 1];
+    const double span = static_cast<double>(b.msec) - a.msec;
+    float f = span > 0.0 ? static_cast<float>((at - a.msec) / span) : 1.0f;
+    f = interpolator_blend(a.blend, std::clamp(f, 0.0f, 1.0f));
+    for (size_t v = 0; v < out.size(); ++v) {
+      const float va = v < a.values.size() ? a.values[v] : 0.0f;
+      const float vb = v < b.values.size() ? b.values[v] : 0.0f;
+      out[v] = va + (vb - va) * f;
+    }
   }
-  return 0;  // NORMAL
+  if (values != nullptr) {
+    const jsize n = std::min<jsize>(env->GetArrayLength(values),
+                                    static_cast<jsize>(out.size()));
+    env->SetFloatArrayRegion(values, 0, n, out.data());
+  }
+  return result;
 }
 
 // com.android.internal.util.VirtualRefBasePtr — the tiny ref-counting wrapper
