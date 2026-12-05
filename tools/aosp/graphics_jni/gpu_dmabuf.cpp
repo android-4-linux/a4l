@@ -426,6 +426,9 @@ struct Gpu {
   const char* const* device_exts = nullptr;
   uint32_t device_ext_count = 0;
   VkPhysicalDeviceFeatures2* features2 = nullptr;
+  // VK_EXT_image_drm_format_modifier is enabled: the dma-buf export and the
+  // decoder frame import need it (init_device says when it is not).
+  bool modifiers = false;
   VkImageUsageFlags usage = 0;
   Target targets[kBuffers];  // ping-pong dma-buf images (copy destinations)
   sk_sp<GrDirectContext> gr;
@@ -494,6 +497,8 @@ using CreateWaylandSurfaceFn = VkResult (*)(VkInstance,
 // hands out an fd for it, but lists only the opaque fd, and a compositor shows
 // its buffers scrambled; its own WSI presents correctly. Needs g.phys.
 bool dmabuf_export_stated() {
+  if (!g.modifiers)
+    return false;  // no modifier-tiled image to export
   if (VKD.vkGetPhysicalDeviceImageFormatProperties2 == nullptr)
     return true;  // nothing to ask: keep the dma-buf path
   constexpr VkFormatFeatureFlags need = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
@@ -684,6 +689,24 @@ bool init_device() {
     }
   if (g.qfam == UINT32_MAX)
     return false;
+  uint32_t dn = 0;
+  VKD.vkEnumerateDeviceExtensionProperties(g.phys, nullptr, &dn, nullptr);
+  std::vector<VkExtensionProperties> have(dn);
+  VKD.vkEnumerateDeviceExtensionProperties(g.phys, nullptr, &dn, have.data());
+  have.resize(std::min<size_t>(have.size(), dn));
+  // VK_EXT_image_drm_format_modifier needs VK_KHR_image_format_list, which is
+  // core only from Vulkan 1.2; this instance is 1.1, so the driver has to list
+  // both. VeriSilicon 6.4.11.p4 reports 1.3 and lists only the first: there
+  // a4l goes without modifiers rather than enable an extension whose
+  // dependency is missing. That leaves the swapchain to present with, and
+  // decoder frames are copied rather than imported.
+  g.modifiers =
+      has_extension(have, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME) &&
+      has_extension(have, VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME);
+  if (!g.modifiers)
+    std::fprintf(stderr,
+                 "acl-gpu: no VK_EXT_image_drm_format_modifier with "
+                 "VK_KHR_image_format_list; no dma-buf export or import\n");
   if (want_surface && g_wl_fallback_only) {
     if (dmabuf_export_stated())
       want_surface = false;
@@ -703,33 +726,27 @@ bool init_device() {
   // VK_KHR_swapchain is counted only in swapchain mode, and
   // VK_EXT_queue_family_foreign only where the driver has it: a WebView's GPU
   // thread shares this device (the Vulkan forwarder in bionic_runtime.cpp) and
-  // passes its tile images as foreign-queue ones. VK_KHR_image_format_list is
-  // core from Vulkan 1.2, and a driver that reports 1.2 or later may not list
-  // it (VeriSilicon 6.4.11.p4); asking for an unlisted extension fails
-  // vkCreateDevice, so it is asked for only where listed.
+  // passes its tile images as foreign-queue ones. The modifier extension and
+  // VK_KHR_image_format_list go in together, where g.modifiers says both are
+  // listed.
   static const char* kDeviceExts[] = {
       VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
       VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
-      VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
       VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
       nullptr,
       nullptr,
       nullptr,
+      nullptr,
   };
-  uint32_t ext_count = static_cast<uint32_t>(std::size(kDeviceExts)) - 3;
+  uint32_t ext_count = static_cast<uint32_t>(std::size(kDeviceExts)) - 4;
   const bool with_swapchain = want_surface && make_wl_surface();
   if (with_swapchain)
     kDeviceExts[ext_count++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
-  {
-    uint32_t en = 0;
-    VKD.vkEnumerateDeviceExtensionProperties(g.phys, nullptr, &en, nullptr);
-    std::vector<VkExtensionProperties> have(en);
-    VKD.vkEnumerateDeviceExtensionProperties(g.phys, nullptr, &en, have.data());
-    have.resize(std::min<size_t>(have.size(), en));
-    if (has_extension(have, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME))
-      kDeviceExts[ext_count++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
-    if (has_extension(have, VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME))
-      kDeviceExts[ext_count++] = VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME;
+  if (has_extension(have, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME))
+    kDeviceExts[ext_count++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
+  if (g.modifiers) {
+    kDeviceExts[ext_count++] = VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME;
+    kDeviceExts[ext_count++] = VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME;
   }
   static VkPhysicalDeviceSamplerYcbcrConversionFeatures kYcbcr{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
@@ -820,6 +837,8 @@ struct ModifierScan {
 // `allowed` empty means the compositor did not say, and everything passes.
 ModifierScan scan_modifiers(VkFormat format,
                             const std::vector<uint64_t>& allowed) {
+  if (!g.modifiers)
+    return {};
   VkDrmFormatModifierPropertiesListEXT list{
       VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT};
   VkFormatProperties2 fp2{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &list};
@@ -1141,12 +1160,13 @@ bool ensure_ready(int w, int h) {
     }
     return VKD.vkGetInstanceProcAddr(inst, name);
   };
-  // Skia is told of one device extension, the DRM format modifier one: it
-  // wraps an image made with a modifier (an imported decoder frame) only
-  // when it knows the device has it.
+  // Skia is told of one device extension, the DRM format modifier one, where
+  // it is enabled: it wraps an image made with a modifier (an imported decoder
+  // frame) only when it knows the device has it.
   static const char* const kSkiaDeviceExts[] = {
       VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME};
-  g.ext.init(gp, g.instance, g.phys, 0, nullptr, 1, kSkiaDeviceExts);
+  g.ext.init(gp, g.instance, g.phys, 0, nullptr, g.modifiers ? 1 : 0,
+             kSkiaDeviceExts);
   GrVkBackendContext bc{};
   bc.fInstance = g.instance;
   bc.fPhysicalDevice = g.phys;
@@ -1825,6 +1845,8 @@ constexpr VkImageUsageFlags kImportUsage = VK_IMAGE_USAGE_SAMPLED_BIT |
 // Import a buffer: a VkImage of `key`'s format and planes over memory
 // imported from its dma-buf. Null if the driver refuses.
 std::shared_ptr<Import> make_import(const ImportKey& key, int fd) {
+  if (!g.modifiers)
+    return nullptr;
   VkSubresourceLayout planes[2]{};
   for (uint32_t i = 0; i < key.plane_count && i < 2; ++i) {
     planes[i].offset = key.offset[i];
@@ -1993,6 +2015,8 @@ sk_sp<SkImage> wrap_import(GrDirectContext* ctx,
 // plane, NV12's too, and lays NV12 out in two all the same; make_import
 // checks the layout it makes.
 VkFormatFeatureFlags nv12_features(uint64_t modifier) {
+  if (!g.modifiers)
+    return 0;
   static std::mutex mu;
   static std::vector<std::pair<uint64_t, VkFormatFeatureFlags>> known;
   std::lock_guard<std::mutex> lk(mu);
