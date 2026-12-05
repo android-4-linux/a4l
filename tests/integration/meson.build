@@ -974,6 +974,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # android.graphics.Interpolator: keyframes, repeats, blends, and the FREEZE_END that ends
+    # a scrollbar fade, without which a still list is drawn at every frame. Needs host ART;
+    # SKIPs otherwise, which includes CI.
+    test(
+      'interpolator',
+      py3,
+      args : [files('run_interpolator_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # ACL_SLOW_MAIN: a main-thread message that runs long is logged by what it is, one that
     # does not is not. Needs host ART; SKIPs otherwise, which includes CI.
     test(
