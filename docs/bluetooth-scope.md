@@ -115,7 +115,9 @@ fires the `ServiceListener` immediately.
     `SetDiscoveryFilter {Transport: le, DuplicateData: true}`. Each `Device1` that appears or
     whose `RSSI`, `ManufacturerData` or `ServiceData` changes is one scan result. BlueZ gives
     the fields of an advertisement and not its bytes, so the bytes of `ScanRecord` are written
-    out again from the fields; flags and anything BlueZ does not report are not in them.
+    out again from the fields: `AdvertisingFlags`, `UUIDs`, `Name`, `TxPower`, `Appearance`,
+    `ServiceData`, `ManufacturerData`, and what `AdvertisingData` holds where the daemon has
+    it (its experimental mode). The order of the fields is not the device's.
     Filters are matched in a4l. Settings are accepted and not applied.
   - *GATT client:* `connectGatt` is `Device1.Connect`; the link's state follows `Connected`
     and `ServicesResolved`. BlueZ discovers services itself, and `discoverServices` reports

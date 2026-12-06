@@ -70,6 +70,11 @@ struct LeAdvert {
   std::vector<std::string> uuids;  // service UUIDs, 128-bit strings
   std::vector<std::pair<std::uint16_t, std::vector<std::uint8_t>>> manufacturer;
   std::vector<std::pair<std::string, std::vector<std::uint8_t>>> service_data;
+  int flags = -1;       // the Flags field (AD type 0x01), or -1 if not reported
+  int appearance = -1;  // the Appearance field (0x19), or -1
+  // Fields BlueZ passes on unparsed (Device1.AdvertisingData, which a daemon
+  // offers in its experimental mode): AD type and data.
+  std::vector<std::pair<std::uint8_t, std::vector<std::uint8_t>>> other;
 };
 
 // One attribute of a connected device's GATT database: a BlueZ GattService1,

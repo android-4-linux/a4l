@@ -183,6 +183,17 @@ std::optional<LeAdvert> advert_of(const PropMap& p) {
       for (const auto& [uuid, v] :
            it->second.get<std::map<std::string, sdbus::Variant>>())
         a.service_data.emplace_back(uuid, v.get<std::vector<std::uint8_t>>());
+    if (auto it = p.find("AdvertisingFlags"); it != p.end()) {
+      const auto f = it->second.get<std::vector<std::uint8_t>>();
+      if (!f.empty())
+        a.flags = f[0];
+    }
+    if (auto it = p.find("Appearance"); it != p.end())
+      a.appearance = it->second.get<std::uint16_t>();
+    if (auto it = p.find("AdvertisingData"); it != p.end())
+      for (const auto& [type, v] :
+           it->second.get<std::map<std::uint8_t, sdbus::Variant>>())
+        a.other.emplace_back(type, v.get<std::vector<std::uint8_t>>());
   } catch (...) {
     return std::nullopt;  // a property of a type BlueZ does not document
   }
@@ -719,7 +730,8 @@ class BlueZBackend : public IBtBackend {
       report_link(path);
     if (scanning &&
         (changed.count("RSSI") != 0 || changed.count("ManufacturerData") != 0 ||
-         changed.count("ServiceData") != 0))
+         changed.count("ServiceData") != 0 ||
+         changed.count("AdvertisingData") != 0))
       report_advert(path);
   }
 
