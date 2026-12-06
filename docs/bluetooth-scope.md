@@ -126,6 +126,10 @@ fires the `ServiceListener` immediately.
     and `ServicesResolved`. BlueZ discovers services itself, and `discoverServices` reports
     its `GattService1` / `GattCharacteristic1` / `GattDescriptor1` objects once resolved.
     Reads and writes are `ReadValue` / `WriteValue` (`type` request or command).
+    A link that goes reports why in `onConnectionStateChange`, as Android does: success
+    after `disconnect()`, else the reason of `Device1.Disconnected` (8 timeout, 19 the
+    remote end, 22 this host, 5 authentication), or `GATT_ERROR` (133) from a BlueZ that
+    does not send that signal.
     Notifications: BlueZ hides the client configuration descriptor (0x2902) and writes it
     itself in `StartNotify` / `StopNotify`, so a4l puts one in each characteristic that
     notifies or indicates and maps a write to it onto those calls; a changed `Value` of a

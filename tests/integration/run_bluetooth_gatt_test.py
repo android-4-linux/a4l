@@ -33,11 +33,12 @@ from run_app_service_test import first, skip, start_weston
 SKIP = 77
 STEPS = ("found", "scan", "batch", "first", "opportunistic", "lost", "connect", "discover",
          "read", "write", "descriptor", "refused", "notify", "mtu", "reliable", "bond",
-         "disconnect")
+         "disconnect", "dropped")
 ASKED = ("SetDiscoveryFilter DuplicateData=1 Transport=le", "StartDiscovery", "StopDiscovery",
          "Connect", "ReadValue level", "WriteValue 1 2 3 type=request",
          "WriteValue 7 8 type=reliable", "StartNotify",
-         "RegisterAgent KeyboardDisplay", "Pair", "Disconnect")
+         "RegisterAgent KeyboardDisplay", "Pair", "Disconnect",
+         "Connect, to be dropped")
 # What the daemon logs of the pairing, by what was answered.
 PAIRED = {"accept": "pairing confirmed", "reject": "pairing refused org.bluez.Error.Rejected",
           "dialog": "Pair"}
@@ -161,6 +162,7 @@ def main() -> int:
             want = list(ASKED) + [PAIRED[mode]]
             if mode == "dialog":
                 want.remove("Disconnect")
+                want.remove("Connect, to be dropped")
             failed = [line.split("BTGATT: ", 1)[1] for line in out.splitlines()
                       if "BTGATT: " in line and " FAIL " in line]
             failed += [f"{s}: not logged" for s in steps if f"BTGATT: {s} ok" not in out

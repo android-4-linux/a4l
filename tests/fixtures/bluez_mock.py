@@ -278,12 +278,29 @@ class Device(Obj):
                 {dbus.Byte(0x24): ay([0x17, 0x2F]), dbus.Byte(0x01): ay([0x06])},
                 signature="yv")})
         self.bus, self.root, self.agents, self.gatt = bus, root, agents, []
+        self.drops = False
 
+    # Connected to again after a Disconnect, the device ends the link itself, and the
+    # daemon says why just before the link goes.
     @dbus.service.method("org.bluez.Device1")
     def Connect(self):
-        say("Connect")
         self.set("Connected", dbus.Boolean(True))
+        if self.drops:
+            self.drops = False
+            say("Connect, to be dropped")
+            GLib.timeout_add(300, self.drop)
+            return
+        say("Connect")
         GLib.timeout_add(200, self.resolve)
+
+    def drop(self):
+        self.Disconnected("org.bluez.Reason.Remote", "Connection terminated by remote user")
+        self.set("Connected", dbus.Boolean(False))
+        return False
+
+    @dbus.service.signal("org.bluez.Device1", signature="ss")
+    def Disconnected(self, reason, message):
+        pass
 
     def resolve(self):
         if not self.gatt:
@@ -331,6 +348,7 @@ class Device(Obj):
     @dbus.service.method("org.bluez.Device1")
     def Disconnect(self):
         say("Disconnect")
+        self.drops = True
         self.set("ServicesResolved", dbus.Boolean(False))
         self.set("Connected", dbus.Boolean(False))
 

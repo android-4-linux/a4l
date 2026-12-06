@@ -348,14 +348,17 @@ void le_advert(const LeAdvert& a) {
   e->PopLocalFrame(nullptr);
 }
 
-void le_link(const std::string& address, bool connected, bool resolved) {
+void le_link(const std::string& address,
+             bool connected,
+             bool resolved,
+             int reason) {
   JNIEnv* e = event_env();
   if (e == nullptr || g_on_link == nullptr)
     return;
   jstring a = e->NewStringUTF(address.c_str());
-  e->CallStaticVoidMethod(g_bridge_cls, g_on_link, a,
-                          connected ? JNI_TRUE : JNI_FALSE,
-                          resolved ? JNI_TRUE : JNI_FALSE);
+  e->CallStaticVoidMethod(
+      g_bridge_cls, g_on_link, a, connected ? JNI_TRUE : JNI_FALSE,
+      resolved ? JNI_TRUE : JNI_FALSE, static_cast<jint>(reason));
   finish_event(e);
   e->DeleteLocalRef(a);
 }
@@ -878,7 +881,7 @@ void register_bt_natives(JNIEnv* env) {
       "(Ljava/lang/String;Ljava/lang/String;IIZ[Ljava/lang/String;[I[[B"
       "[Ljava/lang/String;[[BII[I[[B)V");
   g_on_link =
-      env->GetStaticMethodID(cls, "onGattLink", "(Ljava/lang/String;ZZ)V");
+      env->GetStaticMethodID(cls, "onGattLink", "(Ljava/lang/String;ZZI)V");
   g_on_connect_failed = env->GetStaticMethodID(cls, "onGattConnectFailed",
                                                "(Ljava/lang/String;)V");
   g_on_read = env->GetStaticMethodID(cls, "onGattRead", "(JI[B)V");
@@ -905,8 +908,9 @@ void register_bt_natives(JNIEnv* env) {
     le.advert = [](const LeAdvert& a) {
       events().post([a] { le_advert(a); }, true);
     };
-    le.link = [](const std::string& address, bool connected, bool resolved) {
-      events().post([=] { le_link(address, connected, resolved); });
+    le.link = [](const std::string& address, bool connected, bool resolved,
+                 int reason) {
+      events().post([=] { le_link(address, connected, resolved, reason); });
     };
     le.connect_failed = [](const std::string& address) {
       events().post([=] { le_connect_failed(address); });

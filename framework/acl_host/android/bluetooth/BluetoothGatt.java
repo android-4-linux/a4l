@@ -80,10 +80,14 @@ public final class BluetoothGatt implements BluetoothProfile {
     // The writes of a reliable-write transaction under way (characteristic, path, value), or
     // null when none is.
     private List<Object[]> mReliable;
+    // disconnect() was called on the link that is up: its going is then no error.
+    private boolean mAskedDisconnect;
+    // The status Android gives a link that went for a reason the stack does not name.
+    private static final int GATT_ERROR = 0x85;
 
     private final BluetoothBridge.GattListener mListener = new BluetoothBridge.GattListener() {
-        @Override public void onLink(boolean connected, boolean resolved) {
-            linkChanged(connected, resolved);
+        @Override public void onLink(boolean connected, boolean resolved, int reason) {
+            linkChanged(connected, resolved, reason);
         }
         @Override public void onConnectFailed() { connectFailed(); }
         @Override public void onChanged(String path, byte[] value) { changed(path, value); }
@@ -106,9 +110,10 @@ public final class BluetoothGatt implements BluetoothProfile {
         });
     }
 
-    private synchronized void linkChanged(boolean connected, boolean resolved) {
+    private synchronized void linkChanged(boolean connected, boolean resolved, int reason) {
         if (mClosed) return;
         if (connected && mState != BluetoothProfile.STATE_CONNECTED) {
+            mAskedDisconnect = false;
             mState = BluetoothProfile.STATE_CONNECTED;
             reportState(GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED);
         } else if (!connected && mState == BluetoothProfile.STATE_CONNECTED) {
@@ -117,7 +122,13 @@ public final class BluetoothGatt implements BluetoothProfile {
             mReliable = null;
             mDiscoverPending = false;
             mConfigured.clear();
-            reportState(GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED);
+            // As Android: success for a link the app closed, and for one that went by
+            // itself why it went, which an app reads to decide whether to connect again.
+            // GATT_ERROR where the daemon does not say.
+            final int status = mAskedDisconnect ? GATT_SUCCESS
+                    : reason != 0 ? reason : GATT_ERROR;
+            mAskedDisconnect = false;
+            reportState(status, BluetoothProfile.STATE_DISCONNECTED);
         }
         mResolved = connected && resolved;
         if (mResolved && mDiscoverPending) {
@@ -159,6 +170,7 @@ public final class BluetoothGatt implements BluetoothProfile {
 
     public synchronized void disconnect() {
         if (mClosed || mState == BluetoothProfile.STATE_DISCONNECTED) return;
+        mAskedDisconnect = true;
         BluetoothBridge.gattDisconnect(mDevice.getAddress());
     }
 

@@ -361,7 +361,9 @@ public final class BluetoothBridge {
 
     /** Told of one device's link and notifications while registered. On the event thread. */
     public interface GattListener {
-        void onLink(boolean connected, boolean resolved);
+        // `reason`: why a link went, as BluetoothGattCallback's status, or 0 where the
+        // daemon did not say.
+        void onLink(boolean connected, boolean resolved, int reason);
         void onConnectFailed();
         void onChanged(String path, byte[] value);
     }
@@ -380,9 +382,10 @@ public final class BluetoothBridge {
         return ls.isEmpty();
     }
 
-    static void onGattLink(String address, boolean connected, boolean resolved) {
+    static void onGattLink(String address, boolean connected, boolean resolved,
+            int reason) {
         final java.util.List<GattListener> ls = sGattListeners.get(address);
-        if (ls != null) for (GattListener l : ls) l.onLink(connected, resolved);
+        if (ls != null) for (GattListener l : ls) l.onLink(connected, resolved, reason);
         // A GATT server is told of every device's link, whichever side made it.
         for (ServerListener l : sServers) l.onLink(address, connected);
     }
