@@ -25,9 +25,11 @@ import org.acl.internal.BluetoothBridge;
  *     writes it itself when notifications are turned on. One is put in each characteristic
  *     that notifies or indicates, and a write to it turns notifications on or off, so an app
  *     that enables notifications the Android way gets them.
- * <li>The MTU and the PHY are the daemon's: requestMtu reports the MTU it negotiated, and the
- *     PHY is reported as LE 1M. Connection priority is accepted and not applied. Reliable
- *     writes are not offered.
+ * <li>The MTU and the PHY are the daemon's: requestMtu reports the MTU it negotiated, and
+ *     the PHY calls answer that they are not supported. Connection priority is accepted and
+ *     not applied.
+ * <li>A reliable-write transaction is kept here and sent when it is executed, one reliable
+ *     write to a characteristic (see beginReliableWrite).
  * </ul>
  * Callbacks come on the Handler connectGatt was given, or on one thread kept for them.
  */
@@ -75,6 +77,9 @@ public final class BluetoothGatt implements BluetoothProfile {
     // daemon is notifying for (a write to the client configuration descriptor).
     private final java.util.Set<BluetoothGattCharacteristic> mWanted = new java.util.HashSet<>();
     private final Map<BluetoothGattCharacteristic, byte[]> mConfigured = new HashMap<>();
+    // The writes of a reliable-write transaction under way (characteristic, path, value), or
+    // null when none is.
+    private List<Object[]> mReliable;
 
     private final BluetoothBridge.GattListener mListener = new BluetoothBridge.GattListener() {
         @Override public void onLink(boolean connected, boolean resolved) {
@@ -109,6 +114,7 @@ public final class BluetoothGatt implements BluetoothProfile {
         } else if (!connected && mState == BluetoothProfile.STATE_CONNECTED) {
             mState = BluetoothProfile.STATE_DISCONNECTED;
             mBusy = false;
+            mReliable = null;
             mDiscoverPending = false;
             mConfigured.clear();
             reportState(GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED);
@@ -291,8 +297,20 @@ public final class BluetoothGatt implements BluetoothProfile {
             return BluetoothStatusCodes.ERROR_GATT_WRITE_NOT_ALLOWED;
         }
         if (mBusy) return BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY;
+        if (mReliable != null) {
+            // Held until executeReliableWrite; the device has not seen it, and Android would
+            // by now have had it echo the value back.
+            mReliable.add(new Object[] {c, path, value.clone()});
+            post(new Runnable() {
+                @Override public void run() {
+                    mCallback.onCharacteristicWrite(BluetoothGatt.this, c, GATT_SUCCESS);
+                }
+            });
+            return BluetoothStatusCodes.SUCCESS;
+        }
         mBusy = BluetoothBridge.gattWrite(path, false, value.clone(),
-                writeType != BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+                writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                        ? BluetoothBridge.WRITE_COMMAND : BluetoothBridge.WRITE_REQUEST,
                 new BluetoothBridge.GattReply() {
                     @Override public void done(final int status, byte[] unused) {
                         operationDone();
@@ -371,7 +389,8 @@ public final class BluetoothGatt implements BluetoothProfile {
         } else {
             final String path = mDescriptorPaths.get(d);
             if (path == null) return BluetoothStatusCodes.ERROR_PROFILE_SERVICE_NOT_BOUND;
-            mBusy = BluetoothBridge.gattWrite(path, true, written, true, reply);
+            mBusy = BluetoothBridge.gattWrite(path, true, written,
+                    BluetoothBridge.WRITE_REQUEST, reply);
         }
         return mBusy ? BluetoothStatusCodes.SUCCESS : BluetoothStatusCodes.ERROR_UNKNOWN;
     }
@@ -387,10 +406,55 @@ public final class BluetoothGatt implements BluetoothProfile {
         return true;
     }
 
-    public boolean beginReliableWrite() { return false; }
-    public boolean executeReliableWrite() { return false; }
-    public void abortReliableWrite() {}
-    @Deprecated public void abortReliableWrite(BluetoothDevice device) {}
+    // Reliable writes. The daemon runs the prepare-and-execute sequence itself, one
+    // characteristic to a call, so the writes of a transaction are kept here and sent at
+    // executeReliableWrite, each as a reliable write, in the order they were made. The device
+    // checks each one; they are not one atomic step across characteristics, and one that
+    // fails ends the transaction with those before it already made.
+    public synchronized boolean beginReliableWrite() {
+        if (mState != BluetoothProfile.STATE_CONNECTED || mReliable != null) return false;
+        mReliable = new ArrayList<>();
+        return true;
+    }
+
+    public synchronized boolean executeReliableWrite() {
+        if (mState != BluetoothProfile.STATE_CONNECTED || mReliable == null || mBusy) {
+            return false;
+        }
+        final List<Object[]> writes = mReliable;
+        mReliable = null;
+        mBusy = true;
+        sendReliable(writes, 0);
+        return true;
+    }
+
+    private void sendReliable(final List<Object[]> writes, final int index) {
+        if (index >= writes.size()) {
+            reliableDone(GATT_SUCCESS);
+            return;
+        }
+        final Object[] w = writes.get(index);
+        final boolean started = BluetoothBridge.gattWrite((String) w[1], false, (byte[]) w[2],
+                BluetoothBridge.WRITE_RELIABLE, new BluetoothBridge.GattReply() {
+                    @Override public void done(int status, byte[] unused) {
+                        if (status != GATT_SUCCESS) reliableDone(status);
+                        else sendReliable(writes, index + 1);
+                    }
+                });
+        if (!started) reliableDone(GATT_FAILURE);
+    }
+
+    private void reliableDone(final int status) {
+        operationDone();
+        post(new Runnable() {
+            @Override public void run() {
+                mCallback.onReliableWriteCompleted(BluetoothGatt.this, status);
+            }
+        });
+    }
+
+    public synchronized void abortReliableWrite() { mReliable = null; }
+    @Deprecated public void abortReliableWrite(BluetoothDevice device) { abortReliableWrite(); }
 
     public synchronized boolean readRemoteRssi() {
         if (mState != BluetoothProfile.STATE_CONNECTED) return false;
@@ -425,14 +489,24 @@ public final class BluetoothGatt implements BluetoothProfile {
         return mState == BluetoothProfile.STATE_CONNECTED;
     }
 
-    public void setPreferredPhy(int txPhy, int rxPhy, int phyOptions) {}
+    // The PHY is the daemon's and the controller's: there is no asking for one and no reading
+    // the one in use. Both say so, with LE 1M, which every link can use, as the value.
+    public synchronized void setPreferredPhy(int txPhy, int rxPhy, int phyOptions) {
+        if (mState != BluetoothProfile.STATE_CONNECTED) return;
+        post(new Runnable() {
+            @Override public void run() {
+                mCallback.onPhyUpdate(BluetoothGatt.this, BluetoothDevice.PHY_LE_1M,
+                        BluetoothDevice.PHY_LE_1M, GATT_REQUEST_NOT_SUPPORTED);
+            }
+        });
+    }
 
     public synchronized void readPhy() {
         if (mState != BluetoothProfile.STATE_CONNECTED) return;
         post(new Runnable() {
             @Override public void run() {
                 mCallback.onPhyRead(BluetoothGatt.this, BluetoothDevice.PHY_LE_1M,
-                        BluetoothDevice.PHY_LE_1M, GATT_SUCCESS);
+                        BluetoothDevice.PHY_LE_1M, GATT_REQUEST_NOT_SUPPORTED);
             }
         });
     }

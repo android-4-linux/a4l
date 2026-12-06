@@ -201,6 +201,10 @@ public class Main extends Activity {
                 store.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
                 store.setValue(new byte[] {1, 2, 3});
                 if (!g.writeCharacteristic(store)) fail("write", "not started");
+            } else if (c == store && Arrays.equals(value, new byte[] {7, 8})) {
+                if (status != BluetoothGatt.GATT_SUCCESS) { fail("reliable", "read back"); return; }
+                ok("reliable");
+                bond(g);
             } else if (c == store) {
                 if (status != BluetoothGatt.GATT_SUCCESS
                         || !Arrays.equals(value, new byte[] {1, 2, 3})) {
@@ -230,6 +234,11 @@ public class Main extends Activity {
 
         @Override public void onCharacteristicWrite(BluetoothGatt g,
                 BluetoothGattCharacteristic c, int status) {
+            if (reliable) {
+                if (status != BluetoothGatt.GATT_SUCCESS) fail("reliable", "write " + status);
+                else if (!g.executeReliableWrite()) fail("reliable", "not executed");
+                return;
+            }
             if (status != BluetoothGatt.GATT_SUCCESS) fail("write", "status " + status);
             else if (!g.readCharacteristic(store)) fail("write", "read back not started");
         }
@@ -272,7 +281,18 @@ public class Main extends Activity {
                 return;
             }
             ok("mtu");
-            bond(g);
+            // A reliable write: nothing reaches the device before it is executed.
+            if (!g.beginReliableWrite()) { fail("reliable", "not begun"); return; }
+            reliable = true;
+            store.setValue(new byte[] {7, 8});
+            if (!g.writeCharacteristic(store)) fail("reliable", "write not taken");
+        }
+
+        boolean reliable;
+        @Override public void onReliableWriteCompleted(BluetoothGatt g, int status) {
+            reliable = false;
+            if (status != BluetoothGatt.GATT_SUCCESS) fail("reliable", "status " + status);
+            else if (!g.readCharacteristic(store)) fail("reliable", "read back not started");
         }
 
         // Pair. The device asks for a number to be confirmed; ACL_BT_PAIRING says what a4l
