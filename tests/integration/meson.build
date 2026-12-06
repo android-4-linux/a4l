@@ -1006,6 +1006,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The Bluetooth LE and GATT classes, used as an app uses them with no device in reach.
+    # Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'bluetooth-le',
+      py3,
+      args : [files('run_bluetooth_le_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # ACL_SLOW_MAIN: a main-thread message that runs long is logged by what it is, one that
     # does not is not. Needs host ART; SKIPs otherwise, which includes CI.
     test(
