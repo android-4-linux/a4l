@@ -527,8 +527,8 @@ void gl_plane_surface_destroyed(void* egl_surface) {
 // glGetString first and crashes on a null). Native GL looks for the context on
 // the thread's donor, so it is bound there. A --split child's window is
 // swapped on the GL thread's own thread pointer (split_gl_swap) and is left
-// alone. An app that loads its GL library after the context is current is not
-// routed this way.
+// alone. An app that loads its GL library after the context is current is
+// routed when it loads (egl_app_route_current_to_native_gl).
 bool is_gl_present_native_surface(void* egl_surface) {
   if (egl_surface == nullptr || acl_gl_native_wired() == 0)
     return false;
@@ -1037,6 +1037,11 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
     if (bound > 0)
       log::i(kTag, "bound {} native(s) by name across the lib's classes",
              bound);
+#if ACL_HAVE_GL
+    // A GLSurfaceView's context may already be current on this thread, bound
+    // before this library brought native GL with it.
+    acl::gfx::egl_app_route_current_to_native_gl();
+#endif
     // The present loop watches the main thread's NDK ALooper; tell it there is
     // one now, in case this is the app's first native library and the loop is
     // already running.

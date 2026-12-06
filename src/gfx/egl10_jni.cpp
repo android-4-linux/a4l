@@ -665,6 +665,43 @@ EGLBoolean egl_app_swap_buffers(EGLDisplay display, EGLSurface s) {
   return eglSwapBuffers(display, s);
 }
 
+// GLSurfaceView makes its context current before onSurfaceCreated, and an app
+// can load its GL library from there (the NDK's gles3jni sample does): Java's
+// EGL then bound the context on the thread's own thread pointer, the native GL
+// looks on the donor, finds nothing current, and glGetString returns null.
+void egl_app_route_current_to_native_gl() {
+  if (g_hooks.is_surfacetexture_surface == nullptr ||
+      acl_gl_donor_route_get() != 0)
+    return;
+  const EGLContext ctx = eglGetCurrentContext();
+  if (ctx == EGL_NO_CONTEXT)
+    return;
+  const EGLSurface draw = eglGetCurrentSurface(EGL_DRAW);
+  if (draw == EGL_NO_SURFACE ||
+      !g_hooks.is_surfacetexture_surface(draw, g_hooks.user))
+    return;
+  const EGLDisplay dpy = eglGetCurrentDisplay();
+  const EGLSurface read = eglGetCurrentSurface(EGL_READ);
+  // A context is current on one thread at a time: release it here first.
+  if (eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT) !=
+      EGL_TRUE)
+    return;
+  AclMakeCurrentArgs a{dpy, draw, read, ctx, EGL_FALSE};
+  acl_gl_run_on_donor(
+      +[](void* p) {
+        auto* a = static_cast<AclMakeCurrentArgs*>(p);
+        a->ok = eglMakeCurrent(a->dpy, a->draw, a->read, a->ctx);
+      },
+      &a);
+  if (a.ok == EGL_TRUE) {
+    acl_gl_donor_route_set(1);
+    log::i(kTag, "the current context moved to where the app's native GL is");
+    return;
+  }
+  log::w(kTag, "could not move the current context to the app's native GL");
+  eglMakeCurrent(dpy, draw, read, ctx);
+}
+
 EGLBoolean egl_app_destroy_surface(EGLDisplay display, EGLSurface surface) {
   forget_offscreen_surface(surface);
   if (g_hooks.surface_destroyed != nullptr)
