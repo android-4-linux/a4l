@@ -80,6 +80,17 @@ public class Main extends Activity {
                 fail("scan", "manufacturer data");
             } else if (data == null || !Arrays.equals(data, new byte[] {42})) {
                 fail("scan", "service data");
+            } else if (r.getAdvertiseFlags() != 6) {
+                fail("scan", "flags " + r.getAdvertiseFlags());
+            } else if (!Arrays.equals(r.getAdvertisingDataMap().get(0x19),
+                    new byte[] {0x40, 0x03})) {
+                fail("scan", "appearance");
+            } else if (!Arrays.equals(r.getAdvertisingDataMap().get(0x24),
+                    new byte[] {0x17, 0x2F})) {
+                fail("scan", "the field the daemon passed on unparsed");
+            } else if (r.getBytes()[0] != 2 || r.getBytes()[1] != 1 || r.getBytes()[2] != 6
+                    || (r.getBytes()[3] == 2 && r.getBytes()[4] == 1)) {
+                fail("scan", "the flags are not first, once");
             } else if (!"AA:BB:CC:00:11:22".equals(result.getDevice().getAddress())) {
                 fail("scan", "address");
             } else {

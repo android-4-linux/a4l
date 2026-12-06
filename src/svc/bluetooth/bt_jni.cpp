@@ -228,7 +228,8 @@ void le_advert(const LeAdvert& a) {
     return;
   if (e->PushLocalFrame(
           16 + static_cast<jint>(a.uuids.size() + a.manufacturer.size() +
-                                 2 * a.service_data.size())) != 0) {
+                                 2 * a.service_data.size() + a.other.size())) !=
+      0) {
     finish_event(e);
     return;
   }
@@ -257,11 +258,21 @@ void le_advert(const LeAdvert& a) {
     e->SetObjectArrayElement(suuids, i, e->NewStringUTF(sd.first.c_str()));
     e->SetObjectArrayElement(sdata, i, bytes_of(e, sd.second));
   }
+  const auto no = static_cast<jsize>(a.other.size());
+  jintArray otypes = e->NewIntArray(no);
+  jobjectArray odata = e->NewObjectArray(no, bytes_cls, nullptr);
+  for (jsize i = 0; i < no; ++i) {
+    const jint type = a.other[static_cast<std::size_t>(i)].first;
+    e->SetIntArrayRegion(otypes, i, 1, &type);
+    e->SetObjectArrayElement(
+        odata, i, bytes_of(e, a.other[static_cast<std::size_t>(i)].second));
+  }
   e->CallStaticVoidMethod(
       g_bridge_cls, g_on_advert, e->NewStringUTF(a.address.c_str()),
       e->NewStringUTF(a.name.c_str()), static_cast<jint>(a.rssi),
       static_cast<jint>(a.tx_power), a.random_address ? JNI_TRUE : JNI_FALSE,
-      uuids, ids, mdata, suuids, sdata);
+      uuids, ids, mdata, suuids, sdata, static_cast<jint>(a.flags),
+      static_cast<jint>(a.appearance), otypes, odata);
   finish_event(e);
   e->PopLocalFrame(nullptr);
 }
@@ -522,7 +533,7 @@ void register_bt_natives(JNIEnv* env) {
   g_on_advert = env->GetStaticMethodID(
       cls, "onLeAdvert",
       "(Ljava/lang/String;Ljava/lang/String;IIZ[Ljava/lang/String;[I[[B"
-      "[Ljava/lang/String;[[B)V");
+      "[Ljava/lang/String;[[BII[I[[B)V");
   g_on_link =
       env->GetStaticMethodID(cls, "onGattLink", "(Ljava/lang/String;ZZ)V");
   g_on_connect_failed = env->GetStaticMethodID(cls, "onGattConnectFailed",

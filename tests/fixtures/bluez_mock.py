@@ -134,7 +134,13 @@ class Device(Obj):
             "UUIDs": dbus.Array([BATTERY], signature="s"),
             "ManufacturerData": dbus.Dictionary(
                 {dbus.UInt16(0x06D5): ay([1, 2])}, signature="qv"),
-            "ServiceData": dbus.Dictionary({BATTERY: ay([42])}, signature="sv")})
+            "ServiceData": dbus.Dictionary({BATTERY: ay([42])}, signature="sv"),
+            "AdvertisingFlags": ay([0x06]), "Appearance": dbus.UInt16(0x0340),
+            # As a daemon in experimental mode gives them: a URI field it does not parse,
+            # and the flags again.
+            "AdvertisingData": dbus.Dictionary(
+                {dbus.Byte(0x24): ay([0x17, 0x2F]), dbus.Byte(0x01): ay([0x06])},
+                signature="yv")})
         self.bus, self.root, self.gatt = bus, root, []
 
     @dbus.service.method("org.bluez.Device1")

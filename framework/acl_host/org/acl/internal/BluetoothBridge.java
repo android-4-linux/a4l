@@ -245,11 +245,16 @@ public final class BluetoothBridge {
     /**
      * Advertising data for the fields BlueZ reports of a device. BlueZ gives the fields and
      * not the bytes it received, and an app reads the bytes (ScanRecord.getBytes, the old
-     * onLeScan), so they are written out again in the format the fields came in.
+     * onLeScan), so they are written out again in the format the fields came in: the flags,
+     * service UUIDs, name, transmit power, appearance, service data and manufacturer data,
+     * then any field the daemon passed on unparsed. The order, and the split between
+     * advertisement and scan response, are not the device's.
      */
     static byte[] advertisingData(String name, int txPower, String[] uuids, int[] makerIds,
-            byte[][] makerData, String[] serviceDataUuids, byte[][] serviceData) {
+            byte[][] makerData, String[] serviceDataUuids, byte[][] serviceData, int flags,
+            int appearance, int[] otherTypes, byte[][] otherData) {
         final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        if (flags >= 0) structure(out, 0x01, new byte[] {(byte) flags});
         final java.io.ByteArrayOutputStream u16 = new java.io.ByteArrayOutputStream();
         final java.io.ByteArrayOutputStream u128 = new java.io.ByteArrayOutputStream();
         for (String s : uuids) {
@@ -264,6 +269,9 @@ public final class BluetoothBridge {
             structure(out, 0x09, name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
         if (txPower != 127) structure(out, 0x0A, new byte[] {(byte) txPower});
+        if (appearance >= 0) {
+            structure(out, 0x19, new byte[] {(byte) appearance, (byte) (appearance >> 8)});
+        }
         for (int i = 0; i < serviceDataUuids.length; i++) {
             try {
                 final java.util.UUID u = java.util.UUID.fromString(serviceDataUuids[i]);
@@ -281,18 +289,28 @@ public final class BluetoothBridge {
             d.write(makerData[i], 0, makerData[i].length);
             structure(out, 0xFF, d.toByteArray());
         }
+        // What the daemon passed on unparsed, but for the fields written above: a daemon may
+        // list those here too.
+        for (int i = 0; i < otherTypes.length; i++) {
+            final int t = otherTypes[i] & 0xFF;
+            final boolean written = t == 0x01 || (t >= 0x02 && t <= 0x0A) || t == 0x16
+                    || t == 0x19 || t == 0x20 || t == 0x21 || t == 0xFF;
+            if (!written) structure(out, t, otherData[i]);
+        }
         return out.toByteArray();
     }
 
     static void onLeAdvert(String address, String name, int rssi, int txPower, boolean random,
             String[] uuids, int[] makerIds, byte[][] makerData, String[] serviceDataUuids,
-            byte[][] serviceData) {
+            byte[][] serviceData, int flags, int appearance, int[] otherTypes,
+            byte[][] otherData) {
         if (sScanListeners.isEmpty()) return;
         if (sAdverts++ == 0) android.util.Log.i("acl.bt", "LE scan: first advertisement");
         sHeard.add(address);
         final android.bluetooth.le.ScanRecord record =
                 android.bluetooth.le.ScanRecord.parseFromBytes(advertisingData(name, txPower,
-                        uuids, makerIds, makerData, serviceDataUuids, serviceData));
+                        uuids, makerIds, makerData, serviceDataUuids, serviceData, flags,
+                        appearance, otherTypes, otherData));
         final android.bluetooth.le.ScanResult result = new android.bluetooth.le.ScanResult(
                 BluetoothAdapter.getDefaultAdapter().getRemoteDevice(address),
                 0x11 /* legacy, connectable: BlueZ does not say */, BluetoothDevice.PHY_LE_1M,
