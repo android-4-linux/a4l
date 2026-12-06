@@ -34,26 +34,40 @@ std::string errno_text(const std::string& what, const std::string& path) {
 }
 
 // A real directory, owned by this user, not writable by group or others.
-// lstat, so a symlink planted where the directory should be is refused.
+// O_NOFOLLOW, so a symlink planted where the directory should be is refused.
+// A directory this user owns that group or others can write is tightened, not
+// refused: the app side of a4l creates the same directories with Java's
+// mkdirs(), which follows the umask, so a umask of 002 left every package's
+// directory 0775 and its native libraries were never extracted. Tightening
+// through the descriptor that was checked leaves no window for a swap, and
+// what an earlier writer could have left is handled by the callers: the
+// library directory is cleared and rewritten, and a verified copy is verified
+// again before use.
 bool is_private_dir(const std::string& path, std::string& error) {
+  const int fd =
+      ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) {
+    if (errno == ENOTDIR || errno == ELOOP)
+      error = path + " is not a directory";
+    else
+      error = errno_text("cannot open", path);
+    return false;
+  }
   struct stat st{};
-  if (::lstat(path.c_str(), &st) != 0) {
+  bool ok = false;
+  if (::fstat(fd, &st) != 0) {
     error = errno_text("cannot stat", path);
-    return false;
-  }
-  if (!S_ISDIR(st.st_mode)) {
-    error = path + " is not a directory";
-    return false;
-  }
-  if (st.st_uid != ::geteuid()) {
+  } else if (st.st_uid != ::geteuid()) {
     error = path + " is owned by another user";
-    return false;
+  } else if ((st.st_mode & (S_IWGRP | S_IWOTH)) != 0 &&
+             ::fchmod(fd, st.st_mode & 07777 & ~(S_IWGRP | S_IWOTH)) != 0) {
+    error = path + " is writable by group or others and cannot be changed: " +
+            std::strerror(errno);
+  } else {
+    ok = true;
   }
-  if ((st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
-    error = path + " is writable by group or others";
-    return false;
-  }
-  return true;
+  ::close(fd);
+  return ok;
 }
 
 bool make_private_dir(const std::string& path, std::string& error) {

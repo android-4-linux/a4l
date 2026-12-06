@@ -11,6 +11,7 @@
 #include "runtime/jvm_vm.h"
 #include "input/keysym_text.h"
 
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <atomic>
@@ -7565,8 +7566,12 @@ class ArtVm final : public JniVm {
         data = std::string(h) + "/.local/share";
       }
       if (!data.empty()) {
-        data += "/a4l/android-data";
         std::error_code ec;
+        std::filesystem::create_directories(data, ec);
+        // a4l's directory holds each app's data directory, so it is made 0700
+        // whatever the umask: a group that could write it could replace one.
+        ::mkdir((data + "/a4l").c_str(), 0700);
+        data += "/a4l/android-data";
         std::filesystem::create_directories(data, ec);
         if (!std::filesystem::is_directory(data, ec)) {
           log::w(kTag, "cannot make {} for ANDROID_DATA; using the ART home",

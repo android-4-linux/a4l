@@ -28,10 +28,11 @@
 namespace acl::pkg {
 
 // The directory a4l owns for per-user state: $XDG_CACHE_HOME/a4l, else
-// $HOME/.cache/a4l, else /tmp/a4l-<uid>. Created 0700 if missing. Returns ""
-// and fills `error` unless it is a real directory, owned by this user, that
-// neither group nor others can write: a cache someone else can write is not a
-// place to load code from.
+// $HOME/.cache/a4l, else /tmp/a4l-<uid>. Created 0700 if missing; if this
+// user owns it and group or others can write it, that write access is removed.
+// Returns "" and fills `error` unless it is then a real directory, owned by
+// this user, that neither group nor others can write: a cache someone else can
+// write is not a place to load code from.
 std::string private_cache_root(std::string& error);
 
 // `package` if it is a well-formed Android package name, else "app". The name

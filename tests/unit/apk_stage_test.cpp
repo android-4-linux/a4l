@@ -115,10 +115,17 @@ TEST_CASE("native libraries are replaced, not accumulated", "[pkg][stage]") {
   CHECK(count == 0);
   CHECK(fs::is_empty(lib_dir));
 
-  // A directory someone else can write is refused, not used.
+  // A directory of this user's that others can write, as Java's mkdirs()
+  // leaves it under a umask of 002, loses that access and is used; what was
+  // planted while it was open does not survive.
   REQUIRE(::chmod(lib_dir.c_str(), 0777) == 0);
-  CHECK_FALSE(extract_native_libs(apk, "x86_64", lib_dir, count, error));
-  CHECK(error.find("writable by group or others") != std::string::npos);
+  REQUIRE(::chmod(fs::path(lib_dir).parent_path().c_str(), 0775) == 0);
+  std::ofstream(lib_dir + "/libplanted.so") << "planted";
+  REQUIRE(extract_native_libs(apk, "x86_64", lib_dir, count, error));
+  CHECK(count == 1);
+  CHECK(mode_of(lib_dir) == 0755);
+  CHECK(mode_of(fs::path(lib_dir).parent_path().string()) == 0755);
+  CHECK_FALSE(fs::exists(lib_dir + "/libplanted.so"));
 }
 
 #if ACL_HAVE_LIBCRYPTO
@@ -231,18 +238,20 @@ TEST_CASE("the copy is found by what the source's signature covers",
   CHECK(other.staged->dir != staged.staged->dir);
 }
 
-TEST_CASE("a cache someone else can write is refused", "[pkg][stage]") {
+TEST_CASE("a cache others can write is tightened or refused", "[pkg][stage]") {
   if (!have_fixtures()) {
     SKIP("signed-APK fixtures not built");
   }
   const Apk apk = open(fixture("ok-v3.apk"));
   {
+    // This user's own store, left open to others, is closed and then used.
     const TempDir tmp;
     REQUIRE(::mkdir((tmp.path + "/verified").c_str(), 0777) == 0);
     REQUIRE(::chmod((tmp.path + "/verified").c_str(), 0777) == 0);
     const StageResult r = stage_verified(apk, tmp.path);
-    CHECK_FALSE(r.staged.has_value());
-    CHECK(r.error.find("writable by group or others") != std::string::npos);
+    CHECK(r.error.empty());
+    CHECK(r.staged.has_value());
+    CHECK(mode_of(tmp.path + "/verified") == 0755);
   }
   {
     // A symlink where the store should be is not followed.
