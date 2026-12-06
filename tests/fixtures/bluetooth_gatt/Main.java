@@ -292,14 +292,17 @@ public class Main extends Activity {
                         return;
                     }
                     last = state;
+                    final int want = "accept".equals(answer) ? BluetoothDevice.BOND_BONDED
+                            : BluetoothDevice.BOND_NONE;
                     if (state == BluetoothDevice.BOND_BONDING) {
-                        if (device.getBondState() != BluetoothDevice.BOND_BONDING) {
-                            fail("bond", "getBondState while bonding");
+                        // The stand-in pairs at once: by the time this runs on a busy
+                        // machine the pairing may be over.
+                        final int now = device.getBondState();
+                        if (now != BluetoothDevice.BOND_BONDING && now != want) {
+                            fail("bond", "getBondState " + now + " while bonding");
                         }
                         return;
                     }
-                    final int want = "accept".equals(answer) ? BluetoothDevice.BOND_BONDED
-                            : BluetoothDevice.BOND_NONE;
                     if (state != want || device.getBondState() != want) {
                         fail("bond", "ended in " + state + " / " + device.getBondState());
                         return;

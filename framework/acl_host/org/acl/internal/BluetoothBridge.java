@@ -62,6 +62,7 @@ public final class BluetoothBridge {
         try { return nSetPowered(on); } catch (Throwable t) { return false; }
     }
     public static boolean startDiscovery() {
+        baseline();
         try { return nStartDiscovery(); } catch (Throwable t) { return false; }
     }
     public static boolean stopDiscovery() {
@@ -86,7 +87,7 @@ public final class BluetoothBridge {
     }
 
     // ── P2 broadcasts ────────────────────────────────────────────────────────────────────
-    // The native svc/bluetooth backend fires onBluetoothChanged() on the D-Bus thread when the
+    // The native svc/bluetooth backend fires onBluetoothChanged() on its event thread when the
     // adapter/devices change; hop to the app main thread and diff against the last-seen state to
     // emit the android.bluetooth ACTION_* broadcasts through the app Context's receiver bus.
     private static android.os.Handler sMain;
@@ -112,7 +113,7 @@ public final class BluetoothBridge {
         if (b != null) b.deliver(intent);
     }
 
-    /** Called from the native change sink (D-Bus thread). */
+    /** Called from the native change sink (the event thread). */
     public static void onBluetoothChanged() {
         android.os.Handler h;
         synchronized (BluetoothBridge.class) {
@@ -122,6 +123,24 @@ public final class BluetoothBridge {
         h.post(new Runnable() { @Override public void run() { deliverChanges(); } });
     }
 
+    // The world as it is before a scan this process starts, so that what the scan finds is
+    // a change. Without it the baseline was the world at the first change the main thread got
+    // round to, and on a busy machine that already held the device the scan had found: its
+    // ACTION_FOUND was never sent.
+    // Its lock is held for the baseline alone, never while a broadcast is delivered.
+    private static final Object sBaselineLock = new Object();
+    private static void baseline() {
+        synchronized (sBaselineLock) {
+            if (sInitialized) return;
+            final java.util.HashSet<String> now = new java.util.HashSet<>();
+            for (String a : allDevices()) now.add(a);
+            sPrevState = adapterState();
+            sPrevDiscovering = isDiscovering();
+            sSeen = now;
+            sInitialized = true;
+        }
+    }
+
     private static void deliverChanges() {  // main thread
         final int state = adapterState();
         final boolean discovering = isDiscovering();
@@ -129,12 +148,14 @@ public final class BluetoothBridge {
         final java.util.HashSet<String> now = new java.util.HashSet<>();
         for (String a : all) now.add(a);
 
-        if (!sInitialized) {  // baseline; don't replay the current world as "changes"
-            sInitialized = true;
-            sPrevState = state;
-            sPrevDiscovering = discovering;
-            sSeen = now;
-            return;
+        synchronized (sBaselineLock) {
+            if (!sInitialized) {  // baseline; don't replay the current world as "changes"
+                sInitialized = true;
+                sPrevState = state;
+                sPrevDiscovering = discovering;
+                sSeen = now;
+                return;
+            }
         }
 
         if (state != sPrevState) {
@@ -164,7 +185,7 @@ public final class BluetoothBridge {
     }
 
     // ── LE scan and GATT client (svc/bluetooth: BlueZ discovery with an LE filter, Device1 and
-    // the Gatt* objects). The backend reports on its D-Bus thread through the on* methods
+    // the Gatt* objects). The backend reports on its event thread through the on* methods
     // below; each hands the report to whoever registered, and those pass it to the app on a
     // thread of their own. ─────────────────────────────────────────────────────────────────
     static native boolean nLeScanStart();
@@ -179,7 +200,7 @@ public final class BluetoothBridge {
     static native int nGattMtu(String address);
     static native int nDeviceRssi(String address);
 
-    /** Told of each advertisement while it is registered. On the D-Bus thread. */
+    /** Told of each advertisement while it is registered. On the event thread. */
     public interface ScanListener {
         void onAdvert(android.bluetooth.le.ScanResult result);
     }
@@ -195,6 +216,7 @@ public final class BluetoothBridge {
         synchronized (sScanListeners) {
             if (sScanListeners.isEmpty()) {
                 boolean started;
+                baseline();
                 try { started = nLeScanStart(); } catch (Throwable t) { started = false; }
                 if (!started) return false;
                 sAdverts = 0;
@@ -337,7 +359,7 @@ public final class BluetoothBridge {
         }
     }
 
-    /** Told of one device's link and notifications while registered. On the D-Bus thread. */
+    /** Told of one device's link and notifications while registered. On the event thread. */
     public interface GattListener {
         void onLink(boolean connected, boolean resolved);
         void onConnectFailed();
@@ -374,7 +396,7 @@ public final class BluetoothBridge {
         }
     }
 
-    /** The outcome of one read or write. On the D-Bus thread. */
+    /** The outcome of one read or write. On the event thread. */
     public interface GattReply {
         void done(int status, byte[] value);
     }
@@ -485,16 +507,21 @@ public final class BluetoothBridge {
 
     /** Start pairing. False if not started (unknown device, no daemon, or under way). */
     public static boolean pair(String address) {
-        if (!sBonding.add(address)) return false;
-        boolean started;
-        try { started = nPair(address); } catch (Throwable t) { started = false; }
-        if (!started) {
-            sBonding.remove(address);
-            return false;
+        // Held until "bonding" is queued, and taken by onBondDone: a pairing that ends at
+        // once must not have its outcome broadcast ahead of its start.
+        synchronized (sBondOrder) {
+            if (!sBonding.add(address)) return false;
+            boolean started;
+            try { started = nPair(address); } catch (Throwable t) { started = false; }
+            if (!started) {
+                sBonding.remove(address);
+                return false;
+            }
+            bondStateChanged(address, 10 /* BOND_NONE */, 11 /* BOND_BONDING */);
+            return true;
         }
-        bondStateChanged(address, 10 /* BOND_NONE */, 11 /* BOND_BONDING */);
-        return true;
     }
+    private static final Object sBondOrder = new Object();
 
     public static boolean cancelPairing(String address) {
         try { return nCancelPairing(address); } catch (Throwable t) { return false; }
@@ -505,9 +532,11 @@ public final class BluetoothBridge {
     }
 
     static void onBondDone(String address, boolean bonded) {
-        sBonding.remove(address);
         android.util.Log.i("acl.bt", bonded ? "paired" : "pairing failed");
-        bondStateChanged(address, 11, bonded ? 12 /* BOND_BONDED */ : 10);
+        synchronized (sBondOrder) {
+            sBonding.remove(address);
+            bondStateChanged(address, 11, bonded ? 12 /* BOND_BONDED */ : 10);
+        }
     }
 
     // ACL_BT_PAIRING=accept or =reject answers the yes-or-no steps with no dialog, for a
