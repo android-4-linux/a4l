@@ -93,6 +93,7 @@
 #include "runtime/framework_natives.h"
 #include "runtime/image_reader_jni.h"  // media_jni loadLibrary -> ImageReader natives (M3c)
 #include "runtime/media_codec_jni.h"  // media_jni loadLibrary -> MediaCodec natives (M5)
+#include "runtime/native_activity_jni.h"
 #include "runtime/ndk_audio.h"
 #include "runtime/process_proc_jni.h"
 #include "runtime/test_fling.h"
@@ -7849,6 +7850,8 @@ class ArtVm final : public JniVm {
     // floor's early returns.
     register_ndk_loadlibrary_override(
         env);  // opt-in (ACL_BIONIC_LINKER); no-op otherwise
+    // NativeActivity's natives load its library through that same loader.
+    register_native_activity_natives(env);
     // Ahead of the early returns: every path follows the host's zone.
     watch_time_zone(env);
     const char* opt = std::getenv("ACL_ART_NATIVE");

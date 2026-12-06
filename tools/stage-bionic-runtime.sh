@@ -11,7 +11,8 @@
 #                            — the linker resolves an app lib's NEEDED from here
 #   <outdir>/stub            a minimal bionic PIE exe handed to the linker as the "main
 #                            executable" so linker_main() completes (its entry never runs)
-#   <outdir>/bionic/libandroid.so   a4l's own (src/ndk/bionic/acl_libandroid.c), NOT AOSP's: an
+#   <outdir>/bionic/libandroid.so   a4l's own (src/ndk/bionic/acl_libandroid.c, and
+#                            acl_native_activity.c for AInputQueue and ANativeActivity_*), NOT AOSP's: an
 #                            app's native code links libandroid.so, and on a host the NDK APIs have
 #                            to be a4l's (ALooper is real; the rest announce themselves — see the
 #                            source and docs/ndk-scope.md)
@@ -112,7 +113,7 @@ if [ "${ACL_BIONIC_ARCH:-x86_64}" = "arm64" ]; then
   A_CRTE_SO="$INT/bionic/libc/crtend_so/$V/obj/bionic/libc/arch-common/bionic/crtend_so.o"
   # soname : source : extra flags and libraries. Hidden visibility where x86_64 has it.
   for spec in \
-      "libandroid.so:acl_libandroid.c:-fvisibility=hidden $SYS/liblog.so $SYS/libdl.so" \
+      "libandroid.so:acl_libandroid.c:-fvisibility=hidden $HERE/../src/ndk/bionic/acl_native_activity.c $SYS/liblog.so $SYS/libdl.so" \
       "libEGL.so:acl_egl_fwd.c:" \
       "libGLESv2.so:acl_gles_fwd.c:$SYS/libEGL.so" \
       "libGLESv3.so:acl_gles_fwd.c:$SYS/libEGL.so" \
@@ -224,6 +225,7 @@ BIONIC_INC=(
   -o "$SYS/libandroid.so" \
   "$INT/bionic/libc/crtbegin_so/android_x86_64/crtbegin_so.o" \
   "$HERE/../src/ndk/bionic/acl_libandroid.c" \
+  "$HERE/../src/ndk/bionic/acl_native_activity.c" \
   "$INT/bionic/libc/crtend_so/android_x86_64/obj/bionic/libc/arch-common/bionic/crtend_so.o" \
   "$BLIBC" "$BLIBLOG" "$BLIBDL" -fuse-ld=lld
 
