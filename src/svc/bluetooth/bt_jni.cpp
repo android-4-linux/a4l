@@ -513,7 +513,7 @@ jboolean JNICALL n_gatt_write(JNIEnv* env,
                               jstring path,
                               jboolean descriptor,
                               jbyteArray value,
-                              jboolean with_response,
+                              jint type,
                               jlong request) {
   IBtBackend* b = backend().get();
   if (b == nullptr)
@@ -526,7 +526,7 @@ jboolean JNICALL n_gatt_write(JNIEnv* env,
                               reinterpret_cast<jbyte*>(v.data()));
   }
   return b->gatt_write(utf(env, path), descriptor == JNI_TRUE, v,
-                       with_response == JNI_TRUE, static_cast<long>(request))
+                       static_cast<int>(type), static_cast<long>(request))
              ? JNI_TRUE
              : JNI_FALSE;
 }
@@ -631,7 +631,7 @@ void register_bt_natives(JNIEnv* env) {
        const_cast<char*>("(Ljava/lang/String;ZJ)Z"),
        reinterpret_cast<void*>(&n_gatt_read)},
       {const_cast<char*>("nGattWrite"),
-       const_cast<char*>("(Ljava/lang/String;Z[BZJ)Z"),
+       const_cast<char*>("(Ljava/lang/String;Z[BIJ)Z"),
        reinterpret_cast<void*>(&n_gatt_write)},
       {const_cast<char*>("nGattNotify"),
        const_cast<char*>("(Ljava/lang/String;ZJ)Z"),

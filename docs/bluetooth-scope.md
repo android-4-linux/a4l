@@ -131,8 +131,12 @@ fires the `ServiceListener` immediately.
     itself in `StartNotify` / `StopNotify`, so a4l puts one in each characteristic that
     notifies or indicates and maps a write to it onto those calls; a changed `Value` of a
     characteristic with notifications on is `onCharacteristicChanged`. The MTU is the
-    characteristic's `MTU` property. Not offered: reliable writes, PHY and connection
-    priority control.
+    characteristic's `MTU` property. A reliable-write transaction is held in a4l and sent
+    at `executeReliableWrite`, each write as `WriteValue` with `type: reliable` (BlueZ runs
+    prepare and execute itself, one characteristic to a call, so the transaction is not
+    atomic across characteristics). BlueZ has no call for the PHY or the connection
+    parameters: the PHY calls answer `GATT_REQUEST_NOT_SUPPORTED`, and a connection priority
+    is accepted and not applied.
   - A device has to be one BlueZ knows (seen in a scan, or paired) to be connected to.
 - **P6 — bonding:** `BluetoothDevice.createBond` is `Device1.Pair`, with a4l registered as
   BlueZ's pairing agent (`org.bluez.Agent1`, capability `KeyboardDisplay`) for this

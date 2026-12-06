@@ -475,13 +475,15 @@ class BlueZBackend : public IBtBackend {
   bool gatt_write(const std::string& path,
                   bool descriptor,
                   const std::vector<std::uint8_t>& value,
-                  bool with_response,
+                  int type,
                   long request) override {
     try {
       std::map<std::string, sdbus::Variant> options;
       if (!descriptor)
         options["type"] =
-            sdbus::Variant{std::string{with_response ? "request" : "command"}};
+            sdbus::Variant{std::string{type == kWriteCommand    ? "command"
+                                       : type == kWriteReliable ? "reliable"
+                                                                : "request"}};
       proxy(path)
           .callMethodAsync("WriteValue")
           .onInterface(

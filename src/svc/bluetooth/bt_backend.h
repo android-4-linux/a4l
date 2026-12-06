@@ -179,10 +179,12 @@ class IBtBackend {
                          long /*request*/) {
     return false;
   }
+  // `type`: how to write a characteristic (ignored for a descriptor).
+  enum WriteType { kWriteCommand = 0, kWriteRequest = 1, kWriteReliable = 2 };
   virtual bool gatt_write(const std::string& /*path*/,
                           bool /*descriptor*/,
                           const std::vector<std::uint8_t>& /*value*/,
-                          bool /*with_response*/,
+                          int /*type*/,
                           long /*request*/) {
     return false;
   }

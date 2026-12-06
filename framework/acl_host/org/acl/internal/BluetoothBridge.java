@@ -195,7 +195,7 @@ public final class BluetoothBridge {
     static native String[] nGattAttributes(String address);
     static native boolean nGattRead(String path, boolean descriptor, long request);
     static native boolean nGattWrite(String path, boolean descriptor, byte[] value,
-            boolean withResponse, long request);
+            int type, long request);
     static native boolean nGattNotify(String path, boolean enable, long request);
     static native int nGattMtu(String address);
     static native int nDeviceRssi(String address);
@@ -436,11 +436,14 @@ public final class BluetoothBridge {
         if (!started) sReplies.remove(id);
         return started;
     }
+    /** How a characteristic is written, as svc/bluetooth's IBtBackend::WriteType. */
+    public static final int WRITE_COMMAND = 0, WRITE_REQUEST = 1, WRITE_RELIABLE = 2;
+
     public static boolean gattWrite(String path, boolean descriptor, byte[] value,
-            boolean withResponse, GattReply reply) {
+            int type, GattReply reply) {
         final long id = expect(reply);
         boolean started;
-        try { started = nGattWrite(path, descriptor, value, withResponse, id); }
+        try { started = nGattWrite(path, descriptor, value, type, id); }
         catch (Throwable t) { started = false; }
         if (!started) sReplies.remove(id);
         return started;

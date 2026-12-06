@@ -32,9 +32,11 @@ from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
 STEPS = ("found", "scan", "batch", "first", "opportunistic", "lost", "connect", "discover",
-         "read", "write", "descriptor", "refused", "notify", "mtu", "bond", "disconnect")
+         "read", "write", "descriptor", "refused", "notify", "mtu", "reliable", "bond",
+         "disconnect")
 ASKED = ("SetDiscoveryFilter DuplicateData=1 Transport=le", "StartDiscovery", "StopDiscovery",
-         "Connect", "ReadValue level", "WriteValue 1 2 3 type=request", "StartNotify",
+         "Connect", "ReadValue level", "WriteValue 1 2 3 type=request",
+         "WriteValue 7 8 type=reliable", "StartNotify",
          "RegisterAgent KeyboardDisplay", "Pair", "Disconnect")
 # What the daemon logs of the pairing, by what was answered.
 PAIRED = {"accept": "pairing confirmed", "reject": "pairing refused org.bluez.Error.Rejected",
