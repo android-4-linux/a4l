@@ -334,6 +334,11 @@ class BlueZBackend : public IBtBackend {
         "interface='org.freedesktop.DBus.Properties',"
         "member='PropertiesChanged'",
         [this](sdbus::Message msg) { on_properties_changed(msg); });
+    // Why a link went: sent just before the device's Connected turns false.
+    conn_->addMatch(
+        "type='signal',sender='org.bluez',"
+        "interface='org.bluez.Device1',member='Disconnected'",
+        [this](sdbus::Message msg) { on_disconnected(msg); });
     rebuild();
     conn_->enterEventLoopAsync();
   }
@@ -1088,8 +1093,37 @@ class BlueZBackend : public IBtBackend {
       if (!adapter_path.empty())
         adapter_path_ = adapter_path;
       device_props_ = std::move(device_props);
+      std::erase_if(disconnect_reason_, [this](const auto& r) {
+        return device_props_.count(r.first) == 0;
+      });
     }
     notify();
+  }
+
+  // Device1.Disconnected(reason, message): kept until the link is reported.
+  void on_disconnected(sdbus::Message& msg) {
+    const char* raw_path = msg.getPath();
+    if (raw_path == nullptr)
+      return;
+    std::string reason;
+    try {
+      msg >> reason;
+    } catch (const sdbus::Error&) {
+      return;
+    }
+    int status = 0;
+    if (reason == "org.bluez.Reason.Timeout")
+      status = 8;  // HCI connection timeout
+    else if (reason == "org.bluez.Reason.Remote")
+      status = 19;  // HCI remote user terminated connection
+    else if (reason == "org.bluez.Reason.Local" ||
+             reason == "org.bluez.Reason.Suspend")
+      status = 22;  // HCI connection terminated by local host
+    else if (reason == "org.bluez.Reason.Authentication")
+      status = 5;  // HCI authentication failure
+    std::lock_guard<std::mutex> lk(mu_);
+    if (device_props_.count(raw_path) != 0)
+      disconnect_reason_[raw_path] = status;
   }
 
   // One PropertiesChanged from BlueZ: (interface, changed, invalidated).
@@ -1177,6 +1211,7 @@ class BlueZBackend : public IBtBackend {
   void report_link(const std::string& path) {
     std::string address;
     bool connected = false, resolved = false;
+    int reason = 0;
     LeEvents le;
     {
       std::lock_guard<std::mutex> lk(mu_);
@@ -1187,9 +1222,16 @@ class BlueZBackend : public IBtBackend {
       connected = get_bool(it->second, "Connected");
       resolved = get_bool(it->second, "ServicesResolved");
       le = le_;
+      // The reason is for the link that has just gone, and for no later one.
+      if (auto r = disconnect_reason_.find(path);
+          r != disconnect_reason_.end()) {
+        if (!connected)
+          reason = r->second;
+        disconnect_reason_.erase(r);
+      }
     }
     if (!address.empty() && le.link)
-      le.link(address, connected, resolved);
+      le.link(address, connected, resolved, reason);
   }
 
   LeEvents le_events() {
@@ -1545,6 +1587,8 @@ class BlueZBackend : public IBtBackend {
   // LE: each device's Device1 properties by object path, whether a scan is
   // on, and the characteristics with notifications on.
   std::map<std::string, PropMap> device_props_;
+  // Device path -> why its link is going (on_disconnected), until reported.
+  std::map<std::string, int> disconnect_reason_;
   bool le_scanning_ = false;
   std::set<std::string> notifying_;
   LeEvents le_;

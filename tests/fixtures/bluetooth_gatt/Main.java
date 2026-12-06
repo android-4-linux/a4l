@@ -154,9 +154,25 @@ public class Main extends Activity {
                 ok("connect");
                 if (!g.discoverServices()) fail("discover", "not started");
             } else if (state == BluetoothProfile.STATE_DISCONNECTED && level != null) {
+                // The app asked for it: no error.
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    fail("disconnect", "status " + status);
+                    return;
+                }
                 ok("disconnect");
+                final BluetoothDevice device = g.getDevice();
                 g.close();
-                finish("end");
+                // Connected to again, the device ends the link itself: the status says so.
+                device.connectGatt(Main.this, false, new BluetoothGattCallback() {
+                    @Override public void onConnectionStateChange(BluetoothGatt again,
+                            int status, int state) {
+                        if (state == BluetoothProfile.STATE_CONNECTED) return;
+                        if (status == 19) ok("dropped");  // remote user terminated
+                        else fail("dropped", "status " + status);
+                        again.close();
+                        finish("end");
+                    }
+                });
             } else {
                 fail("connect", "status " + status + " state " + state);
             }

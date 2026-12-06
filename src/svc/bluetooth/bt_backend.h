@@ -158,8 +158,14 @@ struct ServerRequest {
 struct LeEvents {
   std::function<void(const LeAdvert&)> advert;
   // A device's link changed, or a connect asked for it: connected, and
-  // whether BlueZ has its GATT database (ServicesResolved).
-  std::function<void(const std::string& address, bool connected, bool resolved)>
+  // whether BlueZ has its GATT database (ServicesResolved). `reason` is why a
+  // link went, as the status Android gives BluetoothGattCallback (the HCI
+  // reason: 8 timeout, 19 the remote end, 22 this host, 5 authentication), or
+  // 0 where the daemon did not say (BlueZ before Device1.Disconnected).
+  std::function<void(const std::string& address,
+                     bool connected,
+                     bool resolved,
+                     int reason)>
       link;
   std::function<void(const std::string& address)> connect_failed;
   std::function<
