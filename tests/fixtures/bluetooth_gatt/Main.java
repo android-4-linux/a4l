@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l test fixture; android.bluetooth and android.bluetooth.le as the
+// Android SDK documents them. No GPL-3.0 sources.
+//
+// For the bluetooth-gatt test, against tests/fixtures/bluez_mock.py. Scans for the mock's
+// device by its service, connects, discovers, reads, writes and reads back, reads a
+// descriptor, is refused a read, turns notifications on the Android way and waits for one,
+// asks for the MTU and disconnects; it is also told of the device by ACTION_FOUND. Each step logs "BTGATT: <name> ok" or
+// "BTGATT: <name> FAIL <what>"; "BTGATT: done" ends it, after the first failure or the last
+// step.
+package com.acl.btgatt;
+
+import android.app.Activity;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanFilter;
+import android.bluetooth.le.ScanRecord;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.os.Bundle;
+import android.os.ParcelUuid;
+import android.util.Log;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.UUID;
+
+public class Main extends Activity {
+    static UUID uuid(String short16) {
+        return UUID.fromString("0000" + short16 + "-0000-1000-8000-00805f9b34fb");
+    }
+    static final UUID BATTERY = uuid("180f"), LEVEL = uuid("2a19"), CCC = uuid("2902");
+    static final UUID TEST = uuid("fff0"), STORE = uuid("fff1"), LOCKED = uuid("fff2");
+    static final UUID DESCRIPTION = uuid("2901");
+
+    BluetoothManager manager;
+    BluetoothLeScanner scanner;
+    boolean found, finished, wroteStore;
+
+    void ok(String step) { Log.i("acl", "BTGATT: " + step + " ok"); }
+    synchronized void fail(String step, String what) {
+        Log.i("acl", "BTGATT: " + step + " FAIL " + what);
+        finish("failed");
+    }
+    synchronized void finish(String why) {
+        if (finished) return;
+        finished = true;
+        Log.i("acl", "BTGATT: done");
+    }
+
+    final ScanCallback other = new ScanCallback() {
+        @Override public void onScanResult(int type, ScanResult result) {
+            fail("scan", "a device its filter does not match was reported");
+        }
+    };
+
+    final ScanCallback scan = new ScanCallback() {
+        @Override public void onScanResult(int callbackType, ScanResult result) {
+            if (found) return;
+            found = true;
+            // The scan ends with its last callback.
+            scanner.stopScan(this);
+            scanner.stopScan(other);
+            ScanRecord r = result.getScanRecord();
+            byte[] maker = r != null ? r.getManufacturerSpecificData(0x06D5) : null;
+            byte[] data = r != null ? r.getServiceData(new ParcelUuid(BATTERY)) : null;
+            if (r == null || !"a4l-mock".equals(r.getDeviceName())) fail("scan", "name");
+            else if (result.getRssi() != -55 && result.getRssi() != -54) {
+                fail("scan", "rssi " + result.getRssi());
+            } else if (r.getTxPowerLevel() != 4) fail("scan", "tx power " + r.getTxPowerLevel());
+            else if (maker == null || !Arrays.equals(maker, new byte[] {1, 2})) {
+                fail("scan", "manufacturer data");
+            } else if (data == null || !Arrays.equals(data, new byte[] {42})) {
+                fail("scan", "service data");
+            } else if (!"AA:BB:CC:00:11:22".equals(result.getDevice().getAddress())) {
+                fail("scan", "address");
+            } else {
+                ok("scan");
+                result.getDevice().connectGatt(Main.this, false, gatt);
+            }
+        }
+        @Override public void onScanFailed(int errorCode) { fail("scan", "error " + errorCode); }
+    };
+
+    final BluetoothGattCallback gatt = new BluetoothGattCallback() {
+        BluetoothGattCharacteristic level, store, locked;
+
+        @Override public void onConnectionStateChange(BluetoothGatt g, int status, int state) {
+            if (state == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                ok("connect");
+                if (!g.discoverServices()) fail("discover", "not started");
+            } else if (state == BluetoothProfile.STATE_DISCONNECTED && level != null) {
+                ok("disconnect");
+                g.close();
+                finish("end");
+            } else {
+                fail("connect", "status " + status + " state " + state);
+            }
+        }
+
+        @Override public void onServicesDiscovered(BluetoothGatt g, int status) {
+            BluetoothGattService battery = g.getService(BATTERY), test = g.getService(TEST);
+            level = battery != null ? battery.getCharacteristic(LEVEL) : null;
+            store = test != null ? test.getCharacteristic(STORE) : null;
+            locked = test != null ? test.getCharacteristic(LOCKED) : null;
+            final int want = BluetoothGattCharacteristic.PROPERTY_READ
+                    | BluetoothGattCharacteristic.PROPERTY_NOTIFY;
+            if (status != BluetoothGatt.GATT_SUCCESS || g.getServices().size() != 2) {
+                fail("discover", "status " + status + ", " + g.getServices().size() + " services");
+            } else if (level == null || store == null || locked == null) {
+                fail("discover", "a characteristic is missing");
+            } else if (level.getProperties() != want) {
+                fail("discover", "level properties " + level.getProperties());
+            } else if (level.getDescriptor(CCC) == null || store.getDescriptor(CCC) != null) {
+                fail("discover", "client configuration descriptors");
+            } else if (store.getDescriptor(DESCRIPTION) == null) {
+                fail("discover", "description descriptor");
+            } else if (manager.getConnectionState(g.getDevice(), BluetoothProfile.GATT)
+                    != BluetoothProfile.STATE_CONNECTED) {
+                fail("discover", "the manager says not connected");
+            } else {
+                ok("discover");
+                if (!g.readCharacteristic(level)) fail("read", "not started");
+                else if (g.readCharacteristic(store)) fail("read", "a second read was taken");
+            }
+        }
+
+        @Override public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic c,
+                byte[] value, int status) {
+            if (c == level) {
+                if (status != BluetoothGatt.GATT_SUCCESS || !Arrays.equals(value, new byte[] {87})) {
+                    fail("read", "status " + status + " value " + Arrays.toString(value));
+                    return;
+                }
+                ok("read");
+                store.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                store.setValue(new byte[] {1, 2, 3});
+                if (!g.writeCharacteristic(store)) fail("write", "not started");
+            } else if (c == store) {
+                if (status != BluetoothGatt.GATT_SUCCESS
+                        || !Arrays.equals(value, new byte[] {1, 2, 3})) {
+                    fail("write", "read back status " + status + " " + Arrays.toString(value));
+                    return;
+                }
+                ok("write");
+                if (!g.readDescriptor(store.getDescriptor(DESCRIPTION))) {
+                    fail("descriptor", "not started");
+                }
+            } else if (c == locked) {
+                if (status != BluetoothGatt.GATT_READ_NOT_PERMITTED) {
+                    fail("refused", "status " + status);
+                    return;
+                }
+                ok("refused");
+                // Notifications, the Android way: ask to be told, then write the descriptor.
+                if (!g.setCharacteristicNotification(level, true)) {
+                    fail("notify", "setCharacteristicNotification");
+                    return;
+                }
+                BluetoothGattDescriptor ccc = level.getDescriptor(CCC);
+                ccc.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                if (!g.writeDescriptor(ccc)) fail("notify", "descriptor write not started");
+            }
+        }
+
+        @Override public void onCharacteristicWrite(BluetoothGatt g,
+                BluetoothGattCharacteristic c, int status) {
+            if (status != BluetoothGatt.GATT_SUCCESS) fail("write", "status " + status);
+            else if (!g.readCharacteristic(store)) fail("write", "read back not started");
+        }
+
+        @Override public void onDescriptorRead(BluetoothGatt g, BluetoothGattDescriptor d,
+                int status, byte[] value) {
+            if (status != BluetoothGatt.GATT_SUCCESS || !Arrays.equals(value, "a4l".getBytes())) {
+                fail("descriptor", "status " + status + " value " + Arrays.toString(value));
+                return;
+            }
+            ok("descriptor");
+            if (!g.readCharacteristic(locked)) fail("refused", "not started");
+        }
+
+        boolean subscribed, notified;
+        @Override public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d,
+                int status) {
+            if (status != BluetoothGatt.GATT_SUCCESS) fail("notify", "descriptor status " + status);
+            subscribed = true;
+        }
+
+        // The write to the store changed its value at the daemon, and it does not notify:
+        // only the level may come here.
+        @Override public void onCharacteristicChanged(BluetoothGatt g,
+                BluetoothGattCharacteristic c, byte[] value) {
+            if (notified) return;
+            notified = true;
+            if (c != level || value.length != 1 || value[0] < 88) {
+                fail("notify", (c == level ? "level" : "another characteristic") + " "
+                        + Arrays.toString(value));
+                return;
+            }
+            ok("notify");
+            if (!g.requestMtu(185)) fail("mtu", "not started");
+        }
+
+        @Override public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
+            if (status != BluetoothGatt.GATT_SUCCESS || mtu != 247) {
+                fail("mtu", "status " + status + " mtu " + mtu);
+                return;
+            }
+            ok("mtu");
+            g.disconnect();
+        }
+    };
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        manager = (BluetoothManager) getSystemService("bluetooth");
+        BluetoothAdapter adapter = manager != null ? manager.getAdapter() : null;
+        // The device's first appearance is also broadcast, as a classic discovery's is.
+        registerReceiver(new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c,
+                    android.content.Intent intent) {
+                BluetoothDevice d = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                if (d != null && "AA:BB:CC:00:11:22".equals(d.getAddress())) ok("found");
+                else fail("found", "device " + d);
+            }
+        }, new android.content.IntentFilter(BluetoothDevice.ACTION_FOUND));
+        scanner = adapter != null ? adapter.getBluetoothLeScanner() : null;
+        if (scanner == null) {
+            fail("scan", "no scanner: the adapter is "
+                    + (adapter == null ? "missing" : "in state " + adapter.getState()));
+            return;
+        }
+        // A filter the device does not match must keep it away; then one it matches.
+        scanner.startScan(Collections.singletonList(
+                        new ScanFilter.Builder().setServiceUuid(new ParcelUuid(TEST)).build()),
+                new ScanSettings.Builder().build(), other);
+        scanner.startScan(Collections.singletonList(
+                        new ScanFilter.Builder().setServiceUuid(new ParcelUuid(BATTERY)).build()),
+                new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),
+                scan);
+    }
+}

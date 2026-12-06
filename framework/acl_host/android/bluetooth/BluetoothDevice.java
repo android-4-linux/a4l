@@ -58,8 +58,8 @@ public final class BluetoothDevice implements android.os.Parcelable {
     public boolean fetchUuidsWithSdp() { return false; }
     public boolean createBond() { return false; }
 
-    // GATT. a4l does not connect to LE devices yet: the BluetoothGatt returned reports the
-    // attempt to the callback as failed (see BluetoothGatt).
+    // GATT, over the host's Bluetooth daemon (see BluetoothGatt). autoConnect, the transport
+    // and the PHY are the daemon's to choose.
     public BluetoothGatt connectGatt(android.content.Context context, boolean autoConnect,
             BluetoothGattCallback callback) {
         return connectGatt(context, autoConnect, callback, TRANSPORT_AUTO);
@@ -77,7 +77,7 @@ public final class BluetoothDevice implements android.os.Parcelable {
             android.os.Handler handler) {
         if (callback == null) throw new NullPointerException("callback is null");
         final BluetoothGatt gatt = new BluetoothGatt(this, callback, handler);
-        gatt.reportUnreachable();
+        gatt.connect();
         return gatt;
     }
     @Override public String toString() { return mAddress; }

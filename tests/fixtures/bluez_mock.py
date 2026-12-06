@@ -1,0 +1,269 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: original a4l test fixture, written to BlueZ's D-Bus API documents
+# (doc/org.bluez.Adapter.rst, Device.rst, GattService.rst, GattCharacteristic.rst,
+# GattDescriptor.rst). No BlueZ source. No GPL-3.0 sources.
+#
+# A stand-in for bluetoothd on a private bus, for the bluetooth-gatt test: an adapter that
+# is on, and one LE device that appears when discovery starts. The device connects, and has
+# a battery service (a level that can be read and that notifies) and a test service (a
+# characteristic that takes writes and gives them back, with a description, and one that
+# refuses reads). Each call it takes is printed, for the test to check what a4l asked for.
+#
+# Usage: bluez_mock.py   (on the bus named by DBUS_SYSTEM_BUS_ADDRESS)
+import sys
+
+import dbus
+import dbus.exceptions
+import dbus.mainloop.glib
+import dbus.service
+from gi.repository import GLib
+
+PROPS = "org.freedesktop.DBus.Properties"
+OM = "org.freedesktop.DBus.ObjectManager"
+ADAPTER = "/org/bluez/hci0"
+DEVICE = ADAPTER + "/dev_AA_BB_CC_00_11_22"
+BATTERY = "0000180f-0000-1000-8000-00805f9b34fb"
+
+
+def say(text):
+    sys.stdout.write("MOCK: " + text + "\n")
+    sys.stdout.flush()
+
+
+def ay(data):
+    return dbus.Array([dbus.Byte(b) for b in data], signature="y")
+
+
+class Refused(dbus.exceptions.DBusException):
+    _dbus_error_name = "org.bluez.Error.NotPermitted"
+
+
+class Obj(dbus.service.Object):
+    """An object with one BlueZ interface and its properties."""
+
+    def __init__(self, bus, path, iface, props):
+        super().__init__(bus, path)
+        self.path, self.iface, self.props = path, iface, props
+
+    def set(self, name, value):
+        self.props[name] = value
+        self.PropertiesChanged(self.iface, {name: value}, [])
+
+    @dbus.service.method(PROPS, in_signature="ss", out_signature="v")
+    def Get(self, iface, name):
+        return self.props[name]
+
+    @dbus.service.method(PROPS, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, iface):
+        return self.props
+
+    @dbus.service.method(PROPS, in_signature="ssv")
+    def Set(self, iface, name, value):
+        self.set(name, value)
+
+    @dbus.service.signal(PROPS, signature="sa{sv}as")
+    def PropertiesChanged(self, iface, changed, invalidated):
+        pass
+
+
+class Root(dbus.service.Object):
+    def __init__(self, bus):
+        super().__init__(bus, "/")
+        self.objects = {}
+
+    def add(self, obj):
+        self.objects[obj.path] = obj
+        self.InterfacesAdded(obj.path, {obj.iface: obj.props})
+
+    @dbus.service.method(OM, out_signature="a{oa{sa{sv}}}")
+    def GetManagedObjects(self):
+        return {dbus.ObjectPath(p): {o.iface: o.props} for p, o in self.objects.items()}
+
+    @dbus.service.signal(OM, signature="oa{sa{sv}}")
+    def InterfacesAdded(self, path, ifaces):
+        pass
+
+    @dbus.service.signal(OM, signature="oas")
+    def InterfacesRemoved(self, path, ifaces):
+        pass
+
+
+class Adapter(Obj):
+    def __init__(self, bus, root):
+        super().__init__(bus, ADAPTER, "org.bluez.Adapter1", {
+            "Address": "00:11:22:33:44:55", "Alias": "mock", "Name": "mock",
+            "Powered": dbus.Boolean(True), "Discovering": dbus.Boolean(False)})
+        self.bus, self.root, self.device = bus, root, None
+
+    @dbus.service.method("org.bluez.Adapter1", in_signature="a{sv}")
+    def SetDiscoveryFilter(self, f):
+        say("SetDiscoveryFilter " + " ".join(f"{k}={f[k]}" for k in sorted(f)))
+
+    @dbus.service.method("org.bluez.Adapter1")
+    def StartDiscovery(self):
+        say("StartDiscovery")
+        self.set("Discovering", dbus.Boolean(True))
+        if self.device is None:
+            GLib.timeout_add(300, self.appear)
+
+    @dbus.service.method("org.bluez.Adapter1")
+    def StopDiscovery(self):
+        say("StopDiscovery")
+        self.set("Discovering", dbus.Boolean(False))
+
+    def appear(self):
+        self.device = Device(self.bus, self.root)
+        self.root.add(self.device)
+        GLib.timeout_add(400, self.heard_again)
+        return False
+
+    def heard_again(self):
+        if self.props["Discovering"]:
+            self.device.set("RSSI", dbus.Int16(-54))
+        return True
+
+
+class Device(Obj):
+    def __init__(self, bus, root):
+        super().__init__(bus, DEVICE, "org.bluez.Device1", {
+            "Address": "AA:BB:CC:00:11:22", "AddressType": "public",
+            "Name": "a4l-mock", "Alias": "a4l-mock", "Adapter": dbus.ObjectPath(ADAPTER),
+            "Paired": dbus.Boolean(False), "Connected": dbus.Boolean(False),
+            "ServicesResolved": dbus.Boolean(False),
+            "RSSI": dbus.Int16(-55), "TxPower": dbus.Int16(4),
+            "UUIDs": dbus.Array([BATTERY], signature="s"),
+            "ManufacturerData": dbus.Dictionary(
+                {dbus.UInt16(0x06D5): ay([1, 2])}, signature="qv"),
+            "ServiceData": dbus.Dictionary({BATTERY: ay([42])}, signature="sv")})
+        self.bus, self.root, self.gatt = bus, root, []
+
+    @dbus.service.method("org.bluez.Device1")
+    def Connect(self):
+        say("Connect")
+        self.set("Connected", dbus.Boolean(True))
+        GLib.timeout_add(200, self.resolve)
+
+    def resolve(self):
+        if not self.gatt:
+            d = self.path
+            self.gatt = [
+                Obj(self.bus, d + "/service0001", "org.bluez.GattService1",
+                    {"UUID": BATTERY, "Primary": dbus.Boolean(True),
+                     "Device": dbus.ObjectPath(d)}),
+                Level(self.bus, d + "/service0001/char0002"),
+                Obj(self.bus, d + "/service0010", "org.bluez.GattService1",
+                    {"UUID": "0000fff0-0000-1000-8000-00805f9b34fb",
+                     "Primary": dbus.Boolean(True), "Device": dbus.ObjectPath(d)}),
+                Store(self.bus, d + "/service0010/char0011"),
+                Description(self.bus, d + "/service0010/char0011/desc0013"),
+                Locked(self.bus, d + "/service0010/char0014"),
+            ]
+            for o in self.gatt:
+                self.root.add(o)
+        self.set("ServicesResolved", dbus.Boolean(True))
+        return False
+
+    @dbus.service.method("org.bluez.Device1")
+    def Disconnect(self):
+        say("Disconnect")
+        self.set("ServicesResolved", dbus.Boolean(False))
+        self.set("Connected", dbus.Boolean(False))
+
+
+def characteristic(path, uuid, flags, value):
+    return {"UUID": uuid, "Service": dbus.ObjectPath(path.rsplit("/", 1)[0]),
+            "Flags": dbus.Array(flags, signature="s"), "Value": ay(value),
+            "Notifying": dbus.Boolean(False), "MTU": dbus.UInt16(247)}
+
+
+class Level(Obj):
+    """Battery level: reads 87, and counts up from 88 while notifying."""
+
+    def __init__(self, bus, path):
+        super().__init__(bus, path, "org.bluez.GattCharacteristic1", characteristic(
+            path, "00002a19-0000-1000-8000-00805f9b34fb", ["read", "notify"], [87]))
+        self.level, self.timer = 87, None
+
+    @dbus.service.method("org.bluez.GattCharacteristic1", in_signature="a{sv}",
+                         out_signature="ay")
+    def ReadValue(self, options):
+        say("ReadValue level")
+        return ay([87])
+
+    @dbus.service.method("org.bluez.GattCharacteristic1")
+    def StartNotify(self):
+        say("StartNotify")
+        self.props["Notifying"] = dbus.Boolean(True)
+        if self.timer is None:
+            self.timer = GLib.timeout_add(250, self.tick)
+
+    @dbus.service.method("org.bluez.GattCharacteristic1")
+    def StopNotify(self):
+        say("StopNotify")
+        self.props["Notifying"] = dbus.Boolean(False)
+
+    def tick(self):
+        if not self.props["Notifying"]:
+            self.timer = None
+            return False
+        self.level += 1
+        self.set("Value", ay([self.level]))
+        return True
+
+
+class Store(Obj):
+    """Takes a write and gives it back to a read."""
+
+    def __init__(self, bus, path):
+        super().__init__(bus, path, "org.bluez.GattCharacteristic1", characteristic(
+            path, "0000fff1-0000-1000-8000-00805f9b34fb", ["read", "write"], []))
+
+    @dbus.service.method("org.bluez.GattCharacteristic1", in_signature="a{sv}",
+                         out_signature="ay")
+    def ReadValue(self, options):
+        return self.props["Value"]
+
+    @dbus.service.method("org.bluez.GattCharacteristic1", in_signature="aya{sv}")
+    def WriteValue(self, value, options):
+        say("WriteValue " + " ".join(str(int(b)) for b in value)
+            + " type=" + str(options.get("type", "")))
+        # As bluetoothd does after a read or a write: Value changes, notifying or not.
+        self.set("Value", ay(value))
+
+
+class Locked(Obj):
+    def __init__(self, bus, path):
+        super().__init__(bus, path, "org.bluez.GattCharacteristic1", characteristic(
+            path, "0000fff2-0000-1000-8000-00805f9b34fb", ["read"], []))
+
+    @dbus.service.method("org.bluez.GattCharacteristic1", in_signature="a{sv}",
+                         out_signature="ay")
+    def ReadValue(self, options):
+        raise Refused("Read not permitted")
+
+
+class Description(Obj):
+    def __init__(self, bus, path):
+        super().__init__(bus, path, "org.bluez.GattDescriptor1", {
+            "UUID": "00002901-0000-1000-8000-00805f9b34fb",
+            "Characteristic": dbus.ObjectPath(path.rsplit("/", 1)[0]),
+            "Value": ay(b"a4l")})
+
+    @dbus.service.method("org.bluez.GattDescriptor1", in_signature="a{sv}",
+                         out_signature="ay")
+    def ReadValue(self, options):
+        return ay(b"a4l")
+
+
+def main():
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    name = dbus.service.BusName("org.bluez", bus)  # noqa: F841  (held while running)
+    root = Root(bus)
+    root.objects[ADAPTER] = Adapter(bus, root)
+    say("ready")
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main()

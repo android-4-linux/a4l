@@ -1016,6 +1016,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # LE scan and the GATT client over BlueZ, against a stand-in for the daemon on a private
+    # bus. Needs host ART, dbus-daemon and Python's dbus and gi modules; SKIPs otherwise.
+    test(
+      'bluetooth-gatt',
+      py3,
+      args : [files('run_bluetooth_gatt_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # ACL_SLOW_MAIN: a main-thread message that runs long is logged by what it is, one that
     # does not is not. Needs host ART; SKIPs otherwise, which includes CI.
     test(

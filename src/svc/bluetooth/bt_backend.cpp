@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: BlueZ org.bluez Adapter1/Device1 +
-// org.freedesktop.DBus.ObjectManager D-Bus API docs →
+// Provenance: BlueZ org.bluez Adapter1/Device1/GattService1/
+// GattCharacteristic1/GattDescriptor1 + org.freedesktop.DBus.ObjectManager
+// D-Bus API docs (doc/org.bluez.*.rst) →
 // android.bluetooth.BluetoothAdapter/BluetoothDevice (AOSP android.jar stubs,
 // Apache-2.0). sdbus-c++ + cached-object-model pattern after
 // jwinarske/sdbus-cpp-examples/src/bluez and jwinarske/bluez_native
@@ -10,10 +11,13 @@
 #include "acl_config.h"
 #include "log/log.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -95,6 +99,98 @@ bool has_a2dp(const PropMap& p) {
   return false;
 }
 
+constexpr const char* kDevice = "org.bluez.Device1";
+constexpr const char* kService = "org.bluez.GattService1";
+constexpr const char* kCharacteristic = "org.bluez.GattCharacteristic1";
+constexpr const char* kDescriptor = "org.bluez.GattDescriptor1";
+
+// BluetoothGatt.GATT_* for a BlueZ error (doc/org.bluez.GattCharacteristic.rst
+// lists the names a call can fail with).
+int gatt_status(const sdbus::Error& e, bool write) {
+  const std::string n = e.getName();
+  auto is = [&](const char* tail) { return n.find(tail) != std::string::npos; };
+  if (is("NotPermitted"))
+    return write ? 0x03 : 0x02;  // GATT_WRITE/READ_NOT_PERMITTED
+  if (is("NotAuthorized"))
+    return 0x08;  // GATT_INSUFFICIENT_AUTHORIZATION
+  if (is("InvalidValueLength"))
+    return 0x0d;  // GATT_INVALID_ATTRIBUTE_LENGTH
+  if (is("InvalidOffset"))
+    return 0x07;  // GATT_INVALID_OFFSET
+  if (is("NotSupported"))
+    return 0x06;  // GATT_REQUEST_NOT_SUPPORTED
+  return 0x101;   // GATT_FAILURE
+}
+
+// A GattCharacteristic1's Flags as BluetoothGattCharacteristic.PROPERTY_*.
+int gatt_properties(const PropMap& p) {
+  static const std::pair<const char*, int> kFlags[] = {
+      {"broadcast", 0x01},
+      {"read", 0x02},
+      {"write-without-response", 0x04},
+      {"write", 0x08},
+      {"notify", 0x10},
+      {"indicate", 0x20},
+      {"authenticated-signed-writes", 0x40},
+      {"extended-properties", 0x80},
+  };
+  int out = 0;
+  auto it = p.find("Flags");
+  if (it == p.end())
+    return out;
+  try {
+    for (const std::string& f : it->second.get<std::vector<std::string>>())
+      for (const auto& [name, bit] : kFlags)
+        if (f == name)
+          out |= bit;
+  } catch (...) {
+  }
+  return out;
+}
+
+std::string get_path(const PropMap& p, const char* k) {
+  auto it = p.find(k);
+  if (it == p.end())
+    return {};
+  try {
+    return it->second.get<sdbus::ObjectPath>();
+  } catch (...) {
+    return {};
+  }
+}
+
+// A Device1's properties as an advertisement, if it has been heard (BlueZ
+// keeps RSSI only for a device in range of a running discovery).
+std::optional<LeAdvert> advert_of(const PropMap& p) {
+  auto rssi = p.find("RSSI");
+  if (rssi == p.end())
+    return std::nullopt;
+  LeAdvert a;
+  try {
+    a.rssi = rssi->second.get<std::int16_t>();
+    a.address = get_str(p, "Address");
+    a.name = get_str(p, "Name");
+    a.random_address = get_str(p, "AddressType") == "random";
+    if (auto it = p.find("TxPower"); it != p.end())
+      a.tx_power = it->second.get<std::int16_t>();
+    if (auto it = p.find("UUIDs"); it != p.end())
+      a.uuids = it->second.get<std::vector<std::string>>();
+    if (auto it = p.find("ManufacturerData"); it != p.end())
+      for (const auto& [id, v] :
+           it->second.get<std::map<std::uint16_t, sdbus::Variant>>())
+        a.manufacturer.emplace_back(id, v.get<std::vector<std::uint8_t>>());
+    if (auto it = p.find("ServiceData"); it != p.end())
+      for (const auto& [uuid, v] :
+           it->second.get<std::map<std::string, sdbus::Variant>>())
+        a.service_data.emplace_back(uuid, v.get<std::vector<std::uint8_t>>());
+  } catch (...) {
+    return std::nullopt;  // a property of a type BlueZ does not document
+  }
+  if (a.address.empty())
+    return std::nullopt;
+  return a;
+}
+
 bool name_has_owner(sdbus::IConnection& conn, const char* bus_name) {
   try {
     auto dbus =
@@ -124,11 +220,23 @@ class BlueZBackend : public IBtBackend {
                              sdbus::ObjectPath{"/"});
     om_->uponSignal("InterfacesAdded")
         .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus.ObjectManager"})
-        .call([this](const sdbus::ObjectPath&, const IfaceMap&) { rebuild(); });
+        .call([this](const sdbus::ObjectPath& path, const IfaceMap& ifaces) {
+          rebuild();
+          if (ifaces.count(kDevice) != 0)
+            report_advert(path);  // a device first heard
+        });
     om_->uponSignal("InterfacesRemoved")
         .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus.ObjectManager"})
         .call([this](const sdbus::ObjectPath&,
                      const std::vector<std::string>&) { rebuild(); });
+    // Every property change of BlueZ's objects, in one match: the adapter's,
+    // each device's (a scan result, a link coming up or going) and each
+    // characteristic's (a notification).
+    conn_->addMatch(
+        "type='signal',sender='org.bluez',"
+        "interface='org.freedesktop.DBus.Properties',"
+        "member='PropertiesChanged'",
+        [this](sdbus::Message msg) { on_properties_changed(msg); });
     rebuild();
     conn_->enterEventLoopAsync();
   }
@@ -184,6 +292,275 @@ class BlueZBackend : public IBtBackend {
     sink_ = std::move(on_change);
   }
 
+  void set_le_events(LeEvents events) override {
+    std::lock_guard<std::mutex> lk(mu_);
+    le_ = std::move(events);
+  }
+
+  bool le_scan_start() override {
+    const bool ok = with_adapter([](sdbus::IProxy& a) {
+      // DuplicateData: report each advertisement, not each device once.
+      std::map<std::string, sdbus::Variant> filter;
+      filter["Transport"] = sdbus::Variant{std::string{"le"}};
+      filter["DuplicateData"] = sdbus::Variant{true};
+      a.callMethod("SetDiscoveryFilter")
+          .onInterface(sdbus::InterfaceName{"org.bluez.Adapter1"})
+          .withArguments(filter);
+      try {
+        a.callMethod("StartDiscovery")
+            .onInterface(sdbus::InterfaceName{"org.bluez.Adapter1"});
+      } catch (const sdbus::Error& e) {
+        // Already discovering for this client (a classic discovery is on).
+        if (e.getName().find("InProgress") == std::string::npos)
+          throw;
+      }
+    });
+    if (!ok)
+      return false;
+    std::vector<std::string> heard;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      le_scanning_ = true;
+      for (const auto& [path, props] : device_props_)
+        heard.push_back(path);
+    }
+    // Devices BlueZ is already hearing are not announced again by it.
+    for (const std::string& path : heard)
+      report_advert(path);
+    return true;
+  }
+
+  bool le_scan_stop() override {
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      if (!le_scanning_)
+        return true;
+      le_scanning_ = false;
+    }
+    return with_adapter([](sdbus::IProxy& a) {
+      a.callMethod("StopDiscovery")
+          .onInterface(sdbus::InterfaceName{"org.bluez.Adapter1"});
+    });
+  }
+
+  bool gatt_connect(const std::string& address) override {
+    const std::string path = device_path(address);
+    if (path.empty())
+      return false;
+    try {
+      // BlueZ gives up on a device that does not answer after about 20 s; the
+      // default D-Bus timeout is close to that, so allow more.
+      proxy(path)
+          .callMethodAsync("Connect")
+          .onInterface(sdbus::InterfaceName{kDevice})
+          .withTimeout(std::chrono::seconds(45))
+          .uponReplyInvoke(
+              [this, address, path](std::optional<sdbus::Error> e) {
+                const LeEvents le = le_events();
+                if (e) {
+                  log::i(kTag, "LE connect failed ({})", e->getName());
+                  if (le.connect_failed)
+                    le.connect_failed(address);
+                  return;
+                }
+                // Connected already, or just now: say where the link stands.
+                // The property changes may have come before this reply.
+                report_link(path);
+              });
+      return true;
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "LE connect not started ({})", e.getMessage());
+      return false;
+    }
+  }
+
+  bool gatt_disconnect(const std::string& address) override {
+    const std::string path = device_path(address);
+    if (path.empty())
+      return false;
+    try {
+      proxy(path)
+          .callMethodAsync("Disconnect")
+          .onInterface(sdbus::InterfaceName{kDevice})
+          .uponReplyInvoke([](std::optional<sdbus::Error>) {});
+      return true;
+    } catch (const sdbus::Error&) {
+      return false;
+    }
+  }
+
+  std::vector<GattAttribute> gatt_attributes(
+      const std::string& address) override {
+    std::vector<GattAttribute> out;
+    const std::string dev = device_path(address);
+    if (dev.empty())
+      return out;
+    const std::string prefix = dev + "/";
+    try {
+      ManagedObjects objs;
+      om_->callMethod("GetManagedObjects")
+          .onInterface(
+              sdbus::InterfaceName{"org.freedesktop.DBus.ObjectManager"})
+          .storeResultsTo(objs);
+      // Services, then characteristics, then descriptors: a parent before
+      // what is in it. Paths sort in handle order within a kind.
+      for (int kind = 0; kind < 3; ++kind) {
+        const char* iface = kind == 0   ? kService
+                            : kind == 1 ? kCharacteristic
+                                        : kDescriptor;
+        for (const auto& [path, ifaces] : objs) {
+          if (path.compare(0, prefix.size(), prefix) != 0)
+            continue;
+          auto it = ifaces.find(iface);
+          if (it == ifaces.end())
+            continue;
+          const PropMap& p = it->second;
+          GattAttribute a;
+          a.kind = kind;
+          a.path = path;
+          a.uuid = get_str(p, "UUID");
+          if (kind == GattAttribute::kService) {
+            a.primary = get_bool(p, "Primary");
+          } else if (kind == GattAttribute::kCharacteristic) {
+            a.parent = get_path(p, "Service");
+            a.properties = gatt_properties(p);
+          } else {
+            a.parent = get_path(p, "Characteristic");
+          }
+          out.push_back(std::move(a));
+        }
+      }
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "GetManagedObjects failed ({})", e.getMessage());
+    }
+    return out;
+  }
+
+  bool gatt_read(const std::string& path,
+                 bool descriptor,
+                 long request) override {
+    try {
+      proxy(path)
+          .callMethodAsync("ReadValue")
+          .onInterface(
+              sdbus::InterfaceName{descriptor ? kDescriptor : kCharacteristic})
+          .withArguments(std::map<std::string, sdbus::Variant>{})
+          .uponReplyInvoke([this, request](std::optional<sdbus::Error> e,
+                                           std::vector<std::uint8_t> value) {
+            const LeEvents le = le_events();
+            if (le.read)
+              le.read(request, e ? gatt_status(*e, false) : 0, value);
+          });
+      return true;
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "GATT read not started ({})", e.getMessage());
+      return false;
+    }
+  }
+
+  bool gatt_write(const std::string& path,
+                  bool descriptor,
+                  const std::vector<std::uint8_t>& value,
+                  bool with_response,
+                  long request) override {
+    try {
+      std::map<std::string, sdbus::Variant> options;
+      if (!descriptor)
+        options["type"] =
+            sdbus::Variant{std::string{with_response ? "request" : "command"}};
+      proxy(path)
+          .callMethodAsync("WriteValue")
+          .onInterface(
+              sdbus::InterfaceName{descriptor ? kDescriptor : kCharacteristic})
+          .withArguments(value, options)
+          .uponReplyInvoke([this, request](std::optional<sdbus::Error> e) {
+            const LeEvents le = le_events();
+            if (le.written)
+              le.written(request, e ? gatt_status(*e, true) : 0);
+          });
+      return true;
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "GATT write not started ({})", e.getMessage());
+      return false;
+    }
+  }
+
+  bool gatt_notify(const std::string& path,
+                   bool enable,
+                   long request) override {
+    {
+      // Before the call: the first notification can come before its reply.
+      std::lock_guard<std::mutex> lk(mu_);
+      if (enable)
+        notifying_.insert(path);
+      else
+        notifying_.erase(path);
+    }
+    try {
+      proxy(path)
+          .callMethodAsync(enable ? "StartNotify" : "StopNotify")
+          .onInterface(sdbus::InterfaceName{kCharacteristic})
+          .uponReplyInvoke(
+              [this, request, path, enable](std::optional<sdbus::Error> e) {
+                // Already on is what was asked for.
+                const bool failed =
+                    e && e->getName().find("InProgress") == std::string::npos;
+                if (failed && enable) {
+                  std::lock_guard<std::mutex> lk(mu_);
+                  notifying_.erase(path);
+                }
+                const LeEvents le = le_events();
+                if (request != 0 && le.written)
+                  le.written(request, failed ? gatt_status(*e, true) : 0);
+              });
+      return true;
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "GATT notify not started ({})", e.getMessage());
+      return false;
+    }
+  }
+
+  int gatt_mtu(const std::string& address) override {
+    const std::string dev = device_path(address);
+    if (dev.empty())
+      return 0;
+    const std::string prefix = dev + "/";
+    try {
+      ManagedObjects objs;
+      om_->callMethod("GetManagedObjects")
+          .onInterface(
+              sdbus::InterfaceName{"org.freedesktop.DBus.ObjectManager"})
+          .storeResultsTo(objs);
+      for (const auto& [path, ifaces] : objs) {
+        if (path.compare(0, prefix.size(), prefix) != 0)
+          continue;
+        auto it = ifaces.find(kCharacteristic);
+        if (it == ifaces.end())
+          continue;
+        if (auto m = it->second.find("MTU"); m != it->second.end())
+          return m->second.get<std::uint16_t>();
+      }
+    } catch (...) {
+    }
+    return 0;
+  }
+
+  int device_rssi(const std::string& address) override {
+    const std::string path = device_path(address);
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = device_props_.find(path);
+    if (it == device_props_.end())
+      return 127;
+    auto r = it->second.find("RSSI");
+    if (r == it->second.end())
+      return 127;
+    try {
+      return r->second.get<std::int16_t>();
+    } catch (...) {
+      return 127;
+    }
+  }
+
  private:
   template <class F>
   bool with_adapter(F&& fn) {
@@ -231,6 +608,7 @@ class BlueZBackend : public IBtBackend {
   void rebuild() {
     AndroidBtState st;
     std::string adapter_path;
+    std::map<std::string, PropMap> device_props;
     try {
       ManagedObjects objs;
       om_->callMethod("GetManagedObjects")
@@ -264,34 +642,143 @@ class BlueZBackend : public IBtBackend {
           d.a2dp = has_a2dp(p);
           st.devices.push_back(
               std::move(d));  // all devices; JNI filters bonded
+          device_props[path] = p;
         }
       }
     } catch (const sdbus::Error& e) {
       log::w(kTag, "GetManagedObjects failed ({})", e.getMessage());
     }
 
-    bool new_adapter = false;
     {
       std::lock_guard<std::mutex> lk(mu_);
       state_ = st;
-      if (!adapter_path.empty() && adapter_path != adapter_path_) {
+      if (!adapter_path.empty())
         adapter_path_ = adapter_path;
-        new_adapter = true;
-      }
-    }
-    if (new_adapter) {
-      // Persistent proxy just for the adapter's PropertiesChanged
-      // (Powered/Discovering).
-      auto ap = sdbus::createProxy(*conn_, sdbus::ServiceName{"org.bluez"},
-                                   sdbus::ObjectPath{adapter_path_});
-      ap->uponSignal("PropertiesChanged")
-          .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus.Properties"})
-          .call([this](const std::string&, const PropMap&,
-                       const std::vector<std::string>&) { rebuild(); });
-      std::lock_guard<std::mutex> lk(mu_);
-      adapter_sub_ = std::move(ap);
+      device_props_ = std::move(device_props);
     }
     notify();
+  }
+
+  // One PropertiesChanged from BlueZ: (interface, changed, invalidated).
+  void on_properties_changed(sdbus::Message& msg) {
+    const char* raw_path = msg.getPath();
+    if (raw_path == nullptr)
+      return;
+    const std::string path = raw_path;
+    std::string iface;
+    PropMap changed;
+    std::vector<std::string> invalidated;
+    try {
+      msg >> iface >> changed >> invalidated;
+    } catch (const sdbus::Error&) {
+      return;
+    }
+    if (iface == "org.bluez.Adapter1") {
+      rebuild();
+      return;
+    }
+    if (iface == kCharacteristic) {
+      auto v = changed.find("Value");
+      if (v == changed.end())
+        return;
+      // BlueZ also sets Value after a read; only a characteristic with
+      // notifications on is reported, as Android reports only those.
+      LeEvents le;
+      {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (notifying_.count(path) == 0)
+          return;
+        le = le_;
+      }
+      try {
+        if (le.changed)
+          le.changed(path, v->second.get<std::vector<std::uint8_t>>());
+      } catch (...) {
+      }
+      return;
+    }
+    if (iface != kDevice)
+      return;
+    bool scanning = false;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      PropMap& props = device_props_[path];
+      for (const auto& [k, v] : changed)
+        props[k] = v;
+      for (const std::string& k : invalidated)
+        props.erase(k);
+      scanning = le_scanning_;
+    }
+    const bool link = changed.count("Connected") != 0 ||
+                      changed.count("ServicesResolved") != 0;
+    // What the adapter state carries of a device (name, bond, connected).
+    if (link || changed.count("Paired") != 0 || changed.count("Alias") != 0 ||
+        changed.count("Name") != 0)
+      rebuild();
+    if (link)
+      report_link(path);
+    if (scanning &&
+        (changed.count("RSSI") != 0 || changed.count("ManufacturerData") != 0 ||
+         changed.count("ServiceData") != 0))
+      report_advert(path);
+  }
+
+  void report_advert(const std::string& path) {
+    std::optional<LeAdvert> a;
+    LeEvents le;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      if (!le_scanning_)
+        return;
+      auto it = device_props_.find(path);
+      if (it == device_props_.end())
+        return;
+      a = advert_of(it->second);
+      le = le_;
+    }
+    if (a && le.advert)
+      le.advert(*a);
+  }
+
+  void report_link(const std::string& path) {
+    std::string address;
+    bool connected = false, resolved = false;
+    LeEvents le;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      auto it = device_props_.find(path);
+      if (it == device_props_.end())
+        return;
+      address = get_str(it->second, "Address");
+      connected = get_bool(it->second, "Connected");
+      resolved = get_bool(it->second, "ServicesResolved");
+      le = le_;
+    }
+    if (!address.empty() && le.link)
+      le.link(address, connected, resolved);
+  }
+
+  LeEvents le_events() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return le_;
+  }
+
+  std::string device_path(const std::string& address) {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const BtDevice& d : state_.devices)
+      if (d.address == address)
+        return d.path;
+    return {};
+  }
+
+  // One proxy an object, kept: a pending async call belongs to its proxy.
+  sdbus::IProxy& proxy(const std::string& path) {
+    std::lock_guard<std::mutex> lk(proxy_mu_);
+    std::unique_ptr<sdbus::IProxy>& p = proxies_[path];
+    if (!p)
+      p = sdbus::createProxy(*conn_, sdbus::ServiceName{"org.bluez"},
+                             sdbus::ObjectPath{path});
+    return *p;
   }
 
   void notify() {
@@ -308,11 +795,18 @@ class BlueZBackend : public IBtBackend {
 
   std::unique_ptr<sdbus::IConnection> conn_;
   std::unique_ptr<sdbus::IProxy> om_;
-  std::unique_ptr<sdbus::IProxy> adapter_sub_;
+  std::mutex proxy_mu_;
+  std::map<std::string, std::unique_ptr<sdbus::IProxy>> proxies_;
   mutable std::mutex mu_;
   AndroidBtState state_;
   std::string adapter_path_;
   std::function<void(const AndroidBtState&)> sink_;
+  // LE: each device's Device1 properties by object path, whether a scan is
+  // on, and the characteristics with notifications on.
+  std::map<std::string, PropMap> device_props_;
+  bool le_scanning_ = false;
+  std::set<std::string> notifying_;
+  LeEvents le_;
 };
 
 #endif  // ACL_HAVE_SDBUS

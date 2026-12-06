@@ -7,6 +7,8 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "log/log.h"
 #include "svc/bluetooth/bt_backend.h"
@@ -177,6 +179,243 @@ jboolean JNICALL n_stop_discovery(JNIEnv*, jclass) {
   return (b != nullptr && b->stop_discovery()) ? JNI_TRUE : JNI_FALSE;
 }
 
+// ── LE scan and GATT client ────────────────────────────────────────────────
+// The backend reports on its D-Bus event-loop thread. Each report is handed to
+// a static method of BluetoothBridge there, which passes it to the app's
+// callback on a thread of its own.
+jmethodID g_on_advert = nullptr, g_on_link = nullptr,
+          g_on_connect_failed = nullptr;
+jmethodID g_on_read = nullptr, g_on_written = nullptr,
+          g_on_changed_value = nullptr;
+
+JNIEnv* event_env() {
+  if (g_vm == nullptr || g_bridge_cls == nullptr)
+    return nullptr;
+  JNIEnv* e = nullptr;
+  if (g_vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK &&
+      g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&e),
+                                        nullptr) != JNI_OK)
+    return nullptr;
+  return e;
+}
+
+void finish_event(JNIEnv* e) {
+  if (e->ExceptionCheck() == JNI_TRUE)
+    e->ExceptionClear();
+}
+
+jbyteArray bytes_of(JNIEnv* e, const std::vector<std::uint8_t>& v) {
+  jbyteArray a = e->NewByteArray(static_cast<jsize>(v.size()));
+  if (a != nullptr && !v.empty())
+    e->SetByteArrayRegion(a, 0, static_cast<jsize>(v.size()),
+                          reinterpret_cast<const jbyte*>(v.data()));
+  return a;
+}
+
+std::string utf(JNIEnv* env, jstring s) {
+  if (s == nullptr)
+    return {};
+  const char* c = env->GetStringUTFChars(s, nullptr);
+  std::string out(c != nullptr ? c : "");
+  if (c != nullptr)
+    env->ReleaseStringUTFChars(s, c);
+  return out;
+}
+
+void le_advert(const LeAdvert& a) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_advert == nullptr)
+    return;
+  if (e->PushLocalFrame(
+          16 + static_cast<jint>(a.uuids.size() + a.manufacturer.size() +
+                                 2 * a.service_data.size())) != 0) {
+    finish_event(e);
+    return;
+  }
+  jclass str_cls = e->FindClass("java/lang/String");
+  jclass bytes_cls = e->FindClass("[B");
+  jobjectArray uuids =
+      e->NewObjectArray(static_cast<jsize>(a.uuids.size()), str_cls, nullptr);
+  for (std::size_t i = 0; i < a.uuids.size(); ++i)
+    e->SetObjectArrayElement(uuids, static_cast<jsize>(i),
+                             e->NewStringUTF(a.uuids[i].c_str()));
+  const auto nm = static_cast<jsize>(a.manufacturer.size());
+  jintArray ids = e->NewIntArray(nm);
+  jobjectArray mdata = e->NewObjectArray(nm, bytes_cls, nullptr);
+  for (jsize i = 0; i < nm; ++i) {
+    const jint id = a.manufacturer[static_cast<std::size_t>(i)].first;
+    e->SetIntArrayRegion(ids, i, 1, &id);
+    e->SetObjectArrayElement(
+        mdata, i,
+        bytes_of(e, a.manufacturer[static_cast<std::size_t>(i)].second));
+  }
+  const auto ns = static_cast<jsize>(a.service_data.size());
+  jobjectArray suuids = e->NewObjectArray(ns, str_cls, nullptr);
+  jobjectArray sdata = e->NewObjectArray(ns, bytes_cls, nullptr);
+  for (jsize i = 0; i < ns; ++i) {
+    const auto& sd = a.service_data[static_cast<std::size_t>(i)];
+    e->SetObjectArrayElement(suuids, i, e->NewStringUTF(sd.first.c_str()));
+    e->SetObjectArrayElement(sdata, i, bytes_of(e, sd.second));
+  }
+  e->CallStaticVoidMethod(
+      g_bridge_cls, g_on_advert, e->NewStringUTF(a.address.c_str()),
+      e->NewStringUTF(a.name.c_str()), static_cast<jint>(a.rssi),
+      static_cast<jint>(a.tx_power), a.random_address ? JNI_TRUE : JNI_FALSE,
+      uuids, ids, mdata, suuids, sdata);
+  finish_event(e);
+  e->PopLocalFrame(nullptr);
+}
+
+void le_link(const std::string& address, bool connected, bool resolved) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_link == nullptr)
+    return;
+  jstring a = e->NewStringUTF(address.c_str());
+  e->CallStaticVoidMethod(g_bridge_cls, g_on_link, a,
+                          connected ? JNI_TRUE : JNI_FALSE,
+                          resolved ? JNI_TRUE : JNI_FALSE);
+  finish_event(e);
+  e->DeleteLocalRef(a);
+}
+
+void le_connect_failed(const std::string& address) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_connect_failed == nullptr)
+    return;
+  jstring a = e->NewStringUTF(address.c_str());
+  e->CallStaticVoidMethod(g_bridge_cls, g_on_connect_failed, a);
+  finish_event(e);
+  e->DeleteLocalRef(a);
+}
+
+void le_read(long request, int status, const std::vector<std::uint8_t>& value) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_read == nullptr)
+    return;
+  jbyteArray v = bytes_of(e, value);
+  e->CallStaticVoidMethod(g_bridge_cls, g_on_read, static_cast<jlong>(request),
+                          static_cast<jint>(status), v);
+  finish_event(e);
+  e->DeleteLocalRef(v);
+}
+
+void le_written(long request, int status) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_written == nullptr)
+    return;
+  e->CallStaticVoidMethod(g_bridge_cls, g_on_written,
+                          static_cast<jlong>(request),
+                          static_cast<jint>(status));
+  finish_event(e);
+}
+
+void le_changed(const std::string& path,
+                const std::vector<std::uint8_t>& value) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_changed_value == nullptr)
+    return;
+  jstring p = e->NewStringUTF(path.c_str());
+  jbyteArray v = bytes_of(e, value);
+  e->CallStaticVoidMethod(g_bridge_cls, g_on_changed_value, p, v);
+  finish_event(e);
+  e->DeleteLocalRef(p);
+  e->DeleteLocalRef(v);
+}
+
+jboolean JNICALL n_le_scan_start(JNIEnv*, jclass) {
+  IBtBackend* b = backend().get();
+  return (b != nullptr && b->le_scan_start()) ? JNI_TRUE : JNI_FALSE;
+}
+jboolean JNICALL n_le_scan_stop(JNIEnv*, jclass) {
+  IBtBackend* b = backend().get();
+  return (b != nullptr && b->le_scan_stop()) ? JNI_TRUE : JNI_FALSE;
+}
+jboolean JNICALL n_gatt_connect(JNIEnv* env, jclass, jstring addr) {
+  IBtBackend* b = backend().get();
+  return (b != nullptr && b->gatt_connect(utf(env, addr))) ? JNI_TRUE
+                                                           : JNI_FALSE;
+}
+jboolean JNICALL n_gatt_disconnect(JNIEnv* env, jclass, jstring addr) {
+  IBtBackend* b = backend().get();
+  return (b != nullptr && b->gatt_disconnect(utf(env, addr))) ? JNI_TRUE
+                                                              : JNI_FALSE;
+}
+// One string an attribute: kind, path, parent, UUID, primary, properties,
+// separated by tabs (none of them holds one).
+jobjectArray JNICALL n_gatt_attributes(JNIEnv* env, jclass, jstring addr) {
+  IBtBackend* b = backend().get();
+  const std::vector<GattAttribute> attrs =
+      b != nullptr ? b->gatt_attributes(utf(env, addr))
+                   : std::vector<GattAttribute>{};
+  jclass str_cls = env->FindClass("java/lang/String");
+  jobjectArray out =
+      env->NewObjectArray(static_cast<jsize>(attrs.size()), str_cls, nullptr);
+  for (std::size_t i = 0; out != nullptr && i < attrs.size(); ++i) {
+    const GattAttribute& a = attrs[i];
+    const std::string line = std::to_string(a.kind) + "\t" + a.path + "\t" +
+                             a.parent + "\t" + a.uuid + "\t" +
+                             (a.primary ? "1" : "0") + "\t" +
+                             std::to_string(a.properties);
+    jstring js = env->NewStringUTF(line.c_str());
+    env->SetObjectArrayElement(out, static_cast<jsize>(i), js);
+    env->DeleteLocalRef(js);
+  }
+  env->DeleteLocalRef(str_cls);
+  return out;
+}
+jboolean JNICALL n_gatt_read(JNIEnv* env,
+                             jclass,
+                             jstring path,
+                             jboolean descriptor,
+                             jlong request) {
+  IBtBackend* b = backend().get();
+  return (b != nullptr && b->gatt_read(utf(env, path), descriptor == JNI_TRUE,
+                                       static_cast<long>(request)))
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+jboolean JNICALL n_gatt_write(JNIEnv* env,
+                              jclass,
+                              jstring path,
+                              jboolean descriptor,
+                              jbyteArray value,
+                              jboolean with_response,
+                              jlong request) {
+  IBtBackend* b = backend().get();
+  if (b == nullptr)
+    return JNI_FALSE;
+  std::vector<std::uint8_t> v;
+  if (value != nullptr) {
+    v.resize(static_cast<std::size_t>(env->GetArrayLength(value)));
+    if (!v.empty())
+      env->GetByteArrayRegion(value, 0, static_cast<jsize>(v.size()),
+                              reinterpret_cast<jbyte*>(v.data()));
+  }
+  return b->gatt_write(utf(env, path), descriptor == JNI_TRUE, v,
+                       with_response == JNI_TRUE, static_cast<long>(request))
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+jboolean JNICALL n_gatt_notify(JNIEnv* env,
+                               jclass,
+                               jstring path,
+                               jboolean enable,
+                               jlong request) {
+  IBtBackend* b = backend().get();
+  return (b != nullptr && b->gatt_notify(utf(env, path), enable == JNI_TRUE,
+                                         static_cast<long>(request)))
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+jint JNICALL n_gatt_mtu(JNIEnv* env, jclass, jstring addr) {
+  IBtBackend* b = backend().get();
+  return b != nullptr ? b->gatt_mtu(utf(env, addr)) : 0;
+}
+jint JNICALL n_device_rssi(JNIEnv* env, jclass, jstring addr) {
+  IBtBackend* b = backend().get();
+  return b != nullptr ? b->device_rssi(utf(env, addr)) : 127;
+}
+
 }  // namespace
 
 void register_bt_natives(JNIEnv* env) {
@@ -233,6 +472,34 @@ void register_bt_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&n_start_discovery)},
       {const_cast<char*>("nStopDiscovery"), const_cast<char*>("()Z"),
        reinterpret_cast<void*>(&n_stop_discovery)},
+      {const_cast<char*>("nLeScanStart"), const_cast<char*>("()Z"),
+       reinterpret_cast<void*>(&n_le_scan_start)},
+      {const_cast<char*>("nLeScanStop"), const_cast<char*>("()Z"),
+       reinterpret_cast<void*>(&n_le_scan_stop)},
+      {const_cast<char*>("nGattConnect"),
+       const_cast<char*>("(Ljava/lang/String;)Z"),
+       reinterpret_cast<void*>(&n_gatt_connect)},
+      {const_cast<char*>("nGattDisconnect"),
+       const_cast<char*>("(Ljava/lang/String;)Z"),
+       reinterpret_cast<void*>(&n_gatt_disconnect)},
+      {const_cast<char*>("nGattAttributes"),
+       const_cast<char*>("(Ljava/lang/String;)[Ljava/lang/String;"),
+       reinterpret_cast<void*>(&n_gatt_attributes)},
+      {const_cast<char*>("nGattRead"),
+       const_cast<char*>("(Ljava/lang/String;ZJ)Z"),
+       reinterpret_cast<void*>(&n_gatt_read)},
+      {const_cast<char*>("nGattWrite"),
+       const_cast<char*>("(Ljava/lang/String;Z[BZJ)Z"),
+       reinterpret_cast<void*>(&n_gatt_write)},
+      {const_cast<char*>("nGattNotify"),
+       const_cast<char*>("(Ljava/lang/String;ZJ)Z"),
+       reinterpret_cast<void*>(&n_gatt_notify)},
+      {const_cast<char*>("nGattMtu"),
+       const_cast<char*>("(Ljava/lang/String;)I"),
+       reinterpret_cast<void*>(&n_gatt_mtu)},
+      {const_cast<char*>("nDeviceRssi"),
+       const_cast<char*>("(Ljava/lang/String;)I"),
+       reinterpret_cast<void*>(&n_device_rssi)},
   };
   if (env->RegisterNatives(cls, m, sizeof(m) / sizeof(m[0])) != JNI_OK) {
     env->ExceptionClear();
@@ -251,6 +518,32 @@ void register_bt_natives(JNIEnv* env) {
     backend()->set_sink(&bt_sink);
   else
     env->ExceptionClear();
+  // The LE reports.
+  g_on_advert = env->GetStaticMethodID(
+      cls, "onLeAdvert",
+      "(Ljava/lang/String;Ljava/lang/String;IIZ[Ljava/lang/String;[I[[B"
+      "[Ljava/lang/String;[[B)V");
+  g_on_link =
+      env->GetStaticMethodID(cls, "onGattLink", "(Ljava/lang/String;ZZ)V");
+  g_on_connect_failed = env->GetStaticMethodID(cls, "onGattConnectFailed",
+                                               "(Ljava/lang/String;)V");
+  g_on_read = env->GetStaticMethodID(cls, "onGattRead", "(JI[B)V");
+  g_on_written = env->GetStaticMethodID(cls, "onGattWritten", "(JI)V");
+  g_on_changed_value =
+      env->GetStaticMethodID(cls, "onGattChanged", "(Ljava/lang/String;[B)V");
+  if (env->ExceptionCheck() == JNI_TRUE) {
+    env->ExceptionClear();
+    log::w(kTag, "BluetoothBridge lacks the LE callbacks; LE reports dropped");
+  } else if (backend()) {
+    LeEvents le;
+    le.advert = &le_advert;
+    le.link = &le_link;
+    le.connect_failed = &le_connect_failed;
+    le.read = &le_read;
+    le.written = &le_written;
+    le.changed = &le_changed;
+    backend()->set_le_events(std::move(le));
+  }
   env->DeleteLocalRef(cls);
 }
 

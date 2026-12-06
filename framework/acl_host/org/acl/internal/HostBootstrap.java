@@ -260,6 +260,7 @@ public final class HostBootstrap {
         // runs. On a4l the app runs as the host user; a uid-1000 user collides with SYSTEM_UID, so
         // WebViewFactory and other myUid()==SYSTEM_UID gates misfire. See AclOs.
         AclOs.install();
+        BluetoothBridge.setBroadcaster(HostBootstrap::deliverBroadcast);
         // An exception no thread caught is logged as Android's runtime logs it ("FATAL
         // EXCEPTION: <thread>"), from a pre-handler and again from the default handler for a
         // caller that goes to the handler directly, as kotlinx.coroutines does.

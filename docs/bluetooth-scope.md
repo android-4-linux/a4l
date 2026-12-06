@@ -103,19 +103,31 @@ fires the `ServiceListener` immediately.
 - **P3 — A2DP profile:** clean-room `BluetoothA2dp`/`BluetoothProfile` → BlueZ `Device1.Connect` +
   `Media*`. Enough for a2dp.Vol to connect/observe A2DP sinks. (RFCOMM sockets are out of scope
   until an app needs them.)
-- **P4 — LE and GATT classes, no backend:** the classes an LE app links against, so that it
-  starts: `BluetoothGatt`, `BluetoothGattCallback`, `BluetoothGattService` /
-  `Characteristic` / `Descriptor`, `BluetoothGattServer` and its callback,
-  `BluetoothStatusCodes`, and in `android.bluetooth.le` the advertiser, `AdvertiseData`,
-  `AdvertiseSettings`, `ScanRecord`, and full `ScanResult`, `ScanFilter` and `ScanSettings`.
-  The attribute classes, the advertising data parser and filter matching are real. Nothing
-  reaches BlueZ: a scan finds nothing, `connectGatt` reports the connection failed to its
-  callback, advertising reports `ADVERTISE_FAILED_FEATURE_UNSUPPORTED`, and a GATT server takes
-  no service. Sensirion MyAmbience needed these to start.
-- **P5 — LE scan and GATT client over BlueZ (not done):** `BluetoothLeScanner` from
-  `Adapter1.SetDiscoveryFilter` + `Device1` advertising properties, and `BluetoothGatt` from
-  `Device1.Connect` and the `GattService1` / `GattCharacteristic1` / `GattDescriptor1` objects
-  (ReadValue, WriteValue, StartNotify).
+- **P4 — LE and GATT classes:** the classes an LE app links against, so that it starts:
+  `BluetoothGatt`, `BluetoothGattCallback`, `BluetoothGattService` / `Characteristic` /
+  `Descriptor`, `BluetoothGattServer` and its callback, `BluetoothStatusCodes`, and in
+  `android.bluetooth.le` the advertiser, `AdvertiseData`, `AdvertiseSettings`, `ScanRecord`,
+  and full `ScanResult`, `ScanFilter` and `ScanSettings`. Sensirion MyAmbience needed these to
+  start. Advertising and the GATT server have no backend: advertising reports
+  `ADVERTISE_FAILED_FEATURE_UNSUPPORTED` and a server takes no service.
+- **P5 — LE scan and GATT client over BlueZ:**
+  - *Scan:* `BluetoothLeScanner` (and the old `startLeScan`) run an `Adapter1` discovery with
+    `SetDiscoveryFilter {Transport: le, DuplicateData: true}`. Each `Device1` that appears or
+    whose `RSSI`, `ManufacturerData` or `ServiceData` changes is one scan result. BlueZ gives
+    the fields of an advertisement and not its bytes, so the bytes of `ScanRecord` are written
+    out again from the fields; flags and anything BlueZ does not report are not in them.
+    Filters are matched in a4l. Settings are accepted and not applied.
+  - *GATT client:* `connectGatt` is `Device1.Connect`; the link's state follows `Connected`
+    and `ServicesResolved`. BlueZ discovers services itself, and `discoverServices` reports
+    its `GattService1` / `GattCharacteristic1` / `GattDescriptor1` objects once resolved.
+    Reads and writes are `ReadValue` / `WriteValue` (`type` request or command).
+    Notifications: BlueZ hides the client configuration descriptor (0x2902) and writes it
+    itself in `StartNotify` / `StopNotify`, so a4l puts one in each characteristic that
+    notifies or indicates and maps a write to it onto those calls; a changed `Value` of a
+    characteristic with notifications on is `onCharacteristicChanged`. The MTU is the
+    characteristic's `MTU` property. Not offered: reliable writes, PHY and connection
+    priority control, bonding from the app.
+  - A device has to be one BlueZ knows (seen in a scan, or paired) to be connected to.
 
 ## Scope / risk
 

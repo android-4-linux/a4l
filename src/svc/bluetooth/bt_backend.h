@@ -16,9 +16,11 @@
 #ifndef ACL_SVC_BLUETOOTH_BT_BACKEND_H
 #define ACL_SVC_BLUETOOTH_BT_BACKEND_H
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace acl::bt {
@@ -57,6 +59,52 @@ struct AndroidBtState {
       devices;  // all known devices; getBondedDevices() filters bond_state
 };
 
+// One LE advertisement, as BlueZ reports a device while it scans. BlueZ gives
+// the fields, not the bytes on the air.
+struct LeAdvert {
+  std::string address;
+  std::string name;  // empty if the device sent none
+  int rssi = 0;
+  int tx_power = 127;  // 127: not present (ScanResult.TX_POWER_NOT_PRESENT)
+  bool random_address = false;
+  std::vector<std::string> uuids;  // service UUIDs, 128-bit strings
+  std::vector<std::pair<std::uint16_t, std::vector<std::uint8_t>>> manufacturer;
+  std::vector<std::pair<std::string, std::vector<std::uint8_t>>> service_data;
+};
+
+// One attribute of a connected device's GATT database: a BlueZ GattService1,
+// GattCharacteristic1 or GattDescriptor1 object. `path` names it in the calls
+// below; `parent` is the path of the service or characteristic it is in.
+struct GattAttribute {
+  enum Kind { kService = 0, kCharacteristic = 1, kDescriptor = 2 };
+  int kind = kService;
+  std::string path;
+  std::string parent;
+  std::string uuid;
+  bool primary = true;  // services
+  int properties =
+      0;  // characteristics: BluetoothGattCharacteristic.PROPERTY_*
+};
+
+// What the backend reports for LE, each on its D-Bus event-loop thread.
+// `status` is a BluetoothGatt.GATT_* value; `request` is what the caller passed
+// in.
+struct LeEvents {
+  std::function<void(const LeAdvert&)> advert;
+  // A device's link changed, or a connect asked for it: connected, and
+  // whether BlueZ has its GATT database (ServicesResolved).
+  std::function<void(const std::string& address, bool connected, bool resolved)>
+      link;
+  std::function<void(const std::string& address)> connect_failed;
+  std::function<
+      void(long request, int status, const std::vector<std::uint8_t>&)>
+      read;
+  std::function<void(long request, int status)> written;
+  // A notification or indication for a characteristic that has them on.
+  std::function<void(const std::string& path, const std::vector<std::uint8_t>&)>
+      changed;
+};
+
 // A backend owns a D-Bus proxy to the host Bluetooth daemon. snapshot() answers
 // the synchronous reads off the cache; the mutators call the daemon; set_sink()
 // arms an async callback fired on every relevant change (→ ACTION_* broadcasts
@@ -79,6 +127,49 @@ class IBtBackend {
 
   virtual void set_sink(
       std::function<void(const AndroidBtState&)> on_change) = 0;
+
+  // ── LE scan and GATT client. A backend without them answers false. ──
+  virtual void set_le_events(LeEvents) {}
+  // Scan for LE advertisements (Adapter1 discovery with an LE filter); each
+  // device seen is reported through LeEvents::advert until le_scan_stop.
+  virtual bool le_scan_start() { return false; }
+  virtual bool le_scan_stop() { return false; }
+  // Connect to a device BlueZ knows (Device1.Connect). False if it knows none
+  // at that address. The outcome arrives as LeEvents::link or connect_failed.
+  virtual bool gatt_connect(const std::string& /*address*/) { return false; }
+  virtual bool gatt_disconnect(const std::string& /*address*/) { return false; }
+  // The device's GATT database, once resolved: services, then characteristics,
+  // then descriptors.
+  virtual std::vector<GattAttribute> gatt_attributes(
+      const std::string& /*address*/) {
+    return {};
+  }
+  // Read or write a characteristic or descriptor by path; the outcome arrives
+  // as LeEvents::read or written with `request`. False if not started.
+  virtual bool gatt_read(const std::string& /*path*/,
+                         bool /*descriptor*/,
+                         long /*request*/) {
+    return false;
+  }
+  virtual bool gatt_write(const std::string& /*path*/,
+                          bool /*descriptor*/,
+                          const std::vector<std::uint8_t>& /*value*/,
+                          bool /*with_response*/,
+                          long /*request*/) {
+    return false;
+  }
+  // Turn a characteristic's notifications on or off (StartNotify/StopNotify,
+  // which write its client configuration). The outcome arrives as
+  // LeEvents::written when `request` is not 0.
+  virtual bool gatt_notify(const std::string& /*path*/,
+                           bool /*enable*/,
+                           long /*request*/) {
+    return false;
+  }
+  // The link's ATT MTU as BlueZ negotiated it, or 0 if not known.
+  virtual int gatt_mtu(const std::string& /*address*/) { return 0; }
+  // The device's last RSSI, or 127 if BlueZ has none.
+  virtual int device_rssi(const std::string& /*address*/) { return 127; }
 };
 
 // Probe the system bus and construct the backend that owns it: BlueZ when

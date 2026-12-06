@@ -95,6 +95,23 @@ public final class BluetoothBridge {
     private static boolean sPrevDiscovering;
     private static java.util.HashSet<String> sSeen = new java.util.HashSet<>();
 
+    /** How a broadcast reaches the app's receivers: HostBootstrap.deliverBroadcast. */
+    public interface Broadcaster {
+        void deliver(android.content.Intent intent);
+    }
+    private static volatile Broadcaster sBroadcaster;
+
+    // This class is on the boot classpath, for the android.bluetooth shims, and HostBootstrap
+    // is on the app's: named from here it does not resolve, and the first adapter change on a
+    // machine with a Bluetooth daemon (discovery starting, a device found) threw
+    // NoClassDefFoundError on the main thread. HostBootstrap hands its method in at startup.
+    public static void setBroadcaster(Broadcaster b) { sBroadcaster = b; }
+
+    private static void broadcast(android.content.Intent intent) {
+        final Broadcaster b = sBroadcaster;
+        if (b != null) b.deliver(intent);
+    }
+
     /** Called from the native change sink (D-Bus thread). */
     public static void onBluetoothChanged() {
         android.os.Handler h;
@@ -124,11 +141,11 @@ public final class BluetoothBridge {
             android.content.Intent i = new android.content.Intent(BluetoothAdapter.ACTION_STATE_CHANGED);
             i.putExtra(BluetoothAdapter.EXTRA_PREVIOUS_STATE, sPrevState);
             i.putExtra(BluetoothAdapter.EXTRA_STATE, state);
-            HostBootstrap.deliverBroadcast(i);
+            broadcast(i);
             sPrevState = state;
         }
         if (discovering != sPrevDiscovering) {
-            HostBootstrap.deliverBroadcast(new android.content.Intent(discovering
+            broadcast(new android.content.Intent(discovering
                     ? BluetoothAdapter.ACTION_DISCOVERY_STARTED
                     : BluetoothAdapter.ACTION_DISCOVERY_FINISHED));
             sPrevDiscovering = discovering;
@@ -140,10 +157,254 @@ public final class BluetoothBridge {
                 android.content.Intent i = new android.content.Intent(BluetoothDevice.ACTION_FOUND);
                 i.putExtra(BluetoothDevice.EXTRA_DEVICE, adapter.getRemoteDevice(addr));
                 i.putExtra(BluetoothDevice.EXTRA_NAME, deviceName(addr));
-                HostBootstrap.deliverBroadcast(i);
+                broadcast(i);
             }
         }
         sSeen = now;
     }
-}
 
+    // ── LE scan and GATT client (svc/bluetooth: BlueZ discovery with an LE filter, Device1 and
+    // the Gatt* objects). The backend reports on its D-Bus thread through the on* methods
+    // below; each hands the report to whoever registered, and those pass it to the app on a
+    // thread of their own. ─────────────────────────────────────────────────────────────────
+    static native boolean nLeScanStart();
+    static native boolean nLeScanStop();
+    static native boolean nGattConnect(String address);
+    static native boolean nGattDisconnect(String address);
+    static native String[] nGattAttributes(String address);
+    static native boolean nGattRead(String path, boolean descriptor, long request);
+    static native boolean nGattWrite(String path, boolean descriptor, byte[] value,
+            boolean withResponse, long request);
+    static native boolean nGattNotify(String path, boolean enable, long request);
+    static native int nGattMtu(String address);
+    static native int nDeviceRssi(String address);
+
+    /** Told of each advertisement while it is registered. On the D-Bus thread. */
+    public interface ScanListener {
+        void onAdvert(android.bluetooth.le.ScanResult result);
+    }
+    private static final java.util.List<ScanListener> sScanListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+    // Of the scan under way: advertisements reported, and the devices they came from.
+    private static volatile int sAdverts;
+    private static final java.util.Set<String> sHeard =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Start being told of advertisements; the scan runs while anyone is. False: no scan. */
+    public static boolean addScanListener(ScanListener l) {
+        synchronized (sScanListeners) {
+            if (sScanListeners.isEmpty()) {
+                boolean started;
+                try { started = nLeScanStart(); } catch (Throwable t) { started = false; }
+                if (!started) return false;
+                sAdverts = 0;
+                sHeard.clear();
+                android.util.Log.i("acl.bt", "LE scan started");
+            }
+            sScanListeners.add(l);
+            return true;
+        }
+    }
+    public static void removeScanListener(ScanListener l) {
+        synchronized (sScanListeners) {
+            if (!sScanListeners.remove(l) || !sScanListeners.isEmpty()) return;
+            try { nLeScanStop(); } catch (Throwable ignored) {}
+            // Counts only: what is in range is not the log's to keep.
+            android.util.Log.i("acl.bt", "LE scan stopped: " + sAdverts
+                    + " advertisement(s) from " + sHeard.size() + " device(s)");
+        }
+    }
+
+    private static final java.util.UUID BASE_UUID =
+            java.util.UUID.fromString("00000000-0000-1000-8000-00805f9b34fb");
+
+    private static void putUuid(java.io.ByteArrayOutputStream out, java.util.UUID u,
+            boolean shortForm) {
+        if (shortForm) {
+            final long v = u.getMostSignificantBits() >>> 32;
+            out.write((int) v);
+            out.write((int) (v >> 8));
+            return;
+        }
+        for (int i = 0; i < 8; i++) out.write((int) (u.getLeastSignificantBits() >> (8 * i)));
+        for (int i = 0; i < 8; i++) out.write((int) (u.getMostSignificantBits() >> (8 * i)));
+    }
+    // A UUID of the Bluetooth base with a 16-bit value: sent in two bytes.
+    private static boolean isShort(java.util.UUID u) {
+        return u.getLeastSignificantBits() == BASE_UUID.getLeastSignificantBits()
+                && (u.getMostSignificantBits() & 0xFFFF0000FFFFFFFFL)
+                        == BASE_UUID.getMostSignificantBits();
+    }
+    private static void structure(java.io.ByteArrayOutputStream out, int type, byte[] data) {
+        if (data.length > 254) return;  // does not fit one structure
+        out.write(data.length + 1);
+        out.write(type);
+        out.write(data, 0, data.length);
+    }
+
+    /**
+     * Advertising data for the fields BlueZ reports of a device. BlueZ gives the fields and
+     * not the bytes it received, and an app reads the bytes (ScanRecord.getBytes, the old
+     * onLeScan), so they are written out again in the format the fields came in.
+     */
+    static byte[] advertisingData(String name, int txPower, String[] uuids, int[] makerIds,
+            byte[][] makerData, String[] serviceDataUuids, byte[][] serviceData) {
+        final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        final java.io.ByteArrayOutputStream u16 = new java.io.ByteArrayOutputStream();
+        final java.io.ByteArrayOutputStream u128 = new java.io.ByteArrayOutputStream();
+        for (String s : uuids) {
+            try {
+                final java.util.UUID u = java.util.UUID.fromString(s);
+                if (isShort(u)) putUuid(u16, u, true); else putUuid(u128, u, false);
+            } catch (IllegalArgumentException ignored) {}
+        }
+        if (u16.size() > 0) structure(out, 0x03, u16.toByteArray());
+        if (u128.size() > 0) structure(out, 0x07, u128.toByteArray());
+        if (name != null && !name.isEmpty()) {
+            structure(out, 0x09, name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        if (txPower != 127) structure(out, 0x0A, new byte[] {(byte) txPower});
+        for (int i = 0; i < serviceDataUuids.length; i++) {
+            try {
+                final java.util.UUID u = java.util.UUID.fromString(serviceDataUuids[i]);
+                final java.io.ByteArrayOutputStream d = new java.io.ByteArrayOutputStream();
+                final boolean shortForm = isShort(u);
+                putUuid(d, u, shortForm);
+                d.write(serviceData[i], 0, serviceData[i].length);
+                structure(out, shortForm ? 0x16 : 0x21, d.toByteArray());
+            } catch (IllegalArgumentException ignored) {}
+        }
+        for (int i = 0; i < makerIds.length; i++) {
+            final java.io.ByteArrayOutputStream d = new java.io.ByteArrayOutputStream();
+            d.write(makerIds[i]);
+            d.write(makerIds[i] >> 8);
+            d.write(makerData[i], 0, makerData[i].length);
+            structure(out, 0xFF, d.toByteArray());
+        }
+        return out.toByteArray();
+    }
+
+    static void onLeAdvert(String address, String name, int rssi, int txPower, boolean random,
+            String[] uuids, int[] makerIds, byte[][] makerData, String[] serviceDataUuids,
+            byte[][] serviceData) {
+        if (sScanListeners.isEmpty()) return;
+        if (sAdverts++ == 0) android.util.Log.i("acl.bt", "LE scan: first advertisement");
+        sHeard.add(address);
+        final android.bluetooth.le.ScanRecord record =
+                android.bluetooth.le.ScanRecord.parseFromBytes(advertisingData(name, txPower,
+                        uuids, makerIds, makerData, serviceDataUuids, serviceData));
+        final android.bluetooth.le.ScanResult result = new android.bluetooth.le.ScanResult(
+                BluetoothAdapter.getDefaultAdapter().getRemoteDevice(address),
+                0x11 /* legacy, connectable: BlueZ does not say */, BluetoothDevice.PHY_LE_1M,
+                android.bluetooth.le.ScanResult.PHY_UNUSED,
+                android.bluetooth.le.ScanResult.SID_NOT_PRESENT, txPower, rssi,
+                android.bluetooth.le.ScanResult.PERIODIC_INTERVAL_NOT_PRESENT, record,
+                android.os.SystemClock.elapsedRealtimeNanos());
+        for (ScanListener l : sScanListeners) {
+            try { l.onAdvert(result); } catch (Throwable t) {
+                System.err.println("acl BluetoothBridge: scan listener: " + t);
+            }
+        }
+    }
+
+    /** Told of one device's link and notifications while registered. On the D-Bus thread. */
+    public interface GattListener {
+        void onLink(boolean connected, boolean resolved);
+        void onConnectFailed();
+        void onChanged(String path, byte[] value);
+    }
+    private static final java.util.Map<String, java.util.List<GattListener>> sGattListeners =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static void addGattListener(String address, GattListener l) {
+        sGattListeners.computeIfAbsent(address,
+                k -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(l);
+    }
+    /** True if that was the device's last listener. */
+    public static boolean removeGattListener(String address, GattListener l) {
+        final java.util.List<GattListener> ls = sGattListeners.get(address);
+        if (ls == null) return true;
+        ls.remove(l);
+        return ls.isEmpty();
+    }
+
+    static void onGattLink(String address, boolean connected, boolean resolved) {
+        final java.util.List<GattListener> ls = sGattListeners.get(address);
+        if (ls != null) for (GattListener l : ls) l.onLink(connected, resolved);
+    }
+    static void onGattConnectFailed(String address) {
+        final java.util.List<GattListener> ls = sGattListeners.get(address);
+        if (ls != null) for (GattListener l : ls) l.onConnectFailed();
+    }
+    // An attribute's path begins with its device's, which no listener is keyed by; there are
+    // few listeners, and each knows its own paths.
+    static void onGattChanged(String path, byte[] value) {
+        for (java.util.List<GattListener> ls : sGattListeners.values()) {
+            for (GattListener l : ls) l.onChanged(path, value);
+        }
+    }
+
+    /** The outcome of one read or write. On the D-Bus thread. */
+    public interface GattReply {
+        void done(int status, byte[] value);
+    }
+    private static final java.util.Map<Long, GattReply> sReplies =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.atomic.AtomicLong sNextRequest =
+            new java.util.concurrent.atomic.AtomicLong(1);
+
+    private static long expect(GattReply reply) {
+        final long id = sNextRequest.getAndIncrement();
+        sReplies.put(id, reply);
+        return id;
+    }
+    static void onGattRead(long request, int status, byte[] value) {
+        final GattReply r = sReplies.remove(request);
+        if (r != null) r.done(status, value != null ? value : new byte[0]);
+    }
+    static void onGattWritten(long request, int status) {
+        final GattReply r = sReplies.remove(request);
+        if (r != null) r.done(status, null);
+    }
+
+    public static boolean gattConnect(String address) {
+        try { return nGattConnect(address); } catch (Throwable t) { return false; }
+    }
+    public static boolean gattDisconnect(String address) {
+        try { return nGattDisconnect(address); } catch (Throwable t) { return false; }
+    }
+    public static String[] gattAttributes(String address) {
+        try { String[] a = nGattAttributes(address); return a != null ? a : new String[0]; }
+        catch (Throwable t) { return new String[0]; }
+    }
+    public static boolean gattRead(String path, boolean descriptor, GattReply reply) {
+        final long id = expect(reply);
+        boolean started;
+        try { started = nGattRead(path, descriptor, id); } catch (Throwable t) { started = false; }
+        if (!started) sReplies.remove(id);
+        return started;
+    }
+    public static boolean gattWrite(String path, boolean descriptor, byte[] value,
+            boolean withResponse, GattReply reply) {
+        final long id = expect(reply);
+        boolean started;
+        try { started = nGattWrite(path, descriptor, value, withResponse, id); }
+        catch (Throwable t) { started = false; }
+        if (!started) sReplies.remove(id);
+        return started;
+    }
+    public static boolean gattNotify(String path, boolean enable, GattReply reply) {
+        final long id = expect(reply);
+        boolean started;
+        try { started = nGattNotify(path, enable, id); } catch (Throwable t) { started = false; }
+        if (!started) sReplies.remove(id);
+        return started;
+    }
+    public static int gattMtu(String address) {
+        try { return nGattMtu(address); } catch (Throwable t) { return 0; }
+    }
+    /** The device's last RSSI, or 127 if not known. */
+    public static int deviceRssi(String address) {
+        try { return nDeviceRssi(address); } catch (Throwable t) { return 127; }
+    }
+}
