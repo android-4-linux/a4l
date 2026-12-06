@@ -115,12 +115,15 @@ __attribute__((constructor)) void enable_tagged_addresses() {
 // GC ("Check failed: self == thread") with nothing pointing back here. Fail at
 // the call instead.
 [[noreturn]] void acl_ndk_unattached() {
-  log::e(kTag,
-         "bionic code reached on a thread with no bionic TCB. Threads must be "
-         "attached first "
-         "(BionicRuntime::attach_current_thread; see docs/ndk-scope.md). "
-         "Aborting rather than "
-         "corrupting this thread's TLS.");
+  // A raw write: one caller (an up-call that finds no pairing) is on the
+  // bionic thread pointer, where the logger's malloc faulted before this
+  // message was out.
+  static const char m[] =
+      "E/acl.ndk: bionic code reached on a thread with no bionic TCB, or a "
+      "call back up from one with no glibc pairing. Threads must be attached "
+      "first (BionicRuntime::attach_current_thread; see docs/ndk-scope.md). "
+      "Aborting rather than corrupting this thread's TLS.\n";
+  (void)syscall(SYS_write, 2, m, sizeof(m) - 1);
   std::abort();
 }
 }  // namespace
@@ -3528,13 +3531,19 @@ BionicRuntime* BionicRuntime::instance(const BionicConfig& cfg,
                          reinterpret_cast<std::uintptr_t>(&t_bionic_fs)) -
                      static_cast<std::int64_t>(rt.glibc_fs_);
 #endif
-#if defined(__x86_64__)
-  // Measure the slot's fixed displacement from the thread pointer for the
-  // trampolines: done here, on this thread, under its glibc %fs (ndk_get_fs()
-  // is its glibc base, == rt.glibc_fs_).
+  // Measure the slot's fixed displacement from the thread pointer: done here,
+  // on this thread, under its glibc %fs (ndk_get_fs() is its glibc base, ==
+  // rt.glibc_fs_). On both architectures: bionic_fs_at reaches a donor's slot
+  // through it when a thread detaches. It was set on x86-64 alone, so on
+  // arm64 a detach cleared the word at the donor's thread pointer (its DTV
+  // pointer) and left the slot as it was. The next thread to borrow that donor
+  // ran its natives on the detached thread's TCB, and its first call back up
+  // found no pairing and aborted (Trailforks' Mapbox workers, most runs).
   g_tls_disp = static_cast<std::int64_t>(
                    reinterpret_cast<std::uintptr_t>(&t_bionic_fs)) -
                static_cast<std::int64_t>(rt.glibc_fs_);
+#if defined(__x86_64__)
+  // The x86-64 trampolines encode it as a disp32.
   if (g_tls_disp < INT32_MIN || g_tls_disp > INT32_MAX) {
     if (error)
       *error = "bionic loader: TLS slot displacement does not fit a disp32";
