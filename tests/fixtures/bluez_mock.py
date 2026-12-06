@@ -278,23 +278,26 @@ class Device(Obj):
                 {dbus.Byte(0x24): ay([0x17, 0x2F]), dbus.Byte(0x01): ay([0x06])},
                 signature="yv")})
         self.bus, self.root, self.agents, self.gatt = bus, root, agents, []
-        self.drops = False
+        self.drops = 0
 
     # Connected to again after a Disconnect, the device ends the link itself, and the
-    # daemon says why just before the link goes.
+    # daemon says why just before the link goes. The time after that it ends the link
+    # again and the daemon says nothing, as a BlueZ without the signal.
     @dbus.service.method("org.bluez.Device1")
     def Connect(self):
         self.set("Connected", dbus.Boolean(True))
         if self.drops:
-            self.drops = False
-            say("Connect, to be dropped")
-            GLib.timeout_add(300, self.drop)
+            say("Connect, to be dropped" + ("" if self.drops == 1 else " unexplained"))
+            GLib.timeout_add(300, self.drop, self.drops == 1)
+            self.drops = 2 if self.drops == 1 else 0
             return
         say("Connect")
         GLib.timeout_add(200, self.resolve)
 
-    def drop(self):
-        self.Disconnected("org.bluez.Reason.Remote", "Connection terminated by remote user")
+    def drop(self, explained):
+        if explained:
+            self.Disconnected("org.bluez.Reason.Remote",
+                              "Connection terminated by remote user")
         self.set("Connected", dbus.Boolean(False))
         return False
 
@@ -342,13 +345,19 @@ class Device(Obj):
             say("pairing refused " + error.get_dbus_name())
             failed(AuthenticationFailed("rejected"))
 
-        agent.RequestConfirmation(dbus.ObjectPath(self.path), dbus.UInt32(123456),
-                                  reply_handler=yes, error_handler=no, timeout=60)
+        # After a while, as over the air: the fixture checks that a second createBond is
+        # refused while this one is under way.
+        def ask():
+            agent.RequestConfirmation(dbus.ObjectPath(self.path), dbus.UInt32(123456),
+                                      reply_handler=yes, error_handler=no, timeout=60)
+            return False
+
+        GLib.timeout_add(150, ask)
 
     @dbus.service.method("org.bluez.Device1")
     def Disconnect(self):
         say("Disconnect")
-        self.drops = True
+        self.drops = 1
         self.set("ServicesResolved", dbus.Boolean(False))
         self.set("Connected", dbus.Boolean(False))
 
@@ -367,11 +376,13 @@ class Level(Obj):
             path, "00002a19-0000-1000-8000-00805f9b34fb", ["read", "notify"], [87]))
         self.level, self.timer = 87, None
 
+    # Answered after a while, as over the air: the fixture checks that a second read is
+    # refused while this one is out.
     @dbus.service.method("org.bluez.GattCharacteristic1", in_signature="a{sv}",
-                         out_signature="ay")
-    def ReadValue(self, options):
+                         out_signature="ay", async_callbacks=("done", "failed"))
+    def ReadValue(self, options, done, failed):
         say("ReadValue level")
-        return ay([87])
+        GLib.timeout_add(150, lambda: done(ay([87])) and False)
 
     @dbus.service.method("org.bluez.GattCharacteristic1")
     def StartNotify(self):
