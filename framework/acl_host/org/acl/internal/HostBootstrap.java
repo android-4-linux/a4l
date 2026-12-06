@@ -2457,10 +2457,32 @@ public final class HostBootstrap {
             return new java.io.File(base);
         }
         private java.io.File dataRoot() {
-            return new java.io.File(xdgHome("XDG_DATA_HOME", ".local/share"), "a4l/" + pkg);
+            return ensurePrivate(new java.io.File(xdgHome("XDG_DATA_HOME", ".local/share"), "a4l/" + pkg));
         }
         private java.io.File cacheRoot() {
-            return new java.io.File(xdgHome("XDG_CACHE_HOME", ".cache"), "a4l/" + pkg);
+            return ensurePrivate(new java.io.File(xdgHome("XDG_CACHE_HOME", ".cache"), "a4l/" + pkg));
+        }
+        // The roots, and the a4l directory above them, are made 0700 whatever the umask, as
+        // /data/data/<pkg> is the app's own on Android. mkdirs() follows the umask, and under 002
+        // it left the cache root 0775, which a4l's launcher refuses to extract native libraries
+        // into. Directories that already exist are left as they are; the launcher tightens its own.
+        private static java.io.File ensurePrivate(java.io.File root) {
+            if (root.isDirectory()) return root;
+            final java.io.File a4l = root.getParentFile();
+            if (a4l != null && !a4l.isDirectory()) {
+                final java.io.File base = a4l.getParentFile();
+                if (base != null) base.mkdirs();
+                mkdirPrivate(a4l);
+            }
+            mkdirPrivate(root);
+            return root;
+        }
+        private static void mkdirPrivate(java.io.File d) {
+            try {
+                android.system.Os.mkdir(d.getPath(), 0700);
+            } catch (android.system.ErrnoException e) {
+                // EEXIST: another run made it first. Anything else surfaces at first use.
+            }
         }
         private static java.io.File ensure(java.io.File d) { d.mkdirs(); return d; }
 
