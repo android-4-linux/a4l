@@ -1352,6 +1352,7 @@ public final class HostBootstrap {
         @Override public void setTheme(int resId) {
             if (resId != 0) { appThemeResId = resId; theme = null; }  // re-resolve on next getTheme
         }
+        private static Object sUsbManager;
         @Override public Object getSystemService(String name) {
             if ("sensor".equals(name)) {
                 // android.hardware.SensorManager over a4l's native sensor hub (Linux IIO /
@@ -1653,6 +1654,26 @@ public final class HostBootstrap {
                     }
                 } catch (Throwable t) {
                     return null;
+                }
+            }
+            if ("usb".equals(name)) {
+                // a4l has no USB service. The framework's UsbManager built with no service is the
+                // one Android code expects for that: getDeviceList() is empty, hasPermission()
+                // false, getAccessoryList() null. SDL's HIDDeviceManager calls getDeviceList()
+                // on it with no null guard, and SDL's activity failed in onCreate. The
+                // constructor is @hide, so it is reflected.
+                synchronized (AppContext.class) {
+                    if (sUsbManager == null) {
+                        try {
+                            sUsbManager = Class.forName("android.hardware.usb.UsbManager")
+                                    .getConstructor(android.content.Context.class,
+                                            Class.forName("android.hardware.usb.IUsbManager"))
+                                    .newInstance(this, null);
+                        } catch (Throwable t) {
+                            return null;
+                        }
+                    }
+                    return sUsbManager;
                 }
             }
             if ("bluetooth".equals(name)) {
@@ -2052,6 +2073,7 @@ public final class HostBootstrap {
             if ("android.os.Vibrator".equals(serviceClass.getName())) return "vibrator";
             if ("android.os.VibratorManager".equals(serviceClass.getName())) return "vibrator_manager";
             if ("android.bluetooth.BluetoothManager".equals(serviceClass.getName())) return "bluetooth";
+            if (serviceClass == android.hardware.usb.UsbManager.class) return "usb";
             if (serviceClass == android.os.storage.StorageManager.class) return "storage";
             if (serviceClass == android.os.UserManager.class) return "user";
             if (serviceClass == android.app.AppOpsManager.class) return "appops";
