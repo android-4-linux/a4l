@@ -122,6 +122,11 @@ EGLBoolean egl_app_make_current(EGLDisplay display,
                                 EGLContext context);
 EGLBoolean egl_app_swap_buffers(EGLDisplay display, EGLSurface surface);
 EGLBoolean egl_app_destroy_surface(EGLDisplay display, EGLSurface surface);
+// After the app loads a native library that draws with GL: if this thread's
+// context was made current on one of a4l's surfaces before there was native GL
+// to bind it for, bind it again where the native GL looks for it, and route
+// the thread as egl_app_make_current would have. A no-op otherwise.
+void egl_app_route_current_to_native_gl();
 
 // Register the EGLImpl natives on com.google.android.gles_jni.EGLImpl, storing
 // `hooks`. Returns JNI_OK on success. Called from the runtime at VM boot once
