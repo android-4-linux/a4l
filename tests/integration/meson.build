@@ -1026,6 +1026,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # Advertising and a GATT server over BlueZ, against the same stand-in, which then plays
+    # a phone that connects. Needs what bluetooth-gatt needs; SKIPs otherwise.
+    test(
+      'bluetooth-peripheral',
+      py3,
+      args : [files('run_bluetooth_peripheral_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # ACL_SLOW_MAIN: a main-thread message that runs long is logged by what it is, one that
     # does not is not. Needs host ART; SKIPs otherwise, which includes CI.
     test(

@@ -456,6 +456,202 @@ n_pairing_answer(JNIEnv* env, jclass, jlong id, jboolean accept, jstring text) {
                       utf(env, text));
 }
 
+// ── Peripheral role ────────────────────────────────────────────────────────
+jmethodID g_on_advertising = nullptr, g_on_server_added = nullptr;
+jmethodID g_on_server_request = nullptr, g_on_server_subscribed = nullptr;
+
+void le_advertising(long id, int error) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_advertising == nullptr)
+    return;
+  e->CallStaticVoidMethod(g_bridge_cls, g_on_advertising,
+                          static_cast<jlong>(id), static_cast<jint>(error));
+  finish_event(e);
+}
+
+void le_server_added(long service, bool ok) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_server_added == nullptr)
+    return;
+  e->CallStaticVoidMethod(g_bridge_cls, g_on_server_added,
+                          static_cast<jlong>(service),
+                          ok ? JNI_TRUE : JNI_FALSE);
+  finish_event(e);
+}
+
+void le_server_request(const ServerRequest& r) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_server_request == nullptr)
+    return;
+  jstring a = e->NewStringUTF(r.address.c_str());
+  jbyteArray v = bytes_of(e, r.value);
+  e->CallStaticVoidMethod(
+      g_bridge_cls, g_on_server_request, static_cast<jlong>(r.id),
+      static_cast<jlong>(r.service), static_cast<jint>(r.index),
+      r.write ? JNI_TRUE : JNI_FALSE, a, static_cast<jint>(r.offset),
+      static_cast<jint>(r.mtu), v);
+  finish_event(e);
+  e->DeleteLocalRef(a);
+  e->DeleteLocalRef(v);
+}
+
+void le_server_subscribed(long service, int index, bool enable) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_server_subscribed == nullptr)
+    return;
+  e->CallStaticVoidMethod(g_bridge_cls, g_on_server_subscribed,
+                          static_cast<jlong>(service), static_cast<jint>(index),
+                          enable ? JNI_TRUE : JNI_FALSE);
+  finish_event(e);
+}
+
+std::vector<std::string> strings_of(JNIEnv* env, jobjectArray a) {
+  std::vector<std::string> out;
+  const jsize n = a != nullptr ? env->GetArrayLength(a) : 0;
+  for (jsize i = 0; i < n; ++i) {
+    auto s = static_cast<jstring>(env->GetObjectArrayElement(a, i));
+    out.push_back(utf(env, s));
+    env->DeleteLocalRef(s);
+  }
+  return out;
+}
+
+std::vector<std::uint8_t> bytes_from(JNIEnv* env, jbyteArray a) {
+  std::vector<std::uint8_t> v;
+  if (a != nullptr) {
+    v.resize(static_cast<std::size_t>(env->GetArrayLength(a)));
+    if (!v.empty())
+      env->GetByteArrayRegion(a, 0, static_cast<jsize>(v.size()),
+                              reinterpret_cast<jbyte*>(v.data()));
+  }
+  return v;
+}
+
+std::vector<std::vector<std::uint8_t>> byte_arrays_of(JNIEnv* env,
+                                                      jobjectArray a) {
+  std::vector<std::vector<std::uint8_t>> out;
+  const jsize n = a != nullptr ? env->GetArrayLength(a) : 0;
+  for (jsize i = 0; i < n; ++i) {
+    auto b = static_cast<jbyteArray>(env->GetObjectArrayElement(a, i));
+    out.push_back(bytes_from(env, b));
+    env->DeleteLocalRef(b);
+  }
+  return out;
+}
+
+jboolean JNICALL n_advertise_start(JNIEnv* env,
+                                   jclass,
+                                   jlong id,
+                                   jboolean connectable,
+                                   jint timeout_s,
+                                   jboolean include_name,
+                                   jboolean include_tx_power,
+                                   jobjectArray uuids,
+                                   jobjectArray solicit,
+                                   jintArray maker_ids,
+                                   jobjectArray maker_data,
+                                   jobjectArray service_uuids,
+                                   jobjectArray service_data) {
+  IBtBackend* b = backend().get();
+  if (b == nullptr)
+    return JNI_FALSE;
+  LeAdvertisement adv;
+  adv.connectable = connectable == JNI_TRUE;
+  adv.timeout_s = timeout_s;
+  adv.include_name = include_name == JNI_TRUE;
+  adv.include_tx_power = include_tx_power == JNI_TRUE;
+  adv.uuids = strings_of(env, uuids);
+  adv.solicit_uuids = strings_of(env, solicit);
+  const auto mdata = byte_arrays_of(env, maker_data);
+  const jsize nm = maker_ids != nullptr ? env->GetArrayLength(maker_ids) : 0;
+  for (jsize i = 0; i < nm && static_cast<std::size_t>(i) < mdata.size(); ++i) {
+    jint company = 0;
+    env->GetIntArrayRegion(maker_ids, i, 1, &company);
+    adv.manufacturer.emplace_back(static_cast<std::uint16_t>(company),
+                                  mdata[static_cast<std::size_t>(i)]);
+  }
+  const auto suuids = strings_of(env, service_uuids);
+  const auto sdata = byte_arrays_of(env, service_data);
+  for (std::size_t i = 0; i < suuids.size() && i < sdata.size(); ++i)
+    adv.service_data.emplace_back(suuids[i], sdata[i]);
+  return b->advertise_start(static_cast<long>(id), adv) ? JNI_TRUE : JNI_FALSE;
+}
+jboolean JNICALL n_advertise_stop(JNIEnv*, jclass, jlong id) {
+  IBtBackend* b = backend().get();
+  return (b != nullptr && b->advertise_stop(static_cast<long>(id))) ? JNI_TRUE
+                                                                    : JNI_FALSE;
+}
+// The attributes arrive as parallel arrays, one entry an attribute.
+jboolean JNICALL n_server_add(JNIEnv* env,
+                              jclass,
+                              jlong service,
+                              jstring uuid,
+                              jboolean primary,
+                              jbooleanArray descriptor,
+                              jintArray index,
+                              jintArray parent,
+                              jobjectArray uuids,
+                              jintArray properties,
+                              jintArray permissions) {
+  IBtBackend* b = backend().get();
+  if (b == nullptr)
+    return JNI_FALSE;
+  ServerService svc;
+  svc.uuid = utf(env, uuid);
+  svc.primary = primary == JNI_TRUE;
+  const std::vector<std::string> u = strings_of(env, uuids);
+  const auto n = static_cast<jsize>(u.size());
+  if (env->GetArrayLength(descriptor) != n || env->GetArrayLength(index) != n ||
+      env->GetArrayLength(parent) != n ||
+      env->GetArrayLength(properties) != n ||
+      env->GetArrayLength(permissions) != n)
+    return JNI_FALSE;
+  for (jsize i = 0; i < n; ++i) {
+    ServerAttribute a;
+    jboolean d = JNI_FALSE;
+    jint v = 0;
+    env->GetBooleanArrayRegion(descriptor, i, 1, &d);
+    a.descriptor = d == JNI_TRUE;
+    env->GetIntArrayRegion(index, i, 1, &v);
+    a.index = v;
+    env->GetIntArrayRegion(parent, i, 1, &v);
+    a.parent = v;
+    a.uuid = u[static_cast<std::size_t>(i)];
+    env->GetIntArrayRegion(properties, i, 1, &v);
+    a.properties = v;
+    env->GetIntArrayRegion(permissions, i, 1, &v);
+    a.permissions = v;
+    svc.attributes.push_back(std::move(a));
+  }
+  return b->server_add(static_cast<long>(service), svc) ? JNI_TRUE : JNI_FALSE;
+}
+jboolean JNICALL n_server_remove(JNIEnv*, jclass, jlong service) {
+  IBtBackend* b = backend().get();
+  return (b != nullptr && b->server_remove(static_cast<long>(service)))
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+void JNICALL n_server_respond(JNIEnv* env,
+                              jclass,
+                              jlong request,
+                              jint status,
+                              jbyteArray value) {
+  if (IBtBackend* b = backend().get())
+    b->server_respond(static_cast<long>(request), status,
+                      bytes_from(env, value));
+}
+jboolean JNICALL n_server_notify(JNIEnv* env,
+                                 jclass,
+                                 jlong service,
+                                 jint index,
+                                 jbyteArray value) {
+  IBtBackend* b = backend().get();
+  return (b != nullptr && b->server_notify(static_cast<long>(service), index,
+                                           bytes_from(env, value)))
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
 jboolean JNICALL n_le_scan_start(JNIEnv*, jclass) {
   IBtBackend* b = backend().get();
   return (b != nullptr && b->le_scan_start()) ? JNI_TRUE : JNI_FALSE;
@@ -614,6 +810,22 @@ void register_bt_natives(JNIEnv* env) {
       {const_cast<char*>("nPairingAnswer"),
        const_cast<char*>("(JZLjava/lang/String;)V"),
        reinterpret_cast<void*>(&n_pairing_answer)},
+      {const_cast<char*>("nAdvertiseStart"),
+       const_cast<char*>("(JZIZZ[Ljava/lang/String;[Ljava/lang/String;[I[[B"
+                         "[Ljava/lang/String;[[B)Z"),
+       reinterpret_cast<void*>(&n_advertise_start)},
+      {const_cast<char*>("nAdvertiseStop"), const_cast<char*>("(J)Z"),
+       reinterpret_cast<void*>(&n_advertise_stop)},
+      {const_cast<char*>("nServerAdd"),
+       const_cast<char*>(
+           "(JLjava/lang/String;Z[Z[I[I[Ljava/lang/String;[I[I)Z"),
+       reinterpret_cast<void*>(&n_server_add)},
+      {const_cast<char*>("nServerRemove"), const_cast<char*>("(J)Z"),
+       reinterpret_cast<void*>(&n_server_remove)},
+      {const_cast<char*>("nServerRespond"), const_cast<char*>("(JI[B)V"),
+       reinterpret_cast<void*>(&n_server_respond)},
+      {const_cast<char*>("nServerNotify"), const_cast<char*>("(JI[B)Z"),
+       reinterpret_cast<void*>(&n_server_notify)},
       {const_cast<char*>("nLeScanStart"), const_cast<char*>("()Z"),
        reinterpret_cast<void*>(&n_le_scan_start)},
       {const_cast<char*>("nLeScanStop"), const_cast<char*>("()Z"),
@@ -679,6 +891,12 @@ void register_bt_natives(JNIEnv* env) {
       env->GetStaticMethodID(cls, "onPairingCancelled", "()V");
   g_on_bond_done =
       env->GetStaticMethodID(cls, "onBondDone", "(Ljava/lang/String;Z)V");
+  g_on_advertising = env->GetStaticMethodID(cls, "onAdvertising", "(JI)V");
+  g_on_server_added = env->GetStaticMethodID(cls, "onServerAdded", "(JZ)V");
+  g_on_server_request = env->GetStaticMethodID(cls, "onServerRequest",
+                                               "(JJIZLjava/lang/String;II[B)V");
+  g_on_server_subscribed =
+      env->GetStaticMethodID(cls, "onServerSubscribed", "(JIZ)V");
   if (env->ExceptionCheck() == JNI_TRUE) {
     env->ExceptionClear();
     log::w(kTag, "BluetoothBridge lacks the LE callbacks; LE reports dropped");
@@ -710,6 +928,18 @@ void register_bt_natives(JNIEnv* env) {
     le.pairing_cancelled = [] { events().post(&le_pairing_cancelled); };
     le.bond_done = [](const std::string& address, bool bonded) {
       events().post([=] { le_bond_done(address, bonded); });
+    };
+    le.advertising = [](long id, int error) {
+      events().post([=] { le_advertising(id, error); });
+    };
+    le.server_added = [](long service, bool ok) {
+      events().post([=] { le_server_added(service, ok); });
+    };
+    le.server_request = [](const ServerRequest& r) {
+      events().post([r] { le_server_request(r); });
+    };
+    le.server_subscribed = [](long service, int index, bool enable) {
+      events().post([=] { le_server_subscribed(service, index, enable); });
     };
     backend()->set_le_events(std::move(le));
   }

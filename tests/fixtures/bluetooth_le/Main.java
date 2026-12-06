@@ -2,8 +2,8 @@
 // Provenance: original a4l test fixture; android.bluetooth and android.bluetooth.le as the
 // Android SDK documents them. No GPL-3.0 sources.
 //
-// For the bluetooth-le test. Uses the LE and GATT classes the way an app does, with no device
-// in reach: builds a GATT service and reads values back, passes it through a Parcel, parses
+// For the bluetooth-le test. Uses the LE and GATT classes the way an app does, with no
+// Bluetooth daemon: builds a GATT service and reads values back, passes it through a Parcel, parses
 // advertising data, matches a scan filter, connects (and must be told it failed), advertises
 // (and must be told it is unsupported), and opens a GATT server. Logs "BTLE: <name> ok" or
 // "BTLE: <name> FAIL <what>", then "BTLE: done".
@@ -206,7 +206,7 @@ public class Main extends Activity {
         BluetoothGattServer server =
                 manager.openGattServer(this, new BluetoothGattServerCallback() {});
         report("server", server == null ? "null" : server.addService(service())
-                ? "took a service it cannot publish" : null);
+                ? "took a service with no daemon to serve it" : null);
 
         new Handler(getMainLooper()).postDelayed(new Runnable() {
             @Override public void run() { Log.i("acl", "BTLE: done"); }

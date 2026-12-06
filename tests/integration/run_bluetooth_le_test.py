@@ -7,8 +7,9 @@
 # classes, no advertiser and no ScanRecord, and loading the app's plugin failed on the first
 # missing class. The fixture uses them as an app does: the GATT attribute classes hold and
 # convert values and pass through a Parcel; advertising data is parsed and a scan filter
-# matched against it; a connection is reported failed, advertising unsupported, and a GATT
-# server takes no service. None of it needs a Bluetooth adapter.
+# matched against it; and with no Bluetooth daemon (the test names a system bus that is not
+# there) a connection is reported failed, advertising unsupported, and a GATT server takes
+# no service.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node and a Wayland
 # compositor. Exits 77 (skip) where any is missing.
@@ -89,6 +90,8 @@ def main() -> int:
         env = dict(os.environ)
         env.update(WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="20", ACL_BIN=acl,
                    ACL_PRESENT_GPU="1", XDG_CACHE_HOME=os.path.join(work, "cache"),
+                   # No Bluetooth daemon, whatever this machine has: a bus that is not there.
+                   DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + os.path.join(work, "no-bus"),
                    XDG_DATA_HOME=os.path.join(work, "data"))
         p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
                             "--present"], env=env, capture_output=True, text=True, timeout=180)
