@@ -20,7 +20,9 @@
 #   - where each frame's end goes is reported for the dma-buf path and, in a run with
 #     ACL_PRESENT_SWAPCHAIN, for the swapchain path with its acquire and present; that run
 #     starts with an empty cache and saves the driver's pipeline cache, as the dma-buf
-#     path does.
+#     path does;
+#   - with ACL_PRESENT_SWAPCHAIN_DIRECT as well, the frame is drawn into the swapchain's
+#     images where the surface allows it, and a frame read back from one is the frame.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, and a render node. Exits 77
 # (skip) where any is missing.
@@ -246,13 +248,35 @@ def main() -> int:
             failed.append(f"swapchain: compiled {got[-1][2]} programs and saved the pipeline "
                           f"cache {got[-1][5]} times")
 
+        # The same with ACL_PRESENT_SWAPCHAIN_DIRECT: where the surface takes its images as
+        # color attachments the frame is drawn into them, and a dump read back from one
+        # shows the frame.
+        direct = False
+        if swapchain:
+            p, out, dump = launch("direct", os.path.join(work, "gpu-cache-direct"),
+                                  extra={"ACL_PRESENT_SWAPCHAIN": "1",
+                                         "ACL_PRESENT_SWAPCHAIN_DIRECT": "1"})
+            direct = ", rendered into" in out and "copying into it" not in out
+            if "GS: done" not in out or not stats(out):
+                failed.append(f"direct: the run did not finish ({p.returncode})")
+            elif not direct and "copying into" not in out:
+                failed.append("direct: neither drew into the swapchain's images nor said "
+                              "why not")
+            elif direct and not SWAPCHAIN_END.search(out):
+                failed.append("direct: did not say where its frames' ends went")
+            elif direct and os.path.exists(dump):
+                green, blue = colored(dump, (0, 255, 0)), colored(dump, (0, 0, 255))
+                if green < 100 * 100 or blue < 100 * 100:
+                    failed.append(f"direct: the frame read back from the swapchain image "
+                                  f"shows {green} green and {blue} blue pixels")
+
         if failed:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n")
             return 1
         sys.stdout.write(f"OK: {copied} of {images} bitmap draws copied (the repainted one's); "
                          f"programs compiled {compiled1} then {compiled2} with {found2} found "
                          f"in the cache; {'swapchain' if swapchain else 'no swapchain'} run "
-                         f"reported\n")
+                         f"reported{', and one drawn into its images' if direct else ''}\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
