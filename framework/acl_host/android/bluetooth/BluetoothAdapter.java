@@ -118,10 +118,8 @@ public final class BluetoothAdapter {
     public boolean isOffloadedFilteringSupported() { return false; }
     public boolean isOffloadedScanBatchingSupported() { return false; }
 
-    // BLE scanner (apps discovering nearby devices — e.g. Sonos speaker discovery — call this in
-    // onCreate). a4l has no BLE-scan backend, so hand back a scanner whose scans are no-ops rather
-    // than null (a null return commonly NPEs the caller). Only when Bluetooth is off does the real
-    // API return null, which a4l mirrors so an app that gates on it still behaves.
+    // The LE scanner, over the host's Bluetooth daemon (see BluetoothLeScanner). Null while
+    // Bluetooth is off, as on Android.
     public android.bluetooth.le.BluetoothLeScanner getBluetoothLeScanner() {
         if (getState() != STATE_ON) return null;
         return new android.bluetooth.le.BluetoothLeScanner();
@@ -143,13 +141,53 @@ public final class BluetoothAdapter {
     public interface LeScanCallback {
         void onLeScan(BluetoothDevice device, int rssi, byte[] scanRecord);
     }
-    // No scan is started: a4l has no LE scan backend, and this API says so with its result.
-    @Deprecated public boolean startLeScan(LeScanCallback callback) { return false; }
-    @Deprecated public boolean startLeScan(java.util.UUID[] serviceUuids,
-            LeScanCallback callback) {
-        return false;
+    private static final java.util.Map<LeScanCallback, org.acl.internal.BluetoothBridge.ScanListener>
+            sLeScans = new java.util.HashMap<>();
+
+    @Deprecated public boolean startLeScan(LeScanCallback callback) {
+        return startLeScan(null, callback);
     }
-    @Deprecated public void stopLeScan(LeScanCallback callback) {}
+    // The same scan BluetoothLeScanner runs, reported the old way: the device, its signal
+    // strength and its advertising data, on the main thread.
+    @Deprecated public boolean startLeScan(final java.util.UUID[] serviceUuids,
+            final LeScanCallback callback) {
+        if (callback == null || getState() != STATE_ON) return false;
+        final android.os.Handler main =
+                new android.os.Handler(android.os.Looper.getMainLooper());
+        final org.acl.internal.BluetoothBridge.ScanListener listener =
+                new org.acl.internal.BluetoothBridge.ScanListener() {
+                    @Override public void onAdvert(final android.bluetooth.le.ScanResult r) {
+                        final android.bluetooth.le.ScanRecord record = r.getScanRecord();
+                        if (serviceUuids != null && serviceUuids.length > 0) {
+                            final java.util.List<android.os.ParcelUuid> has =
+                                    record != null ? record.getServiceUuids() : null;
+                            if (has == null) return;
+                            for (java.util.UUID u : serviceUuids) {
+                                if (!has.contains(new android.os.ParcelUuid(u))) return;
+                            }
+                        }
+                        main.post(new Runnable() {
+                            @Override public void run() {
+                                callback.onLeScan(r.getDevice(), r.getRssi(),
+                                        record != null ? record.getBytes() : new byte[0]);
+                            }
+                        });
+                    }
+                };
+        synchronized (sLeScans) {
+            if (sLeScans.containsKey(callback)) return false;
+            if (!org.acl.internal.BluetoothBridge.addScanListener(listener)) return false;
+            sLeScans.put(callback, listener);
+        }
+        return true;
+    }
+    @Deprecated public void stopLeScan(LeScanCallback callback) {
+        final org.acl.internal.BluetoothBridge.ScanListener listener;
+        synchronized (sLeScans) {
+            listener = sLeScans.remove(callback);
+        }
+        if (listener != null) org.acl.internal.BluetoothBridge.removeScanListener(listener);
+    }
 
     /** Validate an "AA:BB:CC:DD:EE:FF" address, mirroring BluetoothAdapter.checkBluetoothAddress. */
     public static boolean checkBluetoothAddress(String address) {

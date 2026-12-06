@@ -14,10 +14,24 @@ public final class BluetoothManager {
 
     public BluetoothAdapter getAdapter() { return BluetoothAdapter.getDefaultAdapter(); }
 
+    // GATT answers from the device's link as the host's Bluetooth daemon has it.
     public int getConnectionState(BluetoothDevice device, int profile) {
+        if (profile == BluetoothProfile.GATT && device != null
+                && org.acl.internal.BluetoothBridge.deviceConnected(device.getAddress())) {
+            return BluetoothProfile.STATE_CONNECTED;
+        }
         return BluetoothProfile.STATE_DISCONNECTED;
     }
-    public List<BluetoothDevice> getConnectedDevices(int profile) { return new ArrayList<>(); }
+    public List<BluetoothDevice> getConnectedDevices(int profile) {
+        final List<BluetoothDevice> out = new ArrayList<>();
+        if (profile != BluetoothProfile.GATT) return out;
+        for (String address : org.acl.internal.BluetoothBridge.allDevices()) {
+            if (org.acl.internal.BluetoothBridge.deviceConnected(address)) {
+                out.add(BluetoothAdapter.getDefaultAdapter().getRemoteDevice(address));
+            }
+        }
+        return out;
+    }
     public List<BluetoothDevice> getDevicesMatchingConnectionStates(int profile, int[] states) {
         return new ArrayList<>();
     }
