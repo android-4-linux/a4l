@@ -33,6 +33,7 @@
 #include <GLES2/gl2.h>
 #include <drm_fourcc.h>
 #include <gbm.h>
+#include <wayland-client.h>
 #include <wayland-egl.h>
 
 #include "log/log.h"
@@ -237,7 +238,14 @@ class WaylandGlWindow final : public GlWindow {
                         static_cast<EGLSurface>(egl_));
     if (egl_win_ != nullptr)
       wl_egl_window_destroy(egl_win_);
+    if (owned_surf_ != nullptr)
+      wl_surface_destroy(owned_surf_);
   }
+
+  // An offscreen window: drawn into on a surface of its own that is given no
+  // role, so the compositor never shows it. Nothing swaps it; a swap would
+  // wait for a frame callback that an unshown surface is never sent.
+  void own_surface(struct wl_surface* s) { owned_surf_ = s; }
 
   bool init(void* wl_surface,
             int w,
@@ -298,13 +306,20 @@ class WaylandGlWindow final : public GlWindow {
 
  private:
   struct wl_egl_window* egl_win_ = nullptr;
-  struct wl_surface* wl_surf_ = nullptr;  // borrowed
+  struct wl_surface* wl_surf_ = nullptr;     // borrowed, unless owned below
+  struct wl_surface* owned_surf_ = nullptr;  // an offscreen window's own
 };
 
 class WaylandGlDevice final : public GlDevice {
  public:
   WaylandGlDevice() : GlDevice(GlBackend::Wayland) {}
   ~WaylandGlDevice() override {
+    if (compositor_ != nullptr)
+      wl_compositor_destroy(compositor_);
+    if (wrapper_ != nullptr)
+      wl_proxy_wrapper_destroy(wrapper_);
+    if (queue_ != nullptr)
+      wl_event_queue_destroy(queue_);
     if (dpy_ != EGL_NO_DISPLAY && dpy_ != nullptr) {
       eglMakeCurrent(static_cast<EGLDisplay>(dpy_), EGL_NO_SURFACE,
                      EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -336,6 +351,7 @@ class WaylandGlDevice final : public GlDevice {
       return false;
     }
     dpy_ = dpy;
+    wl_display_ = static_cast<struct wl_display*>(wl_display);
     EGLContext ctx = EGL_NO_CONTEXT;
     EGLConfig cfg = nullptr;
     if (std::string ce =
@@ -360,10 +376,82 @@ class WaylandGlDevice final : public GlDevice {
       std::string* error,
       void* egl_config) override {
     auto win = std::make_unique<WaylandGlWindow>(dpy_, ctx_, cfg_);
-    if (!win->init(native_surface, width, height, egl_config, error))
+    // No surface: an offscreen window, which is what a pbuffer becomes where
+    // the platform has none. Mesa 25.0's Wayland platform has none (26.2's
+    // has), and Chromium's GPU thread, which asks for one, crashed without it.
+    struct wl_surface* own = nullptr;
+    if (native_surface == nullptr) {
+      own = offscreen_surface(error);
+      if (own == nullptr)
+        return nullptr;
+      win->own_surface(own);
+    }
+    if (!win->init(own != nullptr ? own : native_surface, width, height,
+                   egl_config, error))
       return nullptr;
     return win;
   }
+
+ private:
+  // A wl_surface with no role, from a wl_compositor bound on a queue of this
+  // device's own: the display is a4l's, and its default queue is dispatched on
+  // another thread. The compositor is bound once.
+  struct wl_surface* offscreen_surface(std::string* error) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (compositor_ == nullptr && !bind_compositor()) {
+      if (error)
+        *error =
+            "make_window(wayland): no wl_compositor for an offscreen "
+            "surface";
+      return nullptr;
+    }
+    struct wl_surface* s = wl_compositor_create_surface(compositor_);
+    if (s == nullptr && error)
+      *error = "make_window(wayland): wl_compositor_create_surface failed";
+    else
+      wl_display_flush(wl_display_);
+    return s;
+  }
+
+  bool bind_compositor() {
+    if (wl_display_ == nullptr)
+      return false;
+    if (queue_ == nullptr) {
+      queue_ = wl_display_create_queue(wl_display_);
+      wrapper_ = queue_ != nullptr ? static_cast<struct wl_display*>(
+                                         wl_proxy_create_wrapper(wl_display_))
+                                   : nullptr;
+      if (wrapper_ == nullptr)
+        return false;
+      wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(wrapper_), queue_);
+    }
+    struct wl_registry* reg = wl_display_get_registry(wrapper_);
+    if (reg == nullptr)
+      return false;
+    static const struct wl_registry_listener kListener = {
+        [](void* data, struct wl_registry* r, std::uint32_t name,
+           const char* iface, std::uint32_t version) {
+          auto* self = static_cast<WaylandGlDevice*>(data);
+          if (self->compositor_ == nullptr &&
+              std::strcmp(iface, wl_compositor_interface.name) == 0) {
+            self->compositor_ = static_cast<struct wl_compositor*>(
+                wl_registry_bind(r, name, &wl_compositor_interface,
+                                 std::min<std::uint32_t>(version, 4)));
+          }
+        },
+        [](void*, struct wl_registry*, std::uint32_t) {},
+    };
+    wl_registry_add_listener(reg, &kListener, this);
+    const bool ok = wl_display_roundtrip_queue(wl_display_, queue_) >= 0;
+    wl_registry_destroy(reg);
+    return ok && compositor_ != nullptr;
+  }
+
+  struct wl_display* wl_display_ = nullptr;  // borrowed: a4l's connection
+  std::mutex mu_;
+  struct wl_event_queue* queue_ = nullptr;
+  struct wl_display* wrapper_ = nullptr;  // wl_display_ on queue_
+  struct wl_compositor* compositor_ = nullptr;
 };
 }  // namespace
 

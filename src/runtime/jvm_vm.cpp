@@ -9582,8 +9582,8 @@ class ArtVm final : public JniVm {
       static std::vector<std::unique_ptr<gfx::GlWindow>> keep;
       keep.push_back(std::move(win));
       log::i(kTag,
-             "native egl: eglCreatePbufferSurface {}x{} -> offscreen gbm "
-             "window (the gbm platform has no pbuffers)",
+             "native egl: eglCreatePbufferSurface {}x{} -> offscreen window "
+             "(the display has no pbuffers)",
              w, h);
       return egl;
     };

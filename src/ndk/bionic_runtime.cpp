@@ -2264,41 +2264,21 @@ bool offscreen_on_window() {
   return g_native_gl_hooks.offscreen_on_window != nullptr &&
          g_native_gl_hooks.offscreen_on_window(g_native_gl_hooks.user);
 }
-// eglChooseConfig override. Args: dpy, attrib_list, configs, config_size,
-// num_config.
-unsigned int acl_native_egl_choose_config(void* dpy,
-                                          const int* attribs,
-                                          void* configs,
-                                          int config_size,
-                                          int* num_config) {
+// Set once a pbuffer config was asked for and Mesa had none: the config the
+// engine was given is a window config, and its pbuffer is made an offscreen
+// window too (Mesa 25.0's Wayland platform, under Chromium's GPU thread).
+std::atomic<bool> g_pbuffer_on_window{false};
+// Mesa's eglChooseConfig, with the configs a window can be made for first.
+unsigned int choose_ordered(void* dpy,
+                            const int* attribs,
+                            void* configs,
+                            int config_size,
+                            int* num_config) {
   using Fn = unsigned int (*)(void*, const int*, void*, int, int*);
   const auto real = reinterpret_cast<Fn>(g_mesa_egl_choose_config);
-  if (real == nullptr)
-    return 0u;
-  // A bounded copy with the surface type rewritten. A list longer than any
-  // real one is passed through untouched.
-  static constexpr int kMaxPairs = 64;
-  int copy[2 * kMaxPairs + 1];
-  int n = 0;
-  bool rewritten = false;
-  if (attribs != nullptr && offscreen_on_window()) {
-    while (n < 2 * kMaxPairs && attribs[n] != kEglNone) {
-      copy[n] = attribs[n];
-      copy[n + 1] = attribs[n + 1];
-      if (attribs[n] == kEglSurfaceType &&
-          (attribs[n + 1] & kEglPbufferBit) != 0) {
-        copy[n + 1] = (attribs[n + 1] & ~kEglPbufferBit) | kEglWindowBit;
-        rewritten = true;
-      }
-      n += 2;
-    }
-    rewritten = rewritten && attribs[n] == kEglNone;
-    copy[n] = kEglNone;
-  }
-  const int* use = rewritten ? copy : attribs;
   if (configs == nullptr || config_size <= 0 ||
       g_native_gl_hooks.order_configs == nullptr)
-    return real(dpy, use, configs, config_size, num_config);
+    return real(dpy, attribs, configs, config_size, num_config);
   // Mesa is asked for more configs than the engine wants, so that the runtime
   // can put one a window can be made for first, even for an engine that asks
   // for a single config.
@@ -2306,7 +2286,7 @@ unsigned int acl_native_egl_choose_config(void* dpy,
   void* many[kAsk];
   int found = 0;
   const unsigned int ok =
-      real(dpy, use, static_cast<void*>(many), kAsk, &found);
+      real(dpy, attribs, static_cast<void*>(many), kAsk, &found);
   if (ok == 0u)
     return ok;
   if (found > kAsk)
@@ -2320,11 +2300,59 @@ unsigned int acl_native_egl_choose_config(void* dpy,
     *num_config = given;
   return ok;
 }
+// eglChooseConfig override. Args: dpy, attrib_list, configs, config_size,
+// num_config.
+unsigned int acl_native_egl_choose_config(void* dpy,
+                                          const int* attribs,
+                                          void* configs,
+                                          int config_size,
+                                          int* num_config) {
+  if (g_mesa_egl_choose_config == nullptr)
+    return 0u;
+  // A bounded copy with the surface type's pbuffer bit made a window bit. A
+  // list longer than any real one is not rewritten.
+  static constexpr int kMaxPairs = 64;
+  int copy[2 * kMaxPairs + 1];
+  int n = 0;
+  bool can_rewrite = false;
+  if (attribs != nullptr) {
+    while (n < 2 * kMaxPairs && attribs[n] != kEglNone) {
+      copy[n] = attribs[n];
+      copy[n + 1] = attribs[n + 1];
+      if (attribs[n] == kEglSurfaceType &&
+          (attribs[n + 1] & kEglPbufferBit) != 0) {
+        copy[n + 1] = (attribs[n + 1] & ~kEglPbufferBit) | kEglWindowBit;
+        can_rewrite = true;
+      }
+      n += 2;
+    }
+    can_rewrite = can_rewrite && attribs[n] == kEglNone;
+    copy[n] = kEglNone;
+  }
+  // A display known to have no pbuffers is asked for window configs at once.
+  if (can_rewrite && offscreen_on_window())
+    return choose_ordered(dpy, copy, configs, config_size, num_config);
+  int found = 0;
+  unsigned int ok = choose_ordered(dpy, attribs, configs, config_size, &found);
+  // Otherwise where nothing matched a request for a pbuffer, ask again for a
+  // window config, as the Java EGL does (egl10_jni.cpp): on Android one config
+  // serves both, and the pbuffer made with it is an offscreen window.
+  if (ok != 0u && found == 0 && can_rewrite &&
+      g_native_gl_hooks.create_offscreen_surface != nullptr) {
+    ok = choose_ordered(dpy, copy, configs, config_size, &found);
+    if (ok != 0u && found > 0)
+      g_pbuffer_on_window.store(true, std::memory_order_relaxed);
+  }
+  if (num_config != nullptr)
+    *num_config = found;
+  return ok;
+}
 // eglCreatePbufferSurface override. Args: dpy, config, attrib_list.
 void* acl_native_egl_create_pbuffer_surface(void* dpy,
                                             void* config,
                                             const int* attribs) {
-  if (offscreen_on_window() &&
+  if ((offscreen_on_window() ||
+       g_pbuffer_on_window.load(std::memory_order_relaxed)) &&
       g_native_gl_hooks.create_offscreen_surface != nullptr) {
     int w = 1, h = 1;
     for (int i = 0; attribs != nullptr && i < 64 && attribs[i] != kEglNone;
