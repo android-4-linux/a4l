@@ -91,6 +91,24 @@ struct GattAttribute {
       0;  // characteristics: BluetoothGattCharacteristic.PROPERTY_*
 };
 
+// One step of a pairing that wants an answer or shows something: a call BlueZ
+// made on a4l's pairing agent (org.bluez.Agent1).
+struct PairingRequest {
+  enum Kind {
+    kConfirm = 0,       // both sides show `passkey`: is it the same? (yes/no)
+    kEnterPasskey = 1,  // type the 6-digit number the device shows
+    kEnterPin = 2,      // type the device's PIN (legacy pairing)
+    kShowPasskey = 3,   // type `passkey` on the device; nothing to answer
+    kShowPin = 4,       // type `pin` on the device; nothing to answer
+    kConsent = 5,       // pair with this device? (yes/no)
+  };
+  long id = 0;  // names the request in pairing_answer
+  std::string address;
+  int kind = kConsent;
+  std::uint32_t passkey = 0;
+  std::string pin;
+};
+
 // What the backend reports for LE, each on its D-Bus event-loop thread.
 // `status` is a BluetoothGatt.GATT_* value; `request` is what the caller passed
 // in.
@@ -108,6 +126,11 @@ struct LeEvents {
   // A notification or indication for a characteristic that has them on.
   std::function<void(const std::string& path, const std::vector<std::uint8_t>&)>
       changed;
+  // Pairing: a step for the user, BlueZ withdrawing every step still open
+  // (it gave up, or the device did), and how a pairing a4l started ended.
+  std::function<void(const PairingRequest&)> pairing;
+  std::function<void()> pairing_cancelled;
+  std::function<void(const std::string& address, bool bonded)> bond_done;
 };
 
 // A backend owns a D-Bus proxy to the host Bluetooth daemon. snapshot() answers
@@ -171,6 +194,16 @@ class IBtBackend {
                            long /*request*/) {
     return false;
   }
+  // Pair with a device BlueZ knows (Device1.Pair), with a4l as the agent that
+  // is asked to confirm. False if not started. The steps arrive as
+  // LeEvents::pairing and the outcome as bond_done.
+  virtual bool pair(const std::string& /*address*/) { return false; }
+  virtual bool cancel_pairing(const std::string& /*address*/) { return false; }
+  // The user's answer to a PairingRequest: yes or no, and for the two kinds
+  // that ask for one, the passkey or PIN typed.
+  virtual void pairing_answer(long /*id*/,
+                              bool /*accept*/,
+                              const std::string& /*text*/) {}
   // The link's ATT MTU as BlueZ negotiated it, or 0 if not known.
   virtual int gatt_mtu(const std::string& /*address*/) { return 0; }
   // The device's last RSSI, or 127 if BlueZ has none.

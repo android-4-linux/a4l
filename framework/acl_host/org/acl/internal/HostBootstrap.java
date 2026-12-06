@@ -261,6 +261,7 @@ public final class HostBootstrap {
         // WebViewFactory and other myUid()==SYSTEM_UID gates misfire. See AclOs.
         AclOs.install();
         BluetoothBridge.setBroadcaster(HostBootstrap::deliverBroadcast);
+        BluetoothBridge.setPairingUi(new BluetoothPairingUi());
         // An exception no thread caught is logged as Android's runtime logs it ("FATAL
         // EXCEPTION: <thread>"), from a pre-handler and again from the default handler for a
         // caller that goes to the handler directly, as kotlinx.coroutines does.

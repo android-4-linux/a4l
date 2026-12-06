@@ -7,7 +7,8 @@
 # is on, and one LE device that appears when discovery starts. The device connects, and has
 # a battery service (a level that can be read and that notifies) and a test service (a
 # characteristic that takes writes and gives them back, with a description, and one that
-# refuses reads). Each call it takes is printed, for the test to check what a4l asked for.
+# refuses reads). It pairs by numeric comparison, asking the agent the client registered.
+# Each call it takes is printed, for the test to check what a4l asked for.
 #
 # Usage: bluez_mock.py   (on the bus named by DBUS_SYSTEM_BUS_ADDRESS)
 import sys
@@ -36,6 +37,24 @@ def ay(data):
 
 class Refused(dbus.exceptions.DBusException):
     _dbus_error_name = "org.bluez.Error.NotPermitted"
+
+
+class AuthenticationFailed(dbus.exceptions.DBusException):
+    _dbus_error_name = "org.bluez.Error.AuthenticationFailed"
+
+
+class AgentManager(dbus.service.Object):
+    """Remembers the pairing agent a client registers."""
+
+    def __init__(self, bus):
+        super().__init__(bus, "/org/bluez")
+        self.agent = None
+
+    @dbus.service.method("org.bluez.AgentManager1", in_signature="os",
+                         sender_keyword="sender")
+    def RegisterAgent(self, path, capability, sender=None):
+        say("RegisterAgent " + str(capability))
+        self.agent = (sender, path)
 
 
 class Obj(dbus.service.Object):
@@ -89,11 +108,11 @@ class Root(dbus.service.Object):
 
 
 class Adapter(Obj):
-    def __init__(self, bus, root):
+    def __init__(self, bus, root, agents):
         super().__init__(bus, ADAPTER, "org.bluez.Adapter1", {
             "Address": "00:11:22:33:44:55", "Alias": "mock", "Name": "mock",
             "Powered": dbus.Boolean(True), "Discovering": dbus.Boolean(False)})
-        self.bus, self.root, self.device = bus, root, None
+        self.bus, self.root, self.agents, self.device = bus, root, agents, None
 
     @dbus.service.method("org.bluez.Adapter1", in_signature="a{sv}")
     def SetDiscoveryFilter(self, f):
@@ -112,7 +131,7 @@ class Adapter(Obj):
         self.set("Discovering", dbus.Boolean(False))
 
     def appear(self):
-        self.device = Device(self.bus, self.root)
+        self.device = Device(self.bus, self.root, self.agents)
         self.root.add(self.device)
         GLib.timeout_add(400, self.heard_again)
         return False
@@ -124,7 +143,7 @@ class Adapter(Obj):
 
 
 class Device(Obj):
-    def __init__(self, bus, root):
+    def __init__(self, bus, root, agents):
         super().__init__(bus, DEVICE, "org.bluez.Device1", {
             "Address": "AA:BB:CC:00:11:22", "AddressType": "public",
             "Name": "a4l-mock", "Alias": "a4l-mock", "Adapter": dbus.ObjectPath(ADAPTER),
@@ -141,7 +160,7 @@ class Device(Obj):
             "AdvertisingData": dbus.Dictionary(
                 {dbus.Byte(0x24): ay([0x17, 0x2F]), dbus.Byte(0x01): ay([0x06])},
                 signature="yv")})
-        self.bus, self.root, self.gatt = bus, root, []
+        self.bus, self.root, self.agents, self.gatt = bus, root, agents, []
 
     @dbus.service.method("org.bluez.Device1")
     def Connect(self):
@@ -168,6 +187,29 @@ class Device(Obj):
                 self.root.add(o)
         self.set("ServicesResolved", dbus.Boolean(True))
         return False
+
+    # Numeric comparison: the agent is asked whether 123456 is what the device shows, and
+    # the device is paired if it says yes.
+    @dbus.service.method("org.bluez.Device1", async_callbacks=("done", "failed"))
+    def Pair(self, done, failed):
+        say("Pair")
+        if self.agents.agent is None:
+            failed(AuthenticationFailed("no agent"))
+            return
+        sender, path = self.agents.agent
+        agent = dbus.Interface(self.bus.get_object(sender, path), "org.bluez.Agent1")
+
+        def yes():
+            say("pairing confirmed")
+            self.set("Paired", dbus.Boolean(True))
+            done()
+
+        def no(error):
+            say("pairing refused " + error.get_dbus_name())
+            failed(AuthenticationFailed("rejected"))
+
+        agent.RequestConfirmation(dbus.ObjectPath(self.path), dbus.UInt32(123456),
+                                  reply_handler=yes, error_handler=no, timeout=60)
 
     @dbus.service.method("org.bluez.Device1")
     def Disconnect(self):
@@ -266,7 +308,8 @@ def main():
     bus = dbus.SystemBus()
     name = dbus.service.BusName("org.bluez", bus)  # noqa: F841  (held while running)
     root = Root(bus)
-    root.objects[ADAPTER] = Adapter(bus, root)
+    agents = AgentManager(bus)
+    root.objects[ADAPTER] = Adapter(bus, root, agents)
     say("ready")
     GLib.MainLoop().run()
 

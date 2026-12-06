@@ -425,4 +425,106 @@ public final class BluetoothBridge {
     public static int deviceRssi(String address) {
         try { return nDeviceRssi(address); } catch (Throwable t) { return 127; }
     }
+
+    // ── Bonding (svc/bluetooth: Device1.Pair, with a4l as BlueZ's pairing agent). The steps of
+    // a pairing that are the user's (confirm a number, type one) go to a PairingUi, which
+    // HostBootstrap provides as a dialog over the app, as Android's are the system's and not
+    // the app's. ───────────────────────────────────────────────────────────────────────────
+    static native boolean nPair(String address);
+    static native boolean nCancelPairing(String address);
+    static native void nPairingAnswer(long id, boolean accept, String text);
+
+    /** The kinds of step, as svc/bluetooth's PairingRequest::Kind. */
+    public static final int PAIRING_CONFIRM = 0, PAIRING_ENTER_PASSKEY = 1,
+            PAIRING_ENTER_PIN = 2, PAIRING_SHOW_PASSKEY = 3, PAIRING_SHOW_PIN = 4,
+            PAIRING_CONSENT = 5;
+
+    /** Shows a pairing step to the user and answers it with pairingAnswer. Main thread. */
+    public interface PairingUi {
+        void ask(long id, String address, String name, int kind, int passkey, String pin);
+        /** The daemon withdrew every step still open. */
+        void dismiss();
+    }
+    private static volatile PairingUi sPairingUi;
+    public static void setPairingUi(PairingUi ui) { sPairingUi = ui; }
+
+    private static final java.util.Set<String> sBonding =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private static android.os.Handler mainHandler() {
+        synchronized (BluetoothBridge.class) {
+            if (sMain == null) sMain = new android.os.Handler(android.os.Looper.getMainLooper());
+            return sMain;
+        }
+    }
+
+    private static void bondStateChanged(String address, int previous, int state) {
+        final android.content.Intent i =
+                new android.content.Intent(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        i.putExtra(BluetoothDevice.EXTRA_DEVICE,
+                BluetoothAdapter.getDefaultAdapter().getRemoteDevice(address));
+        i.putExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, previous);
+        i.putExtra(BluetoothDevice.EXTRA_BOND_STATE, state);
+        mainHandler().post(new Runnable() { @Override public void run() { broadcast(i); } });
+    }
+
+    /** True while a pairing a4l started with the device is under way. */
+    public static boolean isBonding(String address) { return sBonding.contains(address); }
+
+    /** Start pairing. False if not started (unknown device, no daemon, or under way). */
+    public static boolean pair(String address) {
+        if (!sBonding.add(address)) return false;
+        boolean started;
+        try { started = nPair(address); } catch (Throwable t) { started = false; }
+        if (!started) {
+            sBonding.remove(address);
+            return false;
+        }
+        bondStateChanged(address, 10 /* BOND_NONE */, 11 /* BOND_BONDING */);
+        return true;
+    }
+
+    public static boolean cancelPairing(String address) {
+        try { return nCancelPairing(address); } catch (Throwable t) { return false; }
+    }
+
+    public static void pairingAnswer(long id, boolean accept, String text) {
+        try { nPairingAnswer(id, accept, text != null ? text : ""); } catch (Throwable ignored) {}
+    }
+
+    static void onBondDone(String address, boolean bonded) {
+        sBonding.remove(address);
+        android.util.Log.i("acl.bt", bonded ? "paired" : "pairing failed");
+        bondStateChanged(address, 11, bonded ? 12 /* BOND_BONDED */ : 10);
+    }
+
+    // ACL_BT_PAIRING=accept or =reject answers the yes-or-no steps with no dialog, for a
+    // machine with nobody at it and for tests. Steps that need something typed are refused.
+    static void onPairingRequest(final long id, final String address, final int kind,
+            final int passkey, final String pin) {
+        final boolean answered = kind == PAIRING_CONFIRM || kind == PAIRING_CONSENT
+                || kind == PAIRING_ENTER_PASSKEY || kind == PAIRING_ENTER_PIN;
+        final String auto = System.getenv("ACL_BT_PAIRING");
+        if (auto != null && !auto.isEmpty()) {
+            final boolean yesNo = kind == PAIRING_CONFIRM || kind == PAIRING_CONSENT;
+            android.util.Log.i("acl.bt", "pairing step " + kind + " answered by ACL_BT_PAIRING");
+            if (answered) pairingAnswer(id, yesNo && auto.equals("accept"), "");
+            return;
+        }
+        final PairingUi ui = sPairingUi;
+        if (ui == null) {
+            if (answered) pairingAnswer(id, false, "");
+            return;
+        }
+        final String name = deviceName(address);
+        mainHandler().post(new Runnable() {
+            @Override public void run() { ui.ask(id, address, name, kind, passkey, pin); }
+        });
+    }
+
+    static void onPairingCancelled() {
+        final PairingUi ui = sPairingUi;
+        if (ui == null) return;
+        mainHandler().post(new Runnable() { @Override public void run() { ui.dismiss(); } });
+    }
 }

@@ -128,8 +128,19 @@ fires the `ServiceListener` immediately.
     notifies or indicates and maps a write to it onto those calls; a changed `Value` of a
     characteristic with notifications on is `onCharacteristicChanged`. The MTU is the
     characteristic's `MTU` property. Not offered: reliable writes, PHY and connection
-    priority control, bonding from the app.
+    priority control.
   - A device has to be one BlueZ knows (seen in a scan, or paired) to be connected to.
+- **P6 — bonding:** `BluetoothDevice.createBond` is `Device1.Pair`, with a4l registered as
+  BlueZ's pairing agent (`org.bluez.Agent1`, capability `KeyboardDisplay`) for this
+  connection's own pairings; it is not made the machine's default agent. The steps that are
+  the user's — confirm a passkey, type a passkey or PIN, read one out, consent — are asked in
+  a dialog a4l shows over the app's top Activity, as Android asks in the system's. The dialog
+  is in the app's process, as all of a4l is: it is there for a person to see and confirm, and
+  is no barrier to an app that sets out to answer it. `ACL_BT_PAIRING=accept` or `=reject`
+  answers the yes-or-no steps with no dialog, for a machine with nobody at it and for tests;
+  steps that need typing are refused under it. The outcome is `ACTION_BOND_STATE_CHANGED`
+  (none, bonding, then bonded or none). Not offered: `removeBond`, and the app answering a
+  pairing itself (`setPin`, `setPairingConfirmation`, `ACTION_PAIRING_REQUEST`).
 
 ## Scope / risk
 
