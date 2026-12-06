@@ -5062,6 +5062,28 @@ jint JNICALL w_DetachCurrentThread(JavaVM* vm) {
 }  // namespace
 #endif  // __x86_64__
 
+JavaVM* BionicRuntime::wrapped_vm() const {
+#if defined(__x86_64__) || defined(__aarch64__)
+  return g_wrap_vm.real != nullptr ? reinterpret_cast<JavaVM*>(&g_wrap_vm)
+                                   : nullptr;
+#else
+  return nullptr;
+#endif
+}
+
+JNIEnv* BionicRuntime::wrap_env_for_this_thread(JNIEnv* real_env) {
+#if defined(__x86_64__) || defined(__aarch64__)
+  if (g_wrap_vm.real == nullptr || real_env == nullptr)
+    return nullptr;
+  t_wrap_env.functions = &g_env_tbl;
+  t_wrap_env.real = real_env;
+  return reinterpret_cast<JNIEnv*>(&t_wrap_env);
+#else
+  (void)real_env;
+  return nullptr;
+#endif
+}
+
 JavaVM* BionicRuntime::wrap_java_vm(JavaVM* real_vm, JNIEnv* real_env) {
 #if defined(__x86_64__) || defined(__aarch64__)
   if (!real_vm || !real_env)

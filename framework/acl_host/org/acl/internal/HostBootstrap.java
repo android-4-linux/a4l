@@ -2673,6 +2673,9 @@ public final class HostBootstrap {
         final String target;  // an alias's targetActivity; null for an <activity>
         final boolean exportedSaid;
         volatile boolean exported;  // set again on an <intent-filter> while the scan runs
+        // Its <meta-data>, or null where it has none. NativeActivity reads android.app.lib_name
+        // here to find the app's library; without it, it looked for libmain.so.
+        volatile android.os.Bundle metaData;
         DeclaredActivity(String permission, boolean enabled, String target,
                 boolean exportedSaid, boolean exported) {
             this.permission = permission;
@@ -3217,6 +3220,9 @@ public final class HostBootstrap {
                 ai.exported = d.exported;
                 ai.permission = d.permission;
                 ai.targetActivity = d.target;
+                // Filled whatever the flags, as getServiceInfo does; Android fills it for
+                // GET_META_DATA, which is what NativeActivity passes.
+                if (d.metaData != null) ai.metaData = new android.os.Bundle(d.metaData);
             }
             ai.parentActivityName =
                     parentActivityName(d != null && d.target != null ? d.target : name);
@@ -4129,6 +4135,12 @@ public final class HostBootstrap {
                         // no open component is handled separately by parseManifestMetaData.
                         if (curSvc != null) AppContext.putMetaData(curSvcMeta, xml, base.getResources());
                         else if (cur != null) AppContext.putMetaData(curMeta, xml, base.getResources());
+                        else if (curAct != null) {
+                            final android.os.Bundle b = curAct.metaData != null
+                                    ? curAct.metaData : new android.os.Bundle();
+                            AppContext.putMetaData(b, xml, base.getResources());
+                            curAct.metaData = b;
+                        }
                     }
                 } else if (ev == android.content.res.XmlResourceParser.END_TAG) {
                     String end = xml.getName();
@@ -8221,6 +8233,11 @@ public final class HostBootstrap {
     // an app on the View-tree present, with its GL on the plane under the views
     // (maybeInjectGlPlane), as for a GL view in an Activity after the first.
     public static boolean hasGlSurfaceView(android.view.View v) {
+        // A window that takes its own surface (NativeActivity) is all native GL.
+        if (NativeActivityHost.takenSurface(v) != null) {
+            android.util.Log.i("acl", "the window takes its surface -> GL present");
+            return true;
+        }
         android.view.SurfaceView sv = findSurfaceView(v);
         if (sv == null) return false;
         boolean gl = isGlSurfaceView(sv);
@@ -8270,6 +8287,11 @@ public final class HostBootstrap {
     // dereferences it). Runs on the main thread.
     public static void injectGlSurface(android.view.View decor, int w, int h) {
         try {
+            android.view.SurfaceHolder.Callback2 taker = NativeActivityHost.takenSurface(decor);
+            if (taker != null) {
+                NativeActivityHost.surfaceReady(decor, taker, w, h);
+                return;
+            }
             android.view.SurfaceView sv = findSurfaceView(decor);
             if (sv == null) return;
             Class<?> c = android.view.SurfaceView.class;
@@ -8299,6 +8321,11 @@ public final class HostBootstrap {
     // Flutter's FlutterSurfaceView to its engine. Main thread.
     public static void resizeGlSurface(android.view.View decor, int w, int h) {
         try {
+            android.view.SurfaceHolder.Callback2 taker = NativeActivityHost.takenSurface(decor);
+            if (taker != null) {
+                NativeActivityHost.surfaceResized(taker, w, h);
+                return;
+            }
             android.view.SurfaceView sv = findSurfaceView(decor);
             if (sv == null) return;
             Class<?> c = android.view.SurfaceView.class;

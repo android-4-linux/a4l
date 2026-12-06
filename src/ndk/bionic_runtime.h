@@ -298,6 +298,13 @@ class BionicRuntime {
   // bionic native should be handed so its own JNI up-calls trampoline. Null
   // before wrap_java_vm() succeeds.
   JNIEnv* wrapped_env() const { return wrap_env_; }
+  // For bionic code a4l calls itself rather than ART (NativeActivity's
+  // ANativeActivity): the wrapped JavaVM, and the CALLING thread's wrapped
+  // JNIEnv, pointed at `real_env`, this thread's ART env. Call under the
+  // thread's glibc thread pointer, after load_library has wrapped the VM; null
+  // before that or on an unsupported arch.
+  JavaVM* wrapped_vm() const;
+  JNIEnv* wrap_env_for_this_thread(JNIEnv* real_env);
 
   // The operation the ART Runtime.nativeLoad hook calls: dlopen the app's
   // bionic .so in-process, and if it exports JNI_OnLoad, wrap ART's real JavaVM

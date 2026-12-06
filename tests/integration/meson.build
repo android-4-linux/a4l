@@ -396,6 +396,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 240,
       is_parallel : false,
     )
+    # An app whose launcher is android.app.NativeActivity: its library's lifecycle, its
+    # window drawn with EGL, and a touch through its AInputQueue. Needs a built bionic and
+    # the AOSP clang as well; SKIPs otherwise. is_parallel off: it reads the screen.
+    test(
+      'native-activity',
+      py3,
+      args : [files('run_native_activity_test.py'), acl_exe],
+      depends : [acl_exe],
+      timeout : 240,
+      is_parallel : false,
+    )
     # The certificate an app is signed with, as the app sees it: PackageInfo.signatures,
     # signingInfo and hasSigningCertificate, for an APK signed here with scheme v2, for an
     # unsigned one, and for one whose signed original ACL_APK_SIGNED names. Needs what

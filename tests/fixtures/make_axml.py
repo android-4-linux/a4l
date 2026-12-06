@@ -146,7 +146,7 @@ def end_elem(pool, name):
 def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                permissions=None, services=None, launcher_theme=None, activities=None,
                receivers=None, label="Example", providers=None, application=None,
-               component_factory=None):
+               component_factory=None, launcher_meta=None):
     pool = Pool()
     uri = lambda: pool.sid(ANDROID_URI)          # noqa: E731
     a = lambda name, val: _attribute(pool, uri(), pool.sid(name), val)  # noqa: E731
@@ -190,6 +190,13 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                        [a("name", ("str", "android.intent.category.LAUNCHER"))])
     body += end_elem(pool, "category")
     body += end_elem(pool, "intent-filter")
+    # <meta-data android:name="..." android:value="..."> in the launcher activity:
+    # launcher_meta is a list of (name, string value), e.g. NativeActivity's
+    # android.app.lib_name.
+    for name, value in (launcher_meta or []):
+        body += start_elem(pool, "meta-data", [a("name", ("str", name)),
+                                               a("value", ("str", value))])
+        body += end_elem(pool, "meta-data")
     body += end_elem(pool, "activity")
     body += start_elem(pool, "activity",
                        [a("name", ("str", "com.example.app.OtherActivity"))])
