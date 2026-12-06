@@ -5,7 +5,7 @@
 // a4l does not load. No GPL-3.0 sources. See docs/bluetooth-scope.md.
 package android.bluetooth.le;
 
-/** How to scan. a4l's scanner starts no scan yet, so these are kept and read back only. */
+/** How to scan and how to report. BluetoothLeScanner says which of these it applies. */
 public final class ScanSettings implements android.os.Parcelable {
     public static final int SCAN_MODE_OPPORTUNISTIC = -1;
     public static final int SCAN_MODE_LOW_POWER = 0;
@@ -42,6 +42,10 @@ public final class ScanSettings implements android.os.Parcelable {
     public boolean getLegacy() { return mLegacy; }
     public int getPhy() { return mPhy; }
     public long getReportDelayMillis() { return mReportDelayMillis; }
+    /** @hide */
+    public int getMatchMode() { return mMatchMode; }
+    /** @hide */
+    public int getNumOfMatches() { return mNumOfMatches; }
 
     @Override public int describeContents() { return 0; }
     @Override public void writeToParcel(android.os.Parcel out, int flags) {

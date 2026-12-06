@@ -118,7 +118,11 @@ fires the `ServiceListener` immediately.
     out again from the fields: `AdvertisingFlags`, `UUIDs`, `Name`, `TxPower`, `Appearance`,
     `ServiceData`, `ManufacturerData`, and what `AdvertisingData` holds where the daemon has
     it (its experimental mode). The order of the fields is not the device's.
-    Filters are matched in a4l. Settings are accepted and not applied.
+    Filters are matched in a4l, and so is what the settings ask of the reporting: a report
+    delay batches results, `CALLBACK_TYPE_FIRST_MATCH` and `MATCH_LOST` follow which devices
+    are in reach (lost after 5 s unheard, 10 s in the sticky match mode), and an
+    opportunistic scan starts none and hears the others'. The scan mode's duty cycle, the
+    PHY and the number of matches are the daemon's and the controller's.
   - *GATT client:* `connectGatt` is `Device1.Connect`; the link's state follows `Connected`
     and `ServicesResolved`. BlueZ discovers services itself, and `discoverServices` reports
     its `GattService1` / `GattCharacteristic1` / `GattDescriptor1` objects once resolved.

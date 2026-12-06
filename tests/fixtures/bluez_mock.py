@@ -136,8 +136,9 @@ class Adapter(Obj):
         GLib.timeout_add(400, self.heard_again)
         return False
 
+    # A device that is connected has stopped advertising.
     def heard_again(self):
-        if self.props["Discovering"]:
+        if self.props["Discovering"] and not self.device.props["Connected"]:
             self.device.set("RSSI", dbus.Int16(-54))
         return True
 

@@ -5,7 +5,9 @@
 // For the bluetooth-gatt test, against tests/fixtures/bluez_mock.py. Scans for the mock's
 // device by its service, connects, discovers, reads, writes and reads back, reads a
 // descriptor, is refused a read, turns notifications on the Android way and waits for one,
-// asks for the MTU, pairs and disconnects; it is also told of the device by ACTION_FOUND. Each step logs "BTGATT: <name> ok" or
+// asks for the MTU, pairs and disconnects; it is also told of the device by ACTION_FOUND,
+// and runs a batched, a first-match and match-lost, and an opportunistic scan. Each step
+// logs "BTGATT: <name> ok" or
 // "BTGATT: <name> FAIL <what>"; "BTGATT: done" ends it, after the first failure or the last
 // step.
 package com.acl.btgatt;
@@ -59,6 +61,49 @@ public class Main extends Activity {
     final ScanCallback other = new ScanCallback() {
         @Override public void onScanResult(int type, ScanResult result) {
             fail("scan", "a device its filter does not match was reported");
+        }
+    };
+
+    // What a scan's settings ask for. Results collected and handed over together:
+    final ScanCallback batched = new ScanCallback() {
+        @Override public void onScanResult(int type, ScanResult result) {
+            fail("batch", "a result came on its own");
+        }
+        @Override public void onBatchScanResults(java.util.List<ScanResult> results) {
+            scanner.stopScan(this);
+            if (results.size() == 1
+                    && "AA:BB:CC:00:11:22".equals(results.get(0).getDevice().getAddress())) {
+                ok("batch");
+            } else {
+                fail("batch", results.size() + " results");
+            }
+        }
+    };
+    // The device reported once when first heard, and once when it is heard no more (it
+    // stops advertising when it is connected to).
+    boolean lost;
+    final ScanCallback firstAndLost = new ScanCallback() {
+        int firsts;
+        @Override public void onScanResult(int type, ScanResult result) {
+            if (type == ScanSettings.CALLBACK_TYPE_FIRST_MATCH) {
+                if (++firsts == 1) ok("first");
+                else fail("first", "reported " + firsts + " times");
+            } else if (type == ScanSettings.CALLBACK_TYPE_MATCH_LOST && firsts == 1) {
+                scanner.stopScan(this);
+                ok("lost");
+                lost = true;
+            } else {
+                fail("lost", "callback type " + type + " after " + firsts + " first matches");
+            }
+        }
+    };
+    // A scan that starts none of its own hears what the others do.
+    final ScanCallback opportunistic = new ScanCallback() {
+        boolean heard;
+        @Override public void onScanResult(int type, ScanResult result) {
+            if (!heard) ok("opportunistic");
+            heard = true;
+            scanner.stopScan(this);
         }
     };
 
@@ -147,7 +192,8 @@ public class Main extends Activity {
         @Override public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic c,
                 byte[] value, int status) {
             if (c == level) {
-                if (status != BluetoothGatt.GATT_SUCCESS || !Arrays.equals(value, new byte[] {87})) {
+                if (status != BluetoothGatt.GATT_SUCCESS
+                        || !Arrays.equals(value, new byte[] {87})) {
                     fail("read", "status " + status + " value " + Arrays.toString(value));
                     return;
                 }
@@ -259,7 +305,14 @@ public class Main extends Activity {
                         return;
                     }
                     ok("bond");
-                    g.disconnect();
+                    // Not before the device was reported lost, some seconds after it was
+                    // connected to.
+                    new android.os.Handler(getMainLooper()).post(new Runnable() {
+                        @Override public void run() {
+                            if (lost) g.disconnect();
+                            else new android.os.Handler(getMainLooper()).postDelayed(this, 200);
+                        }
+                    });
                 }
             }, new android.content.IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED));
             if (!device.createBond()) fail("bond", "createBond not started");
@@ -290,6 +343,14 @@ public class Main extends Activity {
         scanner.startScan(Collections.singletonList(
                         new ScanFilter.Builder().setServiceUuid(new ParcelUuid(TEST)).build()),
                 new ScanSettings.Builder().build(), other);
+        final java.util.List<ScanFilter> battery = Collections.singletonList(
+                new ScanFilter.Builder().setServiceUuid(new ParcelUuid(BATTERY)).build());
+        scanner.startScan(battery, new ScanSettings.Builder().setReportDelay(400).build(), batched);
+        scanner.startScan(battery, new ScanSettings.Builder().setCallbackType(
+                ScanSettings.CALLBACK_TYPE_FIRST_MATCH | ScanSettings.CALLBACK_TYPE_MATCH_LOST)
+                .build(), firstAndLost);
+        scanner.startScan(null, new ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_OPPORTUNISTIC).build(), opportunistic);
         scanner.startScan(Collections.singletonList(
                         new ScanFilter.Builder().setServiceUuid(new ParcelUuid(BATTERY)).build()),
                 new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),
