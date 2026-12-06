@@ -205,6 +205,15 @@ public final class BluetoothBridge {
             return true;
         }
     }
+    /**
+     * Be told of advertisements while someone else's scan runs, without starting one: an
+     * opportunistic scan. Nothing is heard while no scan is on.
+     */
+    public static void addPassiveScanListener(ScanListener l) { sPassiveListeners.add(l); }
+    public static void removePassiveScanListener(ScanListener l) { sPassiveListeners.remove(l); }
+    private static final java.util.List<ScanListener> sPassiveListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
     public static void removeScanListener(ScanListener l) {
         synchronized (sScanListeners) {
             if (!sScanListeners.remove(l) || !sScanListeners.isEmpty()) return;
@@ -318,9 +327,12 @@ public final class BluetoothBridge {
                 android.bluetooth.le.ScanResult.SID_NOT_PRESENT, txPower, rssi,
                 android.bluetooth.le.ScanResult.PERIODIC_INTERVAL_NOT_PRESENT, record,
                 android.os.SystemClock.elapsedRealtimeNanos());
-        for (ScanListener l : sScanListeners) {
-            try { l.onAdvert(result); } catch (Throwable t) {
-                System.err.println("acl BluetoothBridge: scan listener: " + t);
+        for (java.util.List<ScanListener> ls : java.util.Arrays.asList(sScanListeners,
+                sPassiveListeners)) {
+            for (ScanListener l : ls) {
+                try { l.onAdvert(result); } catch (Throwable t) {
+                    System.err.println("acl BluetoothBridge: scan listener: " + t);
+                }
             }
         }
     }

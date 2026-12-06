@@ -31,8 +31,8 @@ import time
 from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
-STEPS = ("found", "scan", "connect", "discover", "read", "write", "descriptor", "refused", "notify",
-         "mtu", "bond", "disconnect")
+STEPS = ("found", "scan", "batch", "first", "opportunistic", "lost", "connect", "discover",
+         "read", "write", "descriptor", "refused", "notify", "mtu", "bond", "disconnect")
 ASKED = ("SetDiscoveryFilter DuplicateData=1 Transport=le", "StartDiscovery", "StopDiscovery",
          "Connect", "ReadValue level", "WriteValue 1 2 3 type=request", "StartNotify",
          "RegisterAgent KeyboardDisplay", "Pair", "Disconnect")
