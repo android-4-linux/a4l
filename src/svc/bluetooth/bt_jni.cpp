@@ -4,9 +4,16 @@
 // GPL-3.0 sources.
 #include "svc/bluetooth/bt_jni.h"
 
+#include <pthread.h>
+
+#include <condition_variable>
+#include <deque>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -27,14 +34,74 @@ std::unique_ptr<IBtBackend>& backend() {
 }
 
 // For the async change sink: the backend fires it on the D-Bus event-loop
-// thread, so we attach that thread to the JVM (as a daemon, once) and ping
+// thread; the event thread below (attached to the JVM as a daemon, once) pings
 // BluetoothBridge.onBluetoothChanged(), which hops to the app main thread to
 // diff + deliver the ACTION_* broadcasts (P2).
 JavaVM* g_vm = nullptr;
 jclass g_bridge_cls = nullptr;     // global ref
 jmethodID g_on_changed = nullptr;  // static void onBluetoothChanged()
 
-void bt_sink(const AndroidBtState&) {
+// Events reach Java from a thread of their own, never from the D-Bus thread.
+// The D-Bus library holds its connection's lock while it runs a callback, and
+// every call an app thread makes on that connection takes the same lock. Java
+// reached from the callback takes the Bluetooth classes' monitors; an app
+// thread holds one of those while it makes a call. Called on the D-Bus thread,
+// the two wait on each other for good (seen as a GATT client that stopped
+// mid-sequence on a loaded machine). So the D-Bus thread only queues.
+class EventThread {
+ public:
+  // The most advertisements kept waiting. They repeat; requests and replies do
+  // not, and are always kept.
+  static constexpr std::size_t kMaxWaitingAdverts = 256;
+
+  void post(std::function<void()> fn, bool advert = false) {
+    {
+      const std::lock_guard<std::mutex> lock(mu_);
+      if (advert) {
+        if (adverts_ >= kMaxWaitingAdverts)
+          return;
+        ++adverts_;
+      }
+      queue_.emplace_back(std::move(fn), advert);
+      if (!started_) {
+        started_ = true;
+        std::thread([this] { run(); }).detach();
+      }
+    }
+    cv_.notify_one();
+  }
+
+ private:
+  void run() {
+    pthread_setname_np(pthread_self(), "a4l-bt-events");
+    for (;;) {
+      std::function<void()> fn;
+      {
+        std::unique_lock<std::mutex> lock(mu_);
+        cv_.wait(lock, [this] { return !queue_.empty(); });
+        fn = std::move(queue_.front().first);
+        if (queue_.front().second)
+          --adverts_;
+        queue_.pop_front();
+      }
+      fn();
+    }
+  }
+
+  std::mutex mu_;
+  std::condition_variable cv_;
+  std::deque<std::pair<std::function<void()>, bool>> queue_;
+  std::size_t adverts_ = 0;
+  bool started_ = false;
+};
+
+// Never destroyed: its thread runs to the end of the process.
+EventThread& events() {
+  static auto* const t = new EventThread();
+  return *t;
+}
+
+void bt_changed() {
   if (g_vm == nullptr || g_bridge_cls == nullptr || g_on_changed == nullptr)
     return;
   JNIEnv* e = nullptr;
@@ -46,6 +113,10 @@ void bt_sink(const AndroidBtState&) {
   e->CallStaticVoidMethod(g_bridge_cls, g_on_changed);
   if (e->ExceptionCheck() == JNI_TRUE)
     e->ExceptionClear();
+}
+
+void bt_sink(const AndroidBtState&) {
+  events().post(&bt_changed);
 }
 
 // Look up one bonded device by address in the current snapshot.
@@ -180,9 +251,9 @@ jboolean JNICALL n_stop_discovery(JNIEnv*, jclass) {
 }
 
 // ── LE scan and GATT client ────────────────────────────────────────────────
-// The backend reports on its D-Bus event-loop thread. Each report is handed to
-// a static method of BluetoothBridge there, which passes it to the app's
-// callback on a thread of its own.
+// The backend reports on its D-Bus event-loop thread. Each report is queued
+// to the event thread and handed to a static method of BluetoothBridge there,
+// which passes it to the app's callback on a thread of its own.
 jmethodID g_on_advert = nullptr, g_on_link = nullptr,
           g_on_connect_failed = nullptr;
 jmethodID g_on_read = nullptr, g_on_written = nullptr,
@@ -613,15 +684,33 @@ void register_bt_natives(JNIEnv* env) {
     log::w(kTag, "BluetoothBridge lacks the LE callbacks; LE reports dropped");
   } else if (backend()) {
     LeEvents le;
-    le.advert = &le_advert;
-    le.link = &le_link;
-    le.connect_failed = &le_connect_failed;
-    le.read = &le_read;
-    le.written = &le_written;
-    le.changed = &le_changed;
-    le.pairing = &le_pairing;
-    le.pairing_cancelled = &le_pairing_cancelled;
-    le.bond_done = &le_bond_done;
+    le.advert = [](const LeAdvert& a) {
+      events().post([a] { le_advert(a); }, true);
+    };
+    le.link = [](const std::string& address, bool connected, bool resolved) {
+      events().post([=] { le_link(address, connected, resolved); });
+    };
+    le.connect_failed = [](const std::string& address) {
+      events().post([=] { le_connect_failed(address); });
+    };
+    le.read = [](long request, int status,
+                 const std::vector<std::uint8_t>& value) {
+      events().post([=] { le_read(request, status, value); });
+    };
+    le.written = [](long request, int status) {
+      events().post([=] { le_written(request, status); });
+    };
+    le.changed = [](const std::string& path,
+                    const std::vector<std::uint8_t>& value) {
+      events().post([=] { le_changed(path, value); });
+    };
+    le.pairing = [](const PairingRequest& r) {
+      events().post([r] { le_pairing(r); });
+    };
+    le.pairing_cancelled = [] { events().post(&le_pairing_cancelled); };
+    le.bond_done = [](const std::string& address, bool bonded) {
+      events().post([=] { le_bond_done(address, bonded); });
+    };
     backend()->set_le_events(std::move(le));
   }
   env->DeleteLocalRef(cls);
