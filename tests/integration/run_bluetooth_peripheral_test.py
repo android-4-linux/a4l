@@ -31,7 +31,7 @@ STEPS = ("service", "advertise", "connected", "mtu", "read", "write", "descripto
          "subscribed", "notified")
 SAW = ("RegisterAdvertisement Type=peripheral "
        "ServiceUUIDs=0000fff0-0000-1000-8000-00805f9b34fb Includes=local-name "
-       "ManufacturerData=06d5=1 Timeout=0",
+       "ManufacturerData=06d5=1 Timeout=0 Discoverable=True",
        "RegisterApplication 1 service(s)",
        "  GattCharacteristic1 0000fff1-0000-1000-8000-00805f9b34fb read,write,notify",
        "  GattCharacteristic1 0000fff2-0000-1000-8000-00805f9b34fb read",

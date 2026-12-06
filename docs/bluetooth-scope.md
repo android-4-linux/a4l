@@ -153,8 +153,9 @@ fires the `ServiceListener` immediately.
   it does for MPRIS.
   - *Advertising:* `BluetoothLeAdvertiser.startAdvertising` exports an `LEAdvertisement1`
     object (`Type` peripheral or broadcast, `ServiceUUIDs`, `SolicitUUIDs`,
-    `ManufacturerData`, `ServiceData`, `Includes` local-name and tx-power, `Timeout`) and
-    registers it with `LEAdvertisingManager1`. The advertisement and the scan response go
+    `ManufacturerData`, `ServiceData`, `Includes` local-name and tx-power, `Timeout`, and
+    `Discoverable` on a connectable one, which a scanner needs to list it) and registers it
+    with `LEAdvertisingManager1`. The advertisement and the scan response go
     to BlueZ as one set of fields; it builds the packets. The mode and the power level are
     its own. BlueZ's error becomes an `ADVERTISE_FAILED_*` code. Advertising sets are not
     offered.

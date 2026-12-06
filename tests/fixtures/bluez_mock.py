@@ -144,10 +144,11 @@ class Adapter(Obj):
             maker = " ".join("%04x=%s" % (int(k), " ".join(str(int(b)) for b in v))
                              for k, v in p.get("ManufacturerData", {}).items())
             say("RegisterAdvertisement Type=%s ServiceUUIDs=%s Includes=%s "
-                "ManufacturerData=%s Timeout=%d" % (
+                "ManufacturerData=%s Timeout=%d Discoverable=%s" % (
                     p.get("Type"), ",".join(str(u) for u in p.get("ServiceUUIDs", [])),
                     ",".join(sorted(str(i) for i in p.get("Includes", []))), maker,
-                    int(p.get("Timeout", 0))))
+                    int(p.get("Timeout", 0)),
+                    {None: "unset"}.get(p.get("Discoverable"), bool(p.get("Discoverable")))))
             done()
 
         props.GetAll("org.bluez.LEAdvertisement1", reply_handler=got,

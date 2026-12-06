@@ -722,27 +722,38 @@ class BlueZBackend : public IBtBackend {
       for (const auto& [uuid, data] : adv.service_data)
         service_data[uuid] = sdbus::Variant{data};
       const auto timeout = static_cast<std::uint16_t>(adv.timeout_s);
-      obj->addVTable(
-             sdbus::registerMethod("Release").implementedAs([] {}),
-             sdbus::registerProperty("Type").withGetter(
-                 [connectable = adv.connectable] {
-                   return std::string{connectable ? "peripheral" : "broadcast"};
-                 }),
-             sdbus::registerProperty("ServiceUUIDs")
-                 .withGetter([v = adv.uuids] { return v; }),
-             sdbus::registerProperty("SolicitUUIDs")
-                 .withGetter([v = adv.solicit_uuids] { return v; }),
-             sdbus::registerProperty("ManufacturerData").withGetter([maker] {
-               return maker;
-             }),
-             sdbus::registerProperty("ServiceData").withGetter([service_data] {
-               return service_data;
-             }),
-             sdbus::registerProperty("Includes").withGetter([includes] {
-               return includes;
-             }),
-             sdbus::registerProperty("Timeout").withGetter(
-                 [timeout] { return timeout; }))
+      std::vector<sdbus::VTableItem> vtable{
+          sdbus::registerMethod("Release").implementedAs([] {}),
+          sdbus::registerProperty("Type").withGetter(
+              [connectable = adv.connectable] {
+                return std::string{connectable ? "peripheral" : "broadcast"};
+              }),
+          sdbus::registerProperty("ServiceUUIDs").withGetter([v = adv.uuids] {
+            return v;
+          }),
+          sdbus::registerProperty("SolicitUUIDs")
+              .withGetter([v = adv.solicit_uuids] { return v; }),
+          sdbus::registerProperty("ManufacturerData").withGetter([maker] {
+            return maker;
+          }),
+          sdbus::registerProperty("ServiceData").withGetter([service_data] {
+            return service_data;
+          }),
+          sdbus::registerProperty("Includes").withGetter([includes] {
+            return includes;
+          }),
+          sdbus::registerProperty("Timeout").withGetter(
+              [timeout] { return timeout; })};
+      // Android marks a connectable advertisement general discoverable. BlueZ
+      // sets the flag only while the adapter is discoverable unless the
+      // advertisement asks, and a scanner drops one without it. A broadcast
+      // must not carry the property.
+      if (adv.connectable)
+        vtable.emplace_back(
+            sdbus::registerProperty("Discoverable").withGetter([] {
+              return true;
+            }));
+      obj->addVTable(std::move(vtable))
           .forInterface(sdbus::InterfaceName{"org.bluez.LEAdvertisement1"});
       {
         std::lock_guard<std::mutex> lk(mu_);
