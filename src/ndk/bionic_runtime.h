@@ -62,7 +62,9 @@ struct NativeGlHooks {
   // context) finds none. When `offscreen_on_window` answers true, the shims
   // turn a request for a pbuffer config into one for a window config, and
   // `create_offscreen_surface` backs eglCreatePbufferSurface with an
-  // offscreen window of that size. Unset, or false: Mesa answers as it is.
+  // offscreen window of that size. Unset, or false: Mesa is asked as it is,
+  // and only where it has no config for a pbuffer is it asked again for a
+  // window config, whose pbuffers are then offscreen windows too.
   bool (*offscreen_on_window)(void* user) = nullptr;
   void* (*create_offscreen_surface)(void* user,
                                     void* egl_config,
