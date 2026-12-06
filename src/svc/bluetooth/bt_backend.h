@@ -109,6 +109,49 @@ struct PairingRequest {
   std::string pin;
 };
 
+// What to advertise (android.bluetooth.le.AdvertiseSettings and AdvertiseData,
+// the advertisement and the scan response taken together: BlueZ decides which
+// of the two a field goes in).
+struct LeAdvertisement {
+  bool connectable = true;
+  int timeout_s = 0;  // 0: until stopped
+  bool include_name = false;
+  bool include_tx_power = false;
+  std::vector<std::string> uuids;
+  std::vector<std::string> solicit_uuids;
+  std::vector<std::pair<std::uint16_t, std::vector<std::uint8_t>>> manufacturer;
+  std::vector<std::pair<std::string, std::vector<std::uint8_t>>> service_data;
+};
+
+// One GATT service an app serves, with its characteristics and descriptors in
+// one list. `index` names an attribute in the events and calls below; a
+// descriptor's `parent` is its characteristic's index.
+struct ServerAttribute {
+  bool descriptor = false;
+  int index = 0;
+  int parent = -1;
+  std::string uuid;
+  int properties = 0;   // BluetoothGattCharacteristic.PROPERTY_*
+  int permissions = 0;  // BluetoothGattCharacteristic/Descriptor.PERMISSION_*
+};
+struct ServerService {
+  std::string uuid;
+  bool primary = true;
+  std::vector<ServerAttribute> attributes;
+};
+
+// A remote device's read or write of an attribute an app serves.
+struct ServerRequest {
+  long id = 0;  // names the request in server_respond; 0: no answer wanted
+  long service = 0;
+  int index = 0;
+  bool write = false;
+  std::string address;  // empty if BlueZ did not say which device
+  int offset = 0;
+  int mtu = 0;                      // 0 if BlueZ did not say
+  std::vector<std::uint8_t> value;  // a write's
+};
+
 // What the backend reports for LE, each on its D-Bus event-loop thread.
 // `status` is a BluetoothGatt.GATT_* value; `request` is what the caller passed
 // in.
@@ -131,6 +174,14 @@ struct LeEvents {
   std::function<void(const PairingRequest&)> pairing;
   std::function<void()> pairing_cancelled;
   std::function<void(const std::string& address, bool bonded)> bond_done;
+  // Peripheral role. How an advertise_start ended (an
+  // AdvertiseCallback.ADVERTISE_FAILED_* value, 0 for started), how a
+  // server_add ended, a remote device's request, and a remote device turning
+  // a characteristic's notifications on or off.
+  std::function<void(long id, int error)> advertising;
+  std::function<void(long service, bool ok)> server_added;
+  std::function<void(const ServerRequest&)> server_request;
+  std::function<void(long service, int index, bool enable)> server_subscribed;
 };
 
 // A backend owns a D-Bus proxy to the host Bluetooth daemon. snapshot() answers
@@ -206,6 +257,33 @@ class IBtBackend {
   virtual void pairing_answer(long /*id*/,
                               bool /*accept*/,
                               const std::string& /*text*/) {}
+  // ── Peripheral role: advertising and a GATT server. ──
+  // Advertise (LEAdvertisingManager1.RegisterAdvertisement, with an object a4l
+  // serves for BlueZ to read the data from). The outcome arrives as
+  // LeEvents::advertising. False if not started.
+  virtual bool advertise_start(long /*id*/, const LeAdvertisement&) {
+    return false;
+  }
+  virtual bool advertise_stop(long /*id*/) { return false; }
+  // Serve a GATT service (GattManager1.RegisterApplication, with a tree of
+  // objects a4l serves). The outcome arrives as LeEvents::server_added, and
+  // remote devices' requests as server_request and server_subscribed.
+  virtual bool server_add(long /*service*/, const ServerService&) {
+    return false;
+  }
+  virtual bool server_remove(long /*service*/) { return false; }
+  // Answer a ServerRequest: a BluetoothGatt.GATT_* status and, for a read, the
+  // value.
+  virtual void server_respond(long /*request*/,
+                              int /*status*/,
+                              const std::vector<std::uint8_t>& /*value*/) {}
+  // Notify or indicate a characteristic's new value to the devices that
+  // turned its notifications on. False if it is not served.
+  virtual bool server_notify(long /*service*/,
+                             int /*index*/,
+                             const std::vector<std::uint8_t>& /*value*/) {
+    return false;
+  }
   // The link's ATT MTU as BlueZ negotiated it, or 0 if not known.
   virtual int gatt_mtu(const std::string& /*address*/) { return 0; }
   // The device's last RSSI, or 127 if BlueZ has none.

@@ -108,8 +108,7 @@ fires the `ServiceListener` immediately.
   `Descriptor`, `BluetoothGattServer` and its callback, `BluetoothStatusCodes`, and in
   `android.bluetooth.le` the advertiser, `AdvertiseData`, `AdvertiseSettings`, `ScanRecord`,
   and full `ScanResult`, `ScanFilter` and `ScanSettings`. Sensirion MyAmbience needed these to
-  start. Advertising and the GATT server have no backend: advertising reports
-  `ADVERTISE_FAILED_FEATURE_UNSUPPORTED` and a server takes no service.
+  start. With no daemon each call says so the way Android does when it cannot do the thing.
 - **P5 — LE scan and GATT client over BlueZ:**
   - *Scan:* `BluetoothLeScanner` (and the old `startLeScan`) run an `Adapter1` discovery with
     `SetDiscoveryFilter {Transport: le, DuplicateData: true}`. Each `Device1` that appears or
@@ -149,6 +148,27 @@ fires the `ServiceListener` immediately.
   steps that need typing are refused under it. The outcome is `ACTION_BOND_STATE_CHANGED`
   (none, bonding, then bonded or none). Not offered: `removeBond`, and the app answering a
   pairing itself (`setPin`, `setPairingConfirmation`, `ACTION_PAIRING_REQUEST`).
+
+- **P7 — peripheral role:** a4l serves objects on the bus for BlueZ to read and call, as
+  it does for MPRIS.
+  - *Advertising:* `BluetoothLeAdvertiser.startAdvertising` exports an `LEAdvertisement1`
+    object (`Type` peripheral or broadcast, `ServiceUUIDs`, `SolicitUUIDs`,
+    `ManufacturerData`, `ServiceData`, `Includes` local-name and tx-power, `Timeout`) and
+    registers it with `LEAdvertisingManager1`. The advertisement and the scan response go
+    to BlueZ as one set of fields; it builds the packets. The mode and the power level are
+    its own. BlueZ's error becomes an `ADVERTISE_FAILED_*` code. Advertising sets are not
+    offered.
+  - *GATT server:* each `addService` is one application (`GattManager1.RegisterApplication`):
+    a root with an object manager, a `GattService1`, and a `GattCharacteristic1` or
+    `GattDescriptor1` for each attribute, with `Flags` from Android's properties and
+    permissions. BlueZ's `ReadValue` and `WriteValue` become `onCharacteristicReadRequest`
+    and the like, answered by `sendResponse` (a `GATT_*` status becomes a BlueZ error); a
+    write command wants no answer. `notifyCharacteristicChanged` changes the
+    characteristic's `Value`, which BlueZ sends to the devices that asked. BlueZ keeps the
+    client configuration descriptor (0x2902) itself: one the app adds is not exported, and
+    `StartNotify` / `StopNotify` reach the app as a write to it that wants no answer. BlueZ
+    does not say which device that was, nor always which made a request: those are reported
+    for the device that connected last. Prepared writes arrive assembled, as one write.
 
 ## Scope / risk
 

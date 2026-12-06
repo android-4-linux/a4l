@@ -383,6 +383,8 @@ public final class BluetoothBridge {
     static void onGattLink(String address, boolean connected, boolean resolved) {
         final java.util.List<GattListener> ls = sGattListeners.get(address);
         if (ls != null) for (GattListener l : ls) l.onLink(connected, resolved);
+        // A GATT server is told of every device's link, whichever side made it.
+        for (ServerListener l : sServers) l.onLink(address, connected);
     }
     static void onGattConnectFailed(String address) {
         final java.util.List<GattListener> ls = sGattListeners.get(address);
@@ -570,5 +572,107 @@ public final class BluetoothBridge {
         final PairingUi ui = sPairingUi;
         if (ui == null) return;
         mainHandler().post(new Runnable() { @Override public void run() { ui.dismiss(); } });
+    }
+
+    // ── Peripheral role (svc/bluetooth: an advertisement and GATT services that a4l serves on
+    // the bus for BlueZ's LEAdvertisingManager1 and GattManager1). ─────────────────────────
+    static native boolean nAdvertiseStart(long id, boolean connectable, int timeoutSeconds,
+            boolean includeName, boolean includeTxPower, String[] uuids, String[] solicitUuids,
+            int[] makerIds, byte[][] makerData, String[] serviceDataUuids,
+            byte[][] serviceData);
+    static native boolean nAdvertiseStop(long id);
+    static native boolean nServerAdd(long service, String uuid, boolean primary,
+            boolean[] descriptor, int[] index, int[] parent, String[] uuids, int[] properties,
+            int[] permissions);
+    static native boolean nServerRemove(long service);
+    static native void nServerRespond(long request, int status, byte[] value);
+    static native boolean nServerNotify(long service, int index, byte[] value);
+
+    /** How an advertisement's start ended: 0, or an AdvertiseCallback.ADVERTISE_FAILED_*. */
+    public interface AdvertiseReply {
+        void done(int error);
+    }
+    private static final java.util.Map<Long, AdvertiseReply> sAdvertiseReplies =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Start advertising. The id to stop it by, or 0 if not started. */
+    public static long advertiseStart(boolean connectable, int timeoutSeconds,
+            boolean includeName, boolean includeTxPower, String[] uuids, String[] solicitUuids,
+            int[] makerIds, byte[][] makerData, String[] serviceDataUuids, byte[][] serviceData,
+            AdvertiseReply reply) {
+        final long id = sNextRequest.getAndIncrement();
+        sAdvertiseReplies.put(id, reply);
+        boolean started;
+        try {
+            started = nAdvertiseStart(id, connectable, timeoutSeconds, includeName,
+                    includeTxPower, uuids, solicitUuids, makerIds, makerData, serviceDataUuids,
+                    serviceData);
+        } catch (Throwable t) {
+            started = false;
+        }
+        if (!started) {
+            sAdvertiseReplies.remove(id);
+            return 0;
+        }
+        return id;
+    }
+    public static void advertiseStop(long id) {
+        sAdvertiseReplies.remove(id);
+        try { nAdvertiseStop(id); } catch (Throwable ignored) {}
+    }
+    static void onAdvertising(long id, int error) {
+        final AdvertiseReply r = sAdvertiseReplies.remove(id);
+        if (r != null) r.done(error);
+    }
+
+    /** A GATT server's side of the bridge. On the event thread. */
+    public interface ServerListener {
+        void onAdded(long service, boolean ok);
+        /** request is 0 for a write that wants no answer; address is "" if not known. */
+        void onRequest(long request, long service, int index, boolean write, String address,
+                int offset, int mtu, byte[] value);
+        void onSubscribed(long service, int index, boolean enable);
+        void onLink(String address, boolean connected);
+    }
+    private static final java.util.List<ServerListener> sServers =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+    public static void addServerListener(ServerListener l) { sServers.add(l); }
+    public static void removeServerListener(ServerListener l) { sServers.remove(l); }
+
+    /** A new id for a service to serve. */
+    public static long newServiceId() { return sNextRequest.getAndIncrement(); }
+
+    public static boolean serverAdd(long service, String uuid, boolean primary,
+            boolean[] descriptor, int[] index, int[] parent, String[] uuids, int[] properties,
+            int[] permissions) {
+        try {
+            return nServerAdd(service, uuid, primary, descriptor, index, parent, uuids,
+                    properties, permissions);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+    public static void serverRemove(long service) {
+        try { nServerRemove(service); } catch (Throwable ignored) {}
+    }
+    public static void serverRespond(long request, int status, byte[] value) {
+        try { nServerRespond(request, status, value != null ? value : new byte[0]); }
+        catch (Throwable ignored) {}
+    }
+    public static boolean serverNotify(long service, int index, byte[] value) {
+        try { return nServerNotify(service, index, value); } catch (Throwable t) { return false; }
+    }
+
+    static void onServerAdded(long service, boolean ok) {
+        for (ServerListener l : sServers) l.onAdded(service, ok);
+    }
+    static void onServerRequest(long request, long service, int index, boolean write,
+            String address, int offset, int mtu, byte[] value) {
+        for (ServerListener l : sServers) {
+            l.onRequest(request, service, index, write, address, offset, mtu, value);
+        }
+    }
+    static void onServerSubscribed(long service, int index, boolean enable) {
+        for (ServerListener l : sServers) l.onSubscribed(service, index, enable);
     }
 }

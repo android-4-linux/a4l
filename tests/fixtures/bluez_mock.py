@@ -8,6 +8,8 @@
 # a battery service (a level that can be read and that notifies) and a test service (a
 # characteristic that takes writes and gives them back, with a description, and one that
 # refuses reads). It pairs by numeric comparison, asking the agent the client registered.
+# For the bluetooth-peripheral test it takes an advertisement and a GATT application, and
+# then stands in for a phone that connects and uses the application's service.
 # Each call it takes is printed, for the test to check what a4l asked for.
 #
 # Usage: bluez_mock.py   (on the bus named by DBUS_SYSTEM_BUS_ADDRESS)
@@ -130,6 +132,54 @@ class Adapter(Obj):
         say("StopDiscovery")
         self.set("Discovering", dbus.Boolean(False))
 
+    # ── The peripheral role: a client advertises and serves GATT services, and this
+    # stands in for the daemon and for a phone that connects to it. ──
+
+    @dbus.service.method("org.bluez.LEAdvertisingManager1", in_signature="oa{sv}",
+                         sender_keyword="sender", async_callbacks=("done", "failed"))
+    def RegisterAdvertisement(self, path, options, done, failed, sender=None):
+        props = dbus.Interface(self.bus.get_object(sender, path), PROPS)
+
+        def got(p):
+            maker = " ".join("%04x=%s" % (int(k), " ".join(str(int(b)) for b in v))
+                             for k, v in p.get("ManufacturerData", {}).items())
+            say("RegisterAdvertisement Type=%s ServiceUUIDs=%s Includes=%s "
+                "ManufacturerData=%s Timeout=%d" % (
+                    p.get("Type"), ",".join(str(u) for u in p.get("ServiceUUIDs", [])),
+                    ",".join(sorted(str(i) for i in p.get("Includes", []))), maker,
+                    int(p.get("Timeout", 0))))
+            done()
+
+        props.GetAll("org.bluez.LEAdvertisement1", reply_handler=got,
+                     error_handler=lambda e: failed(AuthenticationFailed(str(e))))
+
+    @dbus.service.method("org.bluez.LEAdvertisingManager1", in_signature="o")
+    def UnregisterAdvertisement(self, path):
+        say("UnregisterAdvertisement")
+
+    @dbus.service.method("org.bluez.GattManager1", in_signature="oa{sv}",
+                         sender_keyword="sender", async_callbacks=("done", "failed"))
+    def RegisterApplication(self, path, options, done, failed, sender=None):
+        om = dbus.Interface(self.bus.get_object(sender, path), OM)
+
+        def got(objects):
+            services = [p for p, i in objects.items() if "org.bluez.GattService1" in i]
+            say("RegisterApplication %d service(s)" % len(services))
+            for p in sorted(objects):
+                for iface, props in objects[p].items():
+                    if iface.startswith("org.bluez.Gatt"):
+                        say("  %s %s %s" % (iface.rsplit(".", 1)[1], props.get("UUID"),
+                                            ",".join(str(f) for f in props.get("Flags", []))))
+            done()
+            GLib.timeout_add(300, lambda: Central(self.bus, self.root, sender, objects).start())
+
+        om.GetManagedObjects(reply_handler=got,
+                             error_handler=lambda e: failed(AuthenticationFailed(str(e))))
+
+    @dbus.service.method("org.bluez.GattManager1", in_signature="o")
+    def UnregisterApplication(self, path):
+        say("UnregisterApplication")
+
     def appear(self):
         self.device = Device(self.bus, self.root, self.agents)
         self.root.add(self.device)
@@ -141,6 +191,71 @@ class Adapter(Obj):
         if self.props["Discovering"] and not self.device.props["Connected"]:
             self.device.set("RSSI", dbus.Int16(-54))
         return True
+
+
+PHONE = ADAPTER + "/dev_11_22_33_44_55_66"
+
+
+class Central:
+    """A phone that connects to the client's GATT server and uses it: reads, writes, reads
+    a descriptor, is refused a read, and takes a notification."""
+
+    def __init__(self, bus, root, sender, objects):
+        self.bus, self.root, self.sender = bus, root, sender
+        self.by_uuid = {}
+        for path, ifaces in objects.items():
+            for iface, props in ifaces.items():
+                if iface in ("org.bluez.GattCharacteristic1", "org.bluez.GattDescriptor1"):
+                    self.by_uuid[str(props["UUID"])[4:8]] = (path, iface)
+        self.options = {"device": dbus.ObjectPath(PHONE), "offset": dbus.UInt16(0),
+                        "mtu": dbus.UInt16(185)}
+
+    def attribute(self, short):
+        path, iface = self.by_uuid[short]
+        return dbus.Interface(self.bus.get_object(self.sender, path), iface), path
+
+    def failed(self, what):
+        return lambda e: say("central %s FAILED %s" % (what, e.get_dbus_name()))
+
+    def start(self):
+        self.root.add(Obj(self.bus, PHONE, "org.bluez.Device1", {
+            "Address": "11:22:33:44:55:66", "AddressType": "public", "Name": "phone",
+            "Alias": "phone", "Adapter": dbus.ObjectPath(ADAPTER),
+            "Paired": dbus.Boolean(False), "Connected": dbus.Boolean(True),
+            "ServicesResolved": dbus.Boolean(False)}))
+        store, _ = self.attribute("fff1")
+
+        def read(value):
+            say("central read " + " ".join(str(int(b)) for b in value))
+            store.WriteValue(ay([5, 6]), dict(self.options, type="request"),
+                             reply_handler=written, error_handler=self.failed("write"))
+
+        def written():
+            say("central write ok")
+            description, _ = self.attribute("2901")
+            description.ReadValue(self.options, reply_handler=described,
+                                  error_handler=self.failed("descriptor"))
+
+        def described(value):
+            say("central descriptor " + bytes(bytearray(value)).decode())
+            locked, _ = self.attribute("fff2")
+            locked.ReadValue(self.options, reply_handler=lambda v: say("central read locked"),
+                             error_handler=refused)
+
+        def refused(error):
+            say("central refused " + error.get_dbus_name())
+            _, path = self.attribute("fff1")
+            self.bus.add_signal_receiver(notified, "PropertiesChanged", PROPS, self.sender,
+                                         path)
+            store.StartNotify(reply_handler=lambda: None,
+                              error_handler=self.failed("StartNotify"))
+
+        def notified(iface, changed, invalidated):
+            if "Value" in changed:
+                say("central notified " + " ".join(str(int(b)) for b in changed["Value"]))
+
+        store.ReadValue(self.options, reply_handler=read, error_handler=self.failed("read"))
+        return False
 
 
 class Device(Obj):

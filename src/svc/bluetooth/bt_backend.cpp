@@ -125,6 +125,87 @@ int gatt_status(const sdbus::Error& e, bool write) {
   return 0x101;   // GATT_FAILURE
 }
 
+// An AdvertiseCallback.ADVERTISE_FAILED_* value for RegisterAdvertisement's
+// error (doc/org.bluez.LEAdvertisingManager.rst).
+int advertise_error(const sdbus::Error& e) {
+  const std::string n = e.getName();
+  auto is = [&](const char* tail) { return n.find(tail) != std::string::npos; };
+  if (is("InvalidLength"))
+    return 1;  // DATA_TOO_LARGE
+  if (is("NotPermitted"))
+    return 2;  // TOO_MANY_ADVERTISERS: the controller's instances are in use
+  if (is("AlreadyExists"))
+    return 3;  // ALREADY_STARTED
+  if (is("NotSupported") || is("UnknownMethod") || is("UnknownObject") ||
+      is("UnknownInterface"))
+    return 5;  // FEATURE_UNSUPPORTED
+  return 4;    // INTERNAL_ERROR
+}
+
+// The BlueZ error a server answers a request with, for a BluetoothGatt.GATT_*
+// status that is not success.
+sdbus::Error server_error(int status) {
+  const char* name = "org.bluez.Error.Failed";
+  switch (status) {
+    case 0x02:
+    case 0x03:
+      name = "org.bluez.Error.NotPermitted";
+      break;
+    case 0x05:
+    case 0x08:
+    case 0x0f:
+      name = "org.bluez.Error.NotAuthorized";
+      break;
+    case 0x06:
+      name = "org.bluez.Error.NotSupported";
+      break;
+    case 0x07:
+      name = "org.bluez.Error.InvalidOffset";
+      break;
+    case 0x0d:
+      name = "org.bluez.Error.InvalidValueLength";
+      break;
+    default:
+      break;
+  }
+  return sdbus::Error{sdbus::Error::Name{name}, "refused by the app"};
+}
+
+// The Flags of a characteristic or descriptor an app serves, from Android's
+// properties and permissions.
+std::vector<std::string> server_flags(const ServerAttribute& a) {
+  std::vector<std::string> f;
+  const int p = a.permissions;
+  // PERMISSION_READ_ENCRYPTED 0x02, _MITM 0x04; WRITE_ENCRYPTED 0x20, _MITM
+  // 0x40.
+  const char* read = (p & 0x04) != 0   ? "encrypt-authenticated-read"
+                     : (p & 0x02) != 0 ? "encrypt-read"
+                                       : "read";
+  const char* write = (p & 0x40) != 0   ? "encrypt-authenticated-write"
+                      : (p & 0x20) != 0 ? "encrypt-write"
+                                        : "write";
+  if (a.descriptor) {
+    if ((p & 0x07) != 0)
+      f.emplace_back(read);
+    if ((p & 0x70) != 0)
+      f.emplace_back(write);
+    return f;
+  }
+  if ((a.properties & 0x02) != 0)
+    f.emplace_back(read);
+  if ((a.properties & 0x04) != 0)
+    f.emplace_back("write-without-response");
+  if ((a.properties & 0x08) != 0)
+    f.emplace_back(write);
+  if ((a.properties & 0x10) != 0)
+    f.emplace_back("notify");
+  if ((a.properties & 0x20) != 0)
+    f.emplace_back("indicate");
+  if ((a.properties & 0x40) != 0)
+    f.emplace_back("authenticated-signed-writes");
+  return f;
+}
+
 // A GattCharacteristic1's Flags as BluetoothGattCharacteristic.PROPERTY_*.
 int gatt_properties(const PropMap& p) {
   static const std::pair<const char*, int> kFlags[] = {
@@ -236,8 +317,10 @@ class BlueZBackend : public IBtBackend {
         .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus.ObjectManager"})
         .call([this](const sdbus::ObjectPath& path, const IfaceMap& ifaces) {
           rebuild();
-          if (ifaces.count(kDevice) != 0)
+          if (ifaces.count(kDevice) != 0) {
             report_advert(path);  // a device first heard
+            report_link(path);    // or one that connected to this machine
+          }
         });
     om_->uponSignal("InterfacesRemoved")
         .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus.ObjectManager"})
@@ -619,6 +702,246 @@ class BlueZBackend : public IBtBackend {
     }
   }
 
+  bool advertise_start(long id, const LeAdvertisement& adv) override {
+    const std::string adapter = adapter_path();
+    if (adapter.empty())
+      return false;
+    const std::string path =
+        "/org/a4l/bluetooth/advertisement" + std::to_string(id);
+    try {
+      auto obj = sdbus::createObject(*conn_, sdbus::ObjectPath{path});
+      std::vector<std::string> includes;
+      if (adv.include_name)
+        includes.emplace_back("local-name");
+      if (adv.include_tx_power)
+        includes.emplace_back("tx-power");
+      std::map<std::uint16_t, sdbus::Variant> maker;
+      for (const auto& [company, data] : adv.manufacturer)
+        maker[company] = sdbus::Variant{data};
+      std::map<std::string, sdbus::Variant> service_data;
+      for (const auto& [uuid, data] : adv.service_data)
+        service_data[uuid] = sdbus::Variant{data};
+      const auto timeout = static_cast<std::uint16_t>(adv.timeout_s);
+      obj->addVTable(
+             sdbus::registerMethod("Release").implementedAs([] {}),
+             sdbus::registerProperty("Type").withGetter(
+                 [connectable = adv.connectable] {
+                   return std::string{connectable ? "peripheral" : "broadcast"};
+                 }),
+             sdbus::registerProperty("ServiceUUIDs")
+                 .withGetter([v = adv.uuids] { return v; }),
+             sdbus::registerProperty("SolicitUUIDs")
+                 .withGetter([v = adv.solicit_uuids] { return v; }),
+             sdbus::registerProperty("ManufacturerData").withGetter([maker] {
+               return maker;
+             }),
+             sdbus::registerProperty("ServiceData").withGetter([service_data] {
+               return service_data;
+             }),
+             sdbus::registerProperty("Includes").withGetter([includes] {
+               return includes;
+             }),
+             sdbus::registerProperty("Timeout").withGetter(
+                 [timeout] { return timeout; }))
+          .forInterface(sdbus::InterfaceName{"org.bluez.LEAdvertisement1"});
+      {
+        std::lock_guard<std::mutex> lk(mu_);
+        advertisements_[id] = std::move(obj);
+      }
+      // Asynchronous: BlueZ reads the object's properties before it answers.
+      proxy(adapter)
+          .callMethodAsync("RegisterAdvertisement")
+          .onInterface(sdbus::InterfaceName{"org.bluez.LEAdvertisingManager1"})
+          .withArguments(sdbus::ObjectPath{path},
+                         std::map<std::string, sdbus::Variant>{})
+          .uponReplyInvoke([this, id](std::optional<sdbus::Error> e) {
+            if (e) {
+              log::i(kTag, "advertising not started ({})", e->getName());
+              std::lock_guard<std::mutex> lk(mu_);
+              advertisements_.erase(id);
+            }
+            const LeEvents le = le_events();
+            if (le.advertising)
+              le.advertising(id, e ? advertise_error(*e) : 0);
+          });
+      return true;
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "advertising not started ({})", e.getMessage());
+      std::lock_guard<std::mutex> lk(mu_);
+      advertisements_.erase(id);
+      return false;
+    }
+  }
+
+  bool advertise_stop(long id) override {
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      if (advertisements_.count(id) == 0)
+        return false;
+    }
+    const std::string adapter = adapter_path();
+    const std::string path =
+        "/org/a4l/bluetooth/advertisement" + std::to_string(id);
+    try {
+      // The object goes when BlueZ has let go of it.
+      proxy(adapter)
+          .callMethodAsync("UnregisterAdvertisement")
+          .onInterface(sdbus::InterfaceName{"org.bluez.LEAdvertisingManager1"})
+          .withArguments(sdbus::ObjectPath{path})
+          .uponReplyInvoke([this, id](std::optional<sdbus::Error>) {
+            std::lock_guard<std::mutex> lk(mu_);
+            advertisements_.erase(id);
+          });
+      return true;
+    } catch (const sdbus::Error&) {
+      std::lock_guard<std::mutex> lk(mu_);
+      advertisements_.erase(id);
+      return false;
+    }
+  }
+
+  bool server_add(long service, const ServerService& svc) override {
+    const std::string adapter = adapter_path();
+    if (adapter.empty())
+      return false;
+    // One application a service: BlueZ takes an application whole, and an app
+    // adds its services one at a time.
+    const std::string root =
+        "/org/a4l/bluetooth/gatt/app" + std::to_string(service);
+    const std::string svc_path = root + "/service";
+    auto app = std::make_unique<ServerApp>();
+    try {
+      app->root = sdbus::createObject(*conn_, sdbus::ObjectPath{root});
+      app->root->addObjectManager();
+      auto s = sdbus::createObject(*conn_, sdbus::ObjectPath{svc_path});
+      s->addVTable(sdbus::registerProperty("UUID").withGetter(
+                       [u = svc.uuid] { return u; }),
+                   sdbus::registerProperty("Primary").withGetter(
+                       [p = svc.primary] { return p; }))
+          .forInterface(sdbus::InterfaceName{kService});
+      app->objects.push_back(std::move(s));
+      std::map<int, std::string> char_paths;
+      for (const ServerAttribute& a : svc.attributes) {
+        if (a.descriptor)
+          continue;
+        const std::string path = svc_path + "/char" + std::to_string(a.index);
+        char_paths[a.index] = path;
+        app->objects.push_back(
+            serve_attribute(*app, service, a, path, svc_path));
+      }
+      for (const ServerAttribute& a : svc.attributes) {
+        auto parent = char_paths.find(a.parent);
+        if (!a.descriptor || parent == char_paths.end())
+          continue;
+        app->objects.push_back(
+            serve_attribute(*app, service, a,
+                            parent->second + "/desc" + std::to_string(a.index),
+                            parent->second));
+      }
+      {
+        std::lock_guard<std::mutex> lk(mu_);
+        servers_[service] = std::move(app);
+      }
+      // Asynchronous: BlueZ asks the tree what is in it before it answers.
+      proxy(adapter)
+          .callMethodAsync("RegisterApplication")
+          .onInterface(sdbus::InterfaceName{"org.bluez.GattManager1"})
+          .withArguments(sdbus::ObjectPath{root},
+                         std::map<std::string, sdbus::Variant>{})
+          .uponReplyInvoke([this, service](std::optional<sdbus::Error> e) {
+            if (e) {
+              log::i(kTag, "GATT service not registered ({})", e->getName());
+              drop_server(service);
+            }
+            const LeEvents le = le_events();
+            if (le.server_added)
+              le.server_added(service, !e);
+          });
+      return true;
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "GATT service not served ({})", e.getMessage());
+      drop_server(service);
+      return false;
+    }
+  }
+
+  bool server_remove(long service) override {
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      if (servers_.count(service) == 0)
+        return false;
+    }
+    const std::string root =
+        "/org/a4l/bluetooth/gatt/app" + std::to_string(service);
+    try {
+      proxy(adapter_path())
+          .callMethodAsync("UnregisterApplication")
+          .onInterface(sdbus::InterfaceName{"org.bluez.GattManager1"})
+          .withArguments(sdbus::ObjectPath{root})
+          .uponReplyInvoke([this, service](std::optional<sdbus::Error>) {
+            drop_server(service);
+          });
+      return true;
+    } catch (const sdbus::Error&) {
+      drop_server(service);
+      return false;
+    }
+  }
+
+  void server_respond(long request,
+                      int status,
+                      const std::vector<std::uint8_t>& value) override {
+    PendingRequest p;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      auto it = requests_.find(request);
+      if (it == requests_.end())
+        return;  // answered already, or its service is gone
+      p = std::move(it->second);
+      requests_.erase(it);
+    }
+    try {
+      if (status != 0) {
+        if (p.write)
+          p.written.returnError(server_error(status));
+        else
+          p.read.returnError(server_error(status));
+      } else if (p.write) {
+        p.written.returnResults();
+      } else {
+        p.read.returnResults(value);
+      }
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "GATT response not sent ({})", e.getMessage());
+    }
+  }
+
+  bool server_notify(long service,
+                     int index,
+                     const std::vector<std::uint8_t>& value) override {
+    sdbus::IObject* obj = nullptr;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      auto it = servers_.find(service);
+      if (it == servers_.end())
+        return false;
+      auto c = it->second->characteristics.find(index);
+      if (c == it->second->characteristics.end())
+        return false;
+      it->second->values[index] = value;
+      obj = c->second;
+    }
+    try {
+      // BlueZ sends the notification when the characteristic's Value changes.
+      obj->emitPropertiesChangedSignal(sdbus::InterfaceName{kCharacteristic},
+                                       {sdbus::PropertyName{"Value"}});
+      return true;
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "GATT notification not sent ({})", e.getMessage());
+      return false;
+    }
+  }
+
   int gatt_mtu(const std::string& address) override {
     const std::string dev = device_path(address);
     if (dev.empty())
@@ -863,6 +1186,174 @@ class BlueZBackend : public IBtBackend {
     return le_;
   }
 
+  // A GATT service a4l serves for an app: its application root, the objects
+  // under it, the characteristics by index (for notifications), and the value
+  // each last notified (what the Value property reads as).
+  struct ServerApp {
+    std::unique_ptr<sdbus::IObject> root;
+    std::vector<std::unique_ptr<sdbus::IObject>> objects;
+    std::map<int, sdbus::IObject*> characteristics;
+    std::map<int, std::vector<std::uint8_t>> values;
+  };
+  // A remote device's request the app has yet to answer.
+  struct PendingRequest {
+    bool write = false;
+    long service = 0;
+    sdbus::Result<std::vector<std::uint8_t>> read;
+    sdbus::Result<> written;
+  };
+
+  std::string adapter_path() {
+    std::lock_guard<std::mutex> lk(mu_);
+    return adapter_path_;
+  }
+
+  void drop_server(long service) {
+    std::unique_ptr<ServerApp> gone;
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = servers_.find(service);
+    if (it != servers_.end()) {
+      gone = std::move(it->second);
+      servers_.erase(it);
+    }
+    // Requests still open are BlueZ's to time out; they cannot be answered
+    // through objects that are gone.
+    for (auto r = requests_.begin(); r != requests_.end();)
+      r = r->second.service == service ? requests_.erase(r) : std::next(r);
+  }
+
+  // The fields of a request's options BlueZ passes with ReadValue and
+  // WriteValue: device (o), offset (q), mtu (q).
+  void fill_request(ServerRequest& r,
+                    const std::map<std::string, sdbus::Variant>& options) {
+    try {
+      if (auto it = options.find("device"); it != options.end())
+        r.address = address_of(it->second.get<sdbus::ObjectPath>());
+      if (auto it = options.find("offset"); it != options.end())
+        r.offset = it->second.get<std::uint16_t>();
+      if (auto it = options.find("mtu"); it != options.end())
+        r.mtu = it->second.get<std::uint16_t>();
+    } catch (...) {
+    }
+  }
+
+  // The object for one characteristic or descriptor of a served service.
+  std::unique_ptr<sdbus::IObject> serve_attribute(ServerApp& app,
+                                                  long service,
+                                                  const ServerAttribute& a,
+                                                  const std::string& path,
+                                                  const std::string& parent) {
+    auto obj = sdbus::createObject(*conn_, sdbus::ObjectPath{path});
+    const int index = a.index;
+    auto read = [this, service, index](
+                    sdbus::Result<std::vector<std::uint8_t>>&& result,
+                    std::map<std::string, sdbus::Variant> options) {
+      ServerRequest r;
+      r.service = service;
+      r.index = index;
+      fill_request(r, options);
+      LeEvents le;
+      {
+        std::lock_guard<std::mutex> lk(mu_);
+        r.id = next_request_++;
+        PendingRequest p;
+        p.service = service;
+        p.read = std::move(result);
+        requests_[r.id] = std::move(p);
+        le = le_;
+      }
+      if (le.server_request)
+        le.server_request(r);
+      else
+        server_respond(r.id, 0x101, {});
+    };
+    auto write = [this, service, index](
+                     sdbus::Result<>&& result, std::vector<std::uint8_t> value,
+                     std::map<std::string, sdbus::Variant> options) {
+      ServerRequest r;
+      r.service = service;
+      r.index = index;
+      r.write = true;
+      r.value = std::move(value);
+      fill_request(r, options);
+      // A write command wants no answer; BlueZ's call is answered at once.
+      bool command = false;
+      try {
+        if (auto it = options.find("type"); it != options.end())
+          command = it->second.get<std::string>() == "command";
+      } catch (...) {
+      }
+      LeEvents le;
+      {
+        std::lock_guard<std::mutex> lk(mu_);
+        le = le_;
+        if (!command && le.server_request) {
+          r.id = next_request_++;
+          PendingRequest p;
+          p.write = true;
+          p.service = service;
+          p.written = std::move(result);
+          requests_[r.id] = std::move(p);
+        }
+      }
+      if (r.id == 0) {
+        if (le.server_request)
+          result.returnResults();
+        else
+          result.returnError(server_error(0x101));
+      }
+      if (le.server_request)
+        le.server_request(r);
+    };
+    if (a.descriptor) {
+      obj->addVTable(
+             sdbus::registerMethod("ReadValue").implementedAs(std::move(read)),
+             sdbus::registerMethod("WriteValue")
+                 .implementedAs(std::move(write)),
+             sdbus::registerProperty("UUID").withGetter(
+                 [u = a.uuid] { return u; }),
+             sdbus::registerProperty("Characteristic").withGetter([parent] {
+               return sdbus::ObjectPath{parent};
+             }),
+             sdbus::registerProperty("Flags").withGetter(
+                 [f = server_flags(a)] { return f; }))
+          .forInterface(sdbus::InterfaceName{kDescriptor});
+      return obj;
+    }
+    auto subscribe = [this, service, index](bool enable) {
+      const LeEvents le = le_events();
+      if (le.server_subscribed)
+        le.server_subscribed(service, index, enable);
+    };
+    ServerApp* const app_ptr = &app;
+    obj->addVTable(
+           sdbus::registerMethod("ReadValue").implementedAs(std::move(read)),
+           sdbus::registerMethod("WriteValue").implementedAs(std::move(write)),
+           sdbus::registerMethod("StartNotify").implementedAs([subscribe] {
+             subscribe(true);
+           }),
+           sdbus::registerMethod("StopNotify").implementedAs([subscribe] {
+             subscribe(false);
+           }),
+           // A device acknowledged an indication.
+           sdbus::registerMethod("Confirm").implementedAs([] {}),
+           sdbus::registerProperty("UUID").withGetter(
+               [u = a.uuid] { return u; }),
+           sdbus::registerProperty("Service").withGetter(
+               [parent] { return sdbus::ObjectPath{parent}; }),
+           sdbus::registerProperty("Flags").withGetter(
+               [f = server_flags(a)] { return f; }),
+           sdbus::registerProperty("Value").withGetter([this, app_ptr, index] {
+             std::lock_guard<std::mutex> lk(mu_);
+             auto it = app_ptr->values.find(index);
+             return it != app_ptr->values.end() ? it->second
+                                                : std::vector<std::uint8_t>{};
+           }))
+        .forInterface(sdbus::InterfaceName{kCharacteristic});
+    app.characteristics[index] = obj.get();
+    return obj;
+  }
+
   // A step BlueZ is waiting on: the call to answer, by the kind of answer.
   struct PendingPairing {
     int kind = PairingRequest::kConsent;
@@ -1051,6 +1542,12 @@ class BlueZBackend : public IBtBackend {
   std::unique_ptr<sdbus::IObject> agent_;
   std::map<long, PendingPairing> pairings_;
   long next_pairing_ = 1;
+  // Peripheral role: the advertisements and GATT services a4l serves, by the
+  // caller's id, and the remote requests waiting on the app.
+  std::map<long, std::unique_ptr<sdbus::IObject>> advertisements_;
+  std::map<long, std::unique_ptr<ServerApp>> servers_;
+  std::map<long, PendingRequest> requests_;
+  long next_request_ = 1;
 };
 
 #endif  // ACL_HAVE_SDBUS

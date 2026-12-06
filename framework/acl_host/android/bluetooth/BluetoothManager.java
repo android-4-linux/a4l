@@ -35,13 +35,12 @@ public final class BluetoothManager {
     public List<BluetoothDevice> getDevicesMatchingConnectionStates(int profile, int[] states) {
         return new ArrayList<>();
     }
-    // A server that takes no service and that nothing connects to (see BluetoothGattServer),
-    // rather than null: callers go on to add their services without a check.
+    // A GATT server over the host's Bluetooth daemon (see BluetoothGattServer).
     public BluetoothGattServer openGattServer(android.content.Context context,
             BluetoothGattServerCallback callback) {
         if (context == null || callback == null) {
             throw new IllegalArgumentException("null parameter: " + context + " " + callback);
         }
-        return new BluetoothGattServer();
+        return new BluetoothGattServer(callback);
     }
 }

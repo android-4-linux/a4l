@@ -114,7 +114,8 @@ public final class BluetoothAdapter {
     }
     public void closeProfileProxy(int profile, BluetoothProfile proxy) {}
 
-    public boolean isMultipleAdvertisementSupported() { return false; }
+    // Advertising is the daemon's to offer; where it cannot, starting says so.
+    public boolean isMultipleAdvertisementSupported() { return getState() == STATE_ON; }
     public boolean isOffloadedFilteringSupported() { return false; }
     public boolean isOffloadedScanBatchingSupported() { return false; }
 
@@ -125,8 +126,8 @@ public final class BluetoothAdapter {
         return new android.bluetooth.le.BluetoothLeScanner();
     }
 
-    // The advertiser exists while Bluetooth is on, as on Android; a4l does not advertise, and
-    // it says so to the callback (see BluetoothLeAdvertiser).
+    // The advertiser, over the host's Bluetooth daemon (see BluetoothLeAdvertiser). Null while
+    // Bluetooth is off, as on Android.
     public android.bluetooth.le.BluetoothLeAdvertiser getBluetoothLeAdvertiser() {
         if (getState() != STATE_ON) return null;
         return new android.bluetooth.le.BluetoothLeAdvertiser();

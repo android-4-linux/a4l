@@ -54,7 +54,7 @@ public final class BluetoothGatt implements BluetoothProfile {
     private static final int DEFAULT_MTU = 23;
     private static android.os.HandlerThread sThread;
 
-    private static synchronized android.os.Looper callbackLooper() {
+    static synchronized android.os.Looper callbackLooper() {
         if (sThread == null) {
             sThread = new android.os.HandlerThread("a4l-gatt");
             sThread.start();
