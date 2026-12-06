@@ -167,10 +167,23 @@ public class Main extends Activity {
                     @Override public void onConnectionStateChange(BluetoothGatt again,
                             int status, int state) {
                         if (state == BluetoothProfile.STATE_CONNECTED) return;
-                        if (status == 19) ok("dropped");  // remote user terminated
-                        else fail("dropped", "status " + status);
                         again.close();
-                        finish("end");
+                        if (status != 19) {  // remote user terminated
+                            fail("dropped", "status " + status);
+                            return;
+                        }
+                        ok("dropped");
+                        // And once more, from a daemon that does not say why.
+                        device.connectGatt(Main.this, false, new BluetoothGattCallback() {
+                            @Override public void onConnectionStateChange(BluetoothGatt last,
+                                    int status, int state) {
+                                if (state == BluetoothProfile.STATE_CONNECTED) return;
+                                if (status == 133) ok("unexplained");  // GATT_ERROR
+                                else fail("unexplained", "status " + status);
+                                last.close();
+                                finish("end");
+                            }
+                        });
                     }
                 });
             } else {
