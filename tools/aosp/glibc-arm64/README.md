@@ -196,6 +196,11 @@ glibc, which is the case this was built for.
   alpha on the board is opaque, so a video hole does not show through: the video
   fixture's picture area was black in this mode (see the video bullet). On x86-64 (Mesa)
   a resize, video on a subsurface and WebView all work in this mode.
+  `ACL_PRESENT_SWAPCHAIN_DIRECT=1` with it draws each frame into the swapchain's image
+  and skips the copy, where the surface takes its images as color attachments. It is off
+  by default: a buffer made for that use can cost the compositor more than the copy saves.
+  The BSP Weston of an i.MX 8M Plus (G2D renderer) took 48 ms to show such a 4K buffer
+  against 15 ms for a copied one, and presents fell to half rate.
 - Video on the board is decoded by its hardware decoder, with no copy. The board has
   no VA-API, and its FFmpeg (4.2) reaches the decoder (`msm_vidc`, `/dev/video32`) only
   through `h264_v4l2m2m`, which fails to configure it: the node is not a V4L2

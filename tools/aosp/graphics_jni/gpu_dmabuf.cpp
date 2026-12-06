@@ -451,7 +451,31 @@ struct Gpu {
   VkColorSpaceKHR sc_colorspace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
   VkFence sc_fence = VK_NULL_HANDLE;
   int sc_w = 0, sc_h = 0;
+  VkImageUsageFlags sc_usage = 0;
+  // Direct swapchain present (ACL_PRESENT_SWAPCHAIN_DIRECT): Skia renders into
+  // the acquired swapchain image, wrapped once per image, and nothing is
+  // copied. Otherwise, or where the surface cannot take the image as a color
+  // attachment, or a wrap fails, the frame is rendered into `opt` and copied.
+  bool sc_direct = false;
+  std::vector<sk_sp<SkSurface>> sc_surfaces;
+  int sc_acquired = -1;  // the image acquired for the frame being drawn
+  std::chrono::steady_clock::duration sc_acquire_time{};
+  SkSurface* frame = nullptr;  // what the current frame is drawn into
 } g;
+
+// The canvases a4l hands out from its own surfaces (begin_frame): owned by the
+// SkSurface, so graphics_jni's Canvas finalizer must not delete them. The
+// finalizer asks from its own thread.
+std::mutex g_borrowed_mu;
+std::unordered_set<void*> g_borrowed_canvas;
+void borrow_canvas(void* c) {
+  std::lock_guard<std::mutex> lk(g_borrowed_mu);
+  g_borrowed_canvas.insert(c);
+}
+void unborrow_canvas(void* c) {
+  std::lock_guard<std::mutex> lk(g_borrowed_mu);
+  g_borrowed_canvas.erase(c);
+}
 
 // Whether the present device draws a decoder's frame as it is
 // (acl_gpu_draws_yuv): set once the Skia context is made.
@@ -1123,6 +1147,7 @@ bool resize_targets(int w, int h) {
   }
   g.direct.reset();
   g.opt = std::move(opt);
+  g.frame = nullptr;  // begin_frame names the surface of the next frame
   for (Target& t : g.targets) {
     if (t.image != VK_NULL_HANDLE)
       VKD.vkDestroyImage(g.device, t.image, nullptr);
@@ -1297,7 +1322,30 @@ bool copy_to_dmabuf(Target& t) {
   return copy_opt_to(t.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
 }
 
+// ACL_PRESENT_SWAPCHAIN_DIRECT=1: see make_swapchain.
+bool want_swapchain_direct() {
+  static const bool want = [] {
+    const char* v = std::getenv("ACL_PRESENT_SWAPCHAIN_DIRECT");
+    return v != nullptr && v[0] == '1';
+  }();
+  return want;
+}
+
 void destroy_swapchain() {
+  // Skia's wraps of the images go first, with nothing of theirs in flight.
+  if (!g.sc_surfaces.empty()) {
+    for (auto& surf : g.sc_surfaces) {
+      if (surf)
+        unborrow_canvas(surf->getCanvas());
+    }
+    g.sc_surfaces.clear();
+    if (g.gr)
+      g.gr->flushAndSubmit(/*syncCpu=*/true);
+    locked_queue_wait_idle(g.queue);
+  }
+  if (g.frame != g.opt.get())
+    g.frame = g.opt.get();
+  g.sc_acquired = -1;
   if (g.swapchain != VK_NULL_HANDLE)
     VKD.vkDestroySwapchainKHR(g.device, g.swapchain, nullptr);
   g.swapchain = VK_NULL_HANDLE;
@@ -1335,6 +1383,23 @@ bool make_swapchain(int w, int h) {
     std::fprintf(stderr, "acl-gpu: swapchain images cannot be copied to\n");
     return false;
   }
+  // ACL_PRESENT_SWAPCHAIN_DIRECT=1: render into the images, where the surface
+  // allows it, and read them back for ACL_GPU_DUMP and the idle gate's check
+  // where it allows that too. Off by default: it saves the copy, but asking
+  // for COLOR_ATTACHMENT can cost the compositor more than the copy saves.
+  // The BSP Weston of an i.MX 8M Plus (G2D renderer) takes 48 ms to show
+  // such a 4K buffer, 15 ms a copied one, and presents fall to half rate.
+  const bool want_direct = want_swapchain_direct();
+  VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  const bool direct = want_direct && (caps.supportedUsageFlags &
+                                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0;
+  if (want_direct && !direct)
+    std::fprintf(stderr,
+                 "acl-gpu: the surface cannot take swapchain images as color "
+                 "attachments; copying into them\n");
+  if (direct)
+    usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+             (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
   uint32_t count = caps.minImageCount + 1;
   if (caps.maxImageCount != 0)
     count = std::min(count, caps.maxImageCount);
@@ -1357,7 +1422,7 @@ bool make_swapchain(int w, int h) {
   ci.imageColorSpace = g.sc_colorspace;
   ci.imageExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h)};
   ci.imageArrayLayers = 1;
-  ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  ci.imageUsage = usage;
   ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
   ci.preTransform = caps.currentTransform;
   ci.compositeAlpha = alpha;
@@ -1380,21 +1445,34 @@ bool make_swapchain(int w, int h) {
   g.swapchain = sc;
   g.sc_w = w;
   g.sc_h = h;
+  g.sc_usage = usage;
+  g.sc_direct = direct;
+  g.sc_surfaces.assign(g.sc_images.size(), nullptr);
   if (g.sc_fence == VK_NULL_HANDLE) {
     VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     if (VKD.vkCreateFence(g.device, &fci, nullptr, &g.sc_fence) != VK_SUCCESS)
       return false;
   }
-  std::fprintf(
-      stderr, "acl-gpu: swapchain %dx%d, %u images, format %d, alpha 0x%x\n", w,
-      h, n, static_cast<int>(g_fmt.vk), static_cast<unsigned>(alpha));
+  std::fprintf(stderr,
+               "acl-gpu: swapchain %dx%d, %u images, format %d, alpha 0x%x, "
+               "%s\n",
+               w, h, n, static_cast<int>(g_fmt.vk),
+               static_cast<unsigned>(alpha),
+               direct ? "rendered into" : "copied into");
   return !g.sc_images.empty();
 }
 
-// Copy the flushed render target into the next swapchain image and present
-// it. The driver attaches the buffer to the wl_surface and commits it. False:
-// the frame was not shown. Times its three parts into `f`.
-bool present_swapchain(FrameEnd& f) {
+// The next swapchain image, into g.sc_acquired, unless one is held already:
+// (re)made at the frame's size first. The CPU waits on a fence for it, so
+// what is submitted next may use it at once. False: no image this frame.
+bool acquire_image() {
+  if (g.sc_acquired >= 0) {
+    if (g.sc_w == g.w && g.sc_h == g.h)
+      return true;
+    // Held from a frame that was begun and never ended, and the window has
+    // changed size since: the swapchain goes, and the image with it.
+    destroy_swapchain();
+  }
   using Clock = std::chrono::steady_clock;
   const Clock::time_point t0 = Clock::now();
   if ((g.swapchain == VK_NULL_HANDLE || g.sc_w != g.w || g.sc_h != g.h) &&
@@ -1418,24 +1496,80 @@ bool present_swapchain(FrameEnd& f) {
   VKD.vkResetFences(g.device, 1, &g.sc_fence);
   if (idx >= g.sc_images.size())
     return false;
-  const Clock::time_point t1 = Clock::now();
-  if (!copy_opt_to(g.sc_images[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                   VK_IMAGE_LAYOUT_PRESENT_SRC_KHR))
-    return false;
-  const Clock::time_point t2 = Clock::now();
+  g.sc_acquired = static_cast<int>(idx);
+  g.sc_acquire_time = Clock::now() - t0;
+  return true;
+}
+
+// Present the acquired image, which is in PRESENT_SRC_KHR. The driver
+// attaches the buffer to the wl_surface and commits it.
+bool present_image(FrameEnd& f) {
+  using Clock = std::chrono::steady_clock;
+  const Clock::time_point t0 = Clock::now();
+  uint32_t idx = static_cast<uint32_t>(g.sc_acquired);
+  g.sc_acquired = -1;
   VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
   pi.swapchainCount = 1;
   pi.pSwapchains = &g.swapchain;
   pi.pImageIndices = &idx;
-  r = locked_queue_present(g.queue, &pi);
-  f.acquire = t1 - t0;
-  f.copy = t2 - t1;
-  f.present = Clock::now() - t2;
+  const VkResult r = locked_queue_present(g.queue, &pi);
+  f.present = Clock::now() - t0;
   if (r == VK_ERROR_OUT_OF_DATE_KHR) {
     destroy_swapchain();  // remade at the next frame
     return true;
   }
   return r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
+}
+
+// The acquired image wrapped as a Skia surface, made once per image. Null: the
+// frame is drawn into g.opt and copied.
+SkSurface* direct_surface() {
+  if (!g.sc_direct || g.sc_acquired < 0 ||
+      static_cast<size_t>(g.sc_acquired) >= g.sc_surfaces.size())
+    return nullptr;
+  sk_sp<SkSurface>& surf = g.sc_surfaces[static_cast<size_t>(g.sc_acquired)];
+  if (!surf) {
+    GrVkImageInfo info{};
+    info.fImage = g.sc_images[static_cast<size_t>(g.sc_acquired)];
+    info.fImageTiling = VK_IMAGE_TILING_OPTIMAL;
+    info.fImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    info.fFormat = g_fmt.vk;
+    info.fImageUsageFlags = g.sc_usage;
+    info.fSampleCount = 1;
+    info.fLevelCount = 1;
+    info.fCurrentQueueFamily = g.qfam;
+    info.fSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    GrBackendRenderTarget rt(g.sc_w, g.sc_h, info);
+    surf = SkSurface::MakeFromBackendRenderTarget(
+        g.gr.get(), rt, kTopLeft_GrSurfaceOrigin, g_fmt.ct, nullptr, nullptr);
+    if (!surf) {
+      std::fprintf(stderr,
+                   "acl-gpu: the swapchain image cannot be drawn into; "
+                   "copying into it\n");
+      g.sc_direct = false;
+      return nullptr;
+    }
+    borrow_canvas(surf->getCanvas());
+  }
+  return surf.get();
+}
+
+// Copy the flushed g.opt into the acquired swapchain image and present it.
+// False: the frame was not shown. Times its parts into `f`.
+bool present_swapchain(FrameEnd& f) {
+  using Clock = std::chrono::steady_clock;
+  if (!acquire_image())
+    return false;
+  f.acquire = g.sc_acquire_time;
+  const Clock::time_point t1 = Clock::now();
+  if (!copy_opt_to(g.sc_images[static_cast<size_t>(g.sc_acquired)],
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                   VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)) {
+    g.sc_acquired = -1;  // the image goes back with the next acquire's fail
+    return false;
+  }
+  f.copy = Clock::now() - t1;
+  return present_image(f);
 }
 
 // Direct (zero-copy) path: wrap the modifier-tiled dma-buf VkImage itself as a
@@ -1545,20 +1679,26 @@ extern "C" bool acl_graphics_gpu_available() {
 // path as the hardcoded renderer). The returned SkCanvas is owned by the
 // SkSurface, so it is marked "borrowed" and graphics_jni's Canvas finalizer
 // must NOT delete it.
-namespace {
-std::unordered_set<void*> g_borrowed_canvas;
-}  // namespace
-
 extern "C" bool acl_graphics_canvas_borrowed(void* c) {
+  std::lock_guard<std::mutex> lk(g_borrowed_mu);
   return g_borrowed_canvas.count(c) != 0;
 }
 
 extern "C" long acl_graphics_gpu_begin_frame(int w, int h) {
   if (!ensure_ready(w, h))
     return 0;
-  SkCanvas* c = g.opt->getCanvas();
+  // With ACL_PRESENT_SWAPCHAIN_DIRECT the frame is drawn straight into the
+  // image it will be presented from, acquired now; else into g.opt, and the
+  // image is acquired when the frame ends, as it always was.
+  g.frame = g.opt.get();
+  if (g_swapchain_mode && want_swapchain_direct() &&
+      (g.swapchain == VK_NULL_HANDLE || g.sc_direct) && acquire_image()) {
+    if (SkSurface* direct = direct_surface())
+      g.frame = direct;
+  }
+  SkCanvas* c = g.frame->getCanvas();
   c->clear(SK_ColorTRANSPARENT);
-  g_borrowed_canvas.insert(c);
+  borrow_canvas(c);
   return reinterpret_cast<long>(c);
 }
 
@@ -1599,14 +1739,14 @@ static void maybe_dump_frame() {
                  "written, which slows presents (ACL_GPU_DUMP_ON dumps one "
                  "frame on request)\n");
   }
-  if ((!single && !seq) || !g.opt)
+  SkSurface* src = g.frame != nullptr ? g.frame : g.opt.get();
+  if ((!single && !seq) || src == nullptr)
     return;
   const int w = g.w, h = g.h;
   std::vector<std::uint32_t> px(static_cast<std::size_t>(w) * h);
   SkImageInfo info =
       SkImageInfo::Make(w, h, kBGRA_8888_SkColorType, kUnpremul_SkAlphaType);
-  if (!g.opt->readPixels(info, px.data(), static_cast<std::size_t>(w) * 4, 0,
-                         0))
+  if (!src->readPixels(info, px.data(), static_cast<std::size_t>(w) * 4, 0, 0))
     return;
   // The PPM below is RGB-only, which hides the failure mode this dump is
   // usually chasing: the surface is cleared to SK_ColorTRANSPARENT, so a frame
@@ -1681,14 +1821,15 @@ static void maybe_dump_frame() {
 extern "C" void acl_graphics_gate_check_rendered(std::uint64_t hash);
 static void maybe_check_frame() {
   static const bool on = std::getenv("ACL_IDLE_GATE_CHECK") != nullptr;
-  if (!on || !g.opt)
+  SkSurface* src = g.frame != nullptr ? g.frame : g.opt.get();
+  if (!on || src == nullptr)
     return;
   static std::vector<std::uint64_t> px;  // two pixels each; render side only
   px.resize((static_cast<std::size_t>(g.w) * g.h + 1) / 2);
   const SkImageInfo info =
       SkImageInfo::Make(g.w, g.h, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-  if (!g.opt->readPixels(info, px.data(), static_cast<std::size_t>(g.w) * 4, 0,
-                         0))
+  if (!src->readPixels(info, px.data(), static_cast<std::size_t>(g.w) * 4, 0,
+                       0))
     return;
   std::uint64_t hash = 1469598103934665603ull;  // FNV-1a, a word at a time
   for (const std::uint64_t v : px) {
@@ -1709,19 +1850,39 @@ extern "C" bool acl_graphics_gpu_end_frame(int buffer_index, AclDmabuf* out) {
   using Clock = std::chrono::steady_clock;
   FrameEnd f;
   if (g_swapchain_mode) {
+    SkSurface* frame = g.frame != nullptr ? g.frame : g.opt.get();
+    const bool direct = frame != g.opt.get();
     const Clock::time_point t0 = Clock::now();
-    acl_graphics_present_replay_onto(g.opt->getCanvas());
+    acl_graphics_present_replay_onto(frame->getCanvas());
     const Clock::time_point t1 = Clock::now();
-    GrBackendSurfaceMutableState toSrc(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                       g.qfam);
-    g.opt->flush(GrFlushInfo{}, &toSrc);
-    g.gr->submit(/*syncCpu=*/true);
-    f.replay = t1 - t0;
-    f.render = Clock::now() - t1;
-    maybe_dump_frame();
-    maybe_check_frame();
-    if (!present_swapchain(f))
-      return false;
+    if (direct) {
+      frame->flush();
+      g.gr->submit(/*syncCpu=*/true);
+      f.replay = t1 - t0;
+      f.render = Clock::now() - t1;
+      // Read back, if asked, before the image goes to the presentation layout.
+      maybe_dump_frame();
+      maybe_check_frame();
+      GrBackendSurfaceMutableState toPresent(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                                             g.qfam);
+      frame->flush(GrFlushInfo{}, &toPresent);
+      g.gr->submit(/*syncCpu=*/true);
+      f.acquire = g.sc_acquire_time;
+      g.frame = g.opt.get();
+      if (!present_image(f))
+        return false;
+    } else {
+      GrBackendSurfaceMutableState toSrc(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                         g.qfam);
+      g.opt->flush(GrFlushInfo{}, &toSrc);
+      g.gr->submit(/*syncCpu=*/true);
+      f.replay = t1 - t0;
+      f.render = Clock::now() - t1;
+      maybe_dump_frame();
+      maybe_check_frame();
+      if (!present_swapchain(f))
+        return false;
+    }
     if (g_frame_stats)
       note_frame_end(f, /*swapchain=*/true);
     maybe_store_pipeline_cache(g.gr.get());
