@@ -127,6 +127,30 @@ public final class BluetoothAdapter {
         return new android.bluetooth.le.BluetoothLeScanner();
     }
 
+    // The advertiser exists while Bluetooth is on, as on Android; a4l does not advertise, and
+    // it says so to the callback (see BluetoothLeAdvertiser).
+    public android.bluetooth.le.BluetoothLeAdvertiser getBluetoothLeAdvertiser() {
+        if (getState() != STATE_ON) return null;
+        return new android.bluetooth.le.BluetoothLeAdvertiser();
+    }
+    public boolean isLe2MPhySupported() { return false; }
+    public boolean isLeCodedPhySupported() { return false; }
+    public boolean isLeExtendedAdvertisingSupported() { return false; }
+    public boolean isLePeriodicAdvertisingSupported() { return false; }
+    public int getLeMaximumAdvertisingDataLength() { return 31; }
+
+    /** The scan callback of the API before BluetoothLeScanner. */
+    public interface LeScanCallback {
+        void onLeScan(BluetoothDevice device, int rssi, byte[] scanRecord);
+    }
+    // No scan is started: a4l has no LE scan backend, and this API says so with its result.
+    @Deprecated public boolean startLeScan(LeScanCallback callback) { return false; }
+    @Deprecated public boolean startLeScan(java.util.UUID[] serviceUuids,
+            LeScanCallback callback) {
+        return false;
+    }
+    @Deprecated public void stopLeScan(LeScanCallback callback) {}
+
     /** Validate an "AA:BB:CC:DD:EE:FF" address, mirroring BluetoothAdapter.checkBluetoothAddress. */
     public static boolean checkBluetoothAddress(String address) {
         if (address == null || address.length() != 17) return false;

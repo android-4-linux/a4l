@@ -14,6 +14,21 @@ public final class BluetoothDevice implements android.os.Parcelable {
     public static final int DEVICE_TYPE_CLASSIC = 1;
     public static final int DEVICE_TYPE_LE = 2;
     public static final int DEVICE_TYPE_DUAL = 3;
+    public static final int TRANSPORT_AUTO = 0;
+    public static final int TRANSPORT_BREDR = 1;
+    public static final int TRANSPORT_LE = 2;
+    public static final int PHY_LE_1M = 1;
+    public static final int PHY_LE_2M = 2;
+    public static final int PHY_LE_CODED = 3;
+    public static final int PHY_LE_1M_MASK = 1;
+    public static final int PHY_LE_2M_MASK = 2;
+    public static final int PHY_LE_CODED_MASK = 4;
+    public static final int PHY_OPTION_NO_PREFERRED = 0;
+    public static final int PHY_OPTION_S2 = 1;
+    public static final int PHY_OPTION_S8 = 2;
+    public static final int ADDRESS_TYPE_PUBLIC = 0;
+    public static final int ADDRESS_TYPE_RANDOM = 1;
+    public static final int ADDRESS_TYPE_UNKNOWN = 0xFFFF;
 
     public static final String ACTION_FOUND = "android.bluetooth.device.action.FOUND";
     public static final String ACTION_BOND_STATE_CHANGED = "android.bluetooth.device.action.BOND_STATE_CHANGED";
@@ -39,6 +54,32 @@ public final class BluetoothDevice implements android.os.Parcelable {
         return new BluetoothClass(org.acl.internal.BluetoothBridge.deviceClass(mAddress));
     }
 
+    public android.os.ParcelUuid[] getUuids() { return null; }
+    public boolean fetchUuidsWithSdp() { return false; }
+    public boolean createBond() { return false; }
+
+    // GATT. a4l does not connect to LE devices yet: the BluetoothGatt returned reports the
+    // attempt to the callback as failed (see BluetoothGatt).
+    public BluetoothGatt connectGatt(android.content.Context context, boolean autoConnect,
+            BluetoothGattCallback callback) {
+        return connectGatt(context, autoConnect, callback, TRANSPORT_AUTO);
+    }
+    public BluetoothGatt connectGatt(android.content.Context context, boolean autoConnect,
+            BluetoothGattCallback callback, int transport) {
+        return connectGatt(context, autoConnect, callback, transport, PHY_LE_1M_MASK);
+    }
+    public BluetoothGatt connectGatt(android.content.Context context, boolean autoConnect,
+            BluetoothGattCallback callback, int transport, int phy) {
+        return connectGatt(context, autoConnect, callback, transport, phy, null);
+    }
+    public BluetoothGatt connectGatt(android.content.Context context, boolean autoConnect,
+            BluetoothGattCallback callback, int transport, int phy,
+            android.os.Handler handler) {
+        if (callback == null) throw new NullPointerException("callback is null");
+        final BluetoothGatt gatt = new BluetoothGatt(this, callback, handler);
+        gatt.reportUnreachable();
+        return gatt;
+    }
     @Override public String toString() { return mAddress; }
     @Override public boolean equals(Object o) {
         return (o instanceof BluetoothDevice) && mAddress.equals(((BluetoothDevice) o).mAddress);

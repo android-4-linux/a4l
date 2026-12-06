@@ -101,8 +101,21 @@ fires the `ServiceListener` immediately.
   `BluetoothDevice` props + `BluetoothClass`, and the `ACTION_*` broadcasts (via the existing
   registerReceiver sticky/deliver seam) from `PropertiesChanged`/`InterfacesAdded`.
 - **P3 — A2DP profile:** clean-room `BluetoothA2dp`/`BluetoothProfile` → BlueZ `Device1.Connect` +
-  `Media*`. Enough for a2dp.Vol to connect/observe A2DP sinks. (LE / GATT / RFCOMM sockets are out of
-  scope until an app needs them.)
+  `Media*`. Enough for a2dp.Vol to connect/observe A2DP sinks. (RFCOMM sockets are out of scope
+  until an app needs them.)
+- **P4 — LE and GATT classes, no backend:** the classes an LE app links against, so that it
+  starts: `BluetoothGatt`, `BluetoothGattCallback`, `BluetoothGattService` /
+  `Characteristic` / `Descriptor`, `BluetoothGattServer` and its callback,
+  `BluetoothStatusCodes`, and in `android.bluetooth.le` the advertiser, `AdvertiseData`,
+  `AdvertiseSettings`, `ScanRecord`, and full `ScanResult`, `ScanFilter` and `ScanSettings`.
+  The attribute classes, the advertising data parser and filter matching are real. Nothing
+  reaches BlueZ: a scan finds nothing, `connectGatt` reports the connection failed to its
+  callback, advertising reports `ADVERTISE_FAILED_FEATURE_UNSUPPORTED`, and a GATT server takes
+  no service. Sensirion MyAmbience needed these to start.
+- **P5 — LE scan and GATT client over BlueZ (not done):** `BluetoothLeScanner` from
+  `Adapter1.SetDiscoveryFilter` + `Device1` advertising properties, and `BluetoothGatt` from
+  `Device1.Connect` and the `GattService1` / `GattCharacteristic1` / `GattDescriptor1` objects
+  (ReadValue, WriteValue, StartNotify).
 
 ## Scope / risk
 
