@@ -95,6 +95,23 @@ public final class BluetoothBridge {
     private static boolean sPrevDiscovering;
     private static java.util.HashSet<String> sSeen = new java.util.HashSet<>();
 
+    /** How a broadcast reaches the app's receivers: HostBootstrap.deliverBroadcast. */
+    public interface Broadcaster {
+        void deliver(android.content.Intent intent);
+    }
+    private static volatile Broadcaster sBroadcaster;
+
+    // This class is on the boot classpath, for the android.bluetooth shims, and HostBootstrap
+    // is on the app's: named from here it does not resolve, and the first adapter change on a
+    // machine with a Bluetooth daemon (discovery starting, a device found) threw
+    // NoClassDefFoundError on the main thread. HostBootstrap hands its method in at startup.
+    public static void setBroadcaster(Broadcaster b) { sBroadcaster = b; }
+
+    private static void broadcast(android.content.Intent intent) {
+        final Broadcaster b = sBroadcaster;
+        if (b != null) b.deliver(intent);
+    }
+
     /** Called from the native change sink (D-Bus thread). */
     public static void onBluetoothChanged() {
         android.os.Handler h;
@@ -124,11 +141,11 @@ public final class BluetoothBridge {
             android.content.Intent i = new android.content.Intent(BluetoothAdapter.ACTION_STATE_CHANGED);
             i.putExtra(BluetoothAdapter.EXTRA_PREVIOUS_STATE, sPrevState);
             i.putExtra(BluetoothAdapter.EXTRA_STATE, state);
-            HostBootstrap.deliverBroadcast(i);
+            broadcast(i);
             sPrevState = state;
         }
         if (discovering != sPrevDiscovering) {
-            HostBootstrap.deliverBroadcast(new android.content.Intent(discovering
+            broadcast(new android.content.Intent(discovering
                     ? BluetoothAdapter.ACTION_DISCOVERY_STARTED
                     : BluetoothAdapter.ACTION_DISCOVERY_FINISHED));
             sPrevDiscovering = discovering;
@@ -140,7 +157,7 @@ public final class BluetoothBridge {
                 android.content.Intent i = new android.content.Intent(BluetoothDevice.ACTION_FOUND);
                 i.putExtra(BluetoothDevice.EXTRA_DEVICE, adapter.getRemoteDevice(addr));
                 i.putExtra(BluetoothDevice.EXTRA_NAME, deviceName(addr));
-                HostBootstrap.deliverBroadcast(i);
+                broadcast(i);
             }
         }
         sSeen = now;
