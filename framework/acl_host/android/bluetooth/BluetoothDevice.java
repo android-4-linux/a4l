@@ -37,6 +37,8 @@ public final class BluetoothDevice implements android.os.Parcelable {
     public static final String EXTRA_DEVICE = "android.bluetooth.device.extra.DEVICE";
     public static final String EXTRA_NAME = "android.bluetooth.device.extra.NAME";
     public static final String EXTRA_BOND_STATE = "android.bluetooth.device.extra.BOND_STATE";
+    public static final String EXTRA_PREVIOUS_BOND_STATE =
+            "android.bluetooth.device.extra.PREVIOUS_BOND_STATE";
 
     private final String mAddress;
 
@@ -48,7 +50,10 @@ public final class BluetoothDevice implements android.os.Parcelable {
         return (n == null || n.isEmpty()) ? null : n;
     }
     public String getAlias() { return getName(); }
-    public int getBondState() { return org.acl.internal.BluetoothBridge.deviceBondState(mAddress); }
+    public int getBondState() {
+        if (org.acl.internal.BluetoothBridge.isBonding(mAddress)) return BOND_BONDING;
+        return org.acl.internal.BluetoothBridge.deviceBondState(mAddress);
+    }
     public int getType() { return DEVICE_TYPE_UNKNOWN; }
     public BluetoothClass getBluetoothClass() {
         return new BluetoothClass(org.acl.internal.BluetoothBridge.deviceClass(mAddress));
@@ -56,7 +61,13 @@ public final class BluetoothDevice implements android.os.Parcelable {
 
     public android.os.ParcelUuid[] getUuids() { return null; }
     public boolean fetchUuidsWithSdp() { return false; }
-    public boolean createBond() { return false; }
+    // Pair with the device, through the host's Bluetooth daemon. What the user has to confirm
+    // or type is asked by a4l, in a dialog of its own, as Android asks in the system's. The
+    // outcome arrives as ACTION_BOND_STATE_CHANGED.
+    public boolean createBond() {
+        if (getBondState() != BOND_NONE) return false;
+        return org.acl.internal.BluetoothBridge.pair(mAddress);
+    }
 
     // GATT, over the host's Bluetooth daemon (see BluetoothGatt). autoConnect, the transport
     // and the PHY are the daemon's to choose.

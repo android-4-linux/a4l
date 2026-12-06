@@ -7,9 +7,13 @@
 # bus with a stand-in for the daemon on it (bluez_mock.py: an adapter and one LE device with
 # a small GATT database), names that bus as the system bus, and runs the fixture, which
 # scans with a filter, connects, discovers, reads, writes, reads a descriptor, is refused a
-# read, takes a notification, asks the MTU and disconnects. Then it checks what the daemon
-# was asked: an LE discovery filter, a write with a response, and StartNotify for the write
-# to the client configuration descriptor.
+# read, takes a notification, asks the MTU, pairs and disconnects. Then it checks what the
+# daemon was asked: an LE discovery filter, a write with a response, StartNotify for the
+# write to the client configuration descriptor, and a pairing agent.
+#
+# The device pairs by numeric comparison. Three runs: ACL_BT_PAIRING=accept (bonded),
+# =reject (not bonded, and the daemon was told Rejected), and unset, where a4l shows its
+# pairing dialog and the run ends with it up.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node, a Wayland
 # compositor, dbus-daemon, and Python's dbus and gi modules. Exits 77 (skip) where any is
@@ -28,10 +32,13 @@ from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
 STEPS = ("found", "scan", "connect", "discover", "read", "write", "descriptor", "refused", "notify",
-         "mtu", "disconnect")
+         "mtu", "bond", "disconnect")
 ASKED = ("SetDiscoveryFilter DuplicateData=1 Transport=le", "StartDiscovery", "StopDiscovery",
          "Connect", "ReadValue level", "WriteValue 1 2 3 type=request", "StartNotify",
-         "Disconnect")
+         "RegisterAgent KeyboardDisplay", "Pair", "Disconnect")
+# What the daemon logs of the pairing, by what was answered.
+PAIRED = {"accept": "pairing confirmed", "reject": "pairing refused org.bluez.Error.Rejected",
+          "dialog": "Pair"}
 
 
 def main() -> int:
@@ -91,63 +98,82 @@ def main() -> int:
             cwd=app)
         run([zipalign, "-f", "4", unaligned, apk])
 
-        # 2. A private bus with the stand-in daemon on it.
-        address = "unix:path=" + os.path.join(work, "bus")
-        bus = subprocess.Popen([daemon, "--session", "--nofork", "--address=" + address],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(50):
-            if os.path.exists(os.path.join(work, "bus")):
-                break
-            time.sleep(0.1)
-        mock_log = os.path.join(work, "mock.log")
-        with open(mock_log, "wb") as log:
-            mock = subprocess.Popen([sys.executable, os.path.join(fixtures, "bluez_mock.py")],
-                                    env=dict(os.environ, DBUS_SYSTEM_BUS_ADDRESS=address),
-                                    stdout=log, stderr=subprocess.STDOUT)
-        for _ in range(50):
-            with open(mock_log) as fh:
-                if "MOCK: ready" in fh.read():
-                    break
-            if mock.poll() is not None:
-                break
-            time.sleep(0.1)
-        else:
-            return skip("the stand-in Bluetooth daemon did not start")
-        if mock.poll() is not None:
-            with open(mock_log) as fh:
-                return skip("the stand-in Bluetooth daemon did not start", fh.read()[-2000:])
-
-        # 3. Run the fixture with that bus as the system bus.
         display = os.environ.get("ACL_TEST_WAYLAND_DISPLAY", "")
         if not display:
             weston, display = start_weston(runtime_dir, os.path.join(work, "weston.log"))
             if weston is None:
                 return skip(display)
-        env = dict(os.environ)
-        env.update(WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="30", ACL_BIN=acl,
-                   ACL_PRESENT_GPU="1", DBUS_SYSTEM_BUS_ADDRESS=address,
-                   XDG_CACHE_HOME=os.path.join(work, "cache"),
-                   XDG_DATA_HOME=os.path.join(work, "data"))
-        p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
-                            "--present"], env=env, capture_output=True, text=True, timeout=180)
-        out = p.stdout + p.stderr
-        if p.returncode == SKIP:
-            return skip("run-apk.sh (vendored framework not built)", out[-2000:])
-        with open(mock_log) as fh:
-            asked = fh.read()
-        failed = [line.split("BTGATT: ", 1)[1] for line in out.splitlines()
-                  if "BTGATT: " in line and " FAIL " in line]
-        failed += [f"{s}: not logged" for s in STEPS
-                   if f"BTGATT: {s} ok" not in out and not any(f.startswith(s + " ") for f in failed)]
-        failed += [f"the daemon was not asked: {a}" for a in ASKED if "MOCK: " + a not in asked]
-        if "FATAL EXCEPTION" in out:
-            failed.append("an exception reached the main loop")
-        if failed:
-            sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + f"\n--- daemon:\n{asked[-1500:]}"
-                             f"\n--- app:\n{out[-5000:]}\n")
-            return 1
-        sys.stdout.write(f"OK: {len(STEPS)} LE scan and GATT steps against a stand-in "
-                         "Bluetooth daemon\n")
+
+        # 2. Three runs, each against a daemon of its own: the pairing confirmed, the
+        #    pairing refused, and the pairing left to a4l's dialog, which nobody answers.
+        for mode in ("accept", "reject", "dialog"):
+            run_dir = os.path.join(work, mode)
+            os.makedirs(run_dir)
+            address = "unix:path=" + os.path.join(run_dir, "bus")
+            bus = subprocess.Popen([daemon, "--session", "--nofork", "--address=" + address],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _ in range(50):
+                if os.path.exists(os.path.join(run_dir, "bus")):
+                    break
+                time.sleep(0.1)
+            mock_log = os.path.join(run_dir, "mock.log")
+            with open(mock_log, "wb") as log:
+                mock = subprocess.Popen(
+                    [sys.executable, os.path.join(fixtures, "bluez_mock.py")],
+                    env=dict(os.environ, DBUS_SYSTEM_BUS_ADDRESS=address),
+                    stdout=log, stderr=subprocess.STDOUT)
+            ready = False
+            for _ in range(50):
+                with open(mock_log) as fh:
+                    ready = "MOCK: ready" in fh.read()
+                if ready or mock.poll() is not None:
+                    break
+                time.sleep(0.1)
+            if not ready:
+                with open(mock_log) as fh:
+                    return skip("the stand-in Bluetooth daemon did not start", fh.read()[-2000:])
+
+            env = dict(os.environ)
+            env.update(WAYLAND_DISPLAY=display, ACL_BIN=acl, ACL_PRESENT_GPU="1",
+                       ACL_RUN_TIMEOUT="20" if mode == "dialog" else "30",
+                       DBUS_SYSTEM_BUS_ADDRESS=address,
+                       XDG_CACHE_HOME=os.path.join(run_dir, "cache"),
+                       XDG_DATA_HOME=os.path.join(run_dir, "data"))
+            env.pop("ACL_BT_PAIRING", None)
+            if mode != "dialog":
+                env["ACL_BT_PAIRING"] = mode
+            p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk,
+                                "--verify=off", "--present"], env=env, capture_output=True,
+                               text=True, timeout=180)
+            out = p.stdout + p.stderr
+            if p.returncode == SKIP:
+                return skip("run-apk.sh (vendored framework not built)", out[-2000:])
+            for proc in (mock, bus):
+                proc.terminate()
+                proc.wait(timeout=5)
+            mock = bus = None
+            with open(mock_log) as fh:
+                asked = fh.read()
+            # The dialog is not answered: the run ends with it up, before the disconnect.
+            steps = STEPS if mode != "dialog" else STEPS[:STEPS.index("bond")]
+            want = list(ASKED) + [PAIRED[mode]]
+            if mode == "dialog":
+                want.remove("Disconnect")
+            failed = [line.split("BTGATT: ", 1)[1] for line in out.splitlines()
+                      if "BTGATT: " in line and " FAIL " in line]
+            failed += [f"{s}: not logged" for s in steps if f"BTGATT: {s} ok" not in out
+                       and not any(f.startswith(s + " ") for f in failed)]
+            failed += [f"the daemon did not log: {a}" for a in want if "MOCK: " + a not in asked]
+            if "FATAL EXCEPTION" in out:
+                failed.append("an exception reached the main loop")
+            if mode == "dialog" and "pairing dialog shown (step 0)" not in out:
+                failed.append("a4l did not show its pairing dialog")
+            if failed:
+                sys.stderr.write(f"FAIL ({mode}):\n  " + "\n  ".join(failed)
+                                 + f"\n--- daemon:\n{asked[-1500:]}\n--- app:\n{out[-5000:]}\n")
+                return 1
+        sys.stdout.write(f"OK: {len(STEPS)} LE scan, GATT and pairing steps against a stand-in "
+                         "Bluetooth daemon; pairing confirmed, refused, and asked in a dialog\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

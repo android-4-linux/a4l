@@ -103,6 +103,9 @@ constexpr const char* kDevice = "org.bluez.Device1";
 constexpr const char* kService = "org.bluez.GattService1";
 constexpr const char* kCharacteristic = "org.bluez.GattCharacteristic1";
 constexpr const char* kDescriptor = "org.bluez.GattDescriptor1";
+constexpr const char* kAgent = "org.bluez.Agent1";
+// Where a4l's pairing agent is on the bus. A path of a4l's own choosing.
+constexpr const char* kAgentPath = "/org/a4l/bluetooth/agent";
 
 // BluetoothGatt.GATT_* for a BlueZ error (doc/org.bluez.GattCharacteristic.rst
 // lists the names a call can fail with).
@@ -531,6 +534,89 @@ class BlueZBackend : public IBtBackend {
     }
   }
 
+  bool pair(const std::string& address) override {
+    const std::string path = device_path(address);
+    if (path.empty() || !ensure_agent())
+      return false;
+    try {
+      // The user may take a while over the question; BlueZ's own limit on a
+      // pairing is shorter than this and ends it first.
+      proxy(path)
+          .callMethodAsync("Pair")
+          .onInterface(sdbus::InterfaceName{kDevice})
+          .withTimeout(std::chrono::seconds(120))
+          .uponReplyInvoke([this, address](std::optional<sdbus::Error> e) {
+            // Paired already is what was asked for.
+            const bool bonded =
+                !e || e->getName().find("AlreadyExists") != std::string::npos;
+            if (!bonded)
+              log::i(kTag, "pairing failed ({})", e->getName());
+            const LeEvents le = le_events();
+            if (le.bond_done)
+              le.bond_done(address, bonded);
+          });
+      return true;
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "pairing not started ({})", e.getMessage());
+      return false;
+    }
+  }
+
+  bool cancel_pairing(const std::string& address) override {
+    const std::string path = device_path(address);
+    if (path.empty())
+      return false;
+    try {
+      proxy(path)
+          .callMethodAsync("CancelPairing")
+          .onInterface(sdbus::InterfaceName{kDevice})
+          .uponReplyInvoke([](std::optional<sdbus::Error>) {});
+      return true;
+    } catch (const sdbus::Error&) {
+      return false;
+    }
+  }
+
+  void pairing_answer(long id, bool accept, const std::string& text) override {
+    PendingPairing p;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      auto it = pairings_.find(id);
+      if (it == pairings_.end())
+        return;  // withdrawn meanwhile, or answered twice
+      p = std::move(it->second);
+      pairings_.erase(it);
+    }
+    const sdbus::Error rejected{sdbus::Error::Name{"org.bluez.Error.Rejected"},
+                                "rejected"};
+    try {
+      if (p.kind == PairingRequest::kEnterPasskey) {
+        std::uint32_t key = 0;
+        bool digits = accept && !text.empty() && text.size() <= 6;
+        for (const char c : text) {
+          digits = digits && c >= '0' && c <= '9';
+          key = key * 10 + static_cast<std::uint32_t>(c - '0');
+        }
+        if (digits)
+          p.number.returnResults(key);
+        else
+          p.number.returnError(rejected);
+      } else if (p.kind == PairingRequest::kEnterPin) {
+        // A PIN is 1 to 16 characters.
+        if (accept && !text.empty() && text.size() <= 16)
+          p.text.returnResults(text);
+        else
+          p.text.returnError(rejected);
+      } else if (accept) {
+        p.none.returnResults();
+      } else {
+        p.none.returnError(rejected);
+      }
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "pairing answer not sent ({})", e.getMessage());
+    }
+  }
+
   int gatt_mtu(const std::string& address) override {
     const std::string dev = device_path(address);
     if (dev.empty())
@@ -775,6 +861,145 @@ class BlueZBackend : public IBtBackend {
     return le_;
   }
 
+  // A step BlueZ is waiting on: the call to answer, by the kind of answer.
+  struct PendingPairing {
+    int kind = PairingRequest::kConsent;
+    sdbus::Result<> none;
+    sdbus::Result<std::uint32_t> number;
+    sdbus::Result<std::string> text;
+  };
+
+  std::string address_of(const std::string& device_path) {
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = device_props_.find(device_path);
+    return it != device_props_.end() ? get_str(it->second, "Address")
+                                     : std::string{};
+  }
+
+  // Hand a step to the user. `pending` holds the call to answer, if it is one
+  // that is answered.
+  void ask(PairingRequest request, PendingPairing* pending) {
+    LeEvents le;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      request.id = next_pairing_++;
+      if (pending != nullptr)
+        pairings_[request.id] = std::move(*pending);
+      le = le_;
+    }
+    if (le.pairing) {
+      le.pairing(request);
+    } else if (pending != nullptr) {
+      pairing_answer(request.id, false, {});  // nobody to ask
+    }
+  }
+
+  // a4l's pairing agent: the object BlueZ calls to have a pairing confirmed.
+  // Registered for this connection's own pairings, not as the machine's
+  // default agent: a pairing someone else starts is not a4l's to answer.
+  bool ensure_agent() {
+    std::lock_guard<std::mutex> lk(agent_mu_);
+    if (agent_)
+      return true;
+    try {
+      auto obj = sdbus::createObject(*conn_, sdbus::ObjectPath{kAgentPath});
+      obj->addVTable(
+             sdbus::registerMethod("Release").implementedAs([] {}),
+             sdbus::registerMethod("RequestConfirmation")
+                 .implementedAs([this](sdbus::Result<>&& result,
+                                       sdbus::ObjectPath device,
+                                       std::uint32_t passkey) {
+                   PendingPairing p;
+                   p.kind = PairingRequest::kConfirm;
+                   p.none = std::move(result);
+                   PairingRequest r;
+                   r.address = address_of(device);
+                   r.kind = p.kind;
+                   r.passkey = passkey;
+                   ask(std::move(r), &p);
+                 }),
+             sdbus::registerMethod("RequestAuthorization")
+                 .implementedAs([this](sdbus::Result<>&& result,
+                                       sdbus::ObjectPath device) {
+                   PendingPairing p;
+                   p.kind = PairingRequest::kConsent;
+                   p.none = std::move(result);
+                   PairingRequest r;
+                   r.address = address_of(device);
+                   r.kind = p.kind;
+                   ask(std::move(r), &p);
+                 }),
+             sdbus::registerMethod("RequestPasskey")
+                 .implementedAs([this](sdbus::Result<std::uint32_t>&& result,
+                                       sdbus::ObjectPath device) {
+                   PendingPairing p;
+                   p.kind = PairingRequest::kEnterPasskey;
+                   p.number = std::move(result);
+                   PairingRequest r;
+                   r.address = address_of(device);
+                   r.kind = p.kind;
+                   ask(std::move(r), &p);
+                 }),
+             sdbus::registerMethod("RequestPinCode")
+                 .implementedAs([this](sdbus::Result<std::string>&& result,
+                                       sdbus::ObjectPath device) {
+                   PendingPairing p;
+                   p.kind = PairingRequest::kEnterPin;
+                   p.text = std::move(result);
+                   PairingRequest r;
+                   r.address = address_of(device);
+                   r.kind = p.kind;
+                   ask(std::move(r), &p);
+                 }),
+             sdbus::registerMethod("DisplayPasskey")
+                 .implementedAs([this](sdbus::ObjectPath device,
+                                       std::uint32_t passkey,
+                                       std::uint16_t entered) {
+                   if (entered != 0)
+                     return;  // progress of the typing; shown once
+                   PairingRequest r;
+                   r.address = address_of(device);
+                   r.kind = PairingRequest::kShowPasskey;
+                   r.passkey = passkey;
+                   ask(std::move(r), nullptr);
+                 }),
+             sdbus::registerMethod("DisplayPinCode")
+                 .implementedAs(
+                     [this](sdbus::ObjectPath device, std::string pin) {
+                       PairingRequest r;
+                       r.address = address_of(device);
+                       r.kind = PairingRequest::kShowPin;
+                       r.pin = std::move(pin);
+                       ask(std::move(r), nullptr);
+                     }),
+             // A profile of a device this connection paired wants to connect.
+             sdbus::registerMethod("AuthorizeService")
+                 .implementedAs([](sdbus::ObjectPath, std::string) {}),
+             sdbus::registerMethod("Cancel").implementedAs([this] {
+               LeEvents le;
+               {
+                 std::lock_guard<std::mutex> lk2(mu_);
+                 pairings_.clear();  // BlueZ no longer waits on any of them
+                 le = le_;
+               }
+               if (le.pairing_cancelled)
+                 le.pairing_cancelled();
+             }))
+          .forInterface(sdbus::InterfaceName{kAgent});
+      auto manager = sdbus::createProxy(*conn_, sdbus::ServiceName{"org.bluez"},
+                                        sdbus::ObjectPath{"/org/bluez"});
+      manager->callMethod("RegisterAgent")
+          .onInterface(sdbus::InterfaceName{"org.bluez.AgentManager1"})
+          .withArguments(sdbus::ObjectPath{kAgentPath},
+                         std::string{"KeyboardDisplay"});
+      agent_ = std::move(obj);
+      return true;
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "no pairing agent ({})", e.getMessage());
+      return false;
+    }
+  }
+
   std::string device_path(const std::string& address) {
     std::lock_guard<std::mutex> lk(mu_);
     for (const BtDevice& d : state_.devices)
@@ -819,6 +1044,11 @@ class BlueZBackend : public IBtBackend {
   bool le_scanning_ = false;
   std::set<std::string> notifying_;
   LeEvents le_;
+  // Pairing: the agent object, and the steps BlueZ is waiting on by id.
+  std::mutex agent_mu_;
+  std::unique_ptr<sdbus::IObject> agent_;
+  std::map<long, PendingPairing> pairings_;
+  long next_pairing_ = 1;
 };
 
 #endif  // ACL_HAVE_SDBUS

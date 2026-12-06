@@ -333,6 +333,58 @@ void le_changed(const std::string& path,
   e->DeleteLocalRef(v);
 }
 
+jmethodID g_on_pairing = nullptr, g_on_pairing_cancelled = nullptr;
+jmethodID g_on_bond_done = nullptr;
+
+void le_pairing(const PairingRequest& r) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_pairing == nullptr)
+    return;
+  jstring a = e->NewStringUTF(r.address.c_str());
+  jstring pin = e->NewStringUTF(r.pin.c_str());
+  e->CallStaticVoidMethod(g_bridge_cls, g_on_pairing, static_cast<jlong>(r.id),
+                          a, static_cast<jint>(r.kind),
+                          static_cast<jint>(r.passkey), pin);
+  finish_event(e);
+  e->DeleteLocalRef(a);
+  e->DeleteLocalRef(pin);
+}
+
+void le_pairing_cancelled() {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_pairing_cancelled == nullptr)
+    return;
+  e->CallStaticVoidMethod(g_bridge_cls, g_on_pairing_cancelled);
+  finish_event(e);
+}
+
+void le_bond_done(const std::string& address, bool bonded) {
+  JNIEnv* e = event_env();
+  if (e == nullptr || g_on_bond_done == nullptr)
+    return;
+  jstring a = e->NewStringUTF(address.c_str());
+  e->CallStaticVoidMethod(g_bridge_cls, g_on_bond_done, a,
+                          bonded ? JNI_TRUE : JNI_FALSE);
+  finish_event(e);
+  e->DeleteLocalRef(a);
+}
+
+jboolean JNICALL n_pair(JNIEnv* env, jclass, jstring addr) {
+  IBtBackend* b = backend().get();
+  return (b != nullptr && b->pair(utf(env, addr))) ? JNI_TRUE : JNI_FALSE;
+}
+jboolean JNICALL n_cancel_pairing(JNIEnv* env, jclass, jstring addr) {
+  IBtBackend* b = backend().get();
+  return (b != nullptr && b->cancel_pairing(utf(env, addr))) ? JNI_TRUE
+                                                             : JNI_FALSE;
+}
+void JNICALL
+n_pairing_answer(JNIEnv* env, jclass, jlong id, jboolean accept, jstring text) {
+  if (IBtBackend* b = backend().get())
+    b->pairing_answer(static_cast<long>(id), accept == JNI_TRUE,
+                      utf(env, text));
+}
+
 jboolean JNICALL n_le_scan_start(JNIEnv*, jclass) {
   IBtBackend* b = backend().get();
   return (b != nullptr && b->le_scan_start()) ? JNI_TRUE : JNI_FALSE;
@@ -483,6 +535,14 @@ void register_bt_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&n_start_discovery)},
       {const_cast<char*>("nStopDiscovery"), const_cast<char*>("()Z"),
        reinterpret_cast<void*>(&n_stop_discovery)},
+      {const_cast<char*>("nPair"), const_cast<char*>("(Ljava/lang/String;)Z"),
+       reinterpret_cast<void*>(&n_pair)},
+      {const_cast<char*>("nCancelPairing"),
+       const_cast<char*>("(Ljava/lang/String;)Z"),
+       reinterpret_cast<void*>(&n_cancel_pairing)},
+      {const_cast<char*>("nPairingAnswer"),
+       const_cast<char*>("(JZLjava/lang/String;)V"),
+       reinterpret_cast<void*>(&n_pairing_answer)},
       {const_cast<char*>("nLeScanStart"), const_cast<char*>("()Z"),
        reinterpret_cast<void*>(&n_le_scan_start)},
       {const_cast<char*>("nLeScanStop"), const_cast<char*>("()Z"),
@@ -542,6 +602,12 @@ void register_bt_natives(JNIEnv* env) {
   g_on_written = env->GetStaticMethodID(cls, "onGattWritten", "(JI)V");
   g_on_changed_value =
       env->GetStaticMethodID(cls, "onGattChanged", "(Ljava/lang/String;[B)V");
+  g_on_pairing = env->GetStaticMethodID(
+      cls, "onPairingRequest", "(JLjava/lang/String;IILjava/lang/String;)V");
+  g_on_pairing_cancelled =
+      env->GetStaticMethodID(cls, "onPairingCancelled", "()V");
+  g_on_bond_done =
+      env->GetStaticMethodID(cls, "onBondDone", "(Ljava/lang/String;Z)V");
   if (env->ExceptionCheck() == JNI_TRUE) {
     env->ExceptionClear();
     log::w(kTag, "BluetoothBridge lacks the LE callbacks; LE reports dropped");
@@ -553,6 +619,9 @@ void register_bt_natives(JNIEnv* env) {
     le.read = &le_read;
     le.written = &le_written;
     le.changed = &le_changed;
+    le.pairing = &le_pairing;
+    le.pairing_cancelled = &le_pairing_cancelled;
+    le.bond_done = &le_bond_done;
     backend()->set_le_events(std::move(le));
   }
   env->DeleteLocalRef(cls);

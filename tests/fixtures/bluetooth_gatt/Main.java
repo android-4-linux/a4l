@@ -5,7 +5,7 @@
 // For the bluetooth-gatt test, against tests/fixtures/bluez_mock.py. Scans for the mock's
 // device by its service, connects, discovers, reads, writes and reads back, reads a
 // descriptor, is refused a read, turns notifications on the Android way and waits for one,
-// asks for the MTU and disconnects; it is also told of the device by ACTION_FOUND. Each step logs "BTGATT: <name> ok" or
+// asks for the MTU, pairs and disconnects; it is also told of the device by ACTION_FOUND. Each step logs "BTGATT: <name> ok" or
 // "BTGATT: <name> FAIL <what>"; "BTGATT: done" ends it, after the first failure or the last
 // step.
 package com.acl.btgatt;
@@ -226,7 +226,44 @@ public class Main extends Activity {
                 return;
             }
             ok("mtu");
-            g.disconnect();
+            bond(g);
+        }
+
+        // Pair. The device asks for a number to be confirmed; ACL_BT_PAIRING says what a4l
+        // answers, and with it unset a4l asks in a dialog, which nobody here answers.
+        void bond(final BluetoothGatt g) {
+            final String answer = System.getenv("ACL_BT_PAIRING");
+            final BluetoothDevice device = g.getDevice();
+            registerReceiver(new android.content.BroadcastReceiver() {
+                int last = BluetoothDevice.BOND_NONE;
+                @Override public void onReceive(android.content.Context c,
+                        android.content.Intent i) {
+                    final int state = i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1);
+                    final int previous =
+                            i.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, -1);
+                    if (previous != last) {
+                        fail("bond", "previous state " + previous + ", was " + last);
+                        return;
+                    }
+                    last = state;
+                    if (state == BluetoothDevice.BOND_BONDING) {
+                        if (device.getBondState() != BluetoothDevice.BOND_BONDING) {
+                            fail("bond", "getBondState while bonding");
+                        }
+                        return;
+                    }
+                    final int want = "accept".equals(answer) ? BluetoothDevice.BOND_BONDED
+                            : BluetoothDevice.BOND_NONE;
+                    if (state != want || device.getBondState() != want) {
+                        fail("bond", "ended in " + state + " / " + device.getBondState());
+                        return;
+                    }
+                    ok("bond");
+                    g.disconnect();
+                }
+            }, new android.content.IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED));
+            if (!device.createBond()) fail("bond", "createBond not started");
+            else if (device.createBond()) fail("bond", "a second createBond was taken");
         }
     };
 
