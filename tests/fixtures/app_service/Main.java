@@ -2697,6 +2697,24 @@ public class Main extends Activity {
         log("settings location_mode=" + mode + " enabled=" + on);
         expect(mode == (on ? android.provider.Settings.Secure.LOCATION_MODE_HIGH_ACCURACY
                 : android.provider.Settings.Secure.LOCATION_MODE_OFF), "location_mode");
+        // Settings.System.SCREEN_BRIGHTNESS always has a value on Android, 0 to 255, and an
+        // app reading it with getInt and no default fails without one. Brightness is set by
+        // hand: there is no automatic brightness.
+        int brightness = -1, brightnessMode = -1;
+        try {
+            brightness = android.provider.Settings.System.getInt(getContentResolver(),
+                    android.provider.Settings.System.SCREEN_BRIGHTNESS);
+            brightnessMode = android.provider.Settings.System.getInt(getContentResolver(),
+                    android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE);
+        } catch (android.provider.Settings.SettingNotFoundException e) {
+            // stays -1
+        }
+        log("settings screen_brightness in range=" + (brightness >= 0 && brightness <= 255)
+                + " mode=" + brightnessMode);
+        expect(brightness >= 0 && brightness <= 255
+                && brightnessMode
+                        == android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
+                "screen_brightness");
         next();
     }
 

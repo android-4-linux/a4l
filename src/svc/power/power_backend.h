@@ -84,6 +84,14 @@ class IPowerBackend {
 
   // Drop the inhibitor taken for `cookie` (no-op for 0 / unknown cookies).
   virtual void release_wake_lock(long cookie) = 0;
+  // The screen's brightness on Android's 0-255 scale, from the host's
+  // backlight (backlight.h); -1 where it has none, as with an external
+  // monitor.
+  virtual int screen_brightness() const;
+  // Set it, where there is a backlight this process may set: its brightness
+  // file, where the user may write it. False where there is none, or the host
+  // would not set it.
+  virtual bool set_screen_brightness(int value);
 };
 
 // Probe the system bus and construct the backend that owns it: logind when

@@ -5,6 +5,7 @@
 // android.os.PowerManager / IThermalService). No GPL-3.0 sources.
 #include "svc/power/power_jni.h"
 
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -65,6 +66,20 @@ void JNICALL n_release_wake_lock(JNIEnv*, jclass, jlong cookie) {
     b->release_wake_lock(static_cast<long>(cookie));
 }
 
+// PowerBridge.nScreenBrightness(): 0-255, or -1 with no backlight.
+jint JNICALL n_screen_brightness(JNIEnv*, jclass) {
+  const IPowerBackend* b = backend().get();
+  return b != nullptr ? b->screen_brightness() : -1;
+}
+
+// PowerBridge.nSetScreenBrightness(value): whether the backlight was set.
+jboolean JNICALL n_set_screen_brightness(JNIEnv*, jclass, jint value) {
+  IPowerBackend* b = backend().get();
+  return b != nullptr && b->set_screen_brightness(static_cast<int>(value))
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
 }  // namespace
 
 void register_power_natives(JNIEnv* env) {
@@ -87,8 +102,12 @@ void register_power_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&n_acquire_wake_lock)},
       {const_cast<char*>("nReleaseWakeLock"), const_cast<char*>("(J)V"),
        reinterpret_cast<void*>(&n_release_wake_lock)},
+      {const_cast<char*>("nScreenBrightness"), const_cast<char*>("()I"),
+       reinterpret_cast<void*>(&n_screen_brightness)},
+      {const_cast<char*>("nSetScreenBrightness"), const_cast<char*>("(I)Z"),
+       reinterpret_cast<void*>(&n_set_screen_brightness)},
   };
-  if (env->RegisterNatives(cls, m, 3) != JNI_OK) {
+  if (env->RegisterNatives(cls, m, static_cast<jint>(std::size(m))) != JNI_OK) {
     env->ExceptionClear();
     log::w(kTag, "RegisterNatives(PowerBridge) failed");
   } else {

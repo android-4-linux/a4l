@@ -15,7 +15,7 @@ endif
 
 power_lib = static_library(
   'acl_svc_power',
-  files('power_backend.cpp', 'power_jni.cpp'),
+  files('backlight.cpp', 'power_backend.cpp', 'power_jni.cpp'),
   include_directories : [config_inc, core_inc],
   dependencies : power_deps,
 )
