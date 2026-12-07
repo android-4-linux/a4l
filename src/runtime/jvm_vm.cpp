@@ -3763,6 +3763,7 @@ static bool present_submit(PresentSession* s,
     if (s->egl_blit != nullptr) {
       std::string err;
       const int blit_slot = slot >= 0 && slot < gfx::EglBlit::kSlots ? slot : 0;
+      s->presenter->arm_external();  // rides the window's own commit
       if (!s->egl_blit->present(fr, blit_slot, &err)) {
         static bool once = false;
         if (!std::exchange(once, true))
@@ -4470,6 +4471,8 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
       // no-op until a frame has been shown (last_slot_<0), so the async path
       // can't arm the vsync loop from cold — bootstrap it.
       PresentDmabuf f0{};
+      if (s->swapchain_asked || s->swapchain_offered)
+        s->presenter->arm_external();
       if (s->rthread->render_sync(s->w, s->h, bufidx, &f0) &&
           present_submit(s, f0, bufidx)) {
         s->rt_bootstrapped = true;
@@ -4479,6 +4482,8 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
       }
       return;
     }
+    if (s->swapchain_asked || s->swapchain_offered)
+      s->presenter->arm_external();  // before the render thread presents
     s->rthread->post(s->w, s->h, bufidx);
     note_drawn();  // the render thread draws it; presented at a later tick
     s->presenter->keepalive();  // the RT presents async — keep the vsync loop
@@ -4488,6 +4493,8 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
   const auto raster_t0 =
       std::chrono::steady_clock::now();  // record done; GPU raster begins
   PresentDmabuf f{};
+  if (s->swapchain_asked || s->swapchain_offered)
+    s->presenter->arm_external();
   if (!s->gpu_end(
           bufidx,
           &f)) {  // immediate: replay-less flush/copy inline on this thread

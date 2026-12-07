@@ -286,6 +286,13 @@ class IPresenter {
   virtual bool submit_external(int /*width*/, int /*height*/) noexcept {
     return false;
   }
+  // Called before a producer that may own the surface presents a frame: asks
+  // for the next wl_surface.frame callback and the presentation feedback now,
+  // without a commit, so that they ride the producer's commit, which has a
+  // buffer. A compositor need not repaint for a commit that has none (Weston 15
+  // does not), and a callback asked for after the producer's commit then never
+  // comes. submit_external() that follows does not ask again.
+  virtual void arm_external() noexcept {}
 
   // Keep the vsync loop alive when a frame is DROPPED (the traversal threw, or
   // the GPU could not begin/end a frame, so submit() didn't run). Re-arm the
