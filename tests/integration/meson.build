@@ -777,6 +777,16 @@ if py3.found() and have_gl and have_ffmpeg
       depends : [acl_exe],
       timeout : 300,
     )
+    # RenderEffect's runtime shader, shader, bitmap and blend factories: each made, and each
+    # view showing its effect's color. Starts a headless Weston for itself. Needs host ART;
+    # SKIPs otherwise, which includes CI.
+    test(
+      'render-effects',
+      py3,
+      args : [files('run_render_effects_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+    )
     # A view's ViewTreeObserver listeners (global layout, pre-draw, draw), for an Activity
     # started from another's onCreate whose view registers before it is in a window. Starts a
     # headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
