@@ -1991,8 +1991,7 @@ struct PresentSession {
   jmethodID m_layout_begins = nullptr;
   jmethodID m_layout_ends = nullptr;
   jmethodID m_draw_underlays = nullptr;
-  bool global_layout_due = true;   // a root no traversal has reported yet
-  bool committed_nothing = false;  // the last traversal committed no frame
+  bool global_layout_due = true;  // a root no traversal has reported yet
   jclass motionevent_cls = nullptr, keyevent_cls = nullptr;  // global refs
   jmethodID me_obtain = nullptr, me_recycle = nullptr, ke_obtain = nullptr;
   jmethodID me_set_source = nullptr;  // MotionEvent.setSource(int)
@@ -3547,6 +3546,11 @@ jlong JNICALL PresentDriver_nMaybeDeliverVsync(JNIEnv* env, jclass, jlong sp) {
     log::i(kTag, "PresentDriver.vsync: ready={} pending={}", rdy, pend);
     ++diag;
   }
+  if (!rdy && pend) {
+    // A tick that may never be answered is taken after a while instead.
+    const std::uint64_t wait = s->presenter->ready_in_ns();
+    return wait == 0 ? 0 : static_cast<jlong>(wait);
+  }
   if (!(rdy && pend))
     return 0;
   // Cap delivery to at most one per refresh period. The normal path already
@@ -3573,15 +3577,6 @@ jlong JNICALL PresentDriver_nMaybeDeliverVsync(JNIEnv* env, jclass, jlong sp) {
   }
   s->deliver_vsync(env, static_cast<jlong>(s->presenter->frame_time_ns()));
   return 0;
-}
-// Whether the traversal just run committed no frame (nothing changed, or a
-// pre-draw listener cancelled the draw), read once.
-jboolean JNICALL PresentDriver_nCommittedNothing(JNIEnv*, jclass, jlong sp) {
-  auto* s = reinterpret_cast<PresentSession*>(sp);
-  if (s == nullptr || !s->committed_nothing)
-    return JNI_FALSE;
-  s->committed_nothing = false;
-  return JNI_TRUE;
 }
 // Create a real MediaCodec-decodable producer Surface handle (a ReaderCtx over
 // a BufferQueue) for an app's on-screen video SurfaceView (e.g. media3
@@ -4198,8 +4193,7 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
       if (cancel == JNI_TRUE) {
         // With a frame on screen, keepalive() arms the compositor's next
         // callback. Before the first frame there is nothing to arm; the
-        // driver clocks the next vsync itself (nCommittedNothing).
-        s->committed_nothing = true;
+        // driver clocks the next vsync itself, after every traversal.
         s->presenter->keepalive();
         return;
       }
@@ -4320,8 +4314,7 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
     // Nothing changed since the last frame drawn: draw nothing and commit
     // nothing, so the compositor has nothing to compose again either. No frame
     // callback comes for a frame not committed, so the driver clocks the next
-    // vsync itself (nCommittedNothing), at the refresh rate.
-    s->committed_nothing = true;
+    // vsync itself, after every traversal, at the refresh rate.
     return;
   }
   const auto draw_t0 = std::chrono::steady_clock::now();
@@ -4945,8 +4938,6 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nMaybeDeliverVsync)},
       {const_cast<char*>("nTraverse"), const_cast<char*>("(J)V"),
        reinterpret_cast<void*>(PresentDriver_nTraverse)},
-      {const_cast<char*>("nCommittedNothing"), const_cast<char*>("(J)Z"),
-       reinterpret_cast<void*>(PresentDriver_nCommittedNothing)},
       {const_cast<char*>("nViewInvalidated"), const_cast<char*>("()V"),
        reinterpret_cast<void*>(PresentDriver_nViewInvalidated)},
       {const_cast<char*>("nMakeVideoSurface"), const_cast<char*>("(JII)J"),

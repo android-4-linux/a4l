@@ -231,6 +231,10 @@ class IPresenter {
   // wl_surface.frame tick is pending, and a ping-pong buffer is free. The
   // driver gates vsync delivery on this.
   virtual bool ready() const noexcept = 0;
+  // Where ready() is false only for want of a frame callback that may never
+  // come, the nanoseconds after which it turns true without one; else 0. The
+  // driver asks again then.
+  virtual std::uint64_t ready_in_ns() const noexcept { return 0; }
   // The free ping-pong buffer index to render into this frame (-1 if none) —
   // pass to the GPU end_frame so the produced dma-buf lands in the buffer the
   // compositor has released.

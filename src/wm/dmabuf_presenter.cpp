@@ -962,7 +962,33 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     // frame reach ACL_GPU_DUMP for validation.
     if (ignore_suspend_)
       return configured_ && free_slot() >= 0;
-    return configured_ && !suspended_ && need_frame_ && free_slot() >= 0;
+    return configured_ && !suspended_ && free_slot() >= 0 &&
+           (need_frame_ || stalled_wait_ns() == 0);
+  }
+  std::uint64_t ready_in_ns() const noexcept override {
+    if (!configured_ || suspended_ || need_frame_)
+      return 0;
+    const std::uint64_t wait = stalled_wait_ns();
+    return wait == UINT64_MAX ? 0 : wait;
+  }
+  // A frame the producer's swapchain presents carries the frame callback (see
+  // arm_external). Where a frame was dropped, the callback rides a commit of
+  // ours with no buffer, which a compositor need not repaint for: Weston 15
+  // does not, and the callback then comes only when something else repaints.
+  // So a tick asked for that way is taken after kTickMs without the callback.
+  // The time left of it, 0 once taken; UINT64_MAX where no such tick waits.
+  std::uint64_t stalled_wait_ns() const noexcept {
+    if (bufferless_tick_ns_ == 0)
+      return UINT64_MAX;
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const std::uint64_t now =
+        static_cast<std::uint64_t>(ts.tv_sec) * 1'000'000'000ull +
+        static_cast<std::uint64_t>(ts.tv_nsec);
+    const std::uint64_t due =
+        bufferless_tick_ns_ +
+        static_cast<std::uint64_t>(kTickMs) * 1'000'000ull;
+    return now >= due ? 0 : due - now;
   }
   int next_buffer() const noexcept override { return free_slot(); }
   std::uint32_t free_mask() const noexcept override {
@@ -1504,6 +1530,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
              "EGL window)",
              width, height);
     external_ = true;
+    bufferless_tick_ns_ = 0;
     if (ext_armed_) {
       // The callback and the feedback went with the producer's commit; this
       // one only applies the geometry.
@@ -1520,6 +1547,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   void arm_external() noexcept override {
     if (closed_ || !configured_)
       return;
+    bufferless_tick_ns_ = 0;
     if (wl_proxy* raw =
             wl::construct<wl_callback_traits, wl_surface_traits::Op::Frame>(
                 *surface_.Get()))
@@ -1558,6 +1586,12 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     if (external_) {  // the swapchain owns the buffers: nothing to re-attach
       if (closed_ || !configured_)
         return false;
+      // The tick goes with a commit that has no buffer (see stalled_wait_ns).
+      timespec ts{};
+      clock_gettime(CLOCK_MONOTONIC, &ts);
+      bufferless_tick_ns_ =
+          static_cast<std::uint64_t>(ts.tv_sec) * 1'000'000'000ull +
+          static_cast<std::uint64_t>(ts.tv_nsec);
       if (ext_armed_ && !need_frame_) {
         // A callback is already asked for, for the producer's coming commit.
         // Commit it now as well, for where that frame is not presented.
@@ -2616,6 +2650,9 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       -1;  // slot of the last submitted frame (re-attached by keepalive)
   bool external_ = false;   // frames come from the producer's swapchain
   bool ext_armed_ = false;  // arm_external() asked; submit_external() pending
+  // When keepalive() last asked for a tick on a commit with no buffer (see
+  // stalled_wait_ns); 0 when none waits.
+  std::uint64_t bufferless_tick_ns_ = 0;
 
   std::string title_, app_id_;
   std::vector<std::uint64_t>
