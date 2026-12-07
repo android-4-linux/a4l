@@ -797,6 +797,16 @@ if py3.found() and have_gl and have_ffmpeg
       depends : [acl_exe],
       timeout : 300,
     )
+    # A JPEG encoded and decoded at full size, 1/2 and 1/4: the graphics library's libjpeg
+    # calls must reach the AOSP libjpeg it was built for, not the host's that a4l loads too.
+    # Starts a headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'jpeg-sampled',
+      py3,
+      args : [files('run_jpeg_sampled_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+    )
     # A view's ViewTreeObserver listeners (global layout, pre-draw, draw), for an Activity
     # started from another's onCreate whose view registers before it is in a window. Starts a
     # headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.

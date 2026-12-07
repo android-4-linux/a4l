@@ -56,10 +56,14 @@ cc_library_shared {
         "libandroidfw",  // host: static-only (android::Asset / Res_png_9patch for ImageDecoder)
         "libutils",      // transitive: String8/String16/utf8_to_utf16/SortedVector
         "libziparchive", // transitive: libandroidfw zip access
+        // libjpeg is linked in (and bound to it by -Bsymbolic, below): a4l loads the host's
+        // libjpeg.so.62 too (libcamera -> libyuv), and with AOSP's shared libjpeg every
+        // jpeg_* call went to the host's, which Skia's decoder, built for AOSP's jpeglib.h,
+        // crashed on.
+        "libjpeg",
     ],
     shared_libs: [
         "libpng",
-        "libjpeg",
         "libz",
         "libexpat",
         "libft2",
@@ -94,5 +98,7 @@ cc_library_shared {
     // acl_graphics_gpu_render) stay dlsym-visible.
     ldflags: [
         "-Wl,-Bsymbolic",
+        // The static libjpeg's symbols stay inside: nothing else binds to this copy.
+        "-Wl,--exclude-libs,libjpeg.a",
     ],
 }
