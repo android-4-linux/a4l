@@ -52,3 +52,65 @@ TEST_CASE("a config request that needs no change gives nothing to retry",
   CHECK(egl_surface_type_swapped(endless.data(), kEglPbufferBit, kEglWindowBit)
             .empty());
 }
+
+TEST_CASE("an ES 1 config request becomes an ES 2 config request",
+          "[gfx][egl]") {
+  using acl::gfx::egl_renderable_es1_as_es2;
+  using acl::gfx::kEglOpenGlEs2Bit;
+  using acl::gfx::kEglOpenGlEsBit;
+  using acl::gfx::kEglRenderableType;
+  constexpr int kRedSize = 0x3024;
+  constexpr int kEs3Bit = 0x0040;
+  // No type named is ES 1 by default: the type is added.
+  const int sizes[] = {kRedSize, 8, kEglNone};
+  CHECK(egl_renderable_es1_as_es2(sizes) ==
+        std::vector<int>{kRedSize, 8, kEglRenderableType, kEglOpenGlEs2Bit,
+                         kEglNone});
+  CHECK(egl_renderable_es1_as_es2(nullptr) ==
+        std::vector<int>{kEglRenderableType, kEglOpenGlEs2Bit, kEglNone});
+  // ES 1 named, alone or with another bit, which is kept.
+  const int es1[] = {kEglRenderableType, kEglOpenGlEsBit, kRedSize, 8,
+                     kEglNone};
+  CHECK(egl_renderable_es1_as_es2(es1) ==
+        std::vector<int>{kEglRenderableType, kEglOpenGlEs2Bit, kRedSize, 8,
+                         kEglNone});
+  const int es13[] = {kEglRenderableType, kEglOpenGlEsBit | kEs3Bit, kEglNone};
+  CHECK(egl_renderable_es1_as_es2(es13) ==
+        std::vector<int>{kEglRenderableType, kEglOpenGlEs2Bit | kEs3Bit,
+                         kEglNone});
+  // A type without ES 1 is left as asked.
+  const int es2[] = {kEglRenderableType, kEglOpenGlEs2Bit, kEglNone};
+  CHECK(egl_renderable_es1_as_es2(es2).empty());
+  // Not a list: no terminator within a list's length.
+  const std::vector<int> endless(400, kRedSize);
+  CHECK(egl_renderable_es1_as_es2(endless.data()).empty());
+}
+
+TEST_CASE("a multisample request is lowered to what the GPU has",
+          "[gfx][egl]") {
+  using acl::gfx::egl_samples_asked;
+  using acl::gfx::egl_samples_lowered;
+  using acl::gfx::kEglSampleBuffers;
+  using acl::gfx::kEglSamples;
+  constexpr int kRedSize = 0x3024;
+  const int eight[] = {kRedSize,    8, kEglSampleBuffers, 1,
+                       kEglSamples, 8, kEglNone};
+  CHECK(egl_samples_asked(eight) == 8);
+  CHECK(egl_samples_lowered(eight, 4) ==
+        std::vector<int>{kRedSize, 8, kEglSampleBuffers, 1, kEglSamples, 4,
+                         kEglNone});
+  // Below two samples there is no multisample buffer to ask for.
+  CHECK(egl_samples_lowered(eight, 1) ==
+        std::vector<int>{kRedSize, 8, kEglSampleBuffers, 0, kEglSamples, 0,
+                         kEglNone});
+  // Not asking for more than is offered: left as asked.
+  CHECK(egl_samples_lowered(eight, 8).empty());
+  const int none[] = {kRedSize, 8, kEglNone};
+  CHECK(egl_samples_asked(none) == 0);
+  CHECK(egl_samples_lowered(none, 4).empty());
+  CHECK(egl_samples_asked(nullptr) == 0);
+  CHECK(egl_samples_lowered(nullptr, 4).empty());
+  // Not a list: no terminator within a list's length.
+  const std::vector<int> endless(400, kRedSize);
+  CHECK(egl_samples_lowered(endless.data(), 4).empty());
+}

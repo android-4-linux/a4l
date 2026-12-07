@@ -230,8 +230,9 @@ jboolean _eglGetConfigs(JNIEnv* e,
   if (num_config != nullptr)
     e->SetIntArrayRegion(num_config, 0, 1, &num);
   if (ok && configs != nullptr) {
-    order_window_configs(get_display(e, display), native.data(),
-                         num < want ? num : want);
+    // eglGetConfigs lists them all: ordered, none dropped.
+    (void)order_window_configs(get_display(e, display), native.data(),
+                               num < want ? num : want);
     for (jint i = 0; i < num && i < want; ++i) {
       jobject o = e->NewObject(g_config_class, g_config_ctor,
                                reinterpret_cast<jlong>(native[i]));
@@ -537,33 +538,90 @@ EGLBoolean egl_app_choose_config(EGLDisplay display,
   const EGLint ask = want > 0 ? std::max<EGLint>(want, kAskAtLeast) : 0;
   std::vector<EGLConfig> native(static_cast<std::size_t>(ask));
   EGLint num = 0;
-  EGLBoolean ok = eglChooseConfig(display, attribs,
-                                  ask > 0 ? native.data() : nullptr, ask, &num);
-  // An engine that renders offscreen first (Godot's, which Waze draws its map
-  // with) asks for a pbuffer config. On Android one config serves a window
-  // and a pbuffer; Mesa's gbm platform has window configs only. Where nothing
-  // matched and a pbuffer was asked for, ask again for a window config: the
-  // pbuffer the app goes on to make is an offscreen window (see
-  // egl_app_create_pbuffer).
-  if (ok == EGL_TRUE && num == 0 && attribs != nullptr &&
-      g_hooks.create_offscreen_surface != nullptr) {
-    const std::vector<int> retry =
-        egl_surface_type_swapped(attribs, EGL_PBUFFER_BIT, EGL_WINDOW_BIT);
-    if (!retry.empty()) {
-      ok = eglChooseConfig(display, retry.data(),
-                           ask > 0 ? native.data() : nullptr, ask, &num);
+  // Asks Mesa once; where nothing matches and a pbuffer was asked for, asks
+  // again for a window config. An engine that renders offscreen first
+  // (Godot's, which Waze draws its map with) asks for a pbuffer config. On
+  // Android one config serves a window and a pbuffer; Mesa's gbm platform has
+  // window configs only. The pbuffer the app goes on to make is an offscreen
+  // window (see egl_app_create_pbuffer).
+  const auto choose = [&](const EGLint* list) {
+    EGLBoolean chosen = eglChooseConfig(
+        display, list, ask > 0 ? native.data() : nullptr, ask, &num);
+    if (chosen == EGL_TRUE && num == 0 && list != nullptr &&
+        g_hooks.create_offscreen_surface != nullptr) {
+      const std::vector<int> retry =
+          egl_surface_type_swapped(list, EGL_PBUFFER_BIT, EGL_WINDOW_BIT);
+      if (!retry.empty()) {
+        chosen = eglChooseConfig(display, retry.data(),
+                                 ask > 0 ? native.data() : nullptr, ask, &num);
+        static std::once_flag logged;
+        if (chosen == EGL_TRUE && num > 0) {
+          std::call_once(logged, [] {
+            log::i(kTag,
+                   "eglChooseConfig: no pbuffer configs on this display; "
+                   "answering with a window config");
+          });
+        }
+      }
+    }
+    return chosen;
+  };
+  EGLBoolean ok = choose(attribs);
+  // An ES 1 config, asked for by name or by naming no type, where this Mesa
+  // has none: every Android config renders ES 1, so the app is answered with
+  // an ES 2 config (see egl_renderable_es1_as_es2).
+  if (ok == EGL_TRUE && num == 0) {
+    const std::vector<int> es2 = egl_renderable_es1_as_es2(attribs);
+    if (!es2.empty()) {
+      ok = choose(es2.data());
       static std::once_flag logged;
       if (ok == EGL_TRUE && num > 0) {
         std::call_once(logged, [] {
           log::i(kTag,
-                 "eglChooseConfig: no pbuffer configs on this display; "
-                 "answering with a window config");
+                 "eglChooseConfig: no OpenGL ES 1 configs on this display; "
+                 "answering with an ES 2 config");
         });
       }
     }
   }
+  // More samples a pixel than this GPU has a config for: answered with the
+  // most it has, down to none (see egl_samples_lowered).
+  if (ok == EGL_TRUE && num == 0) {
+    const int asked = egl_samples_asked(attribs);
+    for (int samples = asked / 2; asked > 1 && num == 0; samples /= 2) {
+      const std::vector<int> fewer = egl_samples_lowered(attribs, samples);
+      if (fewer.empty())
+        break;
+      ok = choose(fewer.data());
+      if (ok != EGL_TRUE)
+        break;
+      if (num > 0) {
+        static std::once_flag logged;
+        std::call_once(logged, [&] {
+          log::i(kTag,
+                 "eglChooseConfig: no config with {} samples on this display; "
+                 "answering with {}",
+                 asked, samples < 2 ? 0 : samples);
+        });
+      }
+      if (samples < 2)
+        break;
+    }
+  }
+  if (ok != EGL_TRUE || num == 0) {
+    // Said once, with what was asked: an app that finds no config stops there.
+    static std::once_flag logged;
+    std::call_once(logged, [&] {
+      std::string asked;
+      for (const EGLint* a = attribs; a != nullptr && a[0] != EGL_NONE; a += 2)
+        asked += fmt::format(" {:#x}={:#x}", a[0], a[1]);
+      log::w(kTag, "eglChooseConfig: {} (error {:#x}) for{}",
+             ok == EGL_TRUE ? "no config matches" : "failed", eglGetError(),
+             asked);
+    });
+  }
   if (ok == EGL_TRUE && want > 0) {
-    order_window_configs(display, native.data(), std::min(num, ask));
+    num = order_window_configs(display, native.data(), std::min(num, ask));
     num = std::min<EGLint>(num, want);  // what the app is handed
     std::copy_n(native.begin(), num, out);
   }

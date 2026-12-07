@@ -9573,7 +9573,7 @@ class ArtVm final : public JniVm {
       gl_plane_surface_destroyed(egl_surface);
     };
     nhooks.order_configs = [](void*, void* dpy, void** configs, int count) {
-      gfx::order_window_configs(dpy, configs, count);
+      return gfx::order_window_configs(dpy, configs, count);
     };
     nhooks.create_offscreen_surface = [](void*, void* cfg, int w,
                                          int h) -> void* {

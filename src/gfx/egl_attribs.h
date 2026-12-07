@@ -46,6 +46,87 @@ inline std::vector<int> egl_surface_type_swapped(const int* attribs,
   return out;
 }
 
+inline constexpr int kEglRenderableType = 0x3040;
+inline constexpr int kEglOpenGlEsBit = 0x0001;
+inline constexpr int kEglOpenGlEs2Bit = 0x0004;
+
+// A copy of the config attribute list `attribs` that asks for an OpenGL ES 2
+// config where the list asks for an OpenGL ES 1 one, which is also what a list
+// that names no EGL_RENDERABLE_TYPE asks for. Every Android config renders
+// ES 1, so an app may choose its config before it says which version it
+// wants (GLSurfaceView.setEGLConfigChooser before setEGLContextClientVersion);
+// a Mesa built without ES 1 has no such config. A null list is the default
+// list. Empty when the list names a type without the ES 1 bit, or is longer
+// than a config attribute list can be.
+inline std::vector<int> egl_renderable_es1_as_es2(const int* attribs) {
+  constexpr std::size_t kMaxPairs = 64;
+  std::vector<int> out;
+  bool named = false;
+  for (const int* p = attribs; p != nullptr && *p != kEglNone; p += 2) {
+    if (out.size() >= 2 * kMaxPairs)
+      return {};  // not an attribute list
+    int value = p[1];
+    if (p[0] == kEglRenderableType) {
+      if ((value & kEglOpenGlEsBit) == 0)
+        return {};
+      value = (value & ~kEglOpenGlEsBit) | kEglOpenGlEs2Bit;
+      named = true;
+    }
+    out.push_back(p[0]);
+    out.push_back(value);
+  }
+  if (!named) {
+    out.push_back(kEglRenderableType);
+    out.push_back(kEglOpenGlEs2Bit);
+  }
+  out.push_back(kEglNone);
+  return out;
+}
+
+inline constexpr int kEglSampleBuffers = 0x3032;
+inline constexpr int kEglSamples = 0x3031;
+
+// The EGL_SAMPLES a config attribute list asks for, or 0.
+inline int egl_samples_asked(const int* attribs) {
+  constexpr std::size_t kMaxPairs = 64;
+  std::size_t pairs = 0;
+  for (const int* p = attribs; p != nullptr && *p != kEglNone; p += 2) {
+    if (++pairs > kMaxPairs)
+      return 0;
+    if (p[0] == kEglSamples)
+      return p[1] > 0 ? p[1] : 0;
+  }
+  return 0;
+}
+
+// A copy of the config attribute list `attribs` that asks for `samples`
+// samples a pixel where it asks for more, and for no multisample buffer at
+// all when `samples` is below 2. For a GPU that multisamples less than an app
+// asks: an engine that asks for 8 samples and is offered no config does not
+// start, where with 4 it draws. Empty when the list does not ask for more
+// than `samples`, or is longer than a config attribute list can be.
+inline std::vector<int> egl_samples_lowered(const int* attribs, int samples) {
+  constexpr std::size_t kMaxPairs = 64;
+  if (samples < 2)
+    samples = 0;
+  if (egl_samples_asked(attribs) <= samples)
+    return {};
+  std::vector<int> out;
+  for (const int* p = attribs; *p != kEglNone; p += 2) {
+    if (out.size() >= 2 * kMaxPairs)
+      return {};  // not an attribute list
+    int value = p[1];
+    if (p[0] == kEglSamples)
+      value = samples;
+    else if (p[0] == kEglSampleBuffers && samples == 0)
+      value = 0;
+    out.push_back(p[0]);
+    out.push_back(value);
+  }
+  out.push_back(kEglNone);
+  return out;
+}
+
 }  // namespace acl::gfx
 
 #endif  // ACL_GFX_EGL_ATTRIBS_H
