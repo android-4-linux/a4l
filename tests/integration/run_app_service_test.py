@@ -108,6 +108,7 @@ CHECKS = [
     " scheme=.Main$Linked/true undeclared=0 other=0",
     "SERVICE: settings android_id=16 stable=true",
     "SERVICE: settings location_mode=3 enabled=true",
+    "SERVICE: settings screen_brightness in range=true mode=0",
     "SERVICE: job network=true/false specifier=null scheduled=1",
     "SERVICE: artwork shared=3x2/ff336699/false parcel=3x2/ff336699 next=77 views=true"
     " notification=true sdk=24/33",

@@ -25,6 +25,21 @@ public final class PowerBridge {
     private static native int[] nSnapshot();
     private static native long nAcquireWakeLock(int flags, String tag);
     private static native void nReleaseWakeLock(long cookie);
+    private static native int nScreenBrightness();
+    private static native boolean nSetScreenBrightness(int value);
+
+    /**
+     * The screen's brightness on Android's 0-255 scale, from the host's backlight; -1 where
+     * it has none (an external monitor), or the natives are absent.
+     */
+    public static int screenBrightness() {
+        try { return nScreenBrightness(); } catch (Throwable t) { return -1; }
+    }
+
+    /** Set it, through logind. False where there is no backlight, or it was not set. */
+    public static boolean setScreenBrightness(int value) {
+        try { return nSetScreenBrightness(value); } catch (Throwable t) { return false; }
+    }
 
     private static int[] snapshot() {
         try {

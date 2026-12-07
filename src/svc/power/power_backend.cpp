@@ -7,6 +7,7 @@
 // (thermal_zone*/temp, trip_point_*). sdbus-cpp usage after
 // jwinarske/sdbus-cpp-examples (Apache-2.0). No GPL-3.0 sources.
 #include "svc/power/power_backend.h"
+#include "svc/power/backlight.h"
 
 #include "acl_config.h"
 #include "log/log.h"
@@ -113,6 +114,20 @@ int thermal_status_from_sysfs() {
     return kThermalCritical;
   return kThermalEmergency;
 }
+
+}  // namespace
+
+int IPowerBackend::screen_brightness() const {
+  const std::optional<Backlight> b = find_backlight();
+  return b ? read_backlight(*b) : -1;
+}
+
+bool IPowerBackend::set_screen_brightness(int value) {
+  const std::optional<Backlight> b = find_backlight();
+  return b && write_backlight(*b, value);
+}
+
+namespace {
 
 // ── Null backend
 // ──────────────────────────────────────────────────────────────── No session
@@ -279,6 +294,35 @@ class LogindBackend : public IPowerBackend {
       log::w(kTag, "logind Inhibit failed ({}); wake lock '{}' not backed",
              e.getMessage(), tag);
       return 0;
+    }
+  }
+
+  // logind sets a backlight for the user of a session on a seat
+  // (Session.SetBrightness), where writing its file would need root or the
+  // file's group. A session with no seat (one over ssh) is refused; the file
+  // is written then, where the user may.
+  bool set_screen_brightness(int value) override {
+    const std::optional<Backlight> b = find_backlight();
+    if (!b)
+      return false;
+    try {
+      session_->callMethod("SetBrightness")
+          .onInterface(sdbus::InterfaceName{"org.freedesktop.login1.Session"})
+          .withArguments(
+              std::string{"backlight"}, b->name,
+              static_cast<std::uint32_t>(android_to_backlight(value, b->max)));
+      return true;
+    } catch (const sdbus::Error& e) {
+      if (write_backlight(*b, value))
+        return true;
+      static std::once_flag said;
+      std::call_once(said, [&] {
+        log::w(kTag,
+               "backlight {} not set: logind refused ({}), and its file is "
+               "not writable",
+               b->name, e.getMessage());
+      });
+      return false;
     }
   }
 

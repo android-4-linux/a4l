@@ -3765,13 +3765,17 @@ public final class HostBootstrap {
             if ("settings".equals(authority)) return settingsProvider();
             return stubProvider();
         }
-        // The settings provider, answering two keys. Settings.Secure.ANDROID_ID: Android always
+        // The settings provider, answering four keys. Settings.Secure.ANDROID_ID: Android always
         // has a value there and apps hash it unchecked (Firebase Performance does).
         // Settings.Secure.LOCATION_MODE: on (LOCATION_MODE_ON) when the host has a location
         // source, which is what LocationManager.isLocationEnabled answers, and off without
         // one. An app reads it in place of asking the LocationManager (Sonos's setup does), and
-        // takes a setting that is not there to mean location is off. Every other setting stays
-        // unset, so its reader takes the default.
+        // takes a setting that is not there to mean location is off.
+        // Settings.System.SCREEN_BRIGHTNESS: the host backlight's level, or AOSP's default
+        // where it has none; Android always has a value, and an app reading it with getInt and
+        // no default fails without one. Writing it sets the backlight. SCREEN_BRIGHTNESS_MODE:
+        // manual, as there is no automatic brightness. Every other setting stays unset, so its
+        // reader takes the default.
         private static android.content.IContentProvider sSettings;
         private static synchronized android.content.IContentProvider settingsProvider() {
             if (sSettings == null) {
@@ -3779,6 +3783,23 @@ public final class HostBootstrap {
                 sSettings = (android.content.IContentProvider) java.lang.reflect.Proxy.newProxyInstance(
                         iface.getClassLoader(), new Class<?>[]{iface}, (p, method, a) -> {
                             // call(AttributionSource, authority, method, arg, extras)
+                            if ("call".equals(method.getName()) && a != null && a.length == 5
+                                    && "GET_system".equals(a[2])) {
+                                return systemSetting((String) a[3]);
+                            }
+                            if ("call".equals(method.getName()) && a != null && a.length == 5
+                                    && "PUT_system".equals(a[2])
+                                    && android.provider.Settings.System.SCREEN_BRIGHTNESS
+                                            .equals(a[3])
+                                    && a[4] instanceof android.os.Bundle) {
+                                try {
+                                    PowerBridge.setScreenBrightness(Integer.parseInt(
+                                            ((android.os.Bundle) a[4]).getString("value")));
+                                } catch (NumberFormatException e) {
+                                    // Not a number: not set, as Android would not set it.
+                                }
+                                return null;
+                            }
                             if ("call".equals(method.getName()) && a != null && a.length == 5
                                     && "GET_secure".equals(a[2])) {
                                 String value = null;
@@ -3799,6 +3820,20 @@ public final class HostBootstrap {
                         });
             }
             return sSettings;
+        }
+        private static android.os.Bundle systemSetting(String name) {
+            String value = null;
+            if (android.provider.Settings.System.SCREEN_BRIGHTNESS.equals(name)) {
+                final int level = PowerBridge.screenBrightness();
+                value = String.valueOf(level >= 0 ? level : 102);  // AOSP's default
+            } else if (android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE.equals(name)) {
+                value = String.valueOf(
+                        android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+            }
+            if (value == null) return null;
+            final android.os.Bundle b = new android.os.Bundle();
+            b.putString("value", value);
+            return b;
         }
         @Override protected android.content.IContentProvider acquireProvider(
                 android.content.Context c, String name) { return resolve(name); }
