@@ -22,6 +22,7 @@ unit_test_sources = files(
   'thread_pointer_test.cpp',
   'bitmap_pixels_test.cpp',
   'egl_attribs_test.cpp',
+  'rs_blur_test.cpp',
   'backlight_test.cpp',
   'gpsd_tpv_test.cpp',
   'wired_as_wifi_test.cpp',

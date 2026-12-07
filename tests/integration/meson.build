@@ -787,6 +787,16 @@ if py3.found() and have_gl and have_ffmpeg
       depends : [acl_exe],
       timeout : 300,
     )
+    # RenderScript's ScriptIntrinsicBlur on a4l's own natives (#162): ARGB_8888 and ALPHA_8
+    # bitmaps, copied and shared allocations, and another intrinsic refused. Starts a
+    # headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'renderscript-blur',
+      py3,
+      args : [files('run_renderscript_blur_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+    )
     # A view's ViewTreeObserver listeners (global layout, pre-draw, draw), for an Activity
     # started from another's onCreate whose view registers before it is in a window. Starts a
     # headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.

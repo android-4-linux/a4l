@@ -3969,6 +3969,14 @@ public final class HostBootstrap {
             String frameworkResPath, String pkg) throws Exception {
         android.content.Context base = newAppContext(apkPath, frameworkResPath, pkg);
         useCacheDirForTemp(base);
+        // RenderScript asks for the code cache directory Android's ActivityThread gives it as
+        // the app starts, and RenderScript.create throws without one.
+        try {
+            android.renderscript.RenderScriptCacheDir.setupDiskCache(base.getCodeCacheDir());
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: RenderScript cache directory not set ("
+                    + t + ")");
+        }
         // Construct the app's Application, falling back to a bare Application if the declared
         // class can't be instantiated — so getApplication() is ALWAYS a real object.
         android.app.Application app = null;
