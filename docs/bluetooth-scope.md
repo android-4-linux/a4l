@@ -78,7 +78,9 @@ app → android.bluetooth.BluetoothAdapter (clean-room, boot classpath)
 | `getAddress()` / `getName()`          | `Address` / `Alias`(or `Name`)                              |
 | `getBondState()`                      | `Paired`/`Bonded`                                           |
 | `getBluetoothClass()`                 | `Class` (u) → `BluetoothClass`                              |
-| connection / UUIDs                    | `Connected`, `UUIDs`                                        |
+| connection                            | `Connected`                                                 |
+| `getUuids()`                          | `UUIDs` (null where the daemon has none)                    |
+| `fetchUuidsWithSdp()`                 | `ACTION_UUID` with `UUIDs` as held: no call starts SDP      |
 | `createBond()` / `connect()`          | `Pair()` / `Connect()`                                      |
 
 ## a2dp.Vol specifics (the harder half)

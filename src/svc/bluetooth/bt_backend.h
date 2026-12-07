@@ -296,6 +296,13 @@ class IBtBackend {
   virtual int device_rssi(const std::string& /*address*/) { return 127; }
   // Android's BluetoothDevice type: 0 unknown, 1 classic, 2 LE, 3 dual.
   virtual int device_type(const std::string& /*address*/) { return 0; }
+  // The service UUIDs BlueZ holds for the device (its UUIDs property), into
+  // `out`. False where the daemon does not know the device or has no UUIDs for
+  // it, which Android answers with null.
+  virtual bool device_uuids(const std::string& /*address*/,
+                            std::vector<std::string>* /*out*/) {
+    return false;
+  }
 };
 
 // Probe the system bus and construct the backend that owns it: BlueZ when

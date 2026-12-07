@@ -143,6 +143,19 @@ public class Main extends Activity {
                 fail("scan", "address");
             } else {
                 ok("scan");
+                // The service UUIDs the daemon holds for the device, and none for a device
+                // it does not know.
+                android.os.ParcelUuid[] uuids = result.getDevice().getUuids();
+                BluetoothDevice stranger = BluetoothAdapter.getDefaultAdapter()
+                        .getRemoteDevice("00:00:00:00:00:01");
+                if (uuids == null || uuids.length != 1
+                        || !BATTERY.equals(uuids[0].getUuid())) {
+                    fail("uuids", "got " + java.util.Arrays.toString(uuids));
+                } else if (stranger.getUuids() != null) {
+                    fail("uuids", "an unknown device has UUIDs");
+                } else if (!result.getDevice().fetchUuidsWithSdp()) {
+                    fail("uuids", "fetchUuidsWithSdp refused");
+                }
                 BluetoothGatt g = result.getDevice().connectGatt(Main.this, false, gatt);
                 // Asked before the link is up: taken, as Android takes it.
                 if (g.readRemoteRssi()) ok("rssi");
@@ -382,6 +395,23 @@ public class Main extends Activity {
         super.onCreate(state);
         manager = (BluetoothManager) getSystemService("bluetooth");
         BluetoothAdapter adapter = manager != null ? manager.getAdapter() : null;
+        // fetchUuidsWithSdp's answer.
+        registerReceiver(new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c,
+                    android.content.Intent intent) {
+                BluetoothDevice d = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                android.os.Parcelable[] u =
+                        intent.getParcelableArrayExtra(BluetoothDevice.EXTRA_UUID);
+                if (d == null || !"AA:BB:CC:00:11:22".equals(d.getAddress())) {
+                    fail("uuids", "broadcast for device " + d);
+                } else if (u == null || u.length != 1
+                        || !BATTERY.equals(((android.os.ParcelUuid) u[0]).getUuid())) {
+                    fail("uuids", "broadcast " + java.util.Arrays.toString(u));
+                } else {
+                    ok("uuids");
+                }
+            }
+        }, new android.content.IntentFilter(BluetoothDevice.ACTION_UUID));
         // The device's first appearance is also broadcast, as a classic discovery's is.
         registerReceiver(new android.content.BroadcastReceiver() {
             @Override public void onReceive(android.content.Context c,

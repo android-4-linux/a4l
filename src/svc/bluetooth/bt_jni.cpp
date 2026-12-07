@@ -744,6 +744,28 @@ jint JNICALL n_gatt_mtu(JNIEnv* env, jclass, jstring addr) {
   IBtBackend* b = backend().get();
   return b != nullptr ? b->gatt_mtu(utf(env, addr)) : 0;
 }
+jobjectArray JNICALL n_device_uuids(JNIEnv* env, jclass, jstring addr) {
+  IBtBackend* b = backend().get();
+  std::vector<std::string> uuids;
+  if (b == nullptr || !b->device_uuids(utf(env, addr), &uuids))
+    return nullptr;
+  jclass string_class = env->FindClass("java/lang/String");
+  if (string_class == nullptr)
+    return nullptr;
+  jobjectArray a = env->NewObjectArray(static_cast<jsize>(uuids.size()),
+                                       string_class, nullptr);
+  env->DeleteLocalRef(string_class);
+  if (a == nullptr)
+    return nullptr;
+  for (jsize i = 0; i < static_cast<jsize>(uuids.size()); ++i) {
+    jstring s = env->NewStringUTF(uuids[static_cast<std::size_t>(i)].c_str());
+    if (s == nullptr)
+      return nullptr;
+    env->SetObjectArrayElement(a, i, s);
+    env->DeleteLocalRef(s);
+  }
+  return a;
+}
 jint JNICALL n_device_type(JNIEnv* env, jclass, jstring addr) {
   IBtBackend* b = backend().get();
   return b != nullptr ? b->device_type(utf(env, addr)) : 0;
@@ -861,6 +883,9 @@ void register_bt_natives(JNIEnv* env) {
       {const_cast<char*>("nDeviceRssi"),
        const_cast<char*>("(Ljava/lang/String;)I"),
        reinterpret_cast<void*>(&n_device_rssi)},
+      {const_cast<char*>("nDeviceUuids"),
+       const_cast<char*>("(Ljava/lang/String;)[Ljava/lang/String;"),
+       reinterpret_cast<void*>(&n_device_uuids)},
       {const_cast<char*>("nDeviceType"),
        const_cast<char*>("(Ljava/lang/String;)I"),
        reinterpret_cast<void*>(&n_device_type)},

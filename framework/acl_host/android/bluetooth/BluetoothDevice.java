@@ -31,6 +31,8 @@ public final class BluetoothDevice implements android.os.Parcelable {
     public static final int ADDRESS_TYPE_UNKNOWN = 0xFFFF;
 
     public static final String ACTION_FOUND = "android.bluetooth.device.action.FOUND";
+    public static final String ACTION_UUID = "android.bluetooth.device.action.UUID";
+    public static final String EXTRA_UUID = "android.bluetooth.device.extra.UUID";
     public static final String ACTION_BOND_STATE_CHANGED = "android.bluetooth.device.action.BOND_STATE_CHANGED";
     public static final String ACTION_ACL_CONNECTED = "android.bluetooth.device.action.ACL_CONNECTED";
     public static final String ACTION_ACL_DISCONNECTED = "android.bluetooth.device.action.ACL_DISCONNECTED";
@@ -59,8 +61,30 @@ public final class BluetoothDevice implements android.os.Parcelable {
         return new BluetoothClass(org.acl.internal.BluetoothBridge.deviceClass(mAddress));
     }
 
-    public android.os.ParcelUuid[] getUuids() { return null; }
-    public boolean fetchUuidsWithSdp() { return false; }
+    // The service UUIDs the host's Bluetooth daemon holds for the device: those it found by
+    // SDP or GATT discovery on a link, and those the device advertised. Null where it holds
+    // none, as on Android.
+    public android.os.ParcelUuid[] getUuids() {
+        final String[] found = org.acl.internal.BluetoothBridge.deviceUuids(mAddress);
+        if (found == null) return null;
+        final java.util.List<android.os.ParcelUuid> uuids = new java.util.ArrayList<>();
+        for (String u : found) {
+            try {
+                uuids.add(android.os.ParcelUuid.fromString(u));
+            } catch (IllegalArgumentException e) {
+                // Not a UUID: left out.
+            }
+        }
+        return uuids.toArray(new android.os.ParcelUuid[0]);
+    }
+    // Android runs a service discovery and broadcasts ACTION_UUID with what it found, or with
+    // the UUIDs it holds where discovery fails. The daemon discovers services itself when a
+    // link comes up and has no call to ask for it otherwise, so the UUIDs it holds now are
+    // broadcast.
+    public boolean fetchUuidsWithSdp() {
+        org.acl.internal.BluetoothBridge.uuidsFound(this, getUuids());
+        return true;
+    }
     // Pair with the device, through the host's Bluetooth daemon. What the user has to confirm
     // or type is asked by a4l, in a dialog of its own, as Android asks in the system's. The
     // outcome arrives as ACTION_BOND_STATE_CHANGED.

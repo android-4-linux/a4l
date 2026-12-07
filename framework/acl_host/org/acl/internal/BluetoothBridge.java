@@ -200,6 +200,7 @@ public final class BluetoothBridge {
     static native int nGattMtu(String address);
     static native int nDeviceRssi(String address);
     static native int nDeviceType(String address);
+    static native String[] nDeviceUuids(String address);
 
     /** Told of each advertisement while it is registered. On the event thread. */
     public interface ScanListener {
@@ -463,6 +464,20 @@ public final class BluetoothBridge {
     }
     public static int gattMtu(String address) {
         try { return nGattMtu(address); } catch (Throwable t) { return 0; }
+    }
+    /**
+     * The service UUIDs the daemon holds for the device, as strings, or null where it does
+     * not know the device or has none for it.
+     */
+    public static String[] deviceUuids(String address) {
+        try { return nDeviceUuids(address); } catch (Throwable t) { return null; }
+    }
+    /** ACTION_UUID for the device, with the UUIDs given (null for none), on the main thread. */
+    public static void uuidsFound(BluetoothDevice device, android.os.ParcelUuid[] uuids) {
+        final android.content.Intent i = new android.content.Intent(BluetoothDevice.ACTION_UUID);
+        i.putExtra(BluetoothDevice.EXTRA_DEVICE, device);
+        i.putExtra(BluetoothDevice.EXTRA_UUID, uuids);
+        mainHandler().post(new Runnable() { @Override public void run() { broadcast(i); } });
     }
     /** BluetoothDevice.DEVICE_TYPE_*: 0 for a device the daemon does not know. */
     public static int deviceType(String address) {

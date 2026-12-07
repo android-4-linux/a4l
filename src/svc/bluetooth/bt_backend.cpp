@@ -987,6 +987,24 @@ class BlueZBackend : public IBtBackend {
   // was seen over BR/EDR; a random address, or the flags or raw fields of an
   // advertisement, only when it was heard over LE. One with neither mark was
   // not found by inquiry, so it is taken as LE.
+  bool device_uuids(const std::string& address,
+                    std::vector<std::string>* out) override {
+    const std::string path = device_path(address);
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = device_props_.find(path);
+    if (it == device_props_.end())
+      return false;
+    auto u = it->second.find("UUIDs");
+    if (u == it->second.end())
+      return false;
+    try {
+      *out = u->second.get<std::vector<std::string>>();
+      return true;
+    } catch (...) {
+      return false;
+    }
+  }
+
   int device_type(const std::string& address) override {
     const std::string path = device_path(address);
     std::lock_guard<std::mutex> lk(mu_);
