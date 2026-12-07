@@ -4214,6 +4214,10 @@ asm(R"(
     .hidden acl_ndk_attach_thunk
     .type acl_ndk_attach_thunk,@function
 acl_ndk_attach_thunk:
+    // The trampoline calls this through a register: the landing pad for
+    // indirect branch tracking (CET IBT) where a4l is built with
+    // -fcf-protection and it is on. A no-op otherwise.
+    endbr64
     subq  $0xC8, %rsp
     movaps %xmm0, 0x00(%rsp)
     movaps %xmm1, 0x10(%rsp)
@@ -4561,6 +4565,12 @@ asm(R"(
     .hidden acl_ndk_downcall_common
     .type acl_ndk_downcall_common,%function
 acl_ndk_downcall_common:
+    // A landing pad: each native's stub reaches this with an indirect branch
+    // (br x16). Where a4l is built with -mbranch-protection (Yocto does) its
+    // text is mapped PROT_BTI, and a CPU with BTI (Armv8.5 and later) raises
+    // SIGILL at an indirect branch to anything else. hint #34 is bti c, written
+    // so that it assembles for any -march; it is a no-op where there is no BTI.
+    hint  #34
     // x17: the native. x0-x8, v0-v7 and the stack: its arguments.
     mrs   x9, tpidr_el0                    // glibc thread pointer
     adrp  x10, acl_ndk_tls_disp
