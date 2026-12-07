@@ -71,6 +71,7 @@
 #endif
 #endif
 
+#include "gfx/egl_attribs.h"
 #include "log/log.h"
 #include "ndk/thread_pointer.h"
 
@@ -2294,7 +2295,10 @@ unsigned int choose_ordered(void* dpy,
     return ok;
   if (found > kAsk)
     found = kAsk;
-  g_native_gl_hooks.order_configs(g_native_gl_hooks.user, dpy, many, found);
+  const int kept =
+      g_native_gl_hooks.order_configs(g_native_gl_hooks.user, dpy, many, found);
+  if (kept >= 0 && kept < found)
+    found = kept;
   const int given = found < config_size ? found : config_size;
   void** out = static_cast<void**>(configs);
   for (int i = 0; i < given; ++i)
@@ -2345,6 +2349,43 @@ unsigned int acl_native_egl_choose_config(void* dpy,
     ok = choose_ordered(dpy, copy, configs, config_size, &found);
     if (ok != 0u && found > 0)
       g_pbuffer_on_window.store(true, std::memory_order_relaxed);
+  }
+  // More samples a pixel than this GPU has a config for: answered with the
+  // most it has, down to none, as the Java EGL does (egl10_jni.cpp).
+  if (ok != 0u && found == 0) {
+    const int asked = gfx::egl_samples_asked(attribs);
+    for (int samples = asked / 2; asked > 1 && found == 0; samples /= 2) {
+      const std::vector<int> fewer = gfx::egl_samples_lowered(attribs, samples);
+      if (fewer.empty())
+        break;
+      ok = choose_ordered(dpy, fewer.data(), configs, config_size, &found);
+      if (ok == 0u)
+        break;
+      if (found > 0) {
+        static std::once_flag said;
+        std::call_once(said, [&] {
+          log::i("acl.ndk",
+                 "eglChooseConfig: no config with {} samples on this display; "
+                 "answering with {}",
+                 asked, samples < 2 ? 0 : samples);
+        });
+      }
+      if (samples < 2)
+        break;
+    }
+  }
+  if (ok == 0u || found == 0) {
+    // Said once, with what was asked: an engine that finds no config stops.
+    static std::once_flag logged;
+    std::call_once(logged, [&] {
+      std::string asked;
+      for (int i = 0;
+           attribs != nullptr && i < 2 * kMaxPairs && attribs[i] != kEglNone;
+           i += 2)
+        asked += fmt::format(" {:#x}={:#x}", attribs[i], attribs[i + 1]);
+      log::w("acl.ndk", "eglChooseConfig: {} for{}",
+             ok != 0u ? "no config matches" : "failed", asked);
+    });
   }
   if (num_config != nullptr)
     *num_config = found;

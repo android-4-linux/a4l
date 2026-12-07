@@ -879,21 +879,45 @@ class GbmGlDevice final : public GlDevice {
 }  // namespace
 
 // ── Factories (the single backend-selection point) ──────────────────────────
-void order_window_configs(void* egl_display, void** configs, int count) {
-  if (configs == nullptr || count < 2) {
-    return;
+namespace {
+// Whether `config`'s color buffer is one of the formats an Android window has.
+// A config whose sizes cannot be read is kept.
+bool android_color_format(EGLDisplay dpy, EGLConfig config) {
+  EGLint r = 0, g = 0, b = 0, a = 0;
+  if (eglGetConfigAttrib(dpy, config, EGL_RED_SIZE, &r) != EGL_TRUE ||
+      eglGetConfigAttrib(dpy, config, EGL_GREEN_SIZE, &g) != EGL_TRUE ||
+      eglGetConfigAttrib(dpy, config, EGL_BLUE_SIZE, &b) != EGL_TRUE ||
+      eglGetConfigAttrib(dpy, config, EGL_ALPHA_SIZE, &a) != EGL_TRUE)
+    return true;
+  return (r == 5 && g == 6 && b == 5 && a == 0) ||
+         (r == 8 && g == 8 && b == 8 && (a == 0 || a == 8)) ||
+         (r == 10 && g == 10 && b == 10 && (a == 0 || a == 2)) ||
+         (r == 16 && g == 16 && b == 16 && (a == 0 || a == 16));
+}
+}  // namespace
+
+int order_window_configs(void* egl_display, void** configs, int count) {
+  if (configs == nullptr || count < 1) {
+    return count < 0 ? 0 : count;
   }
+  const auto dpy = static_cast<EGLDisplay>(egl_display);
+  void** const kept =
+      std::stable_partition(configs, configs + count, [&](void* config) {
+        return android_color_format(dpy, static_cast<EGLConfig>(config));
+      });
+  if (kept != configs)
+    count = static_cast<int>(kept - configs);
   {
     const std::lock_guard<std::mutex> lock(g_gbm_displays_mutex);
     if (std::find(g_gbm_displays.begin(), g_gbm_displays.end(), egl_display) ==
         g_gbm_displays.end()) {
-      return;
+      return count;
     }
   }
   std::stable_partition(configs, configs + count, [&](void* config) {
-    return window_format(visual_of(static_cast<EGLDisplay>(egl_display),
-                                   static_cast<EGLConfig>(config)));
+    return window_format(visual_of(dpy, static_cast<EGLConfig>(config)));
   });
+  return count;
 }
 
 std::unique_ptr<GlDevice> GlDevice::CreateWayland(void* wl_display,

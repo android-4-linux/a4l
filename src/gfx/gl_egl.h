@@ -217,7 +217,15 @@ class GlDevice {
 // and with a driver that ties a config to one surface format (Qualcomm's) the
 // first is as likely one a4l cannot make a window for. Leaves `configs` as it
 // is for a display that is not a gbm device's. `configs` are EGLConfigs.
-void order_window_configs(void* egl_display, void** configs, int count);
+//
+// Before that it drops the configs whose color format no Android window has
+// (RGBA4444, RGBA5551 and the like, which Vivante's EGL lists): Android's are
+// RGB565, RGBX8888, RGBA8888, RGBA1010102 and RGBA16F. An engine that scores
+// the configs itself (SDL, asking for 3-3-2 bits) otherwise takes the
+// smallest, and a compositor need not show a buffer of that format: NXP's
+// Weston shows nothing for RGBA4444. Where that would drop every config they
+// are all kept. Returns how many configs are left, at the front of `configs`.
+int order_window_configs(void* egl_display, void** configs, int count);
 
 }  // namespace acl::gfx
 
