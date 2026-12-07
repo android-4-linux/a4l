@@ -468,8 +468,11 @@ public final class BluetoothGatt implements BluetoothProfile {
     public synchronized void abortReliableWrite() { mReliable = null; }
     @Deprecated public void abortReliableWrite(BluetoothDevice device) { abortReliableWrite(); }
 
+    // Android takes the request whenever the client is open, and answers only for a link
+    // that is up. An app may ask while its connection is still being made.
     public synchronized boolean readRemoteRssi() {
-        if (mState != BluetoothProfile.STATE_CONNECTED) return false;
+        if (mClosed) return false;
+        if (mState != BluetoothProfile.STATE_CONNECTED) return true;
         final int rssi = BluetoothBridge.deviceRssi(mDevice.getAddress());
         post(new Runnable() {
             @Override public void run() {

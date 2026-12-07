@@ -140,7 +140,10 @@ public class Main extends Activity {
                 fail("scan", "address");
             } else {
                 ok("scan");
-                result.getDevice().connectGatt(Main.this, false, gatt);
+                BluetoothGatt g = result.getDevice().connectGatt(Main.this, false, gatt);
+                // Asked before the link is up: taken, as Android takes it.
+                if (g.readRemoteRssi()) ok("rssi");
+                else fail("rssi", "refused while connecting");
             }
         }
         @Override public void onScanFailed(int errorCode) { fail("scan", "error " + errorCode); }
