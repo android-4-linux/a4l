@@ -84,6 +84,8 @@ public final class BluetoothGatt implements BluetoothProfile {
     private boolean mAskedDisconnect;
     // The status Android gives a link that went for a reason the stack does not name.
     private static final int GATT_ERROR = 0x85;
+    // The calls this client has refused, each with its reason (see refused).
+    private final java.util.Set<String> mRefusals = new java.util.HashSet<>();
 
     private final BluetoothBridge.GattListener mListener = new BluetoothBridge.GattListener() {
         @Override public void onLink(boolean connected, boolean resolved, int reason) {
@@ -101,6 +103,16 @@ public final class BluetoothGatt implements BluetoothProfile {
     }
 
     private void post(Runnable r) { mHandler.post(r); }
+
+    // A call refused here, before anything reached the device, is warned of the first time
+    // for each reason: an app's own error for it rarely says that a4l refused it, and a
+    // Bluetooth trace does not show it. Always returns false, for the caller to return.
+    private synchronized boolean refused(String call, String why) {
+        if (mRefusals.add(call + ": " + why)) {
+            android.util.Log.w("acl.gatt", call + " refused: " + why);
+        }
+        return false;
+    }
 
     private void reportState(final int status, final int newState) {
         post(new Runnable() {
@@ -157,7 +169,10 @@ public final class BluetoothGatt implements BluetoothProfile {
     }
 
     public synchronized boolean connect() {
-        if (mClosed || mState != BluetoothProfile.STATE_DISCONNECTED) return false;
+        if (mClosed) return refused("connect", "client closed");
+        if (mState != BluetoothProfile.STATE_DISCONNECTED) {
+            return refused("connect", "already connected or connecting");
+        }
         if (!mListening) {
             BluetoothBridge.addGattListener(mDevice.getAddress(), mListener);
             mListening = true;
@@ -191,7 +206,9 @@ public final class BluetoothGatt implements BluetoothProfile {
     public BluetoothDevice getDevice() { return mDevice; }
 
     public synchronized boolean discoverServices() {
-        if (mClosed || mState != BluetoothProfile.STATE_CONNECTED) return false;
+        if (mClosed || mState != BluetoothProfile.STATE_CONNECTED) {
+            return refused("discoverServices", "not connected");
+        }
         if (mResolved) reportServices();
         else mDiscoverPending = true;
         return true;
@@ -273,9 +290,13 @@ public final class BluetoothGatt implements BluetoothProfile {
     // refused.
     public synchronized boolean readCharacteristic(final BluetoothGattCharacteristic c) {
         final String path = mCharacteristicPaths.get(c);
-        if (path == null || mBusy || mState != BluetoothProfile.STATE_CONNECTED
-                || (c.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) == 0) {
-            return false;
+        if (mState != BluetoothProfile.STATE_CONNECTED) {
+            return refused("readCharacteristic", "not connected");
+        }
+        if (path == null) return refused("readCharacteristic", "not a characteristic of this link");
+        if (mBusy) return refused("readCharacteristic", "another operation is under way");
+        if ((c.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) == 0) {
+            return refused("readCharacteristic", "the characteristic is not readable");
         }
         mBusy = BluetoothBridge.gattRead(path, false, new BluetoothBridge.GattReply() {
             @Override public void done(final int status, final byte[] value) {
@@ -287,7 +308,7 @@ public final class BluetoothGatt implements BluetoothProfile {
                 });
             }
         });
-        return mBusy;
+        return mBusy || refused("readCharacteristic", "the daemon did not take it");
     }
 
     @Deprecated public boolean writeCharacteristic(BluetoothGattCharacteristic c) {
@@ -303,12 +324,18 @@ public final class BluetoothGatt implements BluetoothProfile {
         final int writable = BluetoothGattCharacteristic.PROPERTY_WRITE
                 | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE;
         if (path == null || mState != BluetoothProfile.STATE_CONNECTED) {
+            refused("writeCharacteristic", path == null ? "not a characteristic of this link"
+                    : "not connected");
             return BluetoothStatusCodes.ERROR_PROFILE_SERVICE_NOT_BOUND;
         }
         if ((c.getProperties() & writable) == 0) {
+            refused("writeCharacteristic", "the characteristic is not writable");
             return BluetoothStatusCodes.ERROR_GATT_WRITE_NOT_ALLOWED;
         }
-        if (mBusy) return BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY;
+        if (mBusy) {
+            refused("writeCharacteristic", "another operation is under way");
+            return BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY;
+        }
         if (mReliable != null) {
             // Held until executeReliableWrite; the device has not seen it, and Android would
             // by now have had it echo the value back.
@@ -333,11 +360,17 @@ public final class BluetoothGatt implements BluetoothProfile {
                         });
                     }
                 });
-        return mBusy ? BluetoothStatusCodes.SUCCESS : BluetoothStatusCodes.ERROR_UNKNOWN;
+        if (mBusy) return BluetoothStatusCodes.SUCCESS;
+        refused("writeCharacteristic", "the daemon did not take it");
+        return BluetoothStatusCodes.ERROR_UNKNOWN;
     }
 
     public synchronized boolean readDescriptor(final BluetoothGattDescriptor d) {
-        if (d == null || mBusy || mState != BluetoothProfile.STATE_CONNECTED) return false;
+        if (d == null) return refused("readDescriptor", "no descriptor given");
+        if (mState != BluetoothProfile.STATE_CONNECTED) {
+            return refused("readDescriptor", "not connected");
+        }
+        if (mBusy) return refused("readDescriptor", "another operation is under way");
         final BluetoothGattCharacteristic c = d.getCharacteristic();
         if (CLIENT_CONFIGURATION.equals(d.getUuid()) && mCharacteristicPaths.containsKey(c)) {
             final byte[] set = mConfigured.get(c);
@@ -351,7 +384,7 @@ public final class BluetoothGatt implements BluetoothProfile {
             return true;
         }
         final String path = mDescriptorPaths.get(d);
-        if (path == null) return false;
+        if (path == null) return refused("readDescriptor", "not a descriptor of this link");
         mBusy = BluetoothBridge.gattRead(path, true, new BluetoothBridge.GattReply() {
             @Override public void done(final int status, final byte[] value) {
                 operationDone();
@@ -362,7 +395,7 @@ public final class BluetoothGatt implements BluetoothProfile {
                 });
             }
         });
-        return mBusy;
+        return mBusy || refused("readDescriptor", "the daemon did not take it");
     }
 
     @Deprecated public boolean writeDescriptor(BluetoothGattDescriptor d) {
@@ -373,9 +406,13 @@ public final class BluetoothGatt implements BluetoothProfile {
     public synchronized int writeDescriptor(final BluetoothGattDescriptor d, byte[] value) {
         if (d == null || value == null) throw new IllegalArgumentException("null argument");
         if (mState != BluetoothProfile.STATE_CONNECTED) {
+            refused("writeDescriptor", "not connected");
             return BluetoothStatusCodes.ERROR_PROFILE_SERVICE_NOT_BOUND;
         }
-        if (mBusy) return BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY;
+        if (mBusy) {
+            refused("writeDescriptor", "another operation is under way");
+            return BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY;
+        }
         final byte[] written = value.clone();
         final BluetoothGattCharacteristic c = d.getCharacteristic();
         final String characteristicPath = mCharacteristicPaths.get(c);
@@ -400,19 +437,27 @@ public final class BluetoothGatt implements BluetoothProfile {
             mBusy = BluetoothBridge.gattNotify(characteristicPath, enable, reply);
         } else {
             final String path = mDescriptorPaths.get(d);
-            if (path == null) return BluetoothStatusCodes.ERROR_PROFILE_SERVICE_NOT_BOUND;
+            if (path == null) {
+                refused("writeDescriptor", "not a descriptor of this link");
+                return BluetoothStatusCodes.ERROR_PROFILE_SERVICE_NOT_BOUND;
+            }
             mBusy = BluetoothBridge.gattWrite(path, true, written,
                     BluetoothBridge.WRITE_REQUEST, reply);
         }
-        return mBusy ? BluetoothStatusCodes.SUCCESS : BluetoothStatusCodes.ERROR_UNKNOWN;
+        if (mBusy) return BluetoothStatusCodes.SUCCESS;
+        refused("writeDescriptor", "the daemon did not take it");
+        return BluetoothStatusCodes.ERROR_UNKNOWN;
     }
 
     // Whether the app is told of this characteristic's notifications. As on Android, nothing
     // is sent to the device: writing the client configuration descriptor does that.
     public synchronized boolean setCharacteristicNotification(BluetoothGattCharacteristic c,
             boolean enable) {
-        if (mState != BluetoothProfile.STATE_CONNECTED || !mCharacteristicPaths.containsKey(c)) {
-            return false;
+        if (mState != BluetoothProfile.STATE_CONNECTED) {
+            return refused("setCharacteristicNotification", "not connected");
+        }
+        if (!mCharacteristicPaths.containsKey(c)) {
+            return refused("setCharacteristicNotification", "not a characteristic of this link");
         }
         if (enable) mWanted.add(c); else mWanted.remove(c);
         return true;
@@ -424,15 +469,20 @@ public final class BluetoothGatt implements BluetoothProfile {
     // checks each one; they are not one atomic step across characteristics, and one that
     // fails ends the transaction with those before it already made.
     public synchronized boolean beginReliableWrite() {
-        if (mState != BluetoothProfile.STATE_CONNECTED || mReliable != null) return false;
+        if (mState != BluetoothProfile.STATE_CONNECTED) {
+            return refused("beginReliableWrite", "not connected");
+        }
+        if (mReliable != null) return refused("beginReliableWrite", "one is already begun");
         mReliable = new ArrayList<>();
         return true;
     }
 
     public synchronized boolean executeReliableWrite() {
-        if (mState != BluetoothProfile.STATE_CONNECTED || mReliable == null || mBusy) {
-            return false;
+        if (mState != BluetoothProfile.STATE_CONNECTED) {
+            return refused("executeReliableWrite", "not connected");
         }
+        if (mReliable == null) return refused("executeReliableWrite", "none was begun");
+        if (mBusy) return refused("executeReliableWrite", "another operation is under way");
         final List<Object[]> writes = mReliable;
         mReliable = null;
         mBusy = true;
@@ -453,7 +503,10 @@ public final class BluetoothGatt implements BluetoothProfile {
                         else sendReliable(writes, index + 1);
                     }
                 });
-        if (!started) reliableDone(GATT_FAILURE);
+        if (!started) {
+            refused("executeReliableWrite", "the daemon did not take a write");
+            reliableDone(GATT_FAILURE);
+        }
     }
 
     private void reliableDone(final int status) {
@@ -485,7 +538,9 @@ public final class BluetoothGatt implements BluetoothProfile {
     }
 
     public synchronized boolean requestMtu(int mtu) {
-        if (mState != BluetoothProfile.STATE_CONNECTED) return false;
+        if (mState != BluetoothProfile.STATE_CONNECTED) {
+            return refused("requestMtu", "not connected");
+        }
         final int negotiated = BluetoothBridge.gattMtu(mDevice.getAddress());
         post(new Runnable() {
             @Override public void run() {
@@ -508,6 +563,7 @@ public final class BluetoothGatt implements BluetoothProfile {
     // the one in use. Both say so, with LE 1M, which every link can use, as the value.
     public synchronized void setPreferredPhy(int txPhy, int rxPhy, int phyOptions) {
         if (mState != BluetoothProfile.STATE_CONNECTED) return;
+        refused("setPreferredPhy", "the PHY is the daemon's; answered not supported");
         post(new Runnable() {
             @Override public void run() {
                 mCallback.onPhyUpdate(BluetoothGatt.this, BluetoothDevice.PHY_LE_1M,
@@ -518,6 +574,7 @@ public final class BluetoothGatt implements BluetoothProfile {
 
     public synchronized void readPhy() {
         if (mState != BluetoothProfile.STATE_CONNECTED) return;
+        refused("readPhy", "the PHY is the daemon's; answered not supported");
         post(new Runnable() {
             @Override public void run() {
                 mCallback.onPhyRead(BluetoothGatt.this, BluetoothDevice.PHY_LE_1M,

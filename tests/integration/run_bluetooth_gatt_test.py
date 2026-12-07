@@ -169,6 +169,11 @@ def main() -> int:
             failed += [f"{s}: not logged" for s in steps if f"BTGATT: {s} ok" not in out
                        and not any(f.startswith(s + " ") for f in failed)]
             failed += [f"the daemon did not log: {a}" for a in want if "MOCK: " + a not in asked]
+            # The second read, taken while the first is under way, is refused here, and the
+            # first such refusal is warned of, once.
+            busy = "readCharacteristic refused: another operation is under way"
+            if out.count(busy) != 1:
+                failed.append(f"warned {out.count(busy)} times of a refused read, not once")
             if "FATAL EXCEPTION" in out:
                 failed.append("an exception reached the main loop")
             if mode == "dialog" and "pairing dialog shown (step 0)" not in out:
