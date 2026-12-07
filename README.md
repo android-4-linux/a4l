@@ -235,6 +235,21 @@ apps, single-process and `--split`, and the `wl_shm` presenter on Weston 8 on an
 board; `wm-ivi-shell` is the test. Not done: `ivi_wm` (a4l does not place or raise its own
 surface), and input was not tried.
 
+The controller says where the surface goes only once it has placed it. Until then a4l sizes
+its window, and the display its app sees, from the first output the compositor lists, and
+resizes when the controller's size arrives. On a machine with more than one screen that
+first output may not be the one the surface is placed on: on the SA8155P it is the wider of
+two, so an app starts at 1920x720 and is resized to the 1280x720 screen. Set the size to
+start at:
+
+```sh
+ACL_DISPLAY_SIZE=1280x720 a4l run app.apk --present --ivi-surface-id=9000
+```
+
+`ACL_DISPLAY_SIZE=<width>x<height>`, in pixels, replaces the output's size everywhere: the
+app's display metrics and configuration, and the window's first size. It works under any
+shell. The scale, and so the density, still come from that first output.
+
 ## Layout
 
 ```
