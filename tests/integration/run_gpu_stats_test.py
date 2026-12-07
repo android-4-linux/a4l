@@ -48,6 +48,7 @@ BEFORE = (16, 32, 48)
 # Where frames' ends went, on the dma-buf path and on the swapchain path.
 FRAME_END = re.compile(r"gpu-stats: 120 frames: replay [\d.]+ms, flush\+GPU [\d.]+ms, "
                        r"copy\+wait [\d.]+ms avg")
+IDLE = "a frame asked for after an idle second and a half was not drawn"
 SWAPCHAIN_END = re.compile(r"gpu-stats: 120 frames \(swapchain\): replay [\d.]+ms, "
                            r"flush\+GPU [\d.]+ms, acquire [\d.]+ms, copy\+wait [\d.]+ms, "
                            r"present [\d.]+ms avg")
@@ -157,6 +158,8 @@ def main() -> int:
                 sys.stderr.write(f"FAIL: the {tag} run did not finish\n{out[-5000:]}\n")
                 return 1
             runs[tag] = (stats(out), dump)
+            if "GS: woke" not in out:
+                failed.append(f"{tag}: {IDLE}")
             if tag == "first" and "every frame is read back" not in out:
                 failed.append("ACL_GPU_DUMP without ACL_GPU_DUMP_ON did not say that it dumps "
                               "every frame")
@@ -244,6 +247,8 @@ def main() -> int:
             failed.append(f"swapchain: the run did not finish ({p.returncode})")
         elif swapchain and not SWAPCHAIN_END.search(out):
             failed.append("swapchain: did not say where its frames' ends went")
+        elif "GS: woke" not in out:
+            failed.append(f"swapchain: {IDLE}")
         elif swapchain and (got[-1][2] < 1 or got[-1][5] < 1):
             failed.append(f"swapchain: compiled {got[-1][2]} programs and saved the pipeline "
                           f"cache {got[-1][5]} times")
@@ -264,6 +269,8 @@ def main() -> int:
                               "why not")
             elif direct and not SWAPCHAIN_END.search(out):
                 failed.append("direct: did not say where its frames' ends went")
+            elif "GS: woke" not in out:
+                failed.append(f"direct: {IDLE}")
             elif direct and os.path.exists(dump):
                 green, blue = colored(dump, (0, 255, 0)), colored(dump, (0, 0, 255))
                 if green < 100 * 100 or blue < 100 * 100:

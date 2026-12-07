@@ -1504,9 +1504,32 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
              "EGL window)",
              width, height);
     external_ = true;
-    commit_external(/*feedback=*/true);
+    if (ext_armed_) {
+      // The callback and the feedback went with the producer's commit; this
+      // one only applies the geometry.
+      ext_armed_ = false;
+      surface_.Get()->Commit();
+      while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
+      }
+    } else {
+      commit_external(/*feedback=*/true);
+    }
     ++frame_index_;
     return true;
+  }
+  void arm_external() noexcept override {
+    if (closed_ || !configured_)
+      return;
+    if (wl_proxy* raw =
+            wl::construct<wl_callback_traits, wl_surface_traits::Op::Frame>(
+                *surface_.Get()))
+      frame_._SetProxy(raw);
+    need_frame_ = false;
+    presentation_.Arm(surface_.Get()->GetProxy(),
+                      static_cast<std::uint32_t>(frame_index_));
+    ext_armed_ = true;
+    while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
+    }
   }
   void commit_external(bool feedback) noexcept {
     if (wl_proxy* raw =
@@ -1535,7 +1558,16 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     if (external_) {  // the swapchain owns the buffers: nothing to re-attach
       if (closed_ || !configured_)
         return false;
-      commit_external(/*feedback=*/false);
+      if (ext_armed_ && !need_frame_) {
+        // A callback is already asked for, for the producer's coming commit.
+        // Commit it now as well, for where that frame is not presented.
+        surface_.Get()->Damage(0, 0, 1, 1);
+        surface_.Get()->Commit();
+        while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
+        }
+      } else {
+        commit_external(/*feedback=*/false);
+      }
       return true;
     }
     if (closed_ || !configured_ || last_slot_ < 0 || !slots_[last_slot_].built)
@@ -2582,7 +2614,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   Slot slots_[kSlots];
   int last_slot_ =
       -1;  // slot of the last submitted frame (re-attached by keepalive)
-  bool external_ = false;  // frames come from the producer's swapchain
+  bool external_ = false;   // frames come from the producer's swapchain
+  bool ext_armed_ = false;  // arm_external() asked; submit_external() pending
 
   std::string title_, app_id_;
   std::vector<std::uint64_t>

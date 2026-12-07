@@ -10,7 +10,8 @@
 // the ways a Bitmap's pixels are written; and a gradient, a rounded rect and text, so Skia
 // compiles a few GPU programs for the shader cache to keep. It ends on known colors (the
 // immutable bitmap green, the mutable one blue, each of the five its own new color), logs
-// "GS: done", and exits.
+// "GS: done", then asks for one more frame after an idle second and a half, logs "GS: woke"
+// when it is drawn, and exits.
 package com.acl.gpustats;
 
 import android.app.Activity;
@@ -87,6 +88,8 @@ public class Main extends Activity {
             steady[4].copyPixelsFromBuffer(buf);
         }
 
+        boolean idle;
+
         @Override
         protected void onDraw(Canvas c) {
             c.drawColor(Color.WHITE);
@@ -108,7 +111,14 @@ public class Main extends Activity {
             } else if (frame == FRAMES + TAIL) {
                 Log.i("acl", "GS: done after " + frame + " frames, still mutable="
                         + still.isMutable());
-                postDelayed(() -> System.exit(0), 500);
+                // Idle for a while, then one more frame: the loop must still be ticking
+                // when nothing was presented in between.
+                postDelayed(() -> { idle = true; invalidate(); }, 1500);
+                postDelayed(() -> System.exit(0), 5000);
+            } else if (idle) {
+                idle = false;
+                Log.i("acl", "GS: woke");
+                postDelayed(() -> System.exit(0), 300);
             }
         }
     }
