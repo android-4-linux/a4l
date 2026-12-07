@@ -11777,8 +11777,10 @@ const JNINativeMethod kSurfaceControl[] = {
 // AOSP hwui jni/RenderEffect.cpp) and returns the raw pointer; ownership
 // transfers to Java via nativeGetFinalizer (SkSafeUnref). setRenderEffect
 // stashes it on the node and the walk composites the node's content through it.
-// Blur / offset / color-filter / chain are backed; bitmap/blend/shader/runtime
-// return 0 (Java reads 0 as "no effect").
+// Each factory returns an effect: RenderEffect's constructor registers the
+// pointer with a NativeAllocationRegistry, which throws on 0 ("nativePtr is
+// null"), so where one cannot be made (an AGSL program this Skia does not
+// compile) the effect is one that passes its input through.
 float blur_radius_to_sigma(float r) {
   return r > 0.0f ? 0.57735f * r + 0.5f : 0.0f;
 }  // Skia BLUR_SIGMA_SCALE
@@ -11823,27 +11825,78 @@ jlong RenderEffect_nCreateChain(JNIEnv*, jclass, jlong outer, jlong inner) {
   sk_sp<SkImageFilter> f = SkImageFilters::Compose(sk_ref_sp(o), sk_ref_sp(i));
   return reinterpret_cast<jlong>(f.release());
 }
+// An effect that passes its input through: for a factory that cannot make the
+// one asked for.
+jlong pass_through(sk_sp<SkImageFilter> input = nullptr) {
+  return reinterpret_cast<jlong>(
+      SkImageFilters::Offset(0, 0, std::move(input)).release());
+}
 jlong RenderEffect_nCreateBitmap(JNIEnv*,
                                  jclass,
-                                 jlong,
-                                 jfloat,
-                                 jfloat,
-                                 jfloat,
-                                 jfloat,
-                                 jfloat,
-                                 jfloat,
-                                 jfloat,
-                                 jfloat) {
-  return 0;
+                                 jlong bitmapHandle,
+                                 jfloat srcLeft,
+                                 jfloat srcTop,
+                                 jfloat srcRight,
+                                 jfloat srcBottom,
+                                 jfloat dstLeft,
+                                 jfloat dstTop,
+                                 jfloat dstRight,
+                                 jfloat dstBottom) {
+  auto* b = reinterpret_cast<AclBitmap*>(bitmapHandle);
+  sk_sp<SkImage> image = b != nullptr ? b->bitmap.asImage() : nullptr;
+  if (image == nullptr)
+    return pass_through();
+  sk_sp<SkImageFilter> f = SkImageFilters::Image(
+      std::move(image), SkRect::MakeLTRB(srcLeft, srcTop, srcRight, srcBottom),
+      SkRect::MakeLTRB(dstLeft, dstTop, dstRight, dstBottom),
+      SkSamplingOptions(SkFilterMode::kLinear));
+  return reinterpret_cast<jlong>(f.release());
 }
-jlong RenderEffect_nCreateBlend(JNIEnv*, jclass, jlong, jlong, jint) {
-  return 0;
+jlong RenderEffect_nCreateBlend(JNIEnv*,
+                                jclass,
+                                jlong dst,
+                                jlong src,
+                                jint mode) {
+  sk_sp<SkImageFilter> f =
+      SkImageFilters::Blend(static_cast<SkBlendMode>(mode),
+                            sk_ref_sp(reinterpret_cast<SkImageFilter*>(dst)),
+                            sk_ref_sp(reinterpret_cast<SkImageFilter*>(src)));
+  return reinterpret_cast<jlong>(f.release());
 }
-jlong RenderEffect_nCreateShader(JNIEnv*, jclass, jlong) {
-  return 0;
+jlong RenderEffect_nCreateShader(JNIEnv*, jclass, jlong shader) {
+  auto* sh = reinterpret_cast<SkShader*>(shader);
+  if (sh == nullptr)
+    return pass_through();
+  sk_sp<SkImageFilter> f = SkImageFilters::Shader(sk_ref_sp(sh));
+  return reinterpret_cast<jlong>(f.release());
 }
-jlong RenderEffect_nCreateRuntimeShader(JNIEnv*, jclass, jlong, jstring) {
-  return 0;
+// The builder is a4l's AclRuntimeShaderBuilder (RuntimeShader_nCreateBuilder),
+// whose Skia builder is null where the AGSL did not compile. The child the app
+// names is the shader the node's content is bound to; Android throws
+// IllegalArgumentException where the program has no such child.
+jlong RenderEffect_nCreateRuntimeShader(JNIEnv* env,
+                                        jclass,
+                                        jlong builderPtr,
+                                        jstring childName) {
+  auto* b = reinterpret_cast<AclRuntimeShaderBuilder*>(builderPtr);
+  if (b == nullptr || b->builder == nullptr || childName == nullptr)
+    return pass_through();
+  const char* name = env->GetStringUTFChars(childName, nullptr);
+  if (name == nullptr)
+    return pass_through();
+  if (b->builder->child(name).fChild == nullptr) {
+    const std::string what =
+        std::string("unable to find a uniform with the name '") + name +
+        "' of the correct type defined by the provided RuntimeShader";
+    env->ReleaseStringUTFChars(childName, name);
+    if (jclass iae = env->FindClass("java/lang/IllegalArgumentException"))
+      env->ThrowNew(iae, what.c_str());
+    return 0;
+  }
+  sk_sp<SkImageFilter> f =
+      SkImageFilters::RuntimeShader(*b->builder, name, nullptr);
+  env->ReleaseStringUTFChars(childName, name);
+  return f != nullptr ? reinterpret_cast<jlong>(f.release()) : pass_through();
 }
 
 // ── Picture
