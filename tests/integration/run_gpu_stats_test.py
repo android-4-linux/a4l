@@ -49,6 +49,7 @@ BEFORE = (16, 32, 48)
 FRAME_END = re.compile(r"gpu-stats: 120 frames: replay [\d.]+ms, flush\+GPU [\d.]+ms, "
                        r"copy\+wait [\d.]+ms avg")
 IDLE = "a frame asked for after an idle second and a half was not drawn"
+DROPPED = "a frame asked for after a dropped frame and an idle while was not drawn"
 SWAPCHAIN_END = re.compile(r"gpu-stats: 120 frames \(swapchain\): replay [\d.]+ms, "
                            r"flush\+GPU [\d.]+ms, acquire [\d.]+ms, copy\+wait [\d.]+ms, "
                            r"present [\d.]+ms avg")
@@ -160,6 +161,8 @@ def main() -> int:
             runs[tag] = (stats(out), dump)
             if "GS: woke" not in out:
                 failed.append(f"{tag}: {IDLE}")
+            elif "GS: woke after a dropped frame" not in out:
+                failed.append(f"{tag}: {DROPPED}")
             if tag == "first" and "every frame is read back" not in out:
                 failed.append("ACL_GPU_DUMP without ACL_GPU_DUMP_ON did not say that it dumps "
                               "every frame")
@@ -249,6 +252,8 @@ def main() -> int:
             failed.append("swapchain: did not say where its frames' ends went")
         elif "GS: woke" not in out:
             failed.append(f"swapchain: {IDLE}")
+        elif "GS: woke after a dropped frame" not in out:
+            failed.append(f"swapchain: {DROPPED}")
         elif swapchain and (got[-1][2] < 1 or got[-1][5] < 1):
             failed.append(f"swapchain: compiled {got[-1][2]} programs and saved the pipeline "
                           f"cache {got[-1][5]} times")
@@ -271,6 +276,8 @@ def main() -> int:
                 failed.append("direct: did not say where its frames' ends went")
             elif "GS: woke" not in out:
                 failed.append(f"direct: {IDLE}")
+            elif "GS: woke after a dropped frame" not in out:
+                failed.append(f"direct: {DROPPED}")
             elif direct and os.path.exists(dump):
                 green, blue = colored(dump, (0, 255, 0)), colored(dump, (0, 0, 255))
                 if green < 100 * 100 or blue < 100 * 100:

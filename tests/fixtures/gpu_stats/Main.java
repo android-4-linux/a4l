@@ -11,7 +11,8 @@
 // compiles a few GPU programs for the shader cache to keep. It ends on known colors (the
 // immutable bitmap green, the mutable one blue, each of the five its own new color), logs
 // "GS: done", then asks for one more frame after an idle second and a half, logs "GS: woke"
-// when it is drawn, and exits.
+// when it is drawn; throws in the frame after that, so it is dropped, asks for one more after
+// another idle while, logs "GS: woke after a dropped frame" when it is drawn, and exits.
 package com.acl.gpustats;
 
 import android.app.Activity;
@@ -88,7 +89,7 @@ public class Main extends Activity {
             steady[4].copyPixelsFromBuffer(buf);
         }
 
-        boolean idle;
+        boolean idle, drop, again;
 
         @Override
         protected void onDraw(Canvas c) {
@@ -114,10 +115,20 @@ public class Main extends Activity {
                 // Idle for a while, then one more frame: the loop must still be ticking
                 // when nothing was presented in between.
                 postDelayed(() -> { idle = true; invalidate(); }, 1500);
-                postDelayed(() -> System.exit(0), 5000);
+                postDelayed(() -> System.exit(0), 8000);
             } else if (idle) {
                 idle = false;
                 Log.i("acl", "GS: woke");
+                postDelayed(() -> { drop = true; invalidate(); }, 300);
+            } else if (drop) {
+                // A frame that throws is dropped: nothing is presented for it. One asked for
+                // after another idle while must still be drawn.
+                drop = false;
+                postDelayed(() -> { again = true; invalidate(); }, 1500);
+                throw new IllegalStateException("GS: a dropped frame, on purpose");
+            } else if (again) {
+                again = false;
+                Log.i("acl", "GS: woke after a dropped frame");
                 postDelayed(() -> System.exit(0), 300);
             }
         }
