@@ -1966,13 +1966,17 @@ public final class HostBootstrap {
                 // DeviceIdleManager, and PowerExemptionManager over it: which apps are exempt
                 // from power saving. PowerManager.isIgnoringBatteryOptimizations asks the second,
                 // and with none it threw; Teams asks on each telemetry event, and each thread that
-                // asked died, thousands a minute. No app is on the host's exemption list: every
-                // query answers false, as for an ordinary app.
+                // asked died, thousands a minute. a4l has no Doze and never holds an app's work
+                // back to save power, so every app is exempt: the allowlist queries answer
+                // true. An app that asked to be exempted
+                // (ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) then sees that it is, and stops
+                // asking. Every other query answers its type's default.
                 try {
                     Object svc = java.lang.reflect.Proxy.newProxyInstance(
                             android.os.IDeviceIdleController.class.getClassLoader(),
                             new Class<?>[]{android.os.IDeviceIdleController.class},
-                            (p, m, a) -> defaultValue(m.getReturnType()));
+                            (p, m, a) -> m.getName().startsWith("isPowerSaveWhitelist")
+                                    ? Boolean.TRUE : defaultValue(m.getReturnType()));
                     android.os.DeviceIdleManager idle = new android.os.DeviceIdleManager(this,
                             (android.os.IDeviceIdleController) svc);
                     return "deviceidle".equals(name) ? idle
@@ -5737,6 +5741,14 @@ public final class HostBootstrap {
             }
             // A web link an Activity opens is opened as one opened from a Context is.
             if (openWebLink(intent)) return null;
+            // The request to be exempted from battery optimization: every app already is (see
+            // the "deviceidle" service), so there is nothing to ask.
+            if (android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+                    .equals(intent.getAction())) {
+                System.out.println("acl HostBootstrap: battery optimization exemption asked; "
+                        + "every app is exempt");
+                return null;
+            }
             System.out.println("acl HostBootstrap: startActivity suppressed (no external-activity host): " + intent);
             return null;
         }

@@ -1523,8 +1523,9 @@ public class Main extends Activity {
 
     // 35. What an app reads of a managed, power-saving device: the restrictions its
     //     organization set, none on a host (an empty Bundle), and whether it is exempt from
-    //     battery optimization, which it is not. Both managers were null: Teams' sign-in
-    //     screen threw in onCreate, and its telemetry threads died on the second.
+    //     battery optimization, which every app is on a4l: it has no Doze. Both managers
+    //     were null: Teams' sign-in screen threw in onCreate, and its telemetry threads died
+    //     on the second.
     void managedAndPower() {
         String restrictions;
         try {
@@ -1544,7 +1545,7 @@ public class Main extends Activity {
         final String line = "managed: restrictions " + restrictions
                 + ", ignoring battery optimizations " + exempt;
         log(line);
-        expect(line.endsWith("restrictions 0, ignoring battery optimizations false"),
+        expect(line.endsWith("restrictions 0, ignoring battery optimizations true"),
                 "managed and power");
         next();
     }

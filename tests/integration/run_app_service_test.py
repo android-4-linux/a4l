@@ -141,7 +141,7 @@ CHECKS = [
     "SERVICE: time zone changed to Asia/Kolkata default Asia/Kolkata 19800 on main=true",
     "SERVICE: temp dir is the cache dir: property=true TMPDIR=true createTempFile=true",
     "SERVICE: own files: owner=true loadDex=yes",
-    "SERVICE: managed: restrictions 0, ignoring battery optimizations false",
+    "SERVICE: managed: restrictions 0, ignoring battery optimizations true",
     "SERVICE: component factory made the application=true the launcher=true"
     " a started activity=true",
     "SERVICE: webview package before one is made: com.android.webview",
