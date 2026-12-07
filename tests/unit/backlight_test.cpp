@@ -100,4 +100,11 @@ TEST_CASE("the backlight is chosen by type, as the kernel says to",
   in >> raw;
   CHECK(raw == 10);
   CHECK_FALSE(write_backlight({"gone", t.path / "gone", 10}, 128));
+
+  // Only a sysfs attribute is watched: a regular file is always ready to read,
+  // and a poll on it would never block.
+  using acl::power::watch_backlight;
+  int calls = 0;
+  CHECK_FALSE(watch_backlight(*b, [&](int) { ++calls; }));
+  CHECK(calls == 0);
 }

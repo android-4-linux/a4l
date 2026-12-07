@@ -27,6 +27,38 @@ public final class PowerBridge {
     private static native void nReleaseWakeLock(long cookie);
     private static native int nScreenBrightness();
     private static native boolean nSetScreenBrightness(int value);
+    private static native boolean nWatchScreenBrightness();
+
+    private static boolean sWatching;
+
+    // The backlight is watched once something observes the brightness setting: changes made
+    // outside the app (a brightness key, the desktop's slider, another program) then reach its
+    // ContentObservers, as the settings provider tells them on Android. Called once the content
+    // service is in place (HostBootstrap.seedContentService).
+    static void watchBrightnessWhenObserved() {
+        ContentObservers.onRegister(PowerBridge::watchIfObserved);
+    }
+
+    private static void watchIfObserved() {
+        synchronized (PowerBridge.class) {
+            if (sWatching || !ContentObservers.observed(brightnessUri())) return;
+            try {
+                sWatching = nWatchScreenBrightness();
+            } catch (Throwable t) {
+                sWatching = true;  // natives absent: do not ask again
+            }
+        }
+    }
+
+    private static android.net.Uri brightnessUri() {
+        return android.provider.Settings.System.getUriFor(
+                android.provider.Settings.System.SCREEN_BRIGHTNESS);
+    }
+
+    /** From the backlight watch thread: the level changed (0-255). */
+    static void onScreenBrightnessChanged(int value) {
+        ContentObservers.notify(brightnessUri());
+    }
 
     /**
      * The screen's brightness on Android's 0-255 scale, from the host's backlight; -1 where

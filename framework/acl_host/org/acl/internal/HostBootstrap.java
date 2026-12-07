@@ -607,14 +607,15 @@ public final class HostBootstrap {
 
     // ContentResolver.getContentService() reads ServiceManager.getService("content") → null (no
     // Binder), so registerContentObserver/notifyChange NPE — and many views (ListView, TextView's
-    // font-scale observer, …) register observers during inflation. Seed a no-op IContentService.
+    // font-scale observer, …) register observers during inflation. Seed an in-process content
+    // service (ContentObservers) that keeps the observers and tells them of changes.
     private static void seedContentService() {
         try {
             Class<?> cr = Class.forName("android.content.ContentResolver");
-            Class<?> ics = Class.forName("android.content.IContentService");
             java.lang.reflect.Field f = cr.getDeclaredField("sContentService");
             f.setAccessible(true);
-            if (f.get(null) == null) f.set(null, noop(ics));
+            if (f.get(null) == null) f.set(null, ContentObservers.service());
+            PowerBridge.watchBrightnessWhenObserved();
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: content service seed skipped: " + t);
         }
@@ -3802,6 +3803,11 @@ public final class HostBootstrap {
                                 } catch (NumberFormatException e) {
                                     // Not a number: not set, as Android would not set it.
                                 }
+                                // As the settings provider does on Android, whatever the
+                                // backlight did: an observer reads the value again.
+                                ContentObservers.notify(android.provider.Settings.System
+                                        .getUriFor(android.provider.Settings.System
+                                                .SCREEN_BRIGHTNESS));
                                 return null;
                             }
                             if ("call".equals(method.getName()) && a != null && a.length == 5
@@ -8059,7 +8065,7 @@ public final class HostBootstrap {
         catch (Throwable t) { return null; }
     }
 
-    private static Object defaultValue(Class<?> rt) {
+    static Object defaultValue(Class<?> rt) {
         if (rt == boolean.class) return false;
         if (rt == int.class || rt == long.class || rt == short.class || rt == byte.class
                 || rt == char.class) return 0;

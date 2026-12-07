@@ -3,7 +3,13 @@
 // interface only (see backlight.h). No GPL-3.0 sources.
 #include "svc/power/backlight.h"
 
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
 #include <algorithm>
+
+#include <cerrno>
+#include <cstring>
 #include <fstream>
 #include <string_view>
 #include <system_error>
@@ -82,6 +88,59 @@ bool write_backlight(const Backlight& b, int value) {
   out << android_to_backlight(value, b.max) << '\n';
   out.flush();
   return static_cast<bool>(out);
+}
+
+bool watch_backlight(const Backlight& b,
+                     const std::function<void(int)>& on_change) {
+  std::filesystem::path file = b.path / "actual_brightness";
+  std::error_code ec;
+  if (!std::filesystem::exists(file, ec))
+    file = b.path / "brightness";
+  // A regular file is always ready to read: poll would spin on it.
+  const std::string canonical =
+      std::filesystem::weakly_canonical(file, ec).string();
+  if (canonical.rfind("/sys/", 0) != 0)
+    return false;
+  const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0)
+    return false;
+  // The level as of the last read; a sysfs attribute must be read before each
+  // poll, or poll returns at once.
+  auto level = [&]() -> int {
+    char buf[32] = {};
+    if (::lseek(fd, 0, SEEK_SET) < 0)
+      return -1;
+    const ssize_t n = ::read(fd, buf, sizeof(buf) - 1);
+    if (n <= 0)
+      return -1;
+    char* end = nullptr;
+    const long v = std::strtol(buf, &end, 10);
+    return end == buf || v < 0
+               ? -1
+               : backlight_to_android(static_cast<int>(v), b.max);
+  };
+  int last = level();
+  while (last >= 0) {
+    pollfd p{fd, POLLPRI | POLLERR, 0};
+    const int r = ::poll(&p, 1, -1);
+    if (r < 0 && errno == EINTR)
+      continue;
+    if (r <= 0)
+      break;
+    const int now = level();
+    if (now < 0)
+      break;
+    if (now != last) {
+      last = now;
+      on_change(now);
+    } else {
+      // Woken with no change: wait a moment, so that a driver that wakes the
+      // poll without cause cannot spin this thread.
+      ::usleep(100 * 1000);
+    }
+  }
+  ::close(fd);
+  return true;
 }
 
 int read_backlight(const Backlight& b) {
