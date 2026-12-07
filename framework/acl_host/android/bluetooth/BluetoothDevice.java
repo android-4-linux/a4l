@@ -54,7 +54,7 @@ public final class BluetoothDevice implements android.os.Parcelable {
         if (org.acl.internal.BluetoothBridge.isBonding(mAddress)) return BOND_BONDING;
         return org.acl.internal.BluetoothBridge.deviceBondState(mAddress);
     }
-    public int getType() { return DEVICE_TYPE_UNKNOWN; }
+    public int getType() { return org.acl.internal.BluetoothBridge.deviceType(mAddress); }
     public BluetoothClass getBluetoothClass() {
         return new BluetoothClass(org.acl.internal.BluetoothBridge.deviceClass(mAddress));
     }

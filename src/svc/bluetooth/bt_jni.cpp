@@ -744,6 +744,10 @@ jint JNICALL n_gatt_mtu(JNIEnv* env, jclass, jstring addr) {
   IBtBackend* b = backend().get();
   return b != nullptr ? b->gatt_mtu(utf(env, addr)) : 0;
 }
+jint JNICALL n_device_type(JNIEnv* env, jclass, jstring addr) {
+  IBtBackend* b = backend().get();
+  return b != nullptr ? b->device_type(utf(env, addr)) : 0;
+}
 jint JNICALL n_device_rssi(JNIEnv* env, jclass, jstring addr) {
   IBtBackend* b = backend().get();
   return b != nullptr ? b->device_rssi(utf(env, addr)) : 127;
@@ -857,6 +861,9 @@ void register_bt_natives(JNIEnv* env) {
       {const_cast<char*>("nDeviceRssi"),
        const_cast<char*>("(Ljava/lang/String;)I"),
        reinterpret_cast<void*>(&n_device_rssi)},
+      {const_cast<char*>("nDeviceType"),
+       const_cast<char*>("(Ljava/lang/String;)I"),
+       reinterpret_cast<void*>(&n_device_type)},
   };
   if (env->RegisterNatives(cls, m, sizeof(m) / sizeof(m[0])) != JNI_OK) {
     env->ExceptionClear();

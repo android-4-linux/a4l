@@ -294,6 +294,8 @@ class IBtBackend {
   virtual int gatt_mtu(const std::string& /*address*/) { return 0; }
   // The device's last RSSI, or 127 if BlueZ has none.
   virtual int device_rssi(const std::string& /*address*/) { return 127; }
+  // Android's BluetoothDevice type: 0 unknown, 1 classic, 2 LE, 3 dual.
+  virtual int device_type(const std::string& /*address*/) { return 0; }
 };
 
 // Probe the system bus and construct the backend that owns it: BlueZ when

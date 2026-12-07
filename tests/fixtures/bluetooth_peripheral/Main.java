@@ -83,8 +83,16 @@ public class Main extends Activity {
         @Override public void onConnectionStateChange(BluetoothDevice device, int status,
                 int newState) {
             if (newState != BluetoothProfile.STATE_CONNECTED) return;
-            if (PHONE.equals(device.getAddress())) ok("connected");
-            else fail("connected", "device " + device);
+            // The daemon has both a class and advertising flags for the phone, and has
+            // never heard of the other address.
+            int stranger = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
+                    .getRemoteDevice("00:00:00:00:00:01").getType();
+            if (!PHONE.equals(device.getAddress())) fail("connected", "device " + device);
+            else if (device.getType() != BluetoothDevice.DEVICE_TYPE_DUAL) {
+                fail("connected", "type " + device.getType());
+            } else if (stranger != BluetoothDevice.DEVICE_TYPE_UNKNOWN) {
+                fail("connected", "an unknown device has type " + stranger);
+            } else ok("connected");
         }
 
         @Override public void onMtuChanged(BluetoothDevice device, int mtu) {

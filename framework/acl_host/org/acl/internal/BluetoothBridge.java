@@ -199,6 +199,7 @@ public final class BluetoothBridge {
     static native boolean nGattNotify(String path, boolean enable, long request);
     static native int nGattMtu(String address);
     static native int nDeviceRssi(String address);
+    static native int nDeviceType(String address);
 
     /** Told of each advertisement while it is registered. On the event thread. */
     public interface ScanListener {
@@ -462,6 +463,10 @@ public final class BluetoothBridge {
     }
     public static int gattMtu(String address) {
         try { return nGattMtu(address); } catch (Throwable t) { return 0; }
+    }
+    /** BluetoothDevice.DEVICE_TYPE_*: 0 for a device the daemon does not know. */
+    public static int deviceType(String address) {
+        try { return nDeviceType(address); } catch (Throwable t) { return 0; }
     }
     /** The device's last RSSI, or 127 if not known. */
     public static int deviceRssi(String address) {
