@@ -983,6 +983,26 @@ class BlueZBackend : public IBtBackend {
     return 0;
   }
 
+  // BlueZ has no property for the transport. A device has a Class only when it
+  // was seen over BR/EDR; a random address, or the flags or raw fields of an
+  // advertisement, only when it was heard over LE. One with neither mark was
+  // not found by inquiry, so it is taken as LE.
+  int device_type(const std::string& address) override {
+    const std::string path = device_path(address);
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = device_props_.find(path);
+    if (it == device_props_.end())
+      return 0;
+    const PropMap& p = it->second;
+    const bool classic = get_u32(p, "Class") != 0;
+    const bool le = get_str(p, "AddressType") == "random" ||
+                    p.count("AdvertisingFlags") != 0 ||
+                    p.count("AdvertisingData") != 0;
+    if (!classic)
+      return 2;
+    return le ? 3 : 1;
+  }
+
   int device_rssi(const std::string& address) override {
     const std::string path = device_path(address);
     std::lock_guard<std::mutex> lk(mu_);

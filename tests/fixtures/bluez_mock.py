@@ -222,6 +222,8 @@ class Central:
         self.root.add(Obj(self.bus, PHONE, "org.bluez.Device1", {
             "Address": "11:22:33:44:55:66", "AddressType": "public", "Name": "phone",
             "Alias": "phone", "Adapter": dbus.ObjectPath(ADAPTER),
+            # Seen by inquiry and heard advertising: a dual-mode device.
+            "Class": dbus.UInt32(0x7A020C), "AdvertisingFlags": ay([0x1A]),
             "Paired": dbus.Boolean(False), "Connected": dbus.Boolean(True),
             "ServicesResolved": dbus.Boolean(False)}))
         store, _ = self.attribute("fff1")

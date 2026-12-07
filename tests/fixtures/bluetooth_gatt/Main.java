@@ -118,6 +118,9 @@ public class Main extends Activity {
             byte[] maker = r != null ? r.getManufacturerSpecificData(0x06D5) : null;
             byte[] data = r != null ? r.getServiceData(new ParcelUuid(BATTERY)) : null;
             if (r == null || !"a4l-mock".equals(r.getDeviceName())) fail("scan", "name");
+            else if (result.getDevice().getType() != BluetoothDevice.DEVICE_TYPE_LE) {
+                fail("scan", "type " + result.getDevice().getType());
+            }
             else if (result.getRssi() != -55 && result.getRssi() != -54) {
                 fail("scan", "rssi " + result.getRssi());
             } else if (r.getTxPowerLevel() != 4) fail("scan", "tx power " + r.getTxPowerLevel());
