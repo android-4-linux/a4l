@@ -47,6 +47,8 @@ if have_jni
                            'ndk_audio.cpp', 'process_proc_jni.cpp',
                            'tone_generator_jni.cpp', 'debug_heap_jni.cpp',
                            'audio_record_jni.cpp')
+  # android.renderscript: a4l's own natives for ScriptIntrinsicBlur.
+  runtime_sources += files('renderscript_jni.cpp', 'rs_blur.cpp')
   # android.app.NativeActivity and android.view.InputQueue over the bionic loader.
   runtime_sources += files('native_activity_jni.cpp')
   if have_gl

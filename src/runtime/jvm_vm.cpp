@@ -92,10 +92,11 @@
 #include "runtime/debug_heap_jni.h"
 #include "runtime/framework_natives.h"
 #include "runtime/image_reader_jni.h"  // media_jni loadLibrary -> ImageReader natives (M3c)
-#include "runtime/media_codec_jni.h"  // media_jni loadLibrary -> MediaCodec natives (M5)
+#include "runtime/media_codec_jni.h"
 #include "runtime/native_activity_jni.h"
 #include "runtime/ndk_audio.h"
 #include "runtime/process_proc_jni.h"
+#include "runtime/renderscript_jni.h"  // rs_jni loadLibrary -> a4l's RenderScript  // media_jni loadLibrary -> MediaCodec natives (M5)
 #include "runtime/test_fling.h"
 #include "runtime/time_zone.h"
 #include "runtime/tone_generator_jni.h"
@@ -962,6 +963,19 @@ bool supplement_media_jni(JNIEnv* env, const std::string& path) {
 #endif
 }
 
+// android.renderscript.RenderScript's <clinit> loads librs_jni, which a4l does
+// not have: its natives are a4l's own (renderscript_jni.cpp), and the load is
+// taken as done once they are registered. True when `path` was that library.
+bool supplement_rs_jni(JNIEnv* env, const std::string& path) {
+  const std::size_t slash = path.rfind('/');
+  const std::string name =
+      slash == std::string::npos ? path : path.substr(slash + 1);
+  if (name != "librs_jni.so")
+    return false;
+  register_renderscript_natives(env);
+  return true;
+}
+
 #if ACL_HAVE_GL
 // Runtime.nativeLoad where there is no bionic loader (ACL_BIONIC_LINKER
 // unset, as on arm64): media_jni is supplemented as above and every other
@@ -978,7 +992,7 @@ jstring JNICALL supplement_native_load(JNIEnv* env,
   const std::string path = c ? c : "";
   if (c)
     env->ReleaseStringUTFChars(jpath, c);
-  if (supplement_media_jni(env, path))
+  if (supplement_media_jni(env, path) || supplement_rs_jni(env, path))
     return nullptr;
   return g_art_native_load(env, jpath, loader, caller);
 }
@@ -1056,7 +1070,7 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
       env->ExceptionClear();
     return nullptr;
   }
-  if (supplement_media_jni(env, path))
+  if (supplement_media_jni(env, path) || supplement_rs_jni(env, path))
     return nullptr;
   // Not a bionic app lib: a glibc/system lib (a4l's own soundpool, or an ART
   // system lib like conscrypt's libjavacrypto that a boot class loads). ART
