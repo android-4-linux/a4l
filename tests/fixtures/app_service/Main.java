@@ -2716,6 +2716,40 @@ public class Main extends Activity {
                 && brightnessMode
                         == android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
                 "screen_brightness");
+        // ContentObservers hear of changes: a change to a URI reaches an observer of it, and
+        // one of an ancestor that asked for descendants, not one of another URI; and writing
+        // the brightness tells its observers, as the settings provider does. a4l's content
+        // service dropped every observer.
+        final int[] heard = new int[4];
+        final android.net.Uri items = android.net.Uri.parse("content://com.acl.service.test/items");
+        final android.database.ContentObserver[] obs = {
+                new android.database.ContentObserver(null) {
+                    @Override public void onChange(boolean self) { heard[0]++; }
+                },
+                new android.database.ContentObserver(null) {
+                    @Override public void onChange(boolean self) { heard[1]++; }
+                },
+                new android.database.ContentObserver(null) {
+                    @Override public void onChange(boolean self) { heard[2]++; }
+                },
+                new android.database.ContentObserver(null) {
+                    @Override public void onChange(boolean self) { heard[3]++; }
+                }};
+        final android.content.ContentResolver cr = getContentResolver();
+        cr.registerContentObserver(items, true, obs[0]);
+        cr.registerContentObserver(items.buildUpon().appendPath("7").build(), false, obs[1]);
+        cr.registerContentObserver(android.net.Uri.parse("content://com.acl.other/items"), true,
+                obs[2]);
+        cr.registerContentObserver(android.provider.Settings.System.getUriFor(
+                android.provider.Settings.System.SCREEN_BRIGHTNESS), false, obs[3]);
+        cr.notifyChange(items.buildUpon().appendPath("7").build(), null);
+        android.provider.Settings.System.putInt(cr,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS, brightness);
+        for (android.database.ContentObserver o : obs) cr.unregisterContentObserver(o);
+        cr.notifyChange(items, null);  // after unregistering: heard by none
+        log("settings observers " + heard[0] + " " + heard[1] + " " + heard[2] + " " + heard[3]);
+        expect(heard[0] == 1 && heard[1] == 1 && heard[2] == 0 && heard[3] == 1,
+                "content observers");
         next();
     }
 

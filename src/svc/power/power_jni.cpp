@@ -7,10 +7,14 @@
 
 #include <iterator>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "log/log.h"
+#include "svc/power/backlight.h"
 #include "svc/power/power_backend.h"
 
 namespace acl::power {
@@ -66,6 +70,45 @@ void JNICALL n_release_wake_lock(JNIEnv*, jclass, jlong cookie) {
     b->release_wake_lock(static_cast<long>(cookie));
 }
 
+// For the backlight watch thread: the VM, and PowerBridge (on the app's class
+// path, which FindClass on a thread of ours would not search) with its
+// onScreenBrightnessChanged.
+JavaVM* g_vm = nullptr;
+jclass g_bridge = nullptr;
+jmethodID g_on_brightness = nullptr;
+
+// PowerBridge.nWatchScreenBrightness(): watch the backlight on a thread of its
+// own and tell PowerBridge of each change. False where there is no backlight to
+// watch; true once one is watched (a second call watches nothing more).
+jboolean JNICALL n_watch_screen_brightness(JNIEnv*, jclass) {
+  static std::once_flag started;
+  static bool watching = false;
+  std::call_once(started, [] {
+    const std::optional<Backlight> b = find_backlight();
+    if (!b || g_vm == nullptr || g_bridge == nullptr ||
+        g_on_brightness == nullptr)
+      return;
+    watching = true;
+    std::thread([b = *b] {
+      JNIEnv* env = nullptr;
+      JavaVMAttachArgs args{JNI_VERSION_1_6, const_cast<char*>("a4l-backlight"),
+                            nullptr};
+      if (g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env),
+                                            &args) != JNI_OK)
+        return;
+      log::i(kTag, "watching backlight {} for brightness changes", b.name);
+      watch_backlight(b, [env](int value) {
+        env->CallStaticVoidMethod(g_bridge, g_on_brightness,
+                                  static_cast<jint>(value));
+        if (env->ExceptionCheck())
+          env->ExceptionClear();
+      });
+      g_vm->DetachCurrentThread();
+    }).detach();
+  });
+  return watching ? JNI_TRUE : JNI_FALSE;
+}
+
 // PowerBridge.nScreenBrightness(): 0-255, or -1 with no backlight.
 jint JNICALL n_screen_brightness(JNIEnv*, jclass) {
   const IPowerBackend* b = backend().get();
@@ -106,7 +149,15 @@ void register_power_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&n_screen_brightness)},
       {const_cast<char*>("nSetScreenBrightness"), const_cast<char*>("(I)Z"),
        reinterpret_cast<void*>(&n_set_screen_brightness)},
+      {const_cast<char*>("nWatchScreenBrightness"), const_cast<char*>("()Z"),
+       reinterpret_cast<void*>(&n_watch_screen_brightness)},
   };
+  env->GetJavaVM(&g_vm);
+  g_bridge = static_cast<jclass>(env->NewGlobalRef(cls));
+  g_on_brightness =
+      env->GetStaticMethodID(cls, "onScreenBrightnessChanged", "(I)V");
+  if (g_on_brightness == nullptr)
+    env->ExceptionClear();
   if (env->RegisterNatives(cls, m, static_cast<jint>(std::size(m))) != JNI_OK) {
     env->ExceptionClear();
     log::w(kTag, "RegisterNatives(PowerBridge) failed");

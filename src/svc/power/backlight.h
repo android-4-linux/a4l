@@ -13,6 +13,7 @@
 #define ACL_SVC_POWER_BACKLIGHT_H
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -48,6 +49,15 @@ int read_backlight(const Backlight& b);
 // session's user may do where the file's group is one of theirs (the "video"
 // group, on Raspberry Pi OS). False where the write fails.
 bool write_backlight(const Backlight& b, int value);
+
+// Wait for the backlight's level to change and call `on_change` with it, on
+// Android's scale, for as long as the file can be read: the calling thread
+// blocks here. The kernel's backlight class tells a poll(2) on
+// actual_brightness of each change, whether made through its brightness file,
+// by logind or by a brightness key. A file that is not a sysfs attribute is not
+// watched: false at once.
+bool watch_backlight(const Backlight& b,
+                     const std::function<void(int)>& on_change);
 
 }  // namespace acl::power
 
