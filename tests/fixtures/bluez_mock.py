@@ -195,6 +195,8 @@ class Adapter(Obj):
 
 
 PHONE = ADAPTER + "/dev_11_22_33_44_55_66"
+# A headset seen by inquiry only: a class of device and no advertising, a classic-only device.
+HEADSET = ADAPTER + "/dev_11_22_33_44_55_77"
 
 
 class Central:
@@ -219,6 +221,11 @@ class Central:
         return lambda e: say("central %s FAILED %s" % (what, e.get_dbus_name()))
 
     def start(self):
+        self.root.add(Obj(self.bus, HEADSET, "org.bluez.Device1", {
+            "Address": "11:22:33:44:55:77", "AddressType": "public", "Name": "headset",
+            "Alias": "headset", "Adapter": dbus.ObjectPath(ADAPTER),
+            "Class": dbus.UInt32(0x240404), "Paired": dbus.Boolean(False),
+            "Connected": dbus.Boolean(False), "ServicesResolved": dbus.Boolean(False)}))
         self.root.add(Obj(self.bus, PHONE, "org.bluez.Device1", {
             "Address": "11:22:33:44:55:66", "AddressType": "public", "Name": "phone",
             "Alias": "phone", "Adapter": dbus.ObjectPath(ADAPTER),
