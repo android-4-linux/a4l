@@ -36,6 +36,7 @@ public class Main extends Activity {
     static final UUID SERVICE = uuid("fff0"), STORE = uuid("fff1"), LOCKED = uuid("fff2");
     static final UUID DESCRIPTION = uuid("2901"), CCC = uuid("2902");
     static final String PHONE = "11:22:33:44:55:66";
+    static final String HEADSET = "11:22:33:44:55:77";
 
     BluetoothGattServer server;
     BluetoothLeAdvertiser advertiser;
@@ -83,13 +84,17 @@ public class Main extends Activity {
         @Override public void onConnectionStateChange(BluetoothDevice device, int status,
                 int newState) {
             if (newState != BluetoothProfile.STATE_CONNECTED) return;
-            // The daemon has both a class and advertising flags for the phone, and has
-            // never heard of the other address.
-            int stranger = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
-                    .getRemoteDevice("00:00:00:00:00:01").getType();
+            // The daemon has both a class and advertising flags for the phone, a class and
+            // no advertising for the headset, and has never heard of the other address.
+            android.bluetooth.BluetoothAdapter adapter =
+                    android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+            int stranger = adapter.getRemoteDevice("00:00:00:00:00:01").getType();
+            int headset = adapter.getRemoteDevice(HEADSET).getType();
             if (!PHONE.equals(device.getAddress())) fail("connected", "device " + device);
             else if (device.getType() != BluetoothDevice.DEVICE_TYPE_DUAL) {
                 fail("connected", "type " + device.getType());
+            } else if (headset != BluetoothDevice.DEVICE_TYPE_CLASSIC) {
+                fail("connected", "a classic-only device has type " + headset);
             } else if (stranger != BluetoothDevice.DEVICE_TYPE_UNKNOWN) {
                 fail("connected", "an unknown device has type " + stranger);
             } else ok("connected");
