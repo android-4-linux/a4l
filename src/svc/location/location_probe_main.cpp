@@ -8,7 +8,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "svc/location/location.h"
 
@@ -38,6 +40,26 @@ int main(int argc, char** argv) {
                 static_cast<long long>(f.timestamp_ms));
     std::fflush(stdout);
   });
+
+  // Each change in the satellites in view, as constellation/svid, with a '*'
+  // on those used in the fix.
+  std::string last_sky;
+  LocationHub::instance().set_satellite_listener(
+      [&](const std::vector<Satellite>& sats) {
+        int used = 0;
+        std::string list;
+        for (const Satellite& s : sats) {
+          used += s.used ? 1 : 0;
+          list += ' ' + std::to_string(s.constellation) + '/' +
+                  std::to_string(s.svid) + (s.used ? "*" : "");
+        }
+        if (list == last_sky)
+          return;
+        last_sky = list;
+        std::printf("sky: %zu in view, %d used:%s\n", sats.size(), used,
+                    list.c_str());
+        std::fflush(stdout);
+      });
 
   const bool delivering = LocationHub::instance().start();
   std::printf("source=%s available=%d delivering=%d\n",

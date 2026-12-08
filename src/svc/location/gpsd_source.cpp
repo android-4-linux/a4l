@@ -50,13 +50,15 @@ class GpsdWorker {
   void activate(std::string host,
                 std::string port,
                 bool asked,
-                LocationSink sink) {
+                LocationSink sink,
+                SatelliteSink satellites) {
     {
       const std::lock_guard<std::mutex> lock(m_);
       host_ = std::move(host);
       port_ = std::move(port);
       asked_ = asked;
       sink_ = std::move(sink);
+      satellites_ = std::move(satellites);
       active_ = true;
       ++generation_;
       if (wake_fd_ < 0)
@@ -74,6 +76,7 @@ class GpsdWorker {
       const std::lock_guard<std::mutex> lock(m_);
       active_ = false;
       sink_ = nullptr;
+      satellites_ = nullptr;
       ++generation_;
     }
     wake();
@@ -86,11 +89,12 @@ class GpsdWorker {
     bool asked = true;
     std::string host, port;
     LocationSink sink;
+    SatelliteSink satellites;
   };
 
   Job job() {
     const std::lock_guard<std::mutex> lock(m_);
-    return Job{generation_, active_, asked_, host_, port_, sink_};
+    return Job{generation_, active_, asked_, host_, port_, sink_, satellites_};
   }
   bool current(const Job& j) {
     const std::lock_guard<std::mutex> lock(m_);
@@ -203,6 +207,7 @@ class GpsdWorker {
         start = nl + 1;
         LocationFix fix{};
         int mode = -1;
+        std::vector<Satellite> sats;
         if (fix_from_gpsd_line(line, &fix, &mode)) {
           if (!told_fix) {
             told_fix = true;
@@ -214,6 +219,8 @@ class GpsdWorker {
         } else if (mode >= 0 && !told_waiting && !told_fix) {
           told_waiting = true;
           log::i(kTag, "gpsd: the receiver has no fix yet");
+        } else if (j.satellites && satellites_from_gpsd_line(line, &sats)) {
+          j.satellites(sats);
         }
       }
       pending.erase(0, start);
@@ -277,6 +284,7 @@ class GpsdWorker {
   std::uint64_t generation_ = 0;
   std::string host_, port_;
   LocationSink sink_;
+  SatelliteSink satellites_;
   int wake_fd_ = -1;
 };
 
@@ -286,9 +294,13 @@ class GpsdSource final : public LocationSource {
       : host_(std::move(host)), port_(std::move(port)), asked_(asked) {}
   ~GpsdSource() override { stop(); }
   const char* name() const override { return "gpsd"; }
+  void set_satellite_sink(SatelliteSink sink) override {
+    satellites_ = std::move(sink);
+  }
   bool start(LocationSink sink) override {
     started_ = true;
-    GpsdWorker::instance().activate(host_, port_, asked_, std::move(sink));
+    GpsdWorker::instance().activate(host_, port_, asked_, std::move(sink),
+                                    satellites_);
     return true;  // the provider is there, with or without a fix
   }
   void stop() override {
@@ -302,6 +314,7 @@ class GpsdSource final : public LocationSource {
   std::string host_, port_;
   bool asked_;
   bool started_ = false;
+  SatelliteSink satellites_;
 };
 
 }  // namespace

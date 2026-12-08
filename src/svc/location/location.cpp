@@ -340,6 +340,11 @@ void LocationHub::set_listener(LocationSink listener) {
   listener_ = std::move(listener);
 }
 
+void LocationHub::set_satellite_listener(SatelliteSink listener) {
+  std::lock_guard<std::mutex> lk(m_);
+  satellite_listener_ = std::move(listener);
+}
+
 bool LocationHub::start() {
   {
     std::lock_guard<std::mutex> lk(m_);
@@ -355,6 +360,8 @@ bool LocationHub::start() {
   }
   // start() the source outside the lock (it may block on D-Bus / call the sink
   // re-entrantly).
+  source_->set_satellite_sink(
+      [this](const std::vector<Satellite>& s) { on_satellites(s); });
   const bool ok = source_->start([this](const LocationFix& f) { on_fix(f); });
   log::i(kTag, "location hub started (source={}, delivering={})",
          source_->name(), ok);
@@ -378,6 +385,18 @@ void LocationHub::on_fix(const LocationFix& f) {
   }
   if (cb)
     cb(f);
+}
+
+void LocationHub::on_satellites(const std::vector<Satellite>& s) {
+  SatelliteSink cb;
+  {
+    std::lock_guard<std::mutex> lk(m_);
+    if (!started_)
+      return;  // the source is stopping
+    cb = satellite_listener_;
+  }
+  if (cb)
+    cb(s);
 }
 
 bool LocationHub::last(LocationFix* out) const {

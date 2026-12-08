@@ -87,6 +87,13 @@ class FallbackSource final : public LocationSource {
 
   const char* name() const override { return "auto"; }
 
+  // Satellites come from whichever source knows them (gpsd), even while the
+  // other's fixes are used: a receiver sees satellites before it has a fix.
+  void set_satellite_sink(SatelliteSink sink) override {
+    primary_->set_satellite_sink(sink);
+    secondary_->set_satellite_sink(std::move(sink));
+  }
+
   bool start(LocationSink sink) override {
     auto s = std::make_shared<Shared>();
     s->sink = std::move(sink);

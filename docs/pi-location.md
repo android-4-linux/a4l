@@ -43,6 +43,25 @@ gpsd: the receiver has no fix yet
 gpsd: the receiver has a fix (3D)
 ```
 
+## What an app can ask for
+
+Every request runs from the one source. It starts on the first request and stops when the
+last one is removed.
+
+- `requestLocationUpdates` with a listener or a `PendingIntent`. A `PendingIntent` gets each
+  fix as `KEY_LOCATION_CHANGED`.
+- `getCurrentLocation`. A fix up to 30 s old answers at once. Otherwise the call waits for
+  the next fix, and answers `null` when the request's duration ends (30 s at most).
+- `getLastKnownLocation`, and `requestFlush`. a4l keeps no batch of fixes, so a flush
+  completes at once.
+- GNSS status callbacks. They hear the source start and stop, the time to its first fix, and
+  the satellites in view. The satellites come from gpsd's `SKY` reports, live or replayed:
+  each one's system, number, signal, elevation and azimuth, and whether the fix used it.
+  GeoClue2 knows no satellites. Registering a callback does not start the source.
+
+Not answered: geofences, NMEA callbacks, GNSS measurements and navigation messages, and
+batching. `getGnssCapabilities` reports none.
+
 ## gpsd
 
 a4l reads gpsd's JSON socket. It is not linked with libgps, so one a4l binary works with
@@ -157,6 +176,13 @@ choose between its two sources is in the unit tests, with a clock the test sets.
 what they say, and replays a converted FIT activity. A FIT activity, and its TCX and GPX
 exports from the same device, converted to the same positions and heights, and the FIT
 and TCX to the same speeds.
+
+`location-gpsd` also checks the satellites of a `SKY` report: those an older gpsd
+places by PRN only, and those a newer one gives a system and number. The unit tests cover
+GPS, SBAS, GLONASS, QZSS, BeiDou and Galileo (not NavIC), and reports that list no
+satellites. The `app-service`
+test asks for a location the ways listed above, against the fixed point, and has a GNSS
+status callback hear the start and the first fix.
 
 `location-auto` runs `auto` with a stand-in gpsd that goes silent for 8 s and comes back, and a
 stand-in GeoClue2 on a private bus standing in for the system bus: gpsd's fixes, then

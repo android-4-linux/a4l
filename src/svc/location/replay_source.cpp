@@ -55,12 +55,16 @@ class ReplayWorker {
     return *worker;
   }
 
-  void activate(std::string path, ReplayOptions options, LocationSink sink) {
+  void activate(std::string path,
+                ReplayOptions options,
+                LocationSink sink,
+                SatelliteSink satellites) {
     {
       const std::lock_guard<std::mutex> lock(m_);
       path_ = std::move(path);
       options_ = options;
       sink_ = std::move(sink);
+      satellites_ = std::move(satellites);
       active_ = true;
       ++generation_;
       if (wake_fd_ < 0)
@@ -78,6 +82,7 @@ class ReplayWorker {
       const std::lock_guard<std::mutex> lock(m_);
       active_ = false;
       sink_ = nullptr;
+      satellites_ = nullptr;
       ++generation_;
     }
     wake();
@@ -90,11 +95,12 @@ class ReplayWorker {
     std::string path;
     ReplayOptions options;
     LocationSink sink;
+    SatelliteSink satellites;
   };
 
   Job job() {
     const std::lock_guard<std::mutex> lock(m_);
-    return Job{generation_, active_, path_, options_, sink_};
+    return Job{generation_, active_, path_, options_, sink_, satellites_};
   }
   bool current(const Job& j) {
     const std::lock_guard<std::mutex> lock(m_);
@@ -154,6 +160,14 @@ class ReplayWorker {
           continue;
         }
         const std::string_view text(line.data(), len);
+        // The satellites in view go out as they are read; the fixes either
+        // side of them set the pace.
+        std::vector<Satellite> sats;
+        if (j.satellites && satellites_from_gpsd_line(text, &sats)) {
+          if (current(j))
+            j.satellites(sats);
+          continue;
+        }
         LocationFix fix{};
         if (!fix_from_gpsd_line(text, &fix))
           continue;
@@ -221,6 +235,7 @@ class ReplayWorker {
   std::string path_;
   ReplayOptions options_;
   LocationSink sink_;
+  SatelliteSink satellites_;
   int wake_fd_ = -1;
 };
 
@@ -230,9 +245,13 @@ class ReplaySource final : public LocationSource {
       : path_(std::move(path)), options_(options) {}
   ~ReplaySource() override { stop(); }
   const char* name() const override { return "file"; }
+  void set_satellite_sink(SatelliteSink sink) override {
+    satellites_ = std::move(sink);
+  }
   bool start(LocationSink sink) override {
     started_ = true;
-    ReplayWorker::instance().activate(path_, options_, std::move(sink));
+    ReplayWorker::instance().activate(path_, options_, std::move(sink),
+                                      satellites_);
     return true;
   }
   void stop() override {
@@ -246,6 +265,7 @@ class ReplaySource final : public LocationSource {
   std::string path_;
   ReplayOptions options_;
   bool started_ = false;
+  SatelliteSink satellites_;
 };
 
 }  // namespace

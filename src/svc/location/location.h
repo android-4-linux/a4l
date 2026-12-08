@@ -18,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace acl::svc::location {
 
@@ -41,6 +42,18 @@ struct LocationFix {
 
 using LocationSink = std::function<void(const LocationFix&)>;
 
+// One satellite in view, as android.location.GnssStatus describes it.
+struct Satellite {
+  int constellation = 0;  // GnssStatus.CONSTELLATION_*: 1 GPS, 2 SBAS,
+                          // 3 GLONASS, 4 QZSS, 5 BeiDou, 6 Galileo, 7 NavIC
+  int svid = 0;           // in the numbering GnssStatus uses for it
+  float cn0_dbhz = 0.0F;  // signal strength; 0 when it is not tracked
+  float elevation_deg = 0.0F;
+  float azimuth_deg = 0.0F;
+  bool used = false;  // in the receiver's last fix
+};
+using SatelliteSink = std::function<void(const std::vector<Satellite>&)>;
+
 // A backend that produces position fixes. start() begins asynchronous delivery
 // (the sink is called on the backend's own thread); stop() ends it. A new
 // platform backend is a new subclass — nothing above the hub changes.
@@ -50,6 +63,9 @@ class LocationSource {
   virtual const char* name() const = 0;
   virtual bool start(LocationSink sink) = 0;
   virtual void stop() = 0;
+  // Where the satellites in view go, for a source that knows them (gpsd, and
+  // a replay of gpsd's reports). Set before start(); others ignore it.
+  virtual void set_satellite_sink(SatelliteSink) {}
 };
 
 // Pick the source: an ACL_LOCATION_LATLON override (synthetic, for tests)
@@ -74,6 +90,7 @@ class LocationHub {
   // The native → Java delivery callback (set once by location_jni). Invoked on
   // the source thread.
   void set_listener(LocationSink listener);
+  void set_satellite_listener(SatelliteSink listener);
 
   // Most recent fix, if any (for getLastKnownLocation). Returns false when none
   // seen yet.
@@ -89,12 +106,14 @@ class LocationHub {
  private:
   LocationHub() = default;
   void on_fix(const LocationFix& f);
+  void on_satellites(const std::vector<Satellite>& s);
 
   mutable std::mutex m_;
   // Made by the first of available() and start() to need it.
   mutable std::unique_ptr<LocationSource> source_;
   bool source_used_ = false;  // start() has been called on source_
   LocationSink listener_;
+  SatelliteSink satellite_listener_;
   LocationFix last_;
   bool have_last_ = false;
   bool started_ = false;

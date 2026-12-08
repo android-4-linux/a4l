@@ -1611,6 +1611,7 @@ public class Main extends Activity {
      * (ACL_LOCATION_LATLON 1.5,2.5). getCurrentLocation answers with the source's fix, and a
      * second call answers at once from it; a PendingIntent request brings a broadcast with the
      * fix as KEY_LOCATION_CHANGED; a flush is answered; GNSS capabilities are there, if none.
+     * A GNSS status callback, registered first, hears the source start and its first fix.
      */
     void locationRequests() {
         final android.location.LocationManager lm =
@@ -1636,8 +1637,19 @@ public class Main extends Activity {
                 flush[0] = String.valueOf(requestCode);
             }
         };
+        final StringBuilder gnss = new StringBuilder();
+        final android.location.GnssStatus.Callback status =
+                new android.location.GnssStatus.Callback() {
+            @Override public void onStarted() {
+                gnss.append("started,");
+            }
+            @Override public void onFirstFix(int ttffMillis) {
+                gnss.append("first-fix,");
+            }
+        };
         boolean caps = false;
         try {
+            lm.registerGnssStatusCallback(getMainExecutor(), status);
             lm.getCurrentLocation(gps, null, getMainExecutor(), l -> {
                 current[0] = where(l);
                 final boolean[] atOnce = {false};
@@ -1659,13 +1671,15 @@ public class Main extends Activity {
             @Override public void run() {
                 lm.removeUpdates(pi);
                 lm.removeUpdates(listener);
+                lm.unregisterGnssStatusCallback(status);
                 unregisterReceiver(got);
                 final String line = "location requests current=" + current[0] + " cached="
                         + cached[0] + " intent=" + intent[0] + " flush=" + flush[0] + " caps="
-                        + hasCaps;
+                        + hasCaps + " gnss=" + gnss;
                 log(line);
                 expect(("location requests current=1.5,2.5 cached=1.5,2.5 intent=1.5,2.5"
-                        + " flush=7 caps=true").equals(line), "location requests");
+                        + " flush=7 caps=true gnss=started,first-fix,").equals(line),
+                        "location requests");
                 next();
             }
         }, 1500);
