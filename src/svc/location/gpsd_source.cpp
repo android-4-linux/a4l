@@ -47,11 +47,15 @@ class GpsdWorker {
     return *worker;
   }
 
-  void activate(std::string host, std::string port, LocationSink sink) {
+  void activate(std::string host,
+                std::string port,
+                bool asked,
+                LocationSink sink) {
     {
       const std::lock_guard<std::mutex> lock(m_);
       host_ = std::move(host);
       port_ = std::move(port);
+      asked_ = asked;
       sink_ = std::move(sink);
       active_ = true;
       ++generation_;
@@ -79,13 +83,14 @@ class GpsdWorker {
   struct Job {
     std::uint64_t generation = 0;
     bool active = false;
+    bool asked = true;
     std::string host, port;
     LocationSink sink;
   };
 
   Job job() {
     const std::lock_guard<std::mutex> lock(m_);
-    return Job{generation_, active_, host_, port_, sink_};
+    return Job{generation_, active_, asked_, host_, port_, sink_};
   }
   bool current(const Job& j) {
     const std::lock_guard<std::mutex> lock(m_);
@@ -239,10 +244,14 @@ class GpsdWorker {
       if (fd < 0) {
         if (!told_unreachable && current(j)) {
           told_unreachable = true;
-          log::w(kTag,
-                 "gpsd at {}:{} is not reachable ({}); trying again until it "
-                 "is",
-                 j.host, j.port, why);
+          if (j.asked)
+            log::w(kTag,
+                   "gpsd at {}:{} is not reachable ({}); trying again until "
+                   "it is",
+                   j.host, j.port, why);
+          else
+            log::i(kTag, "gpsd at {}:{} is not reachable ({}); trying again",
+                   j.host, j.port, why);
         }
         if (current(j))
           wait(retry_ms);
@@ -263,6 +272,7 @@ class GpsdWorker {
 
   std::mutex m_;
   bool active_ = false;
+  bool asked_ = true;
   bool thread_started_ = false;
   std::uint64_t generation_ = 0;
   std::string host_, port_;
@@ -272,13 +282,13 @@ class GpsdWorker {
 
 class GpsdSource final : public LocationSource {
  public:
-  GpsdSource(std::string host, std::string port)
-      : host_(std::move(host)), port_(std::move(port)) {}
+  GpsdSource(std::string host, std::string port, bool asked)
+      : host_(std::move(host)), port_(std::move(port)), asked_(asked) {}
   ~GpsdSource() override { stop(); }
   const char* name() const override { return "gpsd"; }
   bool start(LocationSink sink) override {
     started_ = true;
-    GpsdWorker::instance().activate(host_, port_, std::move(sink));
+    GpsdWorker::instance().activate(host_, port_, asked_, std::move(sink));
     return true;  // the provider is there, with or without a fix
   }
   void stop() override {
@@ -290,14 +300,16 @@ class GpsdSource final : public LocationSource {
 
  private:
   std::string host_, port_;
+  bool asked_;
   bool started_ = false;
 };
 
 }  // namespace
 
 std::unique_ptr<LocationSource> make_gpsd_source(std::string host,
-                                                 std::string port) {
-  return std::make_unique<GpsdSource>(std::move(host), std::move(port));
+                                                 std::string port,
+                                                 bool asked) {
+  return std::make_unique<GpsdSource>(std::move(host), std::move(port), asked);
 }
 
 }  // namespace acl::svc::location
