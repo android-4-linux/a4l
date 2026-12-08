@@ -387,9 +387,15 @@ sdbus_dep = dependency('sdbus-c++', version : '>= 2.0.0', required : get_option(
                        allow_fallback : true,
                        default_options : ['libsystemd_api=@0@'.format(get_option('sdbus_libsystemd_api'))])
 have_sdbus = sdbus_dep.found()
+sdbus_found_dep = sdbus_dep  # as found, for what asks where it came from (tests/integration)
 net_backend = get_option('net_backend')
 if have_sdbus
   message('svc/net D-Bus connectivity backend enabled (sdbus-c++ ' + sdbus_dep.version() + ', mode=' + net_backend + ')')
+  # sdbus-c++ runs its event loop on a thread of its own. A static sdbus-c++ found through
+  # pkg-config lists libpthread only in Libs.private, which meson does not read here, and
+  # glibc before 2.34 keeps pthread_create there: everything that links sdbus-c++ links threads.
+  sdbus_dep = declare_dependency(dependencies : [sdbus_found_dep, dependency('threads')],
+                                 version : sdbus_dep.version())
 endif
 
 # svc/keystore: android.security.keystore AndroidKeyStore over the freedesktop Secret Service

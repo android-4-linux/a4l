@@ -8,7 +8,7 @@
 # with real logind inhibitor fds. The D-Bus half is gated inside the module
 # (ACL_HAVE_SDBUS): without sdbus-c++ the thermal sysfs read still works and the
 # session state falls back to awake defaults (Null backend).
-power_deps = [fmt_dep, jni_dep]
+power_deps = [fmt_dep, jni_dep, dependency('threads')]  # power_jni.cpp starts a thread
 if have_sdbus
   power_deps += sdbus_dep
 endif

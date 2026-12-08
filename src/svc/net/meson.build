@@ -13,7 +13,9 @@ net_lib = static_library(
   include_directories : [config_inc, core_inc],
   # fmt via log/log.h; sdbus-c++ D-Bus client; jni_dep for the ConnectivityManager
   # native seam (jni.h only — all JNI calls go through the passed-in JNIEnv*).
-  dependencies : [fmt_dep, sdbus_dep, jni_dep],
+  # net_backend.cpp reads the daemon's state on a thread of its own; on glibc before 2.34
+  # std::thread needs libpthread, which an sdbus-c++ found outside the wrap may not bring.
+  dependencies : [fmt_dep, sdbus_dep, jni_dep, dependency('threads')],
 )
 module_libs += net_lib
 
