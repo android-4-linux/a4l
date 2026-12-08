@@ -594,7 +594,10 @@ bool gl_plane_swap(void* egl_surface, bool on_donor) {
           win->has_alpha())
         frame.drm_format = kDrmArgb8888;
       // The presenter keeps its own reference to the buffer and shows it from
-      // its own thread; the window owns `frame` until its next swap.
+      // its own thread; the window owns `frame` until its next swap. A build
+      // with GL but no Vulkan presenter (an arm64 board built without Skia)
+      // has no plane to show them on, as when no presenter is active.
+#if ACL_HAVE_VULKAN && ACL_HAVE_WCS
       if (wm::IPresenter* p = wm::active_video_presenter()) {
         p->present_video(frame, g_gl_plane.x.load(), g_gl_plane.y.load(), w, h);
         if (!g_gl_plane.told_live) {
@@ -605,6 +608,7 @@ bool gl_plane_swap(void* egl_surface, bool on_donor) {
                  frame.width, frame.height, frame.drm_format, frame.modifier);
         }
       }
+#endif  // ACL_HAVE_VULKAN && ACL_HAVE_WCS
     }
     due = g_gl_plane.last_swap + kRefresh;
   }

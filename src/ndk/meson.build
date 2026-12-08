@@ -10,7 +10,8 @@
 # would false-fail the check. The swap is confined to this TU.
 # jni_dep (when a JDK is present) provides jni.h for the JNIEnv/JavaVM boundary trampolines.
 # dl: dlsym and dlvsym, in libdl before glibc 2.34.
-ndk_deps = [fmt_dep, cxx.find_library('dl', required : false)]
+# bionic_runtime.cpp calls pthread_* (glibc before 2.34 keeps them in libpthread).
+ndk_deps = [fmt_dep, cxx.find_library('dl', required : false), dependency('threads')]
 if have_jni
   ndk_deps += jni_dep
 endif

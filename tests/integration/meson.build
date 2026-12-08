@@ -1819,9 +1819,9 @@ if have_sdbus
     dependencies : [sdbus_dep],
     build_by_default : false)
   sdbus_boundary_args = [files('run_sdbus_boundary_test.py'), sdbus_boundary]
-  if sdbus_dep.type_name() == 'internal'
+  if sdbus_found_dep.type_name() == 'internal'
     sdbus_boundary_args += [subproject('sdbus-c++').get_variable('lib'),
-                            sdbus_dep.get_variable(internal : 'libsystemd_api')]
+                            sdbus_found_dep.get_variable(internal : 'libsystemd_api')]
   endif
   test(
     'sdbus-boundary',
