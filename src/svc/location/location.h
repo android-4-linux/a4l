@@ -53,10 +53,11 @@ class LocationSource {
 };
 
 // Pick the source: an ACL_LOCATION_LATLON override (synthetic, for tests)
-// wins; then what ACL_LOCATION names ("gpsd": a receiver behind gpsd at
-// ACL_GPSD, default localhost:2947; "geoclue"; "none"); not set, the host
-// GeoClue2 source when sdbus-c++ is compiled in; otherwise a null source that
-// yields no fixes. Never returns null.
+// wins; then what ACL_LOCATION names: "auto" (the default: gpsd, and the host
+// GeoClue2 after 5 s with no gpsd fix), "gpsd" (a receiver behind gpsd at
+// ACL_GPSD, default localhost:2947), "geoclue", "file:<capture>[?flags]" (a
+// recorded gpsd stream played back; see replay_source.h) or "none". GeoClue2
+// is there only when sdbus-c++ is compiled in. Never returns null.
 std::unique_ptr<LocationSource> make_location_source();
 
 // Process-wide owner of the source and the last known fix, behind

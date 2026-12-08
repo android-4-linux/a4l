@@ -1790,6 +1790,16 @@ test(
   timeout : 120,
 )
 
+# The replay location source (a gpsd capture played back fast, at its pace, looping, and with
+# untimed reports) and the auto source with a stand-in gpsd. Needs nothing but the probe.
+test(
+  'location-replay',
+  py3,
+  args : [files('run_location_replay_test.py'), location_probe],
+  depends : [location_probe],
+  timeout : 120,
+)
+
 # A backend finds a service the bus has not started: a private bus standing in for the system
 # bus starts a stand-in UPower on demand, and acl-battery-probe must find and read it. Needs
 # sdbus-c++ and dbus-daemon; SKIPs without the latter.

@@ -3,8 +3,9 @@
 # Android android.location.LocationManager mapping. No GPL-3.0 sources.
 #
 # svc/location — the location hub behind android.location.LocationManager. A pluggable
-# LocationSource seam (host GeoClue2 over sdbus-c++, a GNSS receiver behind gpsd, or a
-# synthetic fixed point) feeds the AclLocationManager shim. The synthetic, null and gpsd
+# LocationSource seam (host GeoClue2 over sdbus-c++, a GNSS receiver behind gpsd, the two
+# as one with gpsd first, a recorded gpsd stream played back, or a synthetic fixed point)
+# feeds the AclLocationManager shim. The synthetic, null and gpsd
 # sources need no D-Bus (gpsd is read over its JSON socket, with no libgps); the GeoClue2
 # source is compiled in only when sdbus-c++ is present (#if ACL_HAVE_SDBUS in location.cpp).
 location_deps = [fmt_dep, jni_dep, dependency('threads')]
@@ -14,7 +15,8 @@ endif
 
 location_lib = static_library(
   'acl_svc_location',
-  files('gpsd_source.cpp', 'gpsd_tpv.cpp', 'location.cpp', 'location_jni.cpp'),
+  files('fallback_source.cpp', 'gpsd_source.cpp', 'gpsd_tpv.cpp', 'location.cpp',
+        'location_jni.cpp', 'replay_source.cpp'),
   include_directories : [config_inc, core_inc],
   dependencies : location_deps,
 )

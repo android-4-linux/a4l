@@ -9,15 +9,30 @@ An app's `android.location.LocationManager` is fed by one source (`src/svc/locat
 
 | `ACL_LOCATION` | Source |
 |---|---|
-| unset, `geoclue` | GeoClue2 over D-Bus, where a4l was built with sdbus-c++; none otherwise |
+| unset, `auto` | gpsd, and GeoClue2 while gpsd has given no fix for 5 s |
 | `gpsd` | a GNSS receiver behind gpsd |
+| `geoclue` | GeoClue2 over D-Bus |
+| `file:<capture>[?flags]` | a recorded gpsd stream played back (below) |
 | `none` | none: no provider is enabled and no fix arrives |
+
+GeoClue2 is there only where a4l was built with sdbus-c++.
 
 `ACL_LOCATION_LATLON=lat,lon[,accuracy]` overrides all of them with one fixed point,
 delivered once. It is for tests.
 
-gpsd is not looked for unasked. A desktop that has gpsd installed has its socket listening
-with no receiver behind it, and GeoClue2 is the source that works there.
+`auto` uses every fix gpsd gives, and a GeoClue2 fix only when gpsd has given none for more
+than 5 s. A desktop that has gpsd installed often has its socket listening with no receiver
+behind it: there gpsd gives no fix, and GeoClue2's are used. With nothing at gpsd's address
+the attempt is logged once, not as a warning, and retried, up to thirty seconds apart. On a
+systemd machine that has gpsd's socket unit enabled, the attempt starts gpsd;
+`ACL_LOCATION=geoclue` leaves gpsd alone. The source is called `auto` in the log, and says
+when it changes over:
+
+```
+auto: gpsd first (started), geoclue2 after 5000 ms of silence (started)
+auto: no fix from gpsd for 5000 ms; using geoclue2
+auto: gpsd has a fix again; geoclue2 fixes are not used
+```
 
 a4l logs the source when an app first asks for a location:
 
@@ -78,6 +93,26 @@ cgps        # from gpsd-clients: the fix as gpsd has it
 ACL_LOCATION=gpsd acl-location-probe
 ```
 
+## Replaying a drive
+
+A drive recorded once from gpsd can be played back as the location, on a machine with no
+receiver:
+
+```sh
+gpspipe -w > drive.jsonl                                        # record, where the receiver is
+ACL_LOCATION=file:drive.jsonl a4l run app.apk --present         # play back at the recorded pace
+ACL_LOCATION='file:drive.jsonl?loop' a4l run app.apk --present  # and again from the start
+```
+
+The flags, after `?` and separated by `,` or `&`: `realtime` (the default) waits between
+fixes as long as the recording did; `fast` does not wait; `loop` starts again at the end.
+
+Each position report (a TPV with a 2D or 3D fix) is a fix, taken as from a live gpsd. Its
+time is moved so the first is the moment the replay started, keeping the recorded spacing,
+and the times go on across a loop. A report with no time is a second after the one before,
+and a gap of more than a minute in the recording is played as a second. A capture that
+cannot be read is no source, as `none` is.
+
 ## What was checked, and what was not
 
 On x86-64 Fedora with gpsd 3.27.5: a gpsd started for the purpose, reading made-up NMEA
@@ -86,7 +121,11 @@ bearing and time were the ones sent; gpsd gave two reports a second for that inp
 
 The `location-gpsd` test runs the probe against a stand-in gpsd: the handshake, a report
 split across two packets, a connection the daemon drops and the reconnection, and no
-daemon at all.
+daemon at all. `location-replay` plays a capture fast, at its recorded pace, looping and
+with untimed reports, and runs `auto` against a stand-in gpsd. The rule `auto` uses to
+choose between its two sources is in the unit tests, with a clock the test sets.
+
+Not checked: `auto` changing over to and from a real GeoClue2.
 
 Not checked: an app (the path from the hub to `LocationManager` is the one the other
 sources use), a remote gpsd, IPv6, and a gpsd older than 3.20, which has no `altHAE` and

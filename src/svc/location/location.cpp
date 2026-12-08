@@ -18,8 +18,10 @@
 
 #include "acl_config.h"
 #include "log/log.h"
+#include "svc/location/fallback_source.h"
 #include "svc/location/gpsd_source.h"
 #include "svc/location/gpsd_tpv.h"
+#include "svc/location/replay_source.h"
 
 #if ACL_HAVE_SDBUS
 #include <sdbus-c++/sdbus-c++.h>
@@ -247,6 +249,31 @@ class GeoClue2Source final : public LocationSource {
 
 }  // namespace
 
+namespace {
+// The host's GeoClue2, or no source where a4l was built without sdbus-c++.
+std::unique_ptr<LocationSource> make_geoclue_source() {
+#if ACL_HAVE_SDBUS
+  return std::make_unique<GeoClue2Source>();
+#else
+  return std::make_unique<NullSource>();
+#endif
+}
+
+// gpsd where ACL_GPSD says, localhost:2947 when it is not set.
+std::unique_ptr<LocationSource> make_gpsd_from_env(bool asked) {
+  const char* at = std::getenv("ACL_GPSD");
+  std::string host, port;
+  if (!parse_gpsd_endpoint(at != nullptr ? at : "", &host, &port)) {
+    log::w(kTag, "ACL_GPSD='{}' is not host[:port]; using localhost:2947",
+           std::string(at != nullptr ? at : ""));
+    host = "localhost";
+    port = "2947";
+  }
+  log::i(kTag, "location source: gpsd at {}:{}", host, port);
+  return make_gpsd_source(std::move(host), std::move(port), asked);
+}
+}  // namespace
+
 std::unique_ptr<LocationSource> make_location_source() {
   LocationFix synth{};
   if (parse_latlon(std::getenv("ACL_LOCATION_LATLON"), &synth)) {
@@ -255,39 +282,52 @@ std::unique_ptr<LocationSource> make_location_source() {
            synth.latitude, synth.longitude, synth.accuracy_m);
     return std::make_unique<SyntheticSource>(synth);
   }
-  // ACL_LOCATION names the source: "gpsd" (a GNSS receiver behind gpsd, at
-  // ACL_GPSD or localhost:2947), "geoclue", or "none". Not set, it is GeoClue2
-  // where a4l was built with sdbus-c++. gpsd is not looked for unasked: a
-  // desktop has its socket listening with no receiver behind it.
+  // ACL_LOCATION names the source: "auto" (gpsd, and GeoClue2 while gpsd has
+  // no fix), "gpsd" (a GNSS receiver behind gpsd, at ACL_GPSD or
+  // localhost:2947), "geoclue", "file:<capture>[?fast,loop]" (a recorded gpsd
+  // stream played back) or "none". Not set, it is auto.
   const char* chosen = std::getenv("ACL_LOCATION");
   const std::string_view want = chosen != nullptr ? chosen : "";
-  if (want == "gpsd") {
-    const char* at = std::getenv("ACL_GPSD");
-    std::string host, port;
-    if (!parse_gpsd_endpoint(at != nullptr ? at : "", &host, &port)) {
-      log::w(kTag, "ACL_GPSD='{}' is not host[:port]; using localhost:2947",
-             std::string(at != nullptr ? at : ""));
-      host = "localhost";
-      port = "2947";
-    }
-    log::i(kTag, "location source: gpsd at {}:{}", host, port);
-    return make_gpsd_source(std::move(host), std::move(port));
-  }
+  if (want == "gpsd")
+    return make_gpsd_from_env(true);
   if (want == "none") {
     log::i(kTag, "location source: none (ACL_LOCATION=none)");
     return std::make_unique<NullSource>();
   }
-  if (!want.empty() && want != "geoclue")
-    log::w(kTag, "ACL_LOCATION='{}' is not gpsd, geoclue or none; ignored",
+  if (want == "geoclue") {
+    auto g = make_geoclue_source();
+    log::i(kTag, "location source: {}",
+           std::strcmp(g->name(), "none") == 0
+               ? "none (built without sdbus-c++)"
+               : "GeoClue2");
+    return g;
+  }
+  if (want.substr(0, 5) == "file:") {
+    std::string path;
+    ReplayOptions options;
+    if (!parse_replay_spec(want.substr(5), &path, &options)) {
+      log::w(kTag,
+             "ACL_LOCATION='{}' is not file:<path>[?fast,realtime,loop]; no "
+             "location source",
+             want);
+      return std::make_unique<NullSource>();
+    }
+    auto r = make_replay_source(path, options);
+    if (r == nullptr) {
+      log::w(kTag, "replay: cannot read {}; no location source", path);
+      return std::make_unique<NullSource>();
+    }
+    log::i(kTag, "location source: replay of {}", path);
+    return r;
+  }
+  if (!want.empty() && want != "auto")
+    log::w(kTag,
+           "ACL_LOCATION='{}' is not auto, gpsd, geoclue, file:<path> or "
+           "none; using auto",
            want);
-#if ACL_HAVE_SDBUS
-  return std::make_unique<GeoClue2Source>();
-#else
-  log::i(kTag,
-         "location source: none (built without sdbus-c++; set "
-         "ACL_LOCATION_LATLON to override)");
-  return std::make_unique<NullSource>();
-#endif
+  // gpsd is tried and not insisted on: a desktop often has gpsd's socket
+  // listening with no receiver behind it, and GeoClue2 serves there.
+  return make_fallback_source(make_gpsd_from_env(false), make_geoclue_source());
 }
 
 LocationHub& LocationHub::instance() {
