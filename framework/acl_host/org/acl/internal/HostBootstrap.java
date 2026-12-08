@@ -8323,12 +8323,25 @@ public final class HostBootstrap {
     // are video; any other subclass is GL. An app that renders GL into a plain SurfaceView
     // from native code is the case this gets wrong; ACL_SURFACEVIEW=gl (or =video) overrides.
     // =plane is GL too, on the plane rather than the GL present (hasGlSurfaceView).
+    // One such engine is told by where its view sits: Unity lays out a plain SurfaceView in
+    // its player view, com.unity3d.player.UnityPlayer. Taken for video, it had no GL window,
+    // and Unity's eglCreateWindowSurface failed.
     static boolean isGlSurfaceView(android.view.SurfaceView sv) {
         String mode = System.getenv("ACL_SURFACEVIEW");
         if ("gl".equals(mode) || "plane".equals(mode)) return true;
         if ("video".equals(mode)) return false;
         if (sv instanceof android.widget.VideoView) return false;
+        if (inUnityPlayer(sv)) return true;
         return sv.getClass() != android.view.SurfaceView.class;
+    }
+
+    private static boolean inUnityPlayer(android.view.View v) {
+        for (android.view.ViewParent p = v.getParent(); p != null; p = p.getParent()) {
+            for (Class<?> c = p.getClass(); c != null; c = c.getSuperclass()) {
+                if ("com.unity3d.player.UnityPlayer".equals(c.getName())) return true;
+            }
+        }
+        return false;
     }
 
     private static android.view.SurfaceView findSurfaceView(android.view.View v) {

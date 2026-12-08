@@ -13,6 +13,7 @@
 
 #include "ndk/bionic_runtime.h"
 
+#include <dirent.h>
 #include <dlfcn.h>
 #include <elf.h>
 #include <fcntl.h>
@@ -44,6 +45,7 @@
 #include <filesystem>
 #include <iterator>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -129,10 +131,10 @@ __attribute__((constructor)) void enable_tagged_addresses() {
 }
 }  // namespace
 
-bool is_bionic_elf(const char* path) {
-  // Bionic libs DT_NEEDED "libc.so"; glibc libs DT_NEEDED "libc.so.6". That
-  // soname is the reliable discriminator for routing app libs (bionic →
-  // BionicRuntime) vs a4l's own glibc supplemental libs.
+// Whether the 64-bit ELF at `path` names any of `names` (`n` of them) as a
+// DT_NEEDED library. Reads the section headers, each offset checked against
+// the file's size: an app's library is data from the APK.
+static bool elf_needs_any(const char* path, const char* const* names, int n) {
   int fd = ::open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0)
     return false;
@@ -146,29 +148,46 @@ bool is_bionic_elf(const char* path) {
   if (m == MAP_FAILED)
     return false;
   const auto* f = static_cast<const std::uint8_t*>(m);
+  const auto size = static_cast<std::uint64_t>(sz);
   const auto& eh = *reinterpret_cast<const Elf64_Ehdr*>(f);
-  bool bionic = false;
+  bool found = false;
   if (std::memcmp(f, ELFMAG, SELFMAG) == 0 &&
-      eh.e_ident[EI_CLASS] == ELFCLASS64 && eh.e_shoff &&
-      eh.e_shoff + std::uint64_t(eh.e_shnum) * sizeof(Elf64_Shdr) <=
-          std::uint64_t(sz)) {
+      eh.e_ident[EI_CLASS] == ELFCLASS64 && eh.e_shoff && eh.e_shoff <= size &&
+      std::uint64_t(eh.e_shnum) <= (size - eh.e_shoff) / sizeof(Elf64_Shdr)) {
     const auto* sh = reinterpret_cast<const Elf64_Shdr*>(f + eh.e_shoff);
-    for (int i = 0; i < eh.e_shnum && !bionic; ++i) {
+    for (int i = 0; i < eh.e_shnum && !found; ++i) {
       if (sh[i].sh_type != SHT_DYNAMIC || sh[i].sh_link >= eh.e_shnum)
         continue;
+      const Elf64_Shdr& ss = sh[sh[i].sh_link];
+      if (sh[i].sh_offset > size || sh[i].sh_size > size - sh[i].sh_offset ||
+          ss.sh_offset > size || ss.sh_size > size - ss.sh_offset)
+        continue;
       const auto* dyn = reinterpret_cast<const Elf64_Dyn*>(f + sh[i].sh_offset);
-      const char* str =
-          reinterpret_cast<const char*>(f + sh[sh[i].sh_link].sh_offset);
-      for (; dyn->d_tag != DT_NULL; ++dyn)
-        if (dyn->d_tag == DT_NEEDED &&
-            std::strcmp(str + dyn->d_un.d_val, "libc.so") == 0) {
-          bionic = true;
-          break;
-        }
+      const std::size_t ndyn = sh[i].sh_size / sizeof(Elf64_Dyn);
+      const char* str = reinterpret_cast<const char*>(f + ss.sh_offset);
+      for (std::size_t d = 0; d < ndyn && dyn[d].d_tag != DT_NULL && !found;
+           ++d) {
+        if (dyn[d].d_tag != DT_NEEDED || dyn[d].d_un.d_val >= ss.sh_size)
+          continue;
+        const char* name = str + dyn[d].d_un.d_val;
+        const std::size_t room = ss.sh_size - dyn[d].d_un.d_val;
+        if (::strnlen(name, room) == room)
+          continue;  // not terminated inside the string table
+        for (int k = 0; k < n && !found; ++k)
+          found = std::strcmp(name, names[k]) == 0;
+      }
     }
   }
   ::munmap(m, sz);
-  return bionic;
+  return found;
+}
+
+bool is_bionic_elf(const char* path) {
+  // Bionic libs DT_NEEDED "libc.so"; glibc libs DT_NEEDED "libc.so.6". That
+  // soname is the reliable discriminator for routing app libs (bionic →
+  // BionicRuntime) vs a4l's own glibc supplemental libs.
+  static const char* const kLibc[] = {"libc.so"};
+  return elf_needs_any(path, kLibc, 1);
 }
 
 BionicConfig BionicConfig::from_env() {
@@ -2492,6 +2511,46 @@ static bool opens_gl_on_demand(const char* path) {
   const char* base = std::strrchr(path, '/');
   base = base != nullptr ? base + 1 : path;
   return std::strcmp(base, "libwebviewchromium.so") == 0;
+}
+
+// Whether another library in the directory of `path` (the app's lib/<abi>)
+// links a GL forwarder. Unity's libmain.so links no GL; it dlopens
+// libunity.so, which links libEGL.so, through bionic's own dlopen, which a4l
+// does not see: nothing wired the forwarders, and Unity's first eglGetDisplay
+// read through an empty bridge. A library beside it that links GL says the app
+// will use it, whichever loader opens that library. Each directory is read
+// once.
+static bool gl_linked_beside(const char* path) {
+  const char* slash = std::strrchr(path, '/');
+  if (slash == nullptr)
+    return false;
+  const std::string dir(path, slash);
+  // a4l's own staged libraries (WebView's plat support) are not the app's.
+  if (const char* sr = getenv("ACL_BIONIC_SYSROOT"); sr != nullptr && dir == sr)
+    return false;
+  static std::mutex mu;
+  static std::vector<std::pair<std::string, bool>> seen;
+  std::lock_guard<std::mutex> lk(mu);
+  for (const auto& [d, gl] : seen)
+    if (d == dir)
+      return gl;
+  static const char* const kGl[] = {"libEGL.so", "libGLESv2.so", "libGLESv3.so",
+                                    "libGLESv1_CM.so"};
+  bool gl = false;
+  if (DIR* dp = ::opendir(dir.c_str())) {
+    while (const dirent* e = ::readdir(dp)) {
+      const std::string name = e->d_name;
+      if (name.size() < 4 || name.compare(name.size() - 3, 3, ".so") != 0)
+        continue;
+      if (elf_needs_any((dir + "/" + name).c_str(), kGl, 4)) {
+        gl = true;
+        break;
+      }
+    }
+    ::closedir(dp);
+  }
+  seen.emplace_back(dir, gl);
+  return gl;
 }
 
 void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
@@ -5897,7 +5956,8 @@ void* BionicRuntime::load_library(const char* abs_path,
   // If this lib pulled in the bionic libEGL.so/libGLESv2.so forwarders (they
   // are its NEEDED deps, loaded by the line above), point them at host Mesa now
   // — before any GL call. Gated internally.
-  install_gl_forwarders(this, opens_gl_on_demand(abs_path));
+  install_gl_forwarders(
+      this, opens_gl_on_demand(abs_path) || gl_linked_beside(abs_path));
   // Wrap unconditionally, not just for JNI_OnLoad: a lib whose natives are all
   // bound by NAME has no JNI_OnLoad, and its down-call trampolines still need
   // the wrapped env + the %fs pair that wrap_java_vm establishes (see

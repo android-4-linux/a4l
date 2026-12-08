@@ -539,6 +539,19 @@ if py3.found() and have_gl and have_ffmpeg
       depends : [acl_exe],
       timeout : 300,
     )
+    # A GL engine laid out as Unity's: a loader library that links no GL opens the engine
+    # library with dlopen, and the engine draws into a plain SurfaceView inside a
+    # com.unity3d.player.UnityPlayer view. Starts a headless Weston for itself. Needs host
+    # ART and a built bionic; SKIPs otherwise, which includes CI.
+    test(
+      'engine-loader',
+      py3,
+      args : [files('run_engine_loader_test.py'), acl_exe, meson.project_source_root(),
+              framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     test(
       'native-egl-under-views',
       py3,
