@@ -10,11 +10,14 @@
 #include "log/log.h"
 #include "svc/net/wired_as_wifi.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #if ACL_HAVE_SDBUS
 #include <sdbus-c++/sdbus-c++.h>
@@ -27,6 +30,16 @@ namespace {
 
 using Transport = AndroidNetState::Transport;
 constexpr std::string_view kTag = "svc.net";
+#if ACL_HAVE_SDBUS
+// How long a call to the network daemon may take before its state is read as
+// offline.
+constexpr std::chrono::seconds kCallTimeout{2};
+// How long a backend's constructor, which runs while the app starts, waits for
+// the first read of the daemon's state. A daemon that answers does so in
+// milliseconds, and the app's first query then sees its state; one that does
+// not costs this, and its state arrives through the sink when the read ends.
+constexpr std::chrono::milliseconds kFirstReadWait{200};
+#endif
 
 // ---- Null backend: no daemon on the bus → permanently offline (the prior
 // stub) ----
@@ -54,6 +67,27 @@ class DbusBackend : public INetBackend {
   }
 
  protected:
+  // Starts the event loop, then reads the daemon's state on a thread of its
+  // own, waiting for it at most kFirstReadWait. A derived backend's destructor
+  // calls finish_first_read() before the object the read uses is gone.
+  void start(std::function<void()> refresh) {
+    conn_->enterEventLoopAsync();
+    first_read_ = std::thread([this, refresh = std::move(refresh)] {
+      refresh();
+      std::lock_guard<std::mutex> lk(first_m_);
+      first_done_ = true;
+      first_cv_.notify_all();
+    });
+    std::unique_lock<std::mutex> lk(first_m_);
+    if (!first_cv_.wait_for(lk, kFirstReadWait, [this] { return first_done_; }))
+      acl::log::i(kTag,
+                  "{}: no answer in {} ms; its state follows when it comes",
+                  name(), kFirstReadWait.count());
+  }
+  void finish_first_read() {
+    if (first_read_.joinable())
+      first_read_.join();
+  }
   // Store the new state; fire the sink only when it actually changed.
   void publish(const AndroidNetState& s) {
     std::function<void(const AndroidNetState&)> cb;
@@ -83,6 +117,10 @@ class DbusBackend : public INetBackend {
   mutable std::mutex m_;
   AndroidNetState state_;
   std::function<void(const AndroidNetState&)> sink_;
+  std::thread first_read_;
+  std::mutex first_m_;
+  std::condition_variable first_cv_;
+  bool first_done_ = false;
 };
 #endif  // ACL_HAVE_SDBUS
 
@@ -97,9 +135,9 @@ class NetworkManagerBackend final : public DbusBackend {
         *conn_, sdbus::ServiceName{"org.freedesktop.NetworkManager"},
         sdbus::ObjectPath{"/org/freedesktop/NetworkManager"});
     watch_properties([this] { refresh(); });
-    refresh();
-    conn_->enterEventLoopAsync();
+    start([this] { refresh(); });
   }
+  ~NetworkManagerBackend() override { finish_first_read(); }
   const char* name() const noexcept override { return "networkmanager"; }
 
   // WifiManager/WifiInfo: the radio switch is NetworkManager's WirelessEnabled;
@@ -231,9 +269,9 @@ class NetworkdBackend final : public DbusBackend {
                                 sdbus::ServiceName{"org.freedesktop.network1"},
                                 sdbus::ObjectPath{"/org/freedesktop/network1"});
     watch_properties([this] { refresh(); });
-    refresh();
-    conn_->enterEventLoopAsync();
+    start([this] { refresh(); });
   }
+  ~NetworkdBackend() override { finish_first_read(); }
   const char* name() const noexcept override { return "networkd"; }
 
  private:
@@ -306,9 +344,9 @@ class ConnmanBackend final : public DbusBackend {
                 const std::vector<sdbus::Struct<
                     sdbus::ObjectPath, std::map<std::string, sdbus::Variant>>>&,
                 const std::vector<sdbus::ObjectPath>&) { refresh(); });
-    refresh();
-    conn_->enterEventLoopAsync();
+    start([this] { refresh(); });
   }
+  ~ConnmanBackend() override { finish_first_read(); }
   const char* name() const noexcept override { return "connman"; }
 
  private:
@@ -380,6 +418,11 @@ std::unique_ptr<INetBackend> make_host_backend() {
                 e.getMessage());
     return std::make_unique<NullBackend>();
   }
+  // Every call on this connection is bounded, the backend's first refresh too,
+  // which runs while the app starts. A daemon can own its name and never answer
+  // (the SA8155P's systemd-networkd does): without this each call waits
+  // sd-bus's default 25 s.
+  conn->setMethodCallTimeout(kCallTimeout);
 
   const char* env = std::getenv("ACL_NET_BACKEND");
   const std::string_view pref = env ? env : "";

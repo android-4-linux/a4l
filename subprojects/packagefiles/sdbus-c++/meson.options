@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
+option('libsystemd_api', type : 'integer', min : 0, value : 0,
+       description : 'Build for this libsystemd version, when it is older than the one built against: calls newer libsystemd added are left out. 0: the one built against.')

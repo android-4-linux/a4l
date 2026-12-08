@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# sdbus-c++ (LGPL-2.1-only with its header exception; Kistler-Group/sdbus-cpp), the D-Bus
+# client every svc/ D-Bus backend uses. Reached only when the system has no sdbus-c++ 2.x.
+# Built as a shared library from packagefiles/sdbus-c++/meson.build, a4l's own build of its
+# sources, and dynamically linked, as a4l's LGPL policy requires. Bump the version and hash
+# together.
+[wrap-file]
+directory = sdbus-cpp-2.2.1
+source_url = https://github.com/Kistler-Group/sdbus-cpp/archive/refs/tags/v2.2.1.tar.gz
+source_filename = sdbus-cpp-2.2.1.tar.gz
+source_hash = da69a0104beb6e51415a59f1571a47beb1eacc65cc6027b250eb1cf13ff4f802
+patch_directory = sdbus-c++
+
+[provide]
+sdbus-c++ = sdbus_cpp_dep

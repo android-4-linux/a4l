@@ -181,7 +181,7 @@ jobs:
             # shellcheck disable=SC2086
             if timeout 240 sudo apt-get install -y $apt_opts \
                  meson ninja-build g++ pkg-config \
-                 libfmt-dev zlib1g-dev libssl-dev python3 bubblewrap; then
+                 libfmt-dev zlib1g-dev libssl-dev python3 bubblewrap libsystemd-dev; then
               exit 0
             fi
             echo "apt attempt ${attempt} failed or timed out; retrying"
@@ -203,7 +203,11 @@ jobs:
       - name: Fetch Catch2 (Tier A tests)
         run: meson wrap install catch2 || true
       - name: Configure (automotive profile, default ON)
-        run: meson setup build
+        # The image's sdbus-c++ is 1.x, so every D-Bus backend builds against the one from
+        # subprojects/sdbus-c++.wrap, which needs libsystemd-dev (installed above). It is built
+        # for libsystemd 244, the SA8155P's, so the sdbus-boundary test checks on every change
+        # that it calls nothing a board with that systemd lacks.
+        run: meson setup build -Dsdbus_libsystemd_api=244
       - name: Compile
         shell: bash          # pipefail, so a failed compile still fails the step through tee
         run: meson compile -C build 2>&1 | tee compile-automotive.log

@@ -19,7 +19,7 @@ module_libs += net_lib
 
 # Dev tool: print the selected backend + derived ConnectivityManager state. Handy
 # on device/desktop to see which daemon a4l picks and verify the mapping.
-executable(
+net_probe = executable(
   'acl-net-probe',
   files('net_probe_main.cpp'),
   include_directories : [config_inc, core_inc],

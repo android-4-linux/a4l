@@ -85,7 +85,9 @@ To show a window, a4l itself needs Skia and Vulkan in the cross build:
 
 ```sh
 SKIA_SRC=/path/to/skia tools/aosp/glibc-arm64/build-skia.sh /path/to/skia-arm64
-meson setup build-arm64 --cross-file <cross file> -Dskia_prefix=/path/to/skia-arm64
+meson setup build-arm64 --cross-file cross/arm64-glibc-clang.ini -Dskia_prefix=/path/to/skia-arm64 \
+  -Dsdbus_libsystemd_api=244
+tools/stage-a4l-libs.sh build-arm64 /tmp/a4l-arm64/a4l-dir --sysroot <sysroot>   # a4l + a4l-lib/
 # on the target, under ivi-shell; a controller has to put the surface on a layer
 ACL_PRESENT_GPU=1 ACL_WL_SHELL=ivi ACL_IVI_SURFACE_ID=9000 sh R/fw/run.sh R app.apk --present
 ```

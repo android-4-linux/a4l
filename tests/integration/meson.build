@@ -1810,6 +1810,28 @@ test(
   timeout : 120,
 )
 
+# Values, callbacks and exceptions across a4l and libsdbus-c++, over a private bus; and when
+# sdbus-c++ is built from subprojects/sdbus-c++.wrap, that the library needs no libsystemd
+# newer than it was built for.
+if have_sdbus
+  sdbus_boundary = executable('sdbus-boundary-test',
+    files('sdbus_boundary_main.cpp'),
+    dependencies : [sdbus_dep],
+    build_by_default : false)
+  sdbus_boundary_args = [files('run_sdbus_boundary_test.py'), sdbus_boundary]
+  if sdbus_dep.type_name() == 'internal'
+    sdbus_boundary_args += [subproject('sdbus-c++').get_variable('lib'),
+                            sdbus_dep.get_variable(internal : 'libsystemd_api')]
+  endif
+  test(
+    'sdbus-boundary',
+    py3,
+    args : sdbus_boundary_args,
+    depends : [sdbus_boundary],
+    timeout : 120,
+  )
+endif
+
 # A backend finds a service the bus has not started: a private bus standing in for the system
 # bus starts a stand-in UPower on demand, and acl-battery-probe must find and read it. Needs
 # sdbus-c++ and dbus-daemon; SKIPs without the latter.
@@ -1825,6 +1847,44 @@ if have_sdbus
     py3,
     args : [files('run_bus_activation_test.py'), battery_probe, upower_stub],
     depends : [battery_probe, upower_stub],
+    timeout : 120,
+  )
+endif
+
+# A network daemon that owns its name and never answers must not hold up a4l: a stand-in
+# systemd-networkd that does not reply, on a private bus standing in for the system bus.
+# Needs sdbus-c++ and dbus-daemon; SKIPs without the latter.
+if have_sdbus
+  networkd_stub = executable(
+    'acl-networkd-stub',
+    files('networkd_stub_main.cpp'),
+    dependencies : [sdbus_dep],
+    install : false,
+  )
+  test(
+    'net-timeout',
+    py3,
+    args : [files('run_net_timeout_test.py'), net_probe, networkd_stub],
+    depends : [net_probe, networkd_stub],
+    timeout : 120,
+  )
+endif
+
+# The auto location source changing over to GeoClue2 after 5 s of gpsd's silence and back
+# when gpsd has fixes again: a stand-in gpsd, and a stand-in GeoClue2 on a private bus standing
+# in for the system bus. Needs sdbus-c++ and dbus-daemon; SKIPs without the latter.
+if have_sdbus
+  geoclue_stub = executable(
+    'acl-geoclue-stub',
+    files('geoclue_stub_main.cpp'),
+    dependencies : [sdbus_dep],
+    install : false,
+  )
+  test(
+    'location-auto',
+    py3,
+    args : [files('run_location_auto_test.py'), location_probe, geoclue_stub],
+    depends : [location_probe, geoclue_stub],
     timeout : 120,
   )
 endif
