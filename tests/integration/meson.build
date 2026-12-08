@@ -1800,6 +1800,16 @@ test(
   timeout : 120,
 )
 
+# tools/gps-track.py: FIT, TCX and GPX tracks (made in the test) and made-up ones as gpsd
+# captures, and one replayed through the probe. Needs nothing but Python and the probe.
+test(
+  'gps-track',
+  py3,
+  args : [files('run_gps_track_test.py'), files('../../tools/gps-track.py'), location_probe],
+  depends : [location_probe],
+  timeout : 120,
+)
+
 # A backend finds a service the bus has not started: a private bus standing in for the system
 # bus starts a stand-in UPower on demand, and acl-battery-probe must find and read it. Needs
 # sdbus-c++ and dbus-daemon; SKIPs without the latter.

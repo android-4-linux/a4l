@@ -113,6 +113,34 @@ and the times go on across a loop. A report with no time is a second after the o
 and a gap of more than a minute in the recording is played as a second. A capture that
 cannot be read is no source, as `none` is.
 
+### Captures from activity files, and made-up ones
+
+`tools/gps-track.py` writes the same form from a Garmin FIT activity, a TCX or GPX file,
+or a made-up track, with no Python package beyond the standard library:
+
+```sh
+tools/gps-track.py ride.fit -o ride.jsonl --geoid 47.5
+tools/gps-track.py trip.gpx -o trip.jsonl --rate 1
+tools/gps-track.py route.gpx -o route.jsonl --speed 13.9   # a route: points, no times
+tools/gps-track.py --synth turn -o turn.jsonl              # straight, turn, stop, outage
+```
+
+- Speed is the file's where it has one (FIT, TCX), and from the distance to the points on
+  either side where it has not (GPX). The bearing is from the point before. The accuracy
+  is `--eph`, 5 m unless given.
+- The files hold height above sea level, and a fix's altitude is height above the WGS84
+  ellipsoid. `--geoid` is the difference where the track is, in meters, as a map of geoid
+  heights gives it: with it the height is written as the fix's altitude (`altHAE`);
+  without it, only as `altMSL`, which a4l does not take, and the fixes have no altitude.
+- `--rate` resamples to one fix every so many seconds, interpolating between points, but
+  not across a pause of over a minute. A route has no times: `--speed` spaces its points
+  by distance.
+- `--synth` tracks are around a made-up place (`--origin`), with seeded noise
+  (`--noise`, `--seed`), so the same arguments give the same file.
+
+A track of your own is where you went: keep it, and what it is converted to, out of
+anything shared.
+
 ## What was checked, and what was not
 
 On x86-64 Fedora with gpsd 3.27.5: a gpsd started for the purpose, reading made-up NMEA
@@ -124,6 +152,11 @@ split across two packets, a connection the daemon drops and the reconnection, an
 daemon at all. `location-replay` plays a capture fast, at its recorded pace, looping and
 with untimed reports, and runs `auto` against a stand-in gpsd. The rule `auto` uses to
 choose between its two sources is in the unit tests, with a clock the test sets.
+
+`gps-track` converts FIT, TCX and GPX files made in the test, refuses files that are not
+what they say, and replays a converted FIT activity. A FIT activity, and its TCX and GPX
+exports from the same device, converted to the same positions and heights, and the FIT
+and TCX to the same speeds.
 
 Not checked: `auto` changing over to and from a real GeoClue2.
 
