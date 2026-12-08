@@ -1419,6 +1419,19 @@ void* acl_egl_create_image_khr(void* dpy,
                                void* buffer,
                                const int* attribs);
 
+// EGL_ANDROID_presentation_time. Desktop Mesa has no such entry point, and an
+// app that resolves it by name got null: the frame pacer Unity builds in
+// (Swappy) took that as no EGL at all, left its EGL wrapper null, and its swap
+// called through it. libEGL.so exports the same no-op for an app that links
+// it. EGL_TRUE: the time is a hint, and a4l presents each frame when it is
+// swapped.
+unsigned acl_egl_presentation_time_android(void* dpy, void* sur, long long t) {
+  (void)dpy;
+  (void)sur;
+  (void)t;
+  return 1u;
+}
+
 // EGL_KHR_debug. The callback an app gives eglDebugMessageControlKHR is its
 // own code, and Mesa calls it on whichever thread an EGL call failed on, under
 // the GL donor thread pointer that call was made on. Handed to Mesa as it is,
@@ -1602,6 +1615,8 @@ void* acl_egl_get_proc_address(const char* name) {
   if (std::strcmp(name, "eglCreateImageKHR") == 0)
     return gl_jit_wrap(reinterpret_cast<void*>(&acl_egl_create_image_khr));
   void* mesa = g_mesa_egl_gpa(name);
+  if (mesa == nullptr && std::strcmp(name, "eglPresentationTimeANDROID") == 0)
+    mesa = reinterpret_cast<void*>(&acl_egl_presentation_time_android);
   void* w = gl_jit_wrap(mesa);
   if (getenv("ACL_GL_DIAG") != nullptr)
     log::i(kTag, "eglGetProcAddress({}) -> mesa={} wrap={}", name, mesa, w);
