@@ -3064,6 +3064,18 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
   const wm::InputCallback input = [s](const wm::InputEvent& ev) {
     present_deliver_input(s, ev);
   };
+  // A GL session made in place by native eglGetDisplay during onCreate (a
+  // WebView's GL init does this, not only a Flutter engine's) has a window of
+  // its own, and on this path nothing will adopt it. Under ivi-shell that
+  // window holds the configured surface id, and the compositor refuses the
+  // same id for the window opened here: the app exited at once. Its EGL
+  // display stays in use, so only the id is given up.
+  {
+    std::lock_guard<std::mutex> lk(g_pending_gl_mtx);
+    if (g_pending_gl_session != nullptr &&
+        g_pending_gl_session->presenter != nullptr)
+      g_pending_gl_session->presenter->release_shell_id();
+  }
   s->presenter = wm::presenter_open(w, h, t.empty() ? "acl" : t,
                                     a.empty() ? "org.acl.app" : a, input,
                                     /*want_ime=*/true);
