@@ -6,7 +6,9 @@
 // libGLESv2.so and is opened by the loader with dlopen, never by the app's
 // System.loadLibrary. On a thread of its own it gets the default display, makes
 // a window surface for the view's window, and clears it green a few times,
-// logging each step.
+// logging each step. Before each swap it sets the frame's presentation time
+// through eglPresentationTimeANDROID, resolved by name, as Unity's frame pacer
+// (Swappy) does: given null there, Swappy disabled itself and then faulted.
 #include <android/log.h>
 #include <pthread.h>
 
@@ -38,6 +40,7 @@ extern EGLBoolean eglMakeCurrent(EGLDisplay,
                                  EGLSurface,
                                  EGLContext);
 extern EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface);
+extern void* eglGetProcAddress(const char*);
 extern void glClearColor(float, float, float, float);
 extern void glClear(unsigned int);
 
@@ -75,10 +78,17 @@ static void* run(void* arg) {
     say("make current failed");
     return 0;
   }
+  EGLBoolean (*presentation_time)(EGLDisplay, EGLSurface, long long) =
+      (EGLBoolean (*)(EGLDisplay, EGLSurface, long long))eglGetProcAddress(
+          "eglPresentationTimeANDROID");
+  say(presentation_time != 0 ? "presentation time resolved"
+                             : "presentation time not resolved");
   int swaps = 0;
   for (int i = 0; i < 10; ++i) {
     glClearColor(0.0f, 0.8f, 0.2f, 1.0f);
     glClear(0x4000);
+    if (presentation_time != 0)
+      presentation_time(d, s, (long long)i * 16666667);
     swaps += eglSwapBuffers(d, s) ? 1 : 0;
   }
   __android_log_print(ANDROID_LOG_INFO, "acl", "ENGINE: %d of 10 swaps", swaps);

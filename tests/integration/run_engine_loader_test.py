@@ -7,7 +7,8 @@
 # dlopen, and the engine draws into a plain SurfaceView inside a com.unity3d.player.UnityPlayer
 # view. a4l wired its GL forwarders only when a library it loaded linked GL, so the engine's
 # first eglGetDisplay read through an empty bridge (SIGSEGV), and it took the plain
-# SurfaceView for a video one, so the engine had no window surface.
+# SurfaceView for a video one, so the engine had no window surface. And eglGetProcAddress
+# gave null for eglPresentationTimeANDROID, which Unity's frame pacer took as no EGL at all.
 #
 # The test starts a headless Weston, runs the fixture with --present, and asserts the
 # engine got the display, a window surface, and its swaps.
@@ -168,6 +169,8 @@ def main() -> int:
     check("-> GL present" in out, "the SurfaceView in UnityPlayer was not taken for GL")
     check("ENGINE: display ok" in out, "the engine got no EGL display")
     check("ENGINE: window surface ok" in out, "the engine got no window surface")
+    check("ENGINE: presentation time resolved" in out,
+          "eglGetProcAddress gave no eglPresentationTimeANDROID")
     check("ENGINE: 10 of 10 swaps" in out, "the engine's swaps did not all succeed")
     if failures:
         sys.stdout.write("FAIL:\n  " + "\n  ".join(failures) + f"\n--- a4l ---\n{out[-5000:]}\n")
