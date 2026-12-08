@@ -5,12 +5,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <vector>
 
 #include "svc/location/gpsd_tpv.h"
 
 using acl::svc::location::fix_from_gpsd_line;
 using acl::svc::location::LocationFix;
 using acl::svc::location::parse_gpsd_endpoint;
+using acl::svc::location::Satellite;
+using acl::svc::location::satellites_from_gpsd_line;
 using Catch::Approx;
 
 TEST_CASE("a gpsd TPV report with a 3D fix is a location", "[location][gpsd]") {
@@ -158,4 +161,73 @@ TEST_CASE("ACL_GPSD names a host, a port, or both", "[location][gpsd]") {
   CHECK_FALSE(parse_gpsd_endpoint("[::1]x", &host, &port));
   CHECK_FALSE(parse_gpsd_endpoint("a b", &host, &port));
   CHECK_FALSE(parse_gpsd_endpoint("/run/gpsd.sock", &host, &port));
+}
+
+TEST_CASE("a gpsd SKY report lists the satellites in GnssStatus terms",
+          "[location][gpsd]") {
+  // Made-up sky: GPS 5 used, Galileo 12, QZSS 3, GLONASS slot 7 not tracked,
+  // an IMES transmitter (no GnssStatus system) and SBAS 131.
+  const std::string line =
+      R"({"class":"SKY","device":"/dev/ttyACM0","nSat":6,"uSat":1,"satellites":[)"
+      R"({"PRN":5,"gnssid":0,"svid":5,"el":42.0,"az":120.0,"ss":38.0,"used":true},)"
+      R"({"PRN":312,"gnssid":2,"svid":12,"el":15.0,"az":360.0,"ss":30.0,"used":false},)"
+      R"({"PRN":195,"gnssid":5,"svid":3,"el":70.0,"az":200.0,"ss":41.0,"used":false},)"
+      R"({"PRN":71,"gnssid":6,"svid":7,"el":-91,"az":0,"ss":0,"used":false},)"
+      R"({"PRN":173,"gnssid":4,"svid":1,"ss":20.0,"used":false},)"
+      R"({"PRN":131,"gnssid":1,"svid":131,"el":30.0,"az":180.0,"ss":35.5,"used":false,"health":1}]})"
+      "\r";
+  std::vector<Satellite> s;
+  REQUIRE(satellites_from_gpsd_line(line, &s));
+  REQUIRE(s.size() == 5);
+  CHECK(s[0].constellation == 1);
+  CHECK(s[0].svid == 5);
+  CHECK(s[0].used);
+  CHECK(s[0].cn0_dbhz == Approx(38.0));
+  CHECK(s[0].elevation_deg == Approx(42.0));
+  CHECK(s[0].azimuth_deg == Approx(120.0));
+  CHECK(s[1].constellation == 6);
+  CHECK(s[1].svid == 12);
+  CHECK(s[1].azimuth_deg == Approx(0.0));  // 360 is north
+  CHECK_FALSE(s[1].used);
+  CHECK(s[2].constellation == 4);
+  CHECK(s[2].svid == 195);  // QZSS 3 is 195 in GnssStatus
+  CHECK(s[3].constellation == 3);
+  CHECK(s[3].svid == 7);
+  CHECK(s[3].cn0_dbhz == Approx(0.0));       // not tracked
+  CHECK(s[3].elevation_deg == Approx(0.0));  // -91: gpsd does not know
+  CHECK(s[4].constellation == 2);
+  CHECK(s[4].svid == 131);
+}
+
+TEST_CASE("an older gpsd's SKY report places satellites by PRN",
+          "[location][gpsd]") {
+  const std::string line =
+      R"({"class":"SKY","satellites":[{"PRN":7,"el":10,"az":20,"ss":25,"used":true},)"
+      R"({"PRN":70,"ss":20,"used":false},{"PRN":210,"ss":22,"used":false},)"
+      R"({"PRN":305,"ss":28,"used":false},{"PRN":99,"ss":28,"used":false}]})";
+  std::vector<Satellite> s;
+  REQUIRE(satellites_from_gpsd_line(line, &s));
+  REQUIRE(s.size() == 4);  // PRN 99 has no system
+  CHECK((s[0].constellation == 1 && s[0].svid == 7 && s[0].used));
+  CHECK((s[1].constellation == 3 && s[1].svid == 6));
+  CHECK((s[2].constellation == 5 && s[2].svid == 10));
+  CHECK((s[3].constellation == 6 && s[3].svid == 5));
+}
+
+TEST_CASE("a report that lists no satellites leaves them as they were",
+          "[location][gpsd]") {
+  std::vector<Satellite> s(1);
+  // gpsd sends SKY reports with counts only between full ones.
+  CHECK_FALSE(satellites_from_gpsd_line(
+      R"({"class":"SKY","device":"/dev/ttyACM0","nSat":9,"uSat":7})", &s));
+  CHECK_FALSE(satellites_from_gpsd_line(
+      R"({"class":"TPV","mode":3,"lat":1.0,"lon":2.0})", &s));
+  CHECK_FALSE(satellites_from_gpsd_line(
+      R"({"class":"SKY","satellites":[{"PRN":5,"used":maybe}]})", &s));
+  CHECK_FALSE(
+      satellites_from_gpsd_line(R"({"class":"SKY","satellites":[)", &s));
+  CHECK(s.size() == 1);
+  // An empty sky is a sky.
+  REQUIRE(satellites_from_gpsd_line(R"({"class":"SKY","satellites":[]})", &s));
+  CHECK(s.empty());
 }

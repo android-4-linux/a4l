@@ -7,6 +7,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "svc/location/location.h"
 
@@ -29,6 +30,13 @@ bool fix_from_gpsd_line(std::string_view line,
 // "host", "host:port", ":port" or "[ipv6]:port" as a host and a port for
 // getaddrinfo. An empty host is localhost and an empty port 2947, gpsd's.
 // False for something that is none of these.
+// The satellites of a gpsd SKY report, in GnssStatus's terms. False when
+// the line is not a SKY report with a "satellites" list (gpsd sends some
+// with counts only). A satellite of a system GnssStatus has no number for,
+// or with no number a4l can place, is left out.
+bool satellites_from_gpsd_line(std::string_view line,
+                               std::vector<Satellite>* out);
+
 bool parse_gpsd_endpoint(std::string_view text,
                          std::string* host,
                          std::string* port);

@@ -6,13 +6,17 @@
 // LocationProviderManager (Apache-2.0) was read for behaviour only: getCurrentLocation answers at
 // once with a fix up to 30 s old, else waits for the next one, and answers null when its duration
 // (at most 30 s) ends; a PendingIntent request gets each fix as KEY_LOCATION_CHANGED, and a flush
-// is answered with KEY_FLUSH_COMPLETE.
+// is answered with KEY_FLUSH_COMPLETE. GNSS status callbacks hear the source start and stop, its
+// first fix, and the satellites in view (from gpsd's SKY reports); registering one does not
+// start the source.
 package org.acl.internal;
 
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.location.GnssCapabilities;
+import android.location.GnssStatus;
+import android.location.IGnssStatusListener;
 import android.location.ILocationCallback;
 import android.location.ILocationListener;
 import android.location.ILocationManager;
@@ -56,6 +60,12 @@ public final class AclLocationManager {
     // getCurrentLocation calls waiting for a fix.
     private static final Map<ILocationCallback, Waiting> sWaiting = new ConcurrentHashMap<>();
     private static volatile Location sLast;
+    // GNSS status callbacks, and what they are told on registering.
+    private static final Map<IGnssStatusListener, Boolean> sGnss = new ConcurrentHashMap<>();
+    private static volatile boolean sRunning;
+    private static volatile boolean sFirstFixPending;
+    private static volatile long sStartedAtMs;
+    private static volatile GnssStatus sStatus;
 
     // A cached fix this recent answers getCurrentLocation at once; a call waits at most this long
     // for a new one. Both are AOSP's.
@@ -101,7 +111,7 @@ public final class AclLocationManager {
                     String provider = provider(a[0]);
                     synchronized (sStartStop) {
                         sListeners.put(l, provider);
-                        nStart();
+                        start();
                     }
                     Location last = sLast;
                     if (last != null) deliver(l, provider, last);  // prime with the last fix
@@ -120,7 +130,7 @@ public final class AclLocationManager {
                     String provider = provider(a[0]);
                     synchronized (sStartStop) {
                         sIntents.put(pi, provider);
-                        nStart();
+                        start();
                     }
                     Location last = sLast;
                     if (last != null) send(pi, provider, last);
@@ -157,8 +167,27 @@ public final class AclLocationManager {
                     // An app reads capabilities off what this returns: none, but not null.
                     return new GnssCapabilities.Builder().build();
                 case "getLastLocation":
-                    nStart();
+                    synchronized (sStartStop) {
+                        start();
+                    }
                     return sLast;
+                case "registerGnssStatusCallback": {
+                    // (IGnssStatusListener, String pkg, String tag, String listenerId)
+                    if (!(a[0] instanceof IGnssStatusListener)) return null;
+                    IGnssStatusListener g = (IGnssStatusListener) a[0];
+                    sGnss.put(g, Boolean.TRUE);
+                    GnssStatus status = sStatus;
+                    try {
+                        if (sRunning) g.onGnssStarted();
+                        if (status != null) g.onSvStatusChanged(status);
+                    } catch (Throwable t) {
+                        sGnss.remove(g);
+                    }
+                    return null;
+                }
+                case "unregisterGnssStatusCallback":
+                    if (a != null && a.length > 0 && a[0] != null) sGnss.remove(a[0]);
+                    return null;
                 case "isProviderEnabled":
                 case "isProviderEnabledForUser":
                 case "isLocationEnabledForUser":
@@ -196,7 +225,7 @@ public final class AclLocationManager {
         Waiting w = new Waiting(provider);
         synchronized (sStartStop) {
             sWaiting.put(cb, w);
-            nStart();
+            start();
         }
         w.timeout = timer().schedule(() -> {
             if (sWaiting.remove(cb, w)) {
@@ -244,9 +273,40 @@ public final class AclLocationManager {
     private static void stopIfIdle() {
         timer().execute(() -> {
             synchronized (sStartStop) {
-                if (sListeners.isEmpty() && sIntents.isEmpty() && sWaiting.isEmpty()) nStop();
+                if (sListeners.isEmpty() && sIntents.isEmpty() && sWaiting.isEmpty()) {
+                    nStop();
+                    if (sRunning) {
+                        sRunning = false;
+                        sStatus = null;
+                        for (IGnssStatusListener g : sGnss.keySet()) {
+                            try {
+                                g.onGnssStopped();
+                            } catch (Throwable t) {
+                                sGnss.remove(g);
+                            }
+                        }
+                    }
+                }
             }
         });
+    }
+
+    // Starts the host source, under sStartStop. GNSS status callbacks hear it start first: a
+    // source may give its first fix before nStart returns.
+    private static void start() {
+        if (!sRunning && nAvailable()) {
+            sRunning = true;
+            sStartedAtMs = SystemClock.elapsedRealtime();
+            sFirstFixPending = true;
+            for (IGnssStatusListener g : sGnss.keySet()) {
+                try {
+                    g.onGnssStarted();
+                } catch (Throwable t) {
+                    sGnss.remove(g);
+                }
+            }
+        }
+        nStart();
     }
 
     private static synchronized ScheduledExecutorService timer() {
@@ -288,6 +348,18 @@ public final class AclLocationManager {
         base.setTime(timeMs);
         base.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
         sLast = base;
+        if (sFirstFixPending) {
+            sFirstFixPending = false;
+            int ttff = (int) Math.min(Integer.MAX_VALUE,
+                    SystemClock.elapsedRealtime() - sStartedAtMs);
+            for (IGnssStatusListener g : sGnss.keySet()) {
+                try {
+                    g.onFirstFix(ttff);
+                } catch (Throwable t) {
+                    sGnss.remove(g);
+                }
+            }
+        }
         for (Map.Entry<ILocationListener, String> e : sListeners.entrySet())
             deliver(e.getKey(), e.getValue(), base);
         for (Map.Entry<PendingIntent, String> e : sIntents.entrySet())
@@ -302,6 +374,26 @@ public final class AclLocationManager {
             answered = true;
         }
         if (answered) stopIfIdle();
+    }
+
+    // Native up-call (the source's thread): the satellites in view, one array per field.
+    static void onSatellites(int[] constellation, int[] svid, float[] cn0, float[] elevation,
+                             float[] azimuth, boolean[] used) {
+        GnssStatus.Builder b = new GnssStatus.Builder();
+        for (int i = 0; i < svid.length; i++) {
+            b.addSatellite(constellation[i], svid[i], cn0[i], elevation[i], azimuth[i],
+                    /* hasEphemeris */ false, /* hasAlmanac */ false, used[i],
+                    /* hasCarrierFrequency */ false, 0f, /* hasBasebandCn0DbHz */ false, 0f);
+        }
+        GnssStatus status = b.build();
+        sStatus = status;
+        for (IGnssStatusListener g : sGnss.keySet()) {
+            try {
+                g.onSvStatusChanged(status);
+            } catch (Throwable t) {
+                sGnss.remove(g);
+            }
+        }
     }
 
     // A fix to a PendingIntent request, as AOSP sends it: the Location as KEY_LOCATION_CHANGED.

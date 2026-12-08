@@ -41,6 +41,18 @@ class Scanner {
   }
   [[nodiscard]] char peek() const { return i_ < s_.size() ? s_[i_] : '\0'; }
   [[nodiscard]] bool at_end() const { return i_ >= s_.size(); }
+  // true or false, to `out`.
+  bool boolean(bool* out) {
+    if (literal("true")) {
+      *out = true;
+      return true;
+    }
+    if (literal("false")) {
+      *out = false;
+      return true;
+    }
+    return false;
+  }
 
   // A string, to `out` (its first kMaxToken characters). An escape that is
   // not one character of ASCII becomes '?': nothing a4l reads has one.
@@ -318,6 +330,196 @@ bool fix_from_gpsd_line(std::string_view line, LocationFix* fix, int* mode) {
   f.timestamp_ms =
       when ? *when : static_cast<std::int64_t>(std::time(nullptr)) * 1000;
   *fix = f;
+  return true;
+}
+
+namespace {
+
+// At most this many satellites are taken from one report: more than any
+// receiver tracks, and a bound on what a line can make a4l hold.
+constexpr std::size_t kMaxSatellites = 128;
+
+// gpsd's gnssid (u-blox's numbering) as a GnssStatus constellation, or 0.
+int constellation_from_gnssid(int gnssid) {
+  switch (gnssid) {
+    case 0:
+      return 1;  // GPS
+    case 1:
+      return 2;  // SBAS
+    case 2:
+      return 6;  // Galileo
+    case 3:
+      return 5;  // BeiDou
+    case 5:
+      return 4;  // QZSS
+    case 6:
+      return 3;  // GLONASS
+    case 7:
+      return 7;  // NavIC
+    default:
+      return 0;  // IMES, or one gpsd adds later
+  }
+}
+
+// A satellite's system and number, in GnssStatus's terms, from gpsd's gnssid
+// and svid; or, from an older gpsd with only a PRN, from the PRN ranges
+// gpsd_json(5) gives. False when it cannot be placed.
+bool place(std::optional<double> gnssid,
+           std::optional<double> svid,
+           std::optional<double> prn,
+           Satellite* s) {
+  if (gnssid && svid) {
+    const int c = constellation_from_gnssid(static_cast<int>(*gnssid));
+    int n = static_cast<int>(*svid);
+    if (c == 4 && n >= 1 && n <= 10)
+      n += 192;  // QZSS: GnssStatus numbers it 193-202
+    s->constellation = c;
+    s->svid = n;
+  } else if (prn) {
+    const int p = static_cast<int>(*prn);
+    if (p >= 1 && p <= 63) {
+      s->constellation = 1, s->svid = p;
+    } else if (p >= 64 && p <= 96) {
+      s->constellation = 3, s->svid = p - 64;
+    } else if (p >= 120 && p <= 158) {
+      s->constellation = 2, s->svid = p;
+    } else if (p >= 193 && p <= 199) {
+      s->constellation = 4, s->svid = p;
+    } else if (p >= 201 && p <= 263) {
+      s->constellation = 5, s->svid = p - 200;
+    } else if (p >= 301 && p <= 336) {
+      s->constellation = 6, s->svid = p - 300;
+    } else if (p >= 401 && p <= 414) {
+      s->constellation = 7, s->svid = p - 400;
+    } else {
+      return false;
+    }
+  } else {
+    return false;
+  }
+  return s->constellation != 0 && s->svid >= 1 && s->svid <= 255;
+}
+
+// One satellite object of a SKY report.
+bool satellite(Scanner& in, std::vector<Satellite>* out) {
+  if (!in.take('{'))
+    return false;
+  std::optional<double> prn, gnssid, svid, el, az, ss;
+  bool used = false;
+  in.skip_space();
+  if (!in.take('}')) {
+    for (;;) {
+      std::string key;
+      in.skip_space();
+      if (!in.string(&key))
+        return false;
+      in.skip_space();
+      if (!in.take(':'))
+        return false;
+      in.skip_space();
+      std::optional<double>* number = nullptr;
+      if (key == "PRN")
+        number = &prn;
+      else if (key == "gnssid")
+        number = &gnssid;
+      else if (key == "svid")
+        number = &svid;
+      else if (key == "el")
+        number = &el;
+      else if (key == "az")
+        number = &az;
+      else if (key == "ss")
+        number = &ss;
+      const char c = in.peek();
+      if (number != nullptr && ((c >= '0' && c <= '9') || c == '-')) {
+        *number = in.number();
+        if (!number->has_value())
+          return false;
+      } else if (key == "used" && (c == 't' || c == 'f')) {
+        if (!in.boolean(&used))
+          return false;
+      } else if (!in.skip_value()) {
+        return false;
+      }
+      in.skip_space();
+      if (in.take('}'))
+        break;
+      if (!in.take(','))
+        return false;
+    }
+  }
+  Satellite s{};
+  if (!place(gnssid, svid, prn, &s) || out->size() >= kMaxSatellites)
+    return true;  // read past, not taken
+  // gpsd leaves out, or sends out of range, what it does not know.
+  if (ss && *ss > 0 && *ss < 100)
+    s.cn0_dbhz = static_cast<float>(*ss);
+  if (el && *el >= -90 && *el <= 90)
+    s.elevation_deg = static_cast<float>(*el);
+  if (az && *az >= 0 && *az <= 360)
+    s.azimuth_deg = static_cast<float>(*az == 360 ? 0 : *az);
+  s.used = used;
+  out->push_back(s);
+  return true;
+}
+
+}  // namespace
+
+bool satellites_from_gpsd_line(std::string_view line,
+                               std::vector<Satellite>* out) {
+  if (out == nullptr)
+    return false;
+  Scanner in(line);
+  in.skip_space();
+  if (!in.take('{'))
+    return false;
+  std::string cls;
+  std::vector<Satellite> sats;
+  bool listed = false;
+  in.skip_space();
+  if (!in.take('}')) {
+    for (;;) {
+      std::string key;
+      in.skip_space();
+      if (!in.string(&key))
+        return false;
+      in.skip_space();
+      if (!in.take(':'))
+        return false;
+      in.skip_space();
+      if (key == "class" && in.peek() == '"') {
+        if (!in.string(&cls))
+          return false;
+      } else if (key == "satellites" && in.peek() == '[') {
+        in.take('[');
+        listed = true;
+        in.skip_space();
+        if (!in.take(']')) {
+          for (;;) {
+            in.skip_space();
+            if (!satellite(in, &sats))
+              return false;
+            in.skip_space();
+            if (in.take(']'))
+              break;
+            if (!in.take(','))
+              return false;
+          }
+        }
+      } else if (!in.skip_value()) {
+        return false;
+      }
+      in.skip_space();
+      if (in.take('}'))
+        break;
+      if (!in.take(','))
+        return false;
+    }
+  }
+  in.skip_space();
+  if (!in.at_end() || cls != "SKY" || !listed)
+    return false;
+  *out = std::move(sats);
   return true;
 }
 

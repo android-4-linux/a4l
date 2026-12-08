@@ -10,6 +10,7 @@
 #pragma GCC diagnostic ignored "-Wwrite-strings"
 
 #include <cstddef>
+#include <vector>
 
 #include "log/log.h"
 #include "svc/location/location.h"
@@ -19,8 +20,9 @@ namespace {
 constexpr const char* kTag = "acl.svc.location.jni";
 
 JavaVM* g_vm = nullptr;
-jclass g_cls = nullptr;             // global ref to AclLocationManager
-jmethodID g_on_location = nullptr;  // static onLocationChanged(DDDDDDJZZZ)V
+jclass g_cls = nullptr;               // global ref to AclLocationManager
+jmethodID g_on_location = nullptr;    // static onLocationChanged(DDDDDDJZZZ)V
+jmethodID g_on_satellites = nullptr;  // static onSatellites([I[I[F[F[F[Z)V
 
 // android.location.LocationManager.isProviderEnabled backing: does a real
 // source exist?
@@ -59,6 +61,54 @@ void deliver(const LocationFix& f) {
     env->ExceptionClear();
 }
 
+// Hub satellite listener (the source's thread): the satellites in view, up to
+// Java as one array per field.
+void deliver_satellites(const std::vector<Satellite>& sats) {
+  if (g_vm == nullptr || g_cls == nullptr || g_on_satellites == nullptr)
+    return;
+  JNIEnv* env = nullptr;
+  if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+    if (g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env),
+                                          nullptr) != JNI_OK)
+      return;
+  }
+  const auto n = static_cast<jsize>(sats.size());
+  std::vector<jint> constellation(sats.size()), svid(sats.size());
+  std::vector<jfloat> cn0(sats.size()), el(sats.size()), az(sats.size());
+  std::vector<jboolean> used(sats.size());
+  for (std::size_t i = 0; i < sats.size(); ++i) {
+    constellation[i] = sats[i].constellation;
+    svid[i] = sats[i].svid;
+    cn0[i] = sats[i].cn0_dbhz;
+    el[i] = sats[i].elevation_deg;
+    az[i] = sats[i].azimuth_deg;
+    used[i] = sats[i].used ? JNI_TRUE : JNI_FALSE;
+  }
+  jintArray jc = env->NewIntArray(n);
+  jintArray js = env->NewIntArray(n);
+  jfloatArray jn = env->NewFloatArray(n);
+  jfloatArray je = env->NewFloatArray(n);
+  jfloatArray ja = env->NewFloatArray(n);
+  jbooleanArray ju = env->NewBooleanArray(n);
+  if (jc != nullptr && js != nullptr && jn != nullptr && je != nullptr &&
+      ja != nullptr && ju != nullptr) {
+    env->SetIntArrayRegion(jc, 0, n, constellation.data());
+    env->SetIntArrayRegion(js, 0, n, svid.data());
+    env->SetFloatArrayRegion(jn, 0, n, cn0.data());
+    env->SetFloatArrayRegion(je, 0, n, el.data());
+    env->SetFloatArrayRegion(ja, 0, n, az.data());
+    env->SetBooleanArrayRegion(ju, 0, n, used.data());
+    env->CallStaticVoidMethod(g_cls, g_on_satellites, jc, js, jn, je, ja, ju);
+  }
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+  for (jobject r : {static_cast<jobject>(jc), static_cast<jobject>(js),
+                    static_cast<jobject>(jn), static_cast<jobject>(je),
+                    static_cast<jobject>(ja), static_cast<jobject>(ju)})
+    if (r != nullptr)
+      env->DeleteLocalRef(r);
+}
+
 const JNINativeMethod kMethods[] = {
     {"nAvailable", "()Z", reinterpret_cast<void*>(nAvailable)},
     {"nStart", "()Z", reinterpret_cast<void*>(nStart)},
@@ -82,6 +132,12 @@ jint register_location_natives(JNIEnv* env) {
     log::w(kTag, "AclLocationManager.onLocationChanged missing");
     return JNI_ERR;
   }
+  g_on_satellites =
+      env->GetStaticMethodID(g_cls, "onSatellites", "([I[I[F[F[F[Z)V");
+  if (g_on_satellites == nullptr) {
+    env->ExceptionClear();  // an older framework: no satellite status
+    log::w(kTag, "AclLocationManager.onSatellites missing");
+  }
   const jint rc = env->RegisterNatives(
       g_cls, kMethods,
       static_cast<jint>(sizeof(kMethods) / sizeof(kMethods[0])));
@@ -91,6 +147,7 @@ jint register_location_natives(JNIEnv* env) {
     return rc;
   }
   LocationHub::instance().set_listener(deliver);
+  LocationHub::instance().set_satellite_listener(deliver_satellites);
   log::i(kTag, "LocationManager natives registered");
   return JNI_OK;
 }
