@@ -162,7 +162,10 @@ and TCX to the same speeds.
 stand-in GeoClue2 on a private bus standing in for the system bus: gpsd's fixes, then
 GeoClue2's 5 s into the silence, then gpsd's again. It fails with a 1 s silence window.
 
-Not checked: `auto` with a real GeoClue2 (the Raspberry Pi 4 has none installed).
+Against a real GeoClue2 (an x86-64 desktop, GNOME's agent): `ACL_LOCATION=geoclue` gave
+three fixes in 22 s at its network estimate's accuracy (25 km), the first of them GeoClue's
+cached one; `auto` with no gpsd listening started both sources, said it was using GeoClue2,
+and gave its fixes. The Raspberry Pi 4 has no GeoClue2 installed.
 
 Not checked: an app (the path from the hub to `LocationManager` is the one the other
 sources use), a remote gpsd, IPv6, and a gpsd older than 3.20, which has no `altHAE` and
