@@ -151,6 +151,8 @@ CHECKS = [
     "SERVICE: window focus first true lost and back true now true",
     "SERVICE: resources for application own true by info true system true"
     " unknown refused true",
+    "SERVICE: location requests current=1.5,2.5 cached=1.5,2.5 intent=1.5,2.5"
+    " flush=7 caps=true",
     # a4l says it took a barrier away, and that no window it saw had posted it.
     "acl HostBootstrap: took away a sync barrier left on the main thread",
     "posted by no window a4l saw); 1 so far",

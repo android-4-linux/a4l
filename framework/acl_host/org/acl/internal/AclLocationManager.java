@@ -2,13 +2,25 @@
 // Provenance: Android SDK android.location.LocationManager / ILocationManager / ILocationListener /
 // Location public+@hide surface (AOSP framework-minus-apex classes.jar, Apache-2.0 — signatures
 // only). Backed natively by acl::svc::location over host GeoClue2. No AOSP LocationManagerService
-// code (that lives in system_server, which a4l has not), no the predecessor.
+// code (that lives in system_server, which a4l has not), no the predecessor. AOSP's
+// LocationProviderManager (Apache-2.0) was read for behaviour only: getCurrentLocation answers at
+// once with a fix up to 30 s old, else waits for the next one, and answers null when its duration
+// (at most 30 s) ends; a PendingIntent request gets each fix as KEY_LOCATION_CHANGED, and a flush
+// is answered with KEY_FLUSH_COMPLETE.
 package org.acl.internal;
 
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.location.GnssCapabilities;
+import android.location.ILocationCallback;
 import android.location.ILocationListener;
 import android.location.ILocationManager;
 import android.location.Location;
 import android.location.LocationManager;
+import android.location.LocationRequest;
+import android.os.CancellationSignal;
+import android.os.ICancellationSignal;
 import android.os.IRemoteCallback;
 import android.os.SystemClock;
 
@@ -20,6 +32,10 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 // a4l's LocationManager backing: a4l keeps the REAL android.location.LocationManager (all its API
 // surface, request throttling, permission plumbing) and substitutes ONLY its Binder service — the
@@ -35,7 +51,28 @@ public final class AclLocationManager {
     // provider the app asked for). ILocationListener is an in-process Stub here, so calling it
     // directly (no Binder) hands the fix to the app's LocationListener on its own executor.
     private static final Map<ILocationListener, String> sListeners = new ConcurrentHashMap<>();
+    // PendingIntent requests → the provider each asked for.
+    private static final Map<PendingIntent, String> sIntents = new ConcurrentHashMap<>();
+    // getCurrentLocation calls waiting for a fix.
+    private static final Map<ILocationCallback, Waiting> sWaiting = new ConcurrentHashMap<>();
     private static volatile Location sLast;
+
+    // A cached fix this recent answers getCurrentLocation at once; a call waits at most this long
+    // for a new one. Both are AOSP's.
+    private static final long CURRENT_MAX_AGE_MS = 30_000;
+    private static final long CURRENT_MAX_WAIT_MS = 30_000;
+
+    // Guards the decision to start or stop the host source, so a request that arrives while the
+    // last one goes away is not left with the source stopped. Fixes are delivered without it:
+    // the source's thread, which delivers them, may be joined by nStop.
+    private static final Object sStartStop = new Object();
+    private static ScheduledExecutorService sTimer;
+
+    private static final class Waiting {
+        final String provider;
+        volatile ScheduledFuture<?> timeout;
+        Waiting(String provider) { this.provider = provider; }
+    }
 
     private static native boolean nStart();
     private static native void nStop();
@@ -61,10 +98,11 @@ public final class AclLocationManager {
                     // (String provider, LocationRequest, ILocationListener, String pkg, String tag,
                     //  String listenerId) — capture the transport + provider, start the host source.
                     ILocationListener l = (ILocationListener) a[2];
-                    String provider = (a[0] instanceof String) ? (String) a[0]
-                            : LocationManager.FUSED_PROVIDER;
-                    sListeners.put(l, provider);
-                    nStart();
+                    String provider = provider(a[0]);
+                    synchronized (sStartStop) {
+                        sListeners.put(l, provider);
+                        nStart();
+                    }
                     Location last = sLast;
                     if (last != null) deliver(l, provider, last);  // prime with the last fix
                     return null;
@@ -72,9 +110,52 @@ public final class AclLocationManager {
                 case "unregisterLocationListener": {
                     if (a != null && a.length > 0 && a[0] instanceof ILocationListener)
                         sListeners.remove(a[0]);
-                    if (sListeners.isEmpty()) nStop();
+                    stopIfIdle();
                     return null;
                 }
+                case "registerLocationPendingIntent": {
+                    // (String provider, LocationRequest, PendingIntent, String pkg, String tag)
+                    if (!(a[2] instanceof PendingIntent)) return null;
+                    PendingIntent pi = (PendingIntent) a[2];
+                    String provider = provider(a[0]);
+                    synchronized (sStartStop) {
+                        sIntents.put(pi, provider);
+                        nStart();
+                    }
+                    Location last = sLast;
+                    if (last != null) send(pi, provider, last);
+                    return null;
+                }
+                case "unregisterLocationPendingIntent": {
+                    if (a != null && a.length > 0 && a[0] instanceof PendingIntent)
+                        sIntents.remove(a[0]);
+                    stopIfIdle();
+                    return null;
+                }
+                case "getCurrentLocation":
+                    // (String provider, LocationRequest, ILocationCallback, String pkg, String tag,
+                    //  String listenerId)
+                    return currentLocation(provider(a[0]), (LocationRequest) a[1],
+                            (ILocationCallback) a[2]);
+                case "requestListenerFlush": {
+                    // (String provider, ILocationListener, int requestCode): a4l holds no batched
+                    // fixes, so the flush is done as soon as it is asked for.
+                    try {
+                        ((ILocationListener) a[1]).onFlushComplete((Integer) a[2]);
+                    } catch (Throwable t) {
+                        // A dead transport: nothing to tell.
+                    }
+                    return null;
+                }
+                case "requestPendingIntentFlush":
+                    // (String provider, PendingIntent, int requestCode)
+                    if (a[1] instanceof PendingIntent)
+                        sendIntent((PendingIntent) a[1], new Intent()
+                                .putExtra(LocationManager.KEY_FLUSH_COMPLETE, (Integer) a[2]));
+                    return null;
+                case "getGnssCapabilities":
+                    // An app reads capabilities off what this returns: none, but not null.
+                    return new GnssCapabilities.Builder().build();
                 case "getLastLocation":
                     nStart();
                     return sLast;
@@ -92,6 +173,91 @@ public final class AclLocationManager {
                     return defaultValue(m.getReturnType());
             }
         }
+    }
+
+    private static String provider(Object p) {
+        return (p instanceof String) ? (String) p : LocationManager.FUSED_PROVIDER;
+    }
+
+    // getCurrentLocation: a recent cached fix answers at once and there is nothing to cancel.
+    // Otherwise the call waits for the next fix, or answers null when its duration ends, and
+    // the CancellationSignal the app holds drops it.
+    private static ICancellationSignal currentLocation(String provider, LocationRequest request,
+                                                       ILocationCallback cb) {
+        if (cb == null) return null;
+        Location last = sLast;
+        if (last != null && ageMs(last) <= CURRENT_MAX_AGE_MS) {
+            answer(cb, provider, last);
+            return null;
+        }
+        long waitMs = CURRENT_MAX_WAIT_MS;
+        if (request != null && request.getDurationMillis() > 0)
+            waitMs = Math.min(waitMs, request.getDurationMillis());
+        Waiting w = new Waiting(provider);
+        synchronized (sStartStop) {
+            sWaiting.put(cb, w);
+            nStart();
+        }
+        w.timeout = timer().schedule(() -> {
+            if (sWaiting.remove(cb, w)) {
+                answer(cb, provider, null);
+                stopIfIdle();
+            }
+        }, waitMs, TimeUnit.MILLISECONDS);
+        // A fix that came between the check above and the put is not missed.
+        last = sLast;
+        if (last != null && ageMs(last) <= CURRENT_MAX_AGE_MS && sWaiting.remove(cb, w)) {
+            w.timeout.cancel(false);
+            answer(cb, provider, last);
+            stopIfIdle();
+            return null;
+        }
+        ICancellationSignal transport = CancellationSignal.createTransport();
+        CancellationSignal.fromTransport(transport).setOnCancelListener(() -> {
+            if (sWaiting.remove(cb, w)) {
+                w.timeout.cancel(false);
+                stopIfIdle();
+            }
+        });
+        return transport;
+    }
+
+    private static long ageMs(Location l) {
+        return (SystemClock.elapsedRealtimeNanos() - l.getElapsedRealtimeNanos()) / 1_000_000;
+    }
+
+    private static void answer(ILocationCallback cb, String provider, Location base) {
+        Location loc = null;
+        if (base != null) {
+            loc = new Location(base);
+            loc.setProvider(provider);
+        }
+        try {
+            cb.onLocation(loc);
+        } catch (Throwable t) {
+            // A dead transport: nothing to tell.
+        }
+    }
+
+    // Stops the host source once no listener, PendingIntent or getCurrentLocation call is left.
+    // It runs on the timer's thread, never the source's: nStop may wait for that thread to end.
+    private static void stopIfIdle() {
+        timer().execute(() -> {
+            synchronized (sStartStop) {
+                if (sListeners.isEmpty() && sIntents.isEmpty() && sWaiting.isEmpty()) nStop();
+            }
+        });
+    }
+
+    private static synchronized ScheduledExecutorService timer() {
+        if (sTimer == null) {
+            sTimer = Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "acl-location");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        return sTimer;
     }
 
     // a4l reports the standard providers as enabled when the host source is available — apps request
@@ -124,6 +290,43 @@ public final class AclLocationManager {
         sLast = base;
         for (Map.Entry<ILocationListener, String> e : sListeners.entrySet())
             deliver(e.getKey(), e.getValue(), base);
+        for (Map.Entry<PendingIntent, String> e : sIntents.entrySet())
+            send(e.getKey(), e.getValue(), base);
+        boolean answered = false;
+        for (Map.Entry<ILocationCallback, Waiting> e : sWaiting.entrySet()) {
+            Waiting w = e.getValue();
+            if (!sWaiting.remove(e.getKey(), w)) continue;  // timed out or cancelled meanwhile
+            ScheduledFuture<?> timeout = w.timeout;
+            if (timeout != null) timeout.cancel(false);
+            answer(e.getKey(), w.provider, base);
+            answered = true;
+        }
+        if (answered) stopIfIdle();
+    }
+
+    // A fix to a PendingIntent request, as AOSP sends it: the Location as KEY_LOCATION_CHANGED.
+    private static void send(PendingIntent pi, String provider, Location base) {
+        Location loc = new Location(base);
+        loc.setProvider(provider);
+        if (!sendIntent(pi, new Intent().putExtra(LocationManager.KEY_LOCATION_CHANGED, loc))) {
+            sIntents.remove(pi);  // cancelled: stop sending to it
+            stopIfIdle();
+        }
+    }
+
+    // Returns false when the PendingIntent is cancelled. a4l's PendingIntent.send merges the
+    // extras and broadcasts on the main thread, so this does not wait for the receiver.
+    private static boolean sendIntent(PendingIntent pi, Intent extras) {
+        Context ctx = HostBootstrap.sAppContext;
+        if (ctx == null) return true;  // no app yet: keep the request
+        try {
+            pi.send(ctx, 0, extras);
+            return true;
+        } catch (PendingIntent.CanceledException e) {
+            return false;
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     private static void deliver(ILocationListener l, String provider, Location base) {
