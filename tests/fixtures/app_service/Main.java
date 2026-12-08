@@ -1073,6 +1073,7 @@ public class Main extends Activity {
             case 39: cameras(); break;
             case 40: windowFocus(); break;
             case 41: resourcesForApplication(); break;
+            case 42: locationRequests(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -1603,6 +1604,75 @@ public class Main extends Activity {
         expect(line.equals("resources for application own true by info true system true"
                 + " unknown refused true"), "resources for application");
         next();
+    }
+
+    /**
+     * An app's one-off and PendingIntent location requests, with the test's fixed source
+     * (ACL_LOCATION_LATLON 1.5,2.5). getCurrentLocation answers with the source's fix, and a
+     * second call answers at once from it; a PendingIntent request brings a broadcast with the
+     * fix as KEY_LOCATION_CHANGED; a flush is answered; GNSS capabilities are there, if none.
+     */
+    void locationRequests() {
+        final android.location.LocationManager lm =
+                getSystemService(android.location.LocationManager.class);
+        final String gps = android.location.LocationManager.GPS_PROVIDER;
+        final String[] current = {"none"}, cached = {"none"}, intent = {"none"}, flush = {"none"};
+        final String action = getPackageName() + ".LOCATION";
+        final android.content.BroadcastReceiver got = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                final android.location.Location l = i.getParcelableExtra(
+                        android.location.LocationManager.KEY_LOCATION_CHANGED);
+                if (l != null) intent[0] = where(l);
+            }
+        };
+        registerReceiver(got, new android.content.IntentFilter(action));
+        final android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(this, 0,
+                new Intent(action).setPackage(getPackageName()),
+                android.app.PendingIntent.FLAG_MUTABLE
+                        | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        final android.location.LocationListener listener = new android.location.LocationListener() {
+            @Override public void onLocationChanged(android.location.Location l) {}
+            @Override public void onFlushComplete(int requestCode) {
+                flush[0] = String.valueOf(requestCode);
+            }
+        };
+        boolean caps = false;
+        try {
+            lm.getCurrentLocation(gps, null, getMainExecutor(), l -> {
+                current[0] = where(l);
+                final boolean[] atOnce = {false};
+                lm.getCurrentLocation(gps, null, Runnable::run, l2 -> {
+                    atOnce[0] = true;
+                    cached[0] = where(l2);
+                });
+                if (!atOnce[0]) cached[0] = "late";
+            });
+            lm.requestLocationUpdates(gps, 0, 0, pi);
+            lm.requestLocationUpdates(gps, 0, 0, listener, Looper.getMainLooper());
+            lm.requestFlush(gps, listener, 7);
+            caps = lm.getGnssCapabilities() != null;
+        } catch (RuntimeException e) {
+            current[0] = e.toString();
+        }
+        final boolean hasCaps = caps;
+        main.postDelayed(new Runnable() {
+            @Override public void run() {
+                lm.removeUpdates(pi);
+                lm.removeUpdates(listener);
+                unregisterReceiver(got);
+                final String line = "location requests current=" + current[0] + " cached="
+                        + cached[0] + " intent=" + intent[0] + " flush=" + flush[0] + " caps="
+                        + hasCaps;
+                log(line);
+                expect(("location requests current=1.5,2.5 cached=1.5,2.5 intent=1.5,2.5"
+                        + " flush=7 caps=true").equals(line), "location requests");
+                next();
+            }
+        }, 1500);
+    }
+
+    private static String where(android.location.Location l) {
+        return l == null ? "null" : l.getLatitude() + "," + l.getLongitude();
     }
 
     void windowFocus() {
