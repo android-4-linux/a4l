@@ -1851,6 +1851,25 @@ if have_sdbus
   )
 endif
 
+# A network daemon that owns its name and never answers must not hold up a4l: a stand-in
+# systemd-networkd that does not reply, on a private bus standing in for the system bus.
+# Needs sdbus-c++ and dbus-daemon; SKIPs without the latter.
+if have_sdbus
+  networkd_stub = executable(
+    'acl-networkd-stub',
+    files('networkd_stub_main.cpp'),
+    dependencies : [sdbus_dep],
+    install : false,
+  )
+  test(
+    'net-timeout',
+    py3,
+    args : [files('run_net_timeout_test.py'), net_probe, networkd_stub],
+    depends : [net_probe, networkd_stub],
+    timeout : 120,
+  )
+endif
+
 # The auto location source changing over to GeoClue2 after 5 s of gpsd's silence and back
 # when gpsd has fixes again: a stand-in gpsd, and a stand-in GeoClue2 on a private bus standing
 # in for the system bus. Needs sdbus-c++ and dbus-daemon; SKIPs without the latter.
