@@ -35,6 +35,9 @@ needs and how to call it in the comment at its top; this file says which one to 
   calls it when the image is missing or a boot classpath jar is newer.
 - **`gen-cacerts.sh` - write the CA store conscrypt reads**, from the host's own public roots.
   Without it every HTTPS connection an app makes is refused.
+- **`gps-track.py` - a track as a gpsd capture**, for the location replay source
+  (`ACL_LOCATION=file:<capture>`): from a Garmin FIT activity, a TCX or GPX file, or a made-up
+  track. Standard library only. See `docs/pi-location.md`.
 
 ## Staging for a board
 
