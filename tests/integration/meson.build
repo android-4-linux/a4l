@@ -526,6 +526,19 @@ if py3.found() and have_gl and have_ffmpeg
     # the view, makes the window again eight times, and its picture is read off a headless
     # Weston's screen under a banner view. Needs what gl-surfaceview-under-views needs and a
     # built bionic; SKIPs otherwise, which includes CI. is_parallel off: it reads the screen.
+    # An app of views whose native code gets the EGL display in onCreate (as WebView's GL
+    # setup does), under ivi-shell: the GL session a4l makes for it and the view tree's
+    # window must not both ask for the configured ivi surface id. Starts a headless Weston
+    # with ivi-shell for itself. Needs host ART, a built bionic and Weston's development
+    # files; SKIPs otherwise, which includes CI.
+    test(
+      'ivi-early-egl',
+      py3,
+      args : [files('run_ivi_early_egl_test.py'), acl_exe, meson.project_source_root(),
+              framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+    )
     test(
       'native-egl-under-views',
       py3,

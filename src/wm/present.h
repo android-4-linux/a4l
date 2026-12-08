@@ -339,6 +339,12 @@ class IPresenter {
   virtual bool wait_configured(int /*timeout_ms*/) noexcept {
     return true;
   }  // pump until first configure
+  // Give up an id the compositor holds for every client at once (ivi-shell's
+  // surface id), so that another window of this process can take it. The
+  // surface itself stays, without a role, so a GL device made on this
+  // presenter's display goes on working. No-op where the shell has no such
+  // id (xdg-shell).
+  virtual void release_shell_id() noexcept {}
   // A size the compositor has asked the toplevel to take since the last
   // call, other than the one the surface opened at: true once per change,
   // with the size in surface units. The first size given counts (a tile). The

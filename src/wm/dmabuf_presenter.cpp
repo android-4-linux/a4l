@@ -1702,6 +1702,16 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // Pump events until the first xdg configure arrives (the GL device is built
   // on the configured toplevel surface). Bounded so a broken compositor can't
   // hang the boot.
+  void release_shell_id() noexcept override {
+    if (ivi_surface_.IsNull())
+      return;
+    ivi_surface_.Reset();
+    // Wait for the compositor to have taken the destroy: the next window
+    // asks for the id on a connection of its own.
+    (void)wl::RoundtripWithTimeout(display_.Get());
+    log::i(kTag, "dmabuf present: ivi_surface id={} released", ivi_id_);
+  }
+
   bool wait_configured(int timeout_ms) noexcept override {
     for (int i = 0; i < timeout_ms / 10 && !configured_ && !closed_; ++i)
       (void)wl::RoundtripWithTimeout(display_.Get());
