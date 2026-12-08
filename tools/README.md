@@ -48,6 +48,10 @@ needs and how to call it in the comment at its top; this file says which one to 
   has built host ART for arm64, to copy to the board.
 - **`stage-arm64-framework.sh` - stage the framework jars, a4l's two dex jars, resources and a
   font** beside that tree. All of it is dex or data and comes from the x86-64 build.
+- **`stage-a4l-libs.sh` - a4l and the shared libraries a board may not have**, in one directory:
+  `a4l`, and in `a4l-lib/` (a4l's rpath) a vendored `libsdbus-c++.so.2` and, from a cross build
+  with `cross/arm64-glibc-clang.ini`, LLVM's `libc++.so.1`, `libc++abi.so.1` and
+  `libunwind.so.1`, with their license texts.
 - **`pi-build.sh` - build a4l on a Raspberry Pi itself**, on Debian or Raspberry Pi OS trixie.
 - **`aosp/`** - what a4l builds inside an AOSP tree, each with its own README: the patches
   (`patches/`), host ART for arm64 glibc (`glibc-arm64/`), the bionic ART host for the

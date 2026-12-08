@@ -380,7 +380,10 @@ endif
 # ConnectivityManager state. sdbus-c++ (LGPL-2.1, dynamically linked = policy-OK)
 # is the D-Bus client. When absent, svc/net is the Null backend (offline default).
 # The code uses the strong types of the 2.x API (sdbus::ServiceName and the like).
-sdbus_dep = dependency('sdbus-c++', version : '>= 2.0.0', required : get_option('sdbus'))
+# A system without sdbus-c++ 2.x builds it from subprojects/sdbus-c++.wrap, as a shared
+# library; sdbus_libsystemd_api builds it for an older libsystemd than the sysroot's.
+sdbus_dep = dependency('sdbus-c++', version : '>= 2.0.0', required : get_option('sdbus'),
+                       default_options : ['libsystemd_api=@0@'.format(get_option('sdbus_libsystemd_api'))])
 have_sdbus = sdbus_dep.found()
 net_backend = get_option('net_backend')
 if have_sdbus

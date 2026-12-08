@@ -88,6 +88,8 @@ option('pipewire', type : 'feature', value : 'auto', description : 'PipeWire aud
 option('libcamera', type : 'feature', value : 'auto', description : 'Cameras through libcamera.')
 option('sdbus', type : 'feature', value : 'auto',
        description : 'Every D-Bus service backend (sdbus-c++ 2.x): network, Bluetooth, battery, storage, location, notifications, portals.')
+option('sdbus_libsystemd_api', type : 'integer', min : 0, value : 0,
+       description : 'When sdbus-c++ is built from subprojects/sdbus-c++.wrap: the oldest libsystemd it must load against (244 for a board with systemd 244). 0: the one built against.')
 option('secret', type : 'feature', value : 'auto',
        description : 'AndroidKeyStore on the Secret Service (libsecret).')
 option('crypto', type : 'feature', value : 'auto',

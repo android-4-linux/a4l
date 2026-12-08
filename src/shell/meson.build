@@ -44,5 +44,8 @@ acl_exe = executable(
     '-Wl,--export-dynamic-symbol=acl_shutdown_closing',
     '-Wl,--export-dynamic-symbol=acl_shutdown_close_all',
   ],
+  # A copied a4l finds the shared libraries shipped beside it (a vendored libsdbus-c++, and a
+  # board build's libc++) in a4l-lib/ next to it: tools/stage-a4l-libs.sh puts them there.
+  build_rpath : '$ORIGIN/a4l-lib',
   install : true,
 )
