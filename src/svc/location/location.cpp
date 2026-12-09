@@ -7,13 +7,17 @@
 
 #include "svc/location/location.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <exception>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 #include "acl_config.h"
@@ -105,29 +109,69 @@ bool nonneg_known(double v) {
   return v >= 0.0;
 }
 
+// GeoClue2 can hold a call for the whole 25 s D-Bus default: 2.7 keeps
+// GetClient waiting while agents are configured and none has registered, as on
+// a board with no desktop session. The calls get a shorter timeout, and run on
+// a thread of their own, so the app that asked for a location never waits on
+// them.
+constexpr std::chrono::seconds kCallTimeout{5};
+
 // Host GeoClue2 client. Owns an async connection for the LocationUpdated signal
-// and a second connection for the synchronous Location property reads (a
-// blocking read on the async connection from inside its own signal handler
-// would deadlock the event loop).
+// and the Location reads made from it.
 class GeoClue2Source final : public LocationSource {
  public:
+  ~GeoClue2Source() override { stop(); }
+
   const char* name() const override { return "geoclue2"; }
 
+  // Sets the client up on its own thread and returns true; the outcome is
+  // logged when it is known. stop() waits for that thread.
   bool start(LocationSink sink) override {
+    if (setup_.joinable())
+      return true;
     sink_ = std::move(sink);
+    stopping_ = false;
+    setup_ = std::thread([this] { setup(); });
+    return true;
+  }
+
+  void stop() override {
+    stopping_ = true;
+    if (setup_.joinable())
+      setup_.join();
+    try {
+      if (client_)
+        client_->callMethod("Stop").onInterface(
+            sdbus::InterfaceName{kClientIface});
+    } catch (const sdbus::Error&) {
+    }
+    location_.reset();
+    client_.reset();
+    conn_.reset();
+  }
+
+ private:
+  // Runs on setup_. stop() joins it before it touches conn_ or client_.
+  void setup() {
+    const char* step = "connect";
     try {
       conn_ = sdbus::createSystemBusConnection();
+      conn_->setMethodCallTimeout(kCallTimeout);
       auto mgr = sdbus::createProxy(*conn_, sdbus::ServiceName{kBus},
                                     sdbus::ObjectPath{kMgrPath});
+      step = "GetClient";
       sdbus::ObjectPath client_path;
       mgr->callMethod("GetClient")
           .onInterface(sdbus::InterfaceName{kMgrIface})
           .storeResultsTo(client_path);
+      if (stopping_)
+        return;
 
       const char* did = std::getenv("ACL_GEOCLUE_DESKTOP_ID");
       const std::string desktop_id =
           (did != nullptr && *did != '\0') ? did : "acl";
 
+      step = "client properties";
       client_ =
           sdbus::createProxy(*conn_, sdbus::ServiceName{kBus}, client_path);
       const sdbus::InterfaceName ci{kClientIface};
@@ -148,38 +192,31 @@ class GeoClue2Source final : public LocationSource {
           });
 
       conn_->enterEventLoopAsync();
+      if (stopping_)
+        return;
+      step = "Start";
       client_->callMethod("Start").onInterface(ci);
       log::i(kTag, "GeoClue2 client started (DesktopId='{}', accuracy=EXACT)",
              desktop_id);
-      return true;
     } catch (const sdbus::Error& e) {
-      // AccessDenied here means GeoClue's policy did not authorize DesktopId
-      // (no agent + not in /etc/geoclue/geoclue.conf's allowlist). Report it
-      // clearly rather than silently no-op'ing.
+      // A timeout at GetClient: GeoClue is waiting for a location agent.
+      // AccessDenied at Start: no agent authorized DesktopId and
+      // /etc/geoclue/geoclue.conf does not allow it.
       log::w(kTag,
-             "GeoClue2 start failed ({}: {}); no location updates — authorize "
-             "the DesktopId in "
-             "/etc/geoclue/geoclue.conf or run a GeoClue agent",
-             e.getName(), e.getMessage());
-      conn_.reset();
+             "GeoClue2 {} failed ({}: {}); no location updates. Run a GeoClue "
+             "agent, or empty [agent] whitelist and allow the DesktopId in "
+             "/etc/geoclue/geoclue.conf",
+             step, e.getName(), e.getMessage());
       client_.reset();
-      return false;
+      conn_.reset();
+    } catch (const std::exception& e) {
+      log::w(kTag, "GeoClue2 {} failed ({}); no location updates", step,
+             e.what());
+      client_.reset();
+      conn_.reset();
     }
   }
 
-  void stop() override {
-    try {
-      if (client_)
-        client_->callMethod("Stop").onInterface(
-            sdbus::InterfaceName{kClientIface});
-    } catch (const sdbus::Error&) {
-    }
-    location_.reset();
-    client_.reset();
-    conn_.reset();
-  }
-
- private:
   // Read the org.freedesktop.GeoClue2.Location object at `path` and push it up.
   // GeoClue ties the Location's access to the connection that owns the client,
   // so the read MUST use conn_ — but conn_ runs the async loop and we're inside
@@ -244,6 +281,8 @@ class GeoClue2Source final : public LocationSource {
   std::unique_ptr<sdbus::IProxy> client_;
   std::unique_ptr<sdbus::IProxy>
       location_;  // current Location proxy (keeps the async read alive)
+  std::thread setup_;
+  std::atomic<bool> stopping_{false};
 };
 #endif  // ACL_HAVE_SDBUS
 

@@ -112,6 +112,41 @@ cgps        # from gpsd-clients: the fix as gpsd has it
 ACL_LOCATION=gpsd acl-location-probe
 ```
 
+## GeoClue2 on a board with no desktop
+
+GeoClue2, as Debian sets it up, expects a location agent. A desktop session runs one; a board
+with no desktop does not, and GeoClue 2.7 then holds every new client at `Manager.GetClient`
+without answering. a4l gives
+each GeoClue call 5 s and makes them on a thread of its own, so an app that asks for a location
+is not held up; the log says which call failed:
+
+```
+GeoClue2 GetClient failed (org.freedesktop.DBus.Error.Timeout: ...); no location updates
+```
+
+To use GeoClue2 there, run GeoClue's own agent as the user who runs a4l, and allow a4l's
+DesktopId (`acl`, or what `ACL_GEOCLUE_DESKTOP_ID` names) in a drop-in:
+
+```
+/usr/libexec/geoclue-2.0/demos/agent &
+```
+
+```
+# /etc/geoclue/conf.d/90-a4l.conf
+[acl]
+allowed=true
+system=true
+users=
+```
+
+On a Raspberry Pi 4 with Debian's geoclue-2.0 2.7.2, `GetClient` answered in under 200 ms
+with the agent and that drop-in, and was still unanswered after 30 s without the agent.
+GeoClue stops itself after 60 s with no clients; the agent stays running and registers again
+when the next client starts GeoClue, so `GetClient` answers in about 170 ms from a stopped
+GeoClue and 5 ms from a running one. Emptying the agent
+whitelist in a drop-in did not help: `GetClient` still went unanswered, and the agent no
+longer helped either. Where gpsd has the receiver, `ACL_LOCATION=gpsd` needs neither.
+
 ## Replaying a drive
 
 A drive recorded once from gpsd can be played back as the location, on a machine with no
