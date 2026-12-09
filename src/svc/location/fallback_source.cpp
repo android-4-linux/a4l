@@ -63,8 +63,14 @@ struct Shared {
         return;
       if (!on_secondary) {
         on_secondary = true;
-        log::i(kTag, "auto: no fix from {} for {} ms; using {}", primary_name,
-               silence_ms, secondary_name);
+        // Before the primary's first fix there is no wait: say so, and give
+        // the real gap after one.
+        if (last_primary == kNever)
+          log::i(kTag, "auto: no fix from {} yet; using {}", primary_name,
+                 secondary_name);
+        else
+          log::i(kTag, "auto: no fix from {} for {} ms; using {}", primary_name,
+                 now - last_primary, secondary_name);
       }
       out = sink;
     }
@@ -108,7 +114,7 @@ class FallbackSource final : public LocationSource {
         primary_->start([s](const LocationFix& f) { s->from_primary(f); });
     const bool q =
         secondary_->start([s](const LocationFix& f) { s->from_secondary(f); });
-    log::i(kTag, "auto: {} first ({}), {} after {} ms of silence ({})",
+    log::i(kTag, "auto: {} first ({}), {} when it has no fix for {} ms ({})",
            primary_->name(), p ? "started" : "not started", secondary_->name(),
            silence_ms_, q ? "started" : "not started");
     return p || q;

@@ -108,8 +108,12 @@ def main() -> int:
                 problems.append(f"during gpsd's silence: {where(SPEAK + 5 + 1.5, gone) or 'nothing'}")
             if where(gone + 1.5, RUN) != {"gpsd"}:
                 problems.append(f"after gpsd came back: {where(gone + 1.5, RUN) or 'nothing'}")
-            if "auto: no fix from gpsd" not in err:
-                problems.append("no log line for the change to GeoClue2")
+            gap = re.search(r"auto: no fix from gpsd for (\d+) ms; using geoclue2", err)
+            if gap is None:
+                problems.append("no log line for the change to GeoClue2 after gpsd's silence")
+            elif not 5000 <= int(gap.group(1)) < 7000:
+                problems.append(f"the change to GeoClue2 says {gap.group(1)} ms of silence "
+                                "(expected 5 to 7 s)")
             if "auto: gpsd has a fix again" not in err:
                 problems.append("no log line for the change back to gpsd")
             if problems:

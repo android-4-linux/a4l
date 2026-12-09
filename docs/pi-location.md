@@ -20,8 +20,8 @@ GeoClue2 is there only where a4l was built with sdbus-c++.
 `ACL_LOCATION_LATLON=lat,lon[,accuracy]` overrides all of them with one fixed point,
 delivered once. It is for tests.
 
-`auto` uses every fix gpsd gives, and a GeoClue2 fix only when gpsd has given none for more
-than 5 s. A desktop that has gpsd installed often has its socket listening with no receiver
+`auto` uses every fix gpsd gives, and a GeoClue2 fix only when gpsd has given none yet, or
+none for more than 5 s. A desktop that has gpsd installed often has its socket listening with no receiver
 behind it: there gpsd gives no fix, and GeoClue2's are used. With nothing at gpsd's address
 the attempt is logged once, not as a warning, and retried, up to thirty seconds apart. On a
 systemd machine that has gpsd's socket unit enabled, the attempt starts gpsd;
@@ -29,10 +29,14 @@ systemd machine that has gpsd's socket unit enabled, the attempt starts gpsd;
 when it changes over:
 
 ```
-auto: gpsd first (started), geoclue2 after 5000 ms of silence (started)
-auto: no fix from gpsd for 5000 ms; using geoclue2
+auto: gpsd first (started), geoclue2 when it has no fix for 5000 ms (started)
+auto: no fix from gpsd yet; using geoclue2
 auto: gpsd has a fix again; geoclue2 fixes are not used
+auto: no fix from gpsd for 5500 ms; using geoclue2
 ```
+
+The first change says "yet" when gpsd has given no fix at all; after one, it gives how long
+gpsd has been silent.
 
 a4l logs the source when an app first asks for a location:
 
