@@ -121,6 +121,27 @@ def main() -> int:
         if "a line of over" not in out:
             problems.append("fast: the long line was not reported skipped")
 
+        # Filtered (ACL_LOCATION_FILTER=kalman.cv): the first fix as it is, the others moved
+        # toward the filter's estimate but near their own, and the same three times.
+        out, fixes, last, _ = probe(exe, {"ACL_LOCATION": f"file:{cap}?fast",
+                                          "ACL_LOCATION_FILTER": "kalman.cv?q=2"}, 3, 5)
+        if "location filter: kalman.cv (q=2)" not in out:
+            problems.append("filtered: the filter was not named in the log")
+        elif len(fixes) != 3:
+            problems.append(f"filtered: {len(fixes)} fixes")
+        else:
+            if (fixes[0][0], fixes[0][1]) != want[0]:
+                problems.append(f"filtered: the first fix {fixes[0][:2]} is not the capture's")
+            for (a, b, _), (wa, wb) in zip(fixes[1:], want[1:]):
+                # Within 20 m of the reported position (1e-4 degree is about 11 m).
+                if abs(a - wa) > 2e-4 or abs(b - wb) > 3e-4:
+                    problems.append(f"filtered: {a},{b} is far from {wa},{wb}")
+        # Not a filter a4l has: a warning, and the fixes as they are.
+        out, fixes, last, _ = probe(exe, {"ACL_LOCATION": f"file:{cap}?fast",
+                                          "ACL_LOCATION_FILTER": "kalman.ctrv"}, 3, 5)
+        if "is not kalman.cv" not in out or [(a, b) for a, b, _ in fixes] != want:
+            problems.append(f"unknown filter: {fixes}")
+
         # The recorded pace: 2.5 s from the first fix to the last.
         out, fixes, last, _ = probe(exe, {"ACL_LOCATION": f"file:{cap}"}, 3, 8)
         if len(fixes) != 3 or last is None or not 2300 <= last <= 4000:

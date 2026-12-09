@@ -26,6 +26,7 @@ unit_test_sources = files(
   'backlight_test.cpp',
   'gpsd_tpv_test.cpp',
   'location_sources_test.cpp',
+  'location_kalman_test.cpp',
   'wired_as_wifi_test.cpp',
   'split_validate_test.cpp',
   'gl_hold_test.cpp',
