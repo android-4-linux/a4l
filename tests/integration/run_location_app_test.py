@@ -12,7 +12,7 @@
 #     lets the request go (LocationManager itself keeps a cancelled one from answering);
 #   - a getCurrentLocation answered with the first fix;
 #   - the satellites of the stand-in's report in its GNSS status callback, in GnssStatus's
-#     numbering, and the source start and stop around each request: started, stopped when the
+#     numbering, a satellite sent on two bands as two signals with their carriers, and the source start and stop around each request: started, stopped when the
 #     first times out, started, stopped when the second is cancelled, started, first fix. So
 #     the stand-in sees three connections.
 #
@@ -39,9 +39,11 @@ VERSION = b'{"class":"VERSION","release":"3.25","rev":"3.25","proto_major":3,"pr
 DEVICES = (b'{"class":"DEVICES","devices":[{"class":"DEVICE","path":"/dev/ttyACM0",'
            b'"driver":"u-blox"}]}\r\n')
 WATCHING = b'{"class":"WATCH","enable":true,"json":true}\r\n'
-# GPS 5, Galileo 5 and QZSS 3 (195 in GnssStatus), tracked, none used yet.
+# GPS 5 on L1 and L2 (sigid 4), Galileo 5 and QZSS 3 (195 in GnssStatus), tracked, none used
+# yet. With a sigid in the report, the entries without one are L1.
 SKY = (b'{"class":"SKY","device":"/dev/ttyACM0","satellites":['
        b'{"PRN":5,"gnssid":0,"svid":5,"el":40.0,"az":100.0,"ss":41.0,"used":false},'
+       b'{"PRN":5,"gnssid":0,"svid":5,"sigid":4,"el":40.0,"az":100.0,"ss":30.0,"used":false},'
        b'{"PRN":305,"gnssid":2,"svid":5,"el":25.0,"az":200.0,"ss":33.0,"used":false},'
        b'{"PRN":195,"gnssid":5,"svid":3,"el":60.0,"az":300.0,"ss":38.0,"used":false}]}\r\n')
 NO_FIX = b'{"class":"TPV","device":"/dev/ttyACM0","mode":1}\r\n'
@@ -51,7 +53,7 @@ WANT = {
     "timeout": "LOC: timeout ok",
     "cancel": "LOC: cancel ok",
     "fix": "LOC: fix 1.25,2.5",
-    "sats": "LOC: sats 1/5 6/5 4/195 cn0=41.0",
+    "sats": "LOC: sats 1/5@1575.42 1/5@1227.60 6/5@1575.42 4/195@1575.42 cn0=41.0",
 }
 
 

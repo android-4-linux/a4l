@@ -33,7 +33,8 @@ bool fix_from_gpsd_line(std::string_view line,
 // The satellites of a gpsd SKY report, in GnssStatus's terms. False when
 // the line is not a SKY report with a "satellites" list (gpsd sends some
 // with counts only). A satellite of a system GnssStatus has no number for,
-// or with no number a4l can place, is left out.
+// or with no number a4l can place, is left out. A receiver that reports
+// signals gives an entry per band, each with its carrier_hz; see the .cpp.
 bool satellites_from_gpsd_line(std::string_view line,
                                std::vector<Satellite>* out);
 

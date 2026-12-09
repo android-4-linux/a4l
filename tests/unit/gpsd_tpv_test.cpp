@@ -267,3 +267,63 @@ TEST_CASE("only printable \"$\" sentences of a sane length are NMEA",
   CHECK(nmea_from_gpsd_line(longest + "\r\n", &s));
   CHECK_FALSE(nmea_from_gpsd_line(longest + "x", &s));
 }
+
+TEST_CASE("a satellite sent once per band is a signal per band, by carrier",
+          "[location][gpsd]") {
+  // As a dual-band u-blox reports through gpsd: L1 with no sigid (0), L2 with
+  // one; GLONASS with its frequency slot as freqid (slot + 7).
+  const std::string line =
+      R"({"class":"SKY","device":"/dev/ttyACM0","satellites":[)"
+      R"({"PRN":2,"gnssid":0,"svid":2,"el":21.0,"az":58.0,"ss":19.0,"used":true},)"
+      R"({"PRN":2,"gnssid":0,"svid":2,"sigid":4,"el":21.0,"az":58.0,"ss":0.0,"used":false},)"
+      R"({"PRN":80,"gnssid":6,"svid":16,"freqid":6,"el":58.0,"az":49.0,"ss":33.0,"used":true},)"
+      R"({"PRN":80,"gnssid":6,"svid":16,"sigid":2,"freqid":6,"el":58.0,"az":49.0,"ss":0.0,"used":false}]})";
+  std::vector<Satellite> s;
+  REQUIRE(satellites_from_gpsd_line(line, &s));
+  REQUIRE(s.size() == 4);
+  CHECK((s[0].constellation == 1 && s[0].svid == 2 && s[0].used));
+  CHECK(s[0].carrier_hz == Approx(1575.42e6));
+  CHECK(s[0].cn0_dbhz == Approx(19.0));
+  CHECK((s[1].constellation == 1 && s[1].svid == 2 && !s[1].used));
+  CHECK(s[1].carrier_hz == Approx(1227.60e6));
+  CHECK(s[1].cn0_dbhz == Approx(0.0));
+  CHECK((s[2].constellation == 3 && s[2].svid == 16 && s[2].used));
+  CHECK(s[2].carrier_hz == Approx(1601.4375e6));  // L1, slot -1
+  CHECK((s[3].constellation == 3 && s[3].svid == 16));
+  CHECK(s[3].carrier_hz == Approx(1245.5625e6));  // L2, slot -1
+}
+
+TEST_CASE("with no signal ids, a satellite is one entry of unknown band",
+          "[location][gpsd]") {
+  // An older receiver, or one that reports no signals: the same satellite
+  // twice is one, the strongest kept, used if either is.
+  const std::string line =
+      R"({"class":"SKY","satellites":[)"
+      R"({"gnssid":0,"svid":7,"el":22.0,"az":124.0,"ss":12.0,"used":true},)"
+      R"({"gnssid":0,"svid":7,"el":23.0,"az":125.0,"ss":19.0,"used":false},)"
+      R"({"gnssid":2,"svid":5,"ss":30.0}]})";
+  std::vector<Satellite> s;
+  REQUIRE(satellites_from_gpsd_line(line, &s));
+  REQUIRE(s.size() == 2);
+  CHECK((s[0].constellation == 1 && s[0].svid == 7 && s[0].used));
+  CHECK(s[0].cn0_dbhz == Approx(19.0));
+  CHECK(s[0].elevation_deg == Approx(23.0));
+  CHECK(s[0].carrier_hz == Approx(0.0));
+  CHECK(s[1].carrier_hz == Approx(0.0));
+}
+
+TEST_CASE("a band a4l does not know keeps its entry, with no carrier",
+          "[location][gpsd]") {
+  const std::string line = R"({"class":"SKY","satellites":[)"
+                           R"({"gnssid":0,"svid":7,"ss":30.0},)"
+                           R"({"gnssid":0,"svid":7,"sigid":7,"ss":25.0},)"
+                           R"({"gnssid":6,"svid":9,"ss":26.0},)"
+                           R"({"gnssid":2,"svid":5,"sigid":6,"ss":28.0}]})";
+  std::vector<Satellite> s;
+  REQUIRE(satellites_from_gpsd_line(line, &s));
+  REQUIRE(s.size() == 4);
+  CHECK(s[0].carrier_hz == Approx(1575.42e6));
+  CHECK(s[1].carrier_hz == Approx(0.0));  // GPS sigid 7 (L5Q): not in the table
+  CHECK(s[2].carrier_hz == Approx(0.0));  // GLONASS with no frequency slot
+  CHECK(s[3].carrier_hz == Approx(1207.14e6));  // Galileo E5b Q
+}

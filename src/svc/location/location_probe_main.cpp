@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
   });
 
   // Each change in the satellites in view, as constellation/svid, with a '*'
-  // on those used in the fix.
+  // on those used in the fix, and "@<MHz>" where the band is known.
   std::string last_sky;
   LocationHub::instance().set_satellite_listener(
       [&](const std::vector<Satellite>& sats) {
@@ -52,6 +52,11 @@ int main(int argc, char** argv) {
           used += s.used ? 1 : 0;
           list += ' ' + std::to_string(s.constellation) + '/' +
                   std::to_string(s.svid) + (s.used ? "*" : "");
+          if (s.carrier_hz > 0) {
+            char mhz[16];
+            std::snprintf(mhz, sizeof(mhz), "@%.2f", s.carrier_hz / 1e6);
+            list += mhz;
+          }
         }
         if (list == last_sky)
           return;
