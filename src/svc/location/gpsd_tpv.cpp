@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: original a4l code; gpsd's JSON protocol as gpsd_json(5)
-// documents it, and JSON as RFC 8259 defines it. No gpsd code. No GPL-3.0
-// sources.
+// documents it, and JSON as RFC 8259 defines it. The signal ids (sigid) are
+// u-blox's, as the id_map table of gpsd's gps/ubx.py (BSD-2-Clause) names
+// them; the carrier frequencies are those of each system's public signal
+// specification. No gpsd code. No GPL-3.0 sources.
 #include "svc/location/gpsd_tpv.h"
 
 #include <algorithm>
@@ -361,6 +363,90 @@ int constellation_from_gnssid(int gnssid) {
   }
 }
 
+// The carrier of a signal, in Hz, from its GnssStatus constellation, gpsd's
+// sigid (u-blox's numbering) and, for GLONASS, freqid (the frequency slot plus
+// 7, 0 to 13). 0 for a signal this does not know.
+float carrier_hz(int constellation, int sigid, int freqid) {
+  constexpr double kL1 = 1575.42e6, kL2 = 1227.60e6;
+  switch (constellation) {
+    case 1:  // GPS
+    case 4:  // QZSS
+      if (sigid == 0 || (constellation == 4 && sigid == 1))
+        return static_cast<float>(kL1);  // L1C/A, QZSS L1S
+      if (sigid == 3 || sigid == 4 || (constellation == 4 && sigid == 5))
+        return static_cast<float>(kL2);  // L2C (CL, CM)
+      return 0.0F;
+    case 2:  // SBAS
+      return sigid == 0 ? static_cast<float>(kL1) : 0.0F;
+    case 6:  // Galileo
+      if (sigid == 0 || sigid == 1)
+        return static_cast<float>(kL1);  // E1
+      if (sigid == 5 || sigid == 6)
+        return 1207.14e6F;  // E5b
+      return 0.0F;
+    case 5:  // BeiDou
+      if (sigid == 0 || sigid == 1)
+        return 1561.098e6F;  // B1I
+      if (sigid == 2 || sigid == 3)
+        return 1207.14e6F;  // B2I
+      return 0.0F;
+    case 3: {  // GLONASS: FDMA, a frequency per slot k (-7 to 6)
+      if (freqid < 0 || freqid > 13)
+        return 0.0F;
+      const double k = freqid - 7;
+      if (sigid == 0)
+        return static_cast<float>(1602.0e6 + k * 562.5e3);  // L1OF
+      if (sigid == 2)
+        return static_cast<float>(1246.0e6 + k * 437.5e3);  // L2OF
+      return 0.0F;
+    }
+    default:
+      return 0.0F;
+  }
+}
+
+// One satellite object, with the signal it is: gpsd's sigid and freqid, or -1
+// where the object has none.
+struct Signal {
+  Satellite sat;
+  int sigid = -1;
+  int freqid = -1;
+};
+
+// A receiver that reports signals sends a satellite once per band, with a
+// sigid on all but its first band's (gpsd leaves out a sigid of 0). Each gets
+// its carrier, so GnssStatus shows L1 and L2 of a satellite as two signals,
+// as a dual-band phone does. Where no object has a sigid the receiver reports
+// one entry a satellite and the carrier stays unknown. Entries alike in system,
+// number and carrier are one signal: the strongest is kept, used if any is.
+std::vector<Satellite> signals(std::vector<Signal> in) {
+  bool banded = false;
+  for (const Signal& s : in)
+    banded = banded || s.sigid >= 0;
+  std::vector<Satellite> out;
+  out.reserve(in.size());
+  for (Signal& s : in) {
+    if (banded)
+      s.sat.carrier_hz =
+          carrier_hz(s.sat.constellation, s.sigid < 0 ? 0 : s.sigid, s.freqid);
+    auto same = std::find_if(out.begin(), out.end(), [&](const Satellite& o) {
+      return o.constellation == s.sat.constellation && o.svid == s.sat.svid &&
+             o.carrier_hz == s.sat.carrier_hz;
+    });
+    if (same == out.end()) {
+      out.push_back(s.sat);
+      continue;
+    }
+    same->used = same->used || s.sat.used;
+    if (s.sat.cn0_dbhz > same->cn0_dbhz) {
+      same->cn0_dbhz = s.sat.cn0_dbhz;
+      same->elevation_deg = s.sat.elevation_deg;
+      same->azimuth_deg = s.sat.azimuth_deg;
+    }
+  }
+  return out;
+}
+
 // A satellite's system and number, in GnssStatus's terms, from gpsd's gnssid
 // and svid; or, from an older gpsd with only a PRN, from the PRN ranges
 // gpsd_json(5) gives. False when it cannot be placed.
@@ -401,10 +487,10 @@ bool place(std::optional<double> gnssid,
 }
 
 // One satellite object of a SKY report.
-bool satellite(Scanner& in, std::vector<Satellite>* out) {
+bool satellite(Scanner& in, std::vector<Signal>* out) {
   if (!in.take('{'))
     return false;
-  std::optional<double> prn, gnssid, svid, el, az, ss;
+  std::optional<double> prn, gnssid, svid, el, az, ss, sigid, freqid;
   bool used = false;
   in.skip_space();
   if (!in.take('}')) {
@@ -430,6 +516,10 @@ bool satellite(Scanner& in, std::vector<Satellite>* out) {
         number = &az;
       else if (key == "ss")
         number = &ss;
+      else if (key == "sigid")
+        number = &sigid;
+      else if (key == "freqid")
+        number = &freqid;
       const char c = in.peek();
       if (number != nullptr && ((c >= '0' && c <= '9') || c == '-')) {
         *number = in.number();
@@ -448,9 +538,14 @@ bool satellite(Scanner& in, std::vector<Satellite>* out) {
         return false;
     }
   }
-  Satellite s{};
+  Signal sig{};
+  Satellite& s = sig.sat;
   if (!place(gnssid, svid, prn, &s) || out->size() >= kMaxSatellites)
     return true;  // read past, not taken
+  if (sigid && *sigid >= 0 && *sigid <= 15)
+    sig.sigid = static_cast<int>(*sigid);
+  if (freqid && *freqid >= 0 && *freqid <= 13)
+    sig.freqid = static_cast<int>(*freqid);
   // gpsd leaves out, or sends out of range, what it does not know.
   if (ss && *ss > 0 && *ss < 100)
     s.cn0_dbhz = static_cast<float>(*ss);
@@ -459,7 +554,7 @@ bool satellite(Scanner& in, std::vector<Satellite>* out) {
   if (az && *az >= 0 && *az <= 360)
     s.azimuth_deg = static_cast<float>(*az == 360 ? 0 : *az);
   s.used = used;
-  out->push_back(s);
+  out->push_back(sig);
   return true;
 }
 
@@ -474,7 +569,7 @@ bool satellites_from_gpsd_line(std::string_view line,
   if (!in.take('{'))
     return false;
   std::string cls;
-  std::vector<Satellite> sats;
+  std::vector<Signal> sats;
   bool listed = false;
   in.skip_space();
   if (!in.take('}')) {
@@ -519,7 +614,7 @@ bool satellites_from_gpsd_line(std::string_view line,
   in.skip_space();
   if (!in.at_end() || cls != "SKY" || !listed)
     return false;
-  *out = std::move(sats);
+  *out = signals(std::move(sats));
   return true;
 }
 

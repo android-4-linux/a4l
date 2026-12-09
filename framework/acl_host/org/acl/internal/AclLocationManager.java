@@ -422,13 +422,15 @@ public final class AclLocationManager {
     }
 
     // Native up-call (the source's thread): the satellites in view, one array per field.
+    // A carrier of 0 is not known.
     static void onSatellites(int[] constellation, int[] svid, float[] cn0, float[] elevation,
-                             float[] azimuth, boolean[] used) {
+                             float[] azimuth, boolean[] used, float[] carrierHz) {
         GnssStatus.Builder b = new GnssStatus.Builder();
         for (int i = 0; i < svid.length; i++) {
             b.addSatellite(constellation[i], svid[i], cn0[i], elevation[i], azimuth[i],
                     /* hasEphemeris */ false, /* hasAlmanac */ false, used[i],
-                    /* hasCarrierFrequency */ false, 0f, /* hasBasebandCn0DbHz */ false, 0f);
+                    /* hasCarrierFrequency */ carrierHz[i] > 0f, carrierHz[i],
+                    /* hasBasebandCn0DbHz */ false, 0f);
         }
         GnssStatus status = b.build();
         sStatus = status;

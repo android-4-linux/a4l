@@ -52,6 +52,10 @@ struct Satellite {
   float elevation_deg = 0.0F;
   float azimuth_deg = 0.0F;
   bool used = false;  // in the receiver's last fix
+  // The signal's carrier, for a receiver that reports more than one band per
+  // satellite (L1 and L2, say): GnssStatus lists each signal as an entry of
+  // its own, told apart by this. 0 when it is not known.
+  float carrier_hz = 0.0F;
 };
 using SatelliteSink = std::function<void(const std::vector<Satellite>&)>;
 // One NMEA 0183 sentence from the receiver, "$" to the checksum, with no line

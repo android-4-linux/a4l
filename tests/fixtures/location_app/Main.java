@@ -74,7 +74,12 @@ public class Main extends Activity {
                 StringBuilder b = new StringBuilder();
                 for (int i = 0; i < s.getSatelliteCount(); i++) {
                     b.append(s.getConstellationType(i)).append('/').append(s.getSvid(i))
-                            .append(s.usedInFix(i) ? "*" : "").append(' ');
+                            .append(s.usedInFix(i) ? "*" : "");
+                    if (s.hasCarrierFrequencyHz(i)) {
+                        b.append(String.format(java.util.Locale.ROOT, "@%.2f",
+                                s.getCarrierFrequencyHz(i) / 1e6));
+                    }
+                    b.append(' ');
                 }
                 b.append("cn0=").append(s.getCn0DbHz(0));
                 sats.compareAndSet(null, b.toString());

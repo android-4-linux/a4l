@@ -26,7 +26,7 @@ constexpr const char* kTag = "acl.svc.location.jni";
 JavaVM* g_vm = nullptr;
 jclass g_cls = nullptr;               // global ref to AclLocationManager
 jmethodID g_on_location = nullptr;    // static onLocationChanged(DDDDDDJZZZ)V
-jmethodID g_on_satellites = nullptr;  // static onSatellites([I[I[F[F[F[Z)V
+jmethodID g_on_satellites = nullptr;  // static onSatellites([I[I[F[F[F[Z[F)V
 jmethodID g_on_nmea = nullptr;        // static onNmea(JLjava/lang/String;)V
 // Whether an app has an NMEA listener: sentences cross into Java only then.
 std::atomic<bool> g_want_nmea{false};
@@ -86,7 +86,8 @@ void deliver_satellites(const std::vector<Satellite>& sats) {
   }
   const auto n = static_cast<jsize>(sats.size());
   std::vector<jint> constellation(sats.size()), svid(sats.size());
-  std::vector<jfloat> cn0(sats.size()), el(sats.size()), az(sats.size());
+  std::vector<jfloat> cn0(sats.size()), el(sats.size()), az(sats.size()),
+      carrier(sats.size());
   std::vector<jboolean> used(sats.size());
   for (std::size_t i = 0; i < sats.size(); ++i) {
     constellation[i] = sats[i].constellation;
@@ -95,6 +96,7 @@ void deliver_satellites(const std::vector<Satellite>& sats) {
     el[i] = sats[i].elevation_deg;
     az[i] = sats[i].azimuth_deg;
     used[i] = sats[i].used ? JNI_TRUE : JNI_FALSE;
+    carrier[i] = sats[i].carrier_hz;
   }
   jintArray jc = env->NewIntArray(n);
   jintArray js = env->NewIntArray(n);
@@ -102,21 +104,25 @@ void deliver_satellites(const std::vector<Satellite>& sats) {
   jfloatArray je = env->NewFloatArray(n);
   jfloatArray ja = env->NewFloatArray(n);
   jbooleanArray ju = env->NewBooleanArray(n);
+  jfloatArray jf = env->NewFloatArray(n);
   if (jc != nullptr && js != nullptr && jn != nullptr && je != nullptr &&
-      ja != nullptr && ju != nullptr) {
+      ja != nullptr && ju != nullptr && jf != nullptr) {
     env->SetIntArrayRegion(jc, 0, n, constellation.data());
     env->SetIntArrayRegion(js, 0, n, svid.data());
     env->SetFloatArrayRegion(jn, 0, n, cn0.data());
     env->SetFloatArrayRegion(je, 0, n, el.data());
     env->SetFloatArrayRegion(ja, 0, n, az.data());
     env->SetBooleanArrayRegion(ju, 0, n, used.data());
-    env->CallStaticVoidMethod(g_cls, g_on_satellites, jc, js, jn, je, ja, ju);
+    env->SetFloatArrayRegion(jf, 0, n, carrier.data());
+    env->CallStaticVoidMethod(g_cls, g_on_satellites, jc, js, jn, je, ja, ju,
+                              jf);
   }
   if (env->ExceptionCheck())
     env->ExceptionClear();
   for (jobject r : {static_cast<jobject>(jc), static_cast<jobject>(js),
                     static_cast<jobject>(jn), static_cast<jobject>(je),
-                    static_cast<jobject>(ja), static_cast<jobject>(ju)})
+                    static_cast<jobject>(ja), static_cast<jobject>(ju),
+                    static_cast<jobject>(jf)})
     if (r != nullptr)
       env->DeleteLocalRef(r);
 }
@@ -172,7 +178,7 @@ jint register_location_natives(JNIEnv* env) {
     return JNI_ERR;
   }
   g_on_satellites =
-      env->GetStaticMethodID(g_cls, "onSatellites", "([I[I[F[F[F[Z)V");
+      env->GetStaticMethodID(g_cls, "onSatellites", "([I[I[F[F[F[Z[F)V");
   if (g_on_satellites == nullptr) {
     env->ExceptionClear();  // an older framework: no satellite status
     log::w(kTag, "AclLocationManager.onSatellites missing");
