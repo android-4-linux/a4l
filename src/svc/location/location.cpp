@@ -204,8 +204,8 @@ class GeoClue2Source final : public LocationSource {
       // /etc/geoclue/geoclue.conf does not allow it.
       log::w(kTag,
              "GeoClue2 {} failed ({}: {}); no location updates. Run a GeoClue "
-             "agent, or empty [agent] whitelist and allow the DesktopId in "
-             "/etc/geoclue/geoclue.conf",
+             "agent and allow the DesktopId in /etc/geoclue/geoclue.conf "
+             "(docs/pi-location.md)",
              step, e.getName(), e.getMessage());
       client_.reset();
       conn_.reset();
