@@ -139,8 +139,18 @@ class GeoClue2Source final : public LocationSource {
     stopping_ = true;
     if (setup_.joinable())
       setup_.join();
+    teardown(true);
+  }
+
+ private:
+  // Stops conn_'s event loop and waits for it first: the loop is where
+  // on_location() makes location_, and where fixes go to the hub. Then
+  // nothing else runs, and the proxies go before their connection.
+  void teardown(bool stop_client) {
+    if (conn_)
+      conn_->leaveEventLoop();
     try {
-      if (client_)
+      if (stop_client && client_)
         client_->callMethod("Stop").onInterface(
             sdbus::InterfaceName{kClientIface});
     } catch (const sdbus::Error&) {
@@ -150,7 +160,6 @@ class GeoClue2Source final : public LocationSource {
     conn_.reset();
   }
 
- private:
   // Runs on setup_. stop() joins it before it touches conn_ or client_.
   void setup() {
     const char* step = "connect";
@@ -207,13 +216,11 @@ class GeoClue2Source final : public LocationSource {
              "agent and allow the DesktopId in /etc/geoclue/geoclue.conf "
              "(docs/pi-location.md)",
              step, e.getName(), e.getMessage());
-      client_.reset();
-      conn_.reset();
+      teardown(false);
     } catch (const std::exception& e) {
       log::w(kTag, "GeoClue2 {} failed ({}); no location updates", step,
              e.what());
-      client_.reset();
-      conn_.reset();
+      teardown(false);
     }
   }
 
@@ -385,6 +392,7 @@ void LocationHub::set_satellite_listener(SatelliteSink listener) {
 }
 
 bool LocationHub::start() {
+  const std::lock_guard<std::mutex> life(life_);
   {
     std::lock_guard<std::mutex> lk(m_);
     if (started_)
@@ -407,11 +415,19 @@ bool LocationHub::start() {
   return ok;
 }
 
+// A source's stop() may wait for its delivery thread (GeoClue2's joins its
+// D-Bus loop), and that thread may be waiting for m_ in on_fix(): the source is
+// stopped with m_ released. life_ keeps start() from replacing it meanwhile.
 void LocationHub::stop() {
-  std::lock_guard<std::mutex> lk(m_);
-  if (source_)
-    source_->stop();
-  started_ = false;
+  const std::lock_guard<std::mutex> life(life_);
+  LocationSource* src = nullptr;
+  {
+    std::lock_guard<std::mutex> lk(m_);
+    started_ = false;
+    src = source_.get();
+  }
+  if (src != nullptr)
+    src->stop();
 }
 
 void LocationHub::on_fix(const LocationFix& f) {
