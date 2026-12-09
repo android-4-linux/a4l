@@ -52,8 +52,8 @@ gpsd: the receiver has a fix (3D)
 `ACL_LOCATION_FILTER=kalman.cv` puts every fix of the source through a constant-velocity
 Kalman filter, the one ivi-homescreen's location service has. Each fix is corrected at its own
 time; the app gets the estimate, with a speed and, above 0.5 m/s, a bearing from the filter,
-and an accuracy from its covariance. A fix the filter finds too far from where it expected
-corrects nothing; three in a row start it again from the newest. `?q=<value>` sets how much
+and an accuracy from its covariance, never better than the fix's own. A fix the filter finds
+too far from where it expected corrects nothing; three in a row start it again from the newest. `?q=<value>` sets how much
 the velocity may change, in m²/s³: the default, 1, suits a road vehicle; a device that stays
 put or walks wants less.
 
@@ -69,6 +69,24 @@ location_kalman_test.cpp):
 | straight, 10 m/s | 1 | 7.1 m | 4.7 m |
 | standing still | 1 | 7.4 m | 4.6 m, at a speed of 1.8 m/s |
 | standing still | 0.01 | 7.4 m | 2.8 m, at a speed of 0.2 m/s |
+
+A real receiver is another matter. On the Pi 4's u-blox, standing still with 16-18 satellites
+heard, raw and filtered probes ran side by side for 5 minutes, a fix a second:
+
+| | Raw | q=1 | q=0.01 |
+|---|---|---|---|
+| Spread from the mean, RMS | 4.9 m | 5.0 m | 5.0 m |
+| Step between fixes, RMS | 0.28 m | 0.27 m | 0.26 m |
+| Largest step | 1.1 m | 1.0 m | 0.9 m |
+| Accuracy, median, before the floor | 6.5 m (the receiver's) | 4.5 m | 2.9 m |
+
+The receiver runs its own navigation filter, so its fixes barely jitter, and what is left is a
+slow drift that a second filter cannot see. The covariance takes each fix's error as
+independent and shrinks the radius anyway: q=0.01 claimed 2.9 m for a 5 m spread. That is why
+the accuracy given out is never smaller than the fix's own. With the antenna's view blocked
+(3 satellites heard, a 2D fix) the filter cut the largest step from 16-20 m to 5-7 m, but the
+fixes still drifted over 150-250 m. Leave the filter off for a receiver like this; it helps a
+source whose error is new on every fix, such as a bare receiver with no filter of its own.
 
 ## What an app can ask for
 
