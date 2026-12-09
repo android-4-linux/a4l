@@ -108,6 +108,9 @@ class LocationHub {
   void on_fix(const LocationFix& f);
   void on_satellites(const std::vector<Satellite>& s);
 
+  // Held through start() and stop(), never by the delivery callbacks, so a
+  // source is started and stopped one at a time without holding m_.
+  std::mutex life_;
   mutable std::mutex m_;
   // Made by the first of available() and start() to need it.
   mutable std::unique_ptr<LocationSource> source_;

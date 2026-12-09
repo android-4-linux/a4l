@@ -9,7 +9,8 @@
 // Manager.GetClient gives one client; once the client is started it signals
 // LocationUpdated every 500 ms, alternating between two Location objects, with
 // made-up positions around latitude 10, longitude 20 (a test's way to tell its
-// fixes from gpsd's).
+// fixes from gpsd's). ACL_GEOCLUE_STUB_INTERVAL_MS sets another interval
+// (run_location_hub_stop_test.py signals every 2 ms).
 //
 // With --silent it owns the name and answers nothing, the way GeoClue 2.7
 // holds Manager.GetClient while it waits for a location agent that never
@@ -21,6 +22,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <memory>
@@ -116,9 +118,14 @@ int main(int argc, char** argv) {
         .forInterface(loc_iface);
   }
 
+  int interval_ms = 500;
+  if (const char* v = std::getenv("ACL_GEOCLUE_STUB_INTERVAL_MS");
+      v != nullptr && std::atoi(v) > 0) {
+    interval_ms = std::atoi(v);
+  }
   std::thread ticker([&] {
     for (;;) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      std::this_thread::sleep_for(std::chrono::milliseconds(interval_ms));
       if (!started) {
         continue;
       }

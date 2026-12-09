@@ -1907,4 +1907,12 @@ if have_sdbus
     depends : [location_probe, geoclue_stub],
     timeout : 120,
   )
+  # Stopping the hub while GeoClue2 fixes arrive every 2 ms: no hang, no crash.
+  test(
+    'location-hub-stop',
+    py3,
+    args : [files('run_location_hub_stop_test.py'), location_probe, geoclue_stub],
+    depends : [location_probe, geoclue_stub],
+    timeout : 120,
+  )
 endif
