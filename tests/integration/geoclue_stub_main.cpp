@@ -10,18 +10,33 @@
 // LocationUpdated every 500 ms, alternating between two Location objects, with
 // made-up positions around latitude 10, longitude 20 (a test's way to tell its
 // fixes from gpsd's).
+//
+// With --silent it owns the name and answers nothing, the way GeoClue 2.7
+// holds Manager.GetClient while it waits for a location agent that never
+// registers (run_location_geoclue_timeout_test.py).
 #include <sdbus-c++/sdbus-c++.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <memory>
 #include <string>
 #include <thread>
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc > 1 && std::strcmp(argv[1], "--silent") == 0) {
+    auto conn = sdbus::createSystemBusConnection(
+        sdbus::ServiceName{"org.freedesktop.GeoClue2"});
+    std::printf("STUB: ready\n");
+    std::fflush(stdout);
+    for (;;) {
+      ::pause();
+    }
+  }
   const sdbus::InterfaceName client_iface{"org.freedesktop.GeoClue2.Client"};
   const sdbus::InterfaceName loc_iface{"org.freedesktop.GeoClue2.Location"};
   const sdbus::ObjectPath client_path{"/org/freedesktop/GeoClue2/Client/1"};

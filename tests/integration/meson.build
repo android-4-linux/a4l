@@ -1898,4 +1898,13 @@ if have_sdbus
     depends : [location_probe, geoclue_stub],
     timeout : 120,
   )
+  # A GeoClue2 that never answers (as 2.7 does while it waits for a location agent): the
+  # hub starts at once, and the setup gives up at the 5 s call timeout.
+  test(
+    'location-geoclue-timeout',
+    py3,
+    args : [files('run_location_geoclue_timeout_test.py'), location_probe, geoclue_stub],
+    depends : [location_probe, geoclue_stub],
+    timeout : 120,
+  )
 endif
