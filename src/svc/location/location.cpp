@@ -25,6 +25,7 @@
 #include "svc/location/fallback_source.h"
 #include "svc/location/gpsd_source.h"
 #include "svc/location/gpsd_tpv.h"
+#include "svc/location/kalman_cv.h"
 #include "svc/location/replay_source.h"
 
 #if ACL_HAVE_SDBUS
@@ -320,7 +321,9 @@ std::unique_ptr<LocationSource> make_gpsd_from_env(bool asked) {
 }
 }  // namespace
 
-std::unique_ptr<LocationSource> make_location_source() {
+namespace {
+// The source ACL_LOCATION_LATLON or ACL_LOCATION names, unfiltered.
+std::unique_ptr<LocationSource> make_source_from_env() {
   LocationFix synth{};
   if (parse_latlon(std::getenv("ACL_LOCATION_LATLON"), &synth)) {
     log::i(kTag,
@@ -374,6 +377,27 @@ std::unique_ptr<LocationSource> make_location_source() {
   // gpsd is tried and not insisted on: a desktop often has gpsd's socket
   // listening with no receiver behind it, and GeoClue2 serves there.
   return make_fallback_source(make_gpsd_from_env(false), make_geoclue_source());
+}
+}  // namespace
+
+std::unique_ptr<LocationSource> make_location_source() {
+  auto source = make_source_from_env();
+  // ACL_LOCATION_FILTER=kalman.cv[?q=<m^2/s^3>] smooths the source's fixes.
+  const char* spec = std::getenv("ACL_LOCATION_FILTER");
+  if (spec == nullptr || *spec == '\0')
+    return source;
+  double q = 0.0;
+  if (!parse_filter_spec(spec, &q)) {
+    log::w(kTag,
+           "ACL_LOCATION_FILTER='{}' is not kalman.cv[?q=<value>]; fixes "
+           "are not filtered",
+           spec);
+    return source;
+  }
+  if (std::strcmp(source->name(), "none") == 0)
+    return source;
+  log::i(kTag, "location filter: kalman.cv (q={})", q);
+  return make_filtered_source(std::move(source), q);
 }
 
 LocationHub& LocationHub::instance() {

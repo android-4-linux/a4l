@@ -47,6 +47,29 @@ gpsd: the receiver has no fix yet
 gpsd: the receiver has a fix (3D)
 ```
 
+## Smoothing fixes
+
+`ACL_LOCATION_FILTER=kalman.cv` puts every fix of the source through a constant-velocity
+Kalman filter, the one ivi-homescreen's location service has. Each fix is corrected at its own
+time; the app gets the estimate, with a speed and, above 0.5 m/s, a bearing from the filter,
+and an accuracy from its covariance. A fix the filter finds too far from where it expected
+corrects nothing; three in a row start it again from the newest. `?q=<value>` sets how much
+the velocity may change, in m²/s³: the default, 1, suits a road vehicle; a device that stays
+put or walks wants less.
+
+```
+location filter: kalman.cv (q=1)
+```
+
+On made-up tracks with 5 m of noise on each axis, a fix a second (tests/unit/
+location_kalman_test.cpp):
+
+| Track | q | Raw error | Filtered |
+|---|---|---|---|
+| straight, 10 m/s | 1 | 7.1 m | 4.7 m |
+| standing still | 1 | 7.4 m | 4.6 m, at a speed of 1.8 m/s |
+| standing still | 0.01 | 7.4 m | 2.8 m, at a speed of 0.2 m/s |
+
 ## What an app can ask for
 
 Every request runs from the one source. It starts on the first request and stops when the
