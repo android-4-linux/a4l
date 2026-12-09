@@ -31,4 +31,5 @@ keystore_probe = executable(
   link_with : [keystore_lib, acl_log],
   dependencies : keystore_deps,
   install : false,
+  build_rpath : a4l_lib_rpath,
 )

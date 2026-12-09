@@ -27,4 +27,5 @@ executable(
   link_with : [permission_lib, acl_log],
   dependencies : permission_deps,
   install : false,
+  build_rpath : a4l_lib_rpath,
 )

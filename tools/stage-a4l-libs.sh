@@ -13,6 +13,9 @@
 # With them go their license texts and, for sdbus-c++ (LGPL-2.1), where its source is and how
 # it was built, in <out>/a4l-lib/licenses/.
 #
+# A tool from the same build (acl-location-probe and the like) copied into <out> finds the same
+# libraries: every executable under src/ has that rpath (a4l_lib_rpath in meson.build).
+#
 # Usage: stage-a4l-libs.sh <build-dir> <out-dir> [--sysroot <dir>]
 set -euo pipefail
 if (( $# != 2 && $# != 4 )) || { (( $# == 4 )) && [[ $3 != --sysroot ]]; }; then

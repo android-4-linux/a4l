@@ -112,4 +112,5 @@ ndk_probe_exe = executable(
   dependencies : ndk_deps + (have_jni ? [jvm_link_dep] : []),
   cpp_args : have_libjvm ? ['-DACL_NDK_PROBE_REALVM=1'] : [],
   install : false,
+  build_rpath : a4l_lib_rpath,
 )

@@ -31,4 +31,5 @@ location_probe = executable(
   link_with : [location_lib, acl_log],
   dependencies : location_deps,
   install : false,
+  build_rpath : a4l_lib_rpath,
 )

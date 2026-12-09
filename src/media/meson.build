@@ -48,6 +48,7 @@ if have_gl and have_ffmpeg
     link_with : [media_lib, gfx_lib, acl_log],
     dependencies : [fmt_dep, egl_dep, glesv2_dep, gbm_dep, gl_libdrm_dep] + ff_dep,
     install : false,
+    build_rpath : a4l_lib_rpath,
   )
 endif
 
@@ -61,6 +62,7 @@ if have_wcs and have_vulkan and have_dmabuf_codec
     link_with : [media_lib, wm_lib, gfx_lib, acl_log, ipc_lib],
     dependencies : wm_deps + [fmt_dep, dmabuf_codec_dep],
     install : false,
+    build_rpath : a4l_lib_rpath,
   )
 endif
 
@@ -74,5 +76,6 @@ if have_ffmpeg
     link_with : [media_lib, acl_log],
     dependencies : [fmt_dep],
     install : false,
+    build_rpath : a4l_lib_rpath,
   )
 endif
