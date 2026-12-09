@@ -189,6 +189,7 @@ class GpsdWorker {
     }
     std::string pending;
     bool told_waiting = false, told_fix = false;
+    SkyReports sky;
     char buf[4096];
     for (;;) {
       struct pollfd p[2] = {{fd, POLLIN, 0}, {wake_fd_, POLLIN, 0}};
@@ -230,8 +231,11 @@ class GpsdWorker {
         } else if (mode >= 0 && !told_waiting && !told_fix) {
           told_waiting = true;
           log::i(kTag, "gpsd: the receiver has no fix yet");
-        } else if (j.satellites && satellites_from_gpsd_line(line, &sats)) {
-          j.satellites(sats);
+        } else if (bool banded = false;
+                   j.satellites &&
+                   satellites_from_gpsd_line(line, &sats, &banded)) {
+          if (sky.keep(banded, &sats))
+            j.satellites(sats);
         }
       }
       pending.erase(0, start);
