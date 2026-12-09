@@ -24,4 +24,5 @@ executable(
   link_with : [camera_lib, acl_log],
   dependencies : camera_deps,
   install : false,
+  build_rpath : a4l_lib_rpath,
 )

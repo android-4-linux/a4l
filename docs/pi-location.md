@@ -106,7 +106,8 @@ sudo systemctl restart gpsd.socket gpsd.service
 cgps        # from gpsd-clients: the fix as gpsd has it
 ```
 
-`acl-location-probe` (built with a4l, not installed) prints what a4l gets:
+`acl-location-probe` (built with a4l, not installed) prints what a4l gets. On a board, copy it
+from the build (`src/svc/location/`) next to the staged a4l, where it finds a4l's libraries:
 
 ```sh
 ACL_LOCATION=gpsd acl-location-probe

@@ -31,4 +31,5 @@ executable(
   link_with : [power_lib, acl_log],   # acl_log provides the log facade impl
   dependencies : power_deps,
   install : false,
+  build_rpath : a4l_lib_rpath,
 )

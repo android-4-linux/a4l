@@ -527,6 +527,10 @@ endif
 
 # The android.* boot classpath (ADR-0002), staged before src/ so the shell can bake
 # in its path as the default --framework.
+# A tool copied next to a4l finds the shared libraries staged beside it in a4l-lib/ (a vendored
+# libsdbus-c++, a board build's libc++), as a4l does: tools/stage-a4l-libs.sh puts them there.
+a4l_lib_rpath = '$ORIGIN/a4l-lib'
+
 subdir('framework')
 
 subdir('src')

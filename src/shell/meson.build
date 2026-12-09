@@ -46,6 +46,6 @@ acl_exe = executable(
   ],
   # A copied a4l finds the shared libraries shipped beside it (a vendored libsdbus-c++, and a
   # board build's libc++) in a4l-lib/ next to it: tools/stage-a4l-libs.sh puts them there.
-  build_rpath : '$ORIGIN/a4l-lib',
+  build_rpath : a4l_lib_rpath,
   install : true,
 )

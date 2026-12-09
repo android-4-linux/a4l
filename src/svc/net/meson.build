@@ -28,4 +28,5 @@ net_probe = executable(
   link_with : [net_lib, acl_log],   # acl_log provides the log facade impl
   dependencies : [fmt_dep, sdbus_dep],
   install : false,
+  build_rpath : a4l_lib_rpath,
 )

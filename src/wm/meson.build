@@ -173,6 +173,7 @@ if build_tests and have_wcs
     include_directories : [config_inc, core_inc],
     link_with : [wm_lib, gfx_lib, acl_log, ipc_lib],
     dependencies : wm_deps + [fmt_dep],
+    build_rpath : a4l_lib_rpath,
   )
   # P2.4/V2b: the dma-buf present probe (Ganesh Vulkan → zwp_linux_dmabuf_v1). Links
   # acl_gfx (VkRenderTarget) which pulls in the Skia + Vulkan link args. Run manually
@@ -184,6 +185,7 @@ if build_tests and have_wcs
       include_directories : [config_inc, core_inc],
       link_with : [wm_lib, gfx_lib, acl_log, ipc_lib],
       dependencies : wm_deps + [fmt_dep],
+      build_rpath : a4l_lib_rpath,
     )
   endif
   # GLSurfaceView Stage 1 probe: host Mesa GL (gfx::GlDevice, Wayland backend) rendering
@@ -196,6 +198,7 @@ if build_tests and have_wcs
       include_directories : [config_inc, core_inc],
       link_with : [wm_lib, gfx_lib, acl_log, ipc_lib],
       dependencies : wm_deps + [fmt_dep, egl_dep, glesv2_dep, gbm_dep, wl_egl_dep, gl_libdrm_dep],
+      build_rpath : a4l_lib_rpath,
     )
   endif
   py3_wm = find_program('python3', required : false)
@@ -292,6 +295,7 @@ if build_tests and have_wcs
         # The libwayland request-vtables are intentionally partial (only the requests
         # the client sends at these versions); the rest are null by design.
         cpp_args : ['-Wno-missing-field-initializers'],
+        build_rpath : a4l_lib_rpath,
       )
       test(
         'wm-present-close',

@@ -70,6 +70,7 @@ if have_pipewire
     link_with : [audio_lib, acl_log],
     dependencies : [fmt_dep, pw_dep],
     install : false,
+    build_rpath : a4l_lib_rpath,
   )
 endif
 
@@ -83,6 +84,7 @@ if have_pipewire
     link_with : [audio_lib, acl_log],
     dependencies : [fmt_dep, pw_dep],
     install : false,
+    build_rpath : a4l_lib_rpath,
   )
 endif
 
@@ -95,5 +97,6 @@ if have_alsa
     link_with : [audio_lib, acl_log],
     dependencies : [fmt_dep, alsa_dep],
     install : false,
+    build_rpath : a4l_lib_rpath,
   )
 endif

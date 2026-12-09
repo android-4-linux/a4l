@@ -23,4 +23,5 @@ executable(
   link_with : [sensor_lib, acl_log],
   dependencies : [fmt_dep, jni_dep, dependency('threads')],
   install : false,
+  build_rpath : a4l_lib_rpath,
 )

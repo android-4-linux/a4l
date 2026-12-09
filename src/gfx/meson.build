@@ -78,5 +78,6 @@ if have_gl
     link_with : [gfx_lib, acl_log],
     dependencies : [fmt_dep, egl_dep, glesv2_dep, gbm_dep, gl_libdrm_dep],
     install : false,
+    build_rpath : a4l_lib_rpath,
   )
 endif

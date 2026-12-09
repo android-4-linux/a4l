@@ -22,4 +22,5 @@ appearance_probe = executable(
   link_with : [appearance_lib, acl_log],
   dependencies : [fmt_dep, sdbus_dep],
   install : false,
+  build_rpath : a4l_lib_rpath,
 )

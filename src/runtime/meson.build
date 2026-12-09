@@ -100,5 +100,6 @@ if have_jni
                     meson.get_compiler('cpp').find_library('dl', required : false)],
     link_with : [ipc_lib],
     install : false,
+    build_rpath : a4l_lib_rpath,
   )
 endif
