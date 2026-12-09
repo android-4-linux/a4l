@@ -1062,6 +1062,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # getCurrentLocation's timeout and cancel, and GNSS status with satellites, as an app sees
+    # them, against a stand-in gpsd that is slow to give a fix. Needs host ART; SKIPs otherwise,
+    # which includes CI.
+    test(
+      'location-app',
+      py3,
+      args : [files('run_location_app_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The Bluetooth LE and GATT classes, used as an app uses them with no device in reach.
     # Needs host ART; SKIPs otherwise, which includes CI.
     test(
