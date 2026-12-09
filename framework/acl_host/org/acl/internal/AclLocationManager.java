@@ -14,6 +14,7 @@ package org.acl.internal;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.location.Geofence;
 import android.location.GnssCapabilities;
 import android.location.GnssStatus;
 import android.location.IGnssStatusListener;
@@ -66,11 +67,15 @@ public final class AclLocationManager {
     private static volatile boolean sFirstFixPending;
     private static volatile long sStartedAtMs;
     private static volatile GnssStatus sStatus;
+    // requestGeofence fences (addProximityAlert), by the PendingIntent each one sends.
+    private static final Map<PendingIntent, Fence> sFences = new ConcurrentHashMap<>();
 
     // A cached fix this recent answers getCurrentLocation at once; a call waits at most this long
     // for a new one. Both are AOSP's.
     private static final long CURRENT_MAX_AGE_MS = 30_000;
     private static final long CURRENT_MAX_WAIT_MS = 30_000;
+    // A new fence is checked against the last fix if it is this recent. AOSP's.
+    private static final long FENCE_MAX_FIX_AGE_MS = 5 * 60 * 1000L;
 
     // Guards the decision to start or stop the host source, so a request that arrives while the
     // last one goes away is not left with the source stopped. Fixes are delivered without it:
@@ -139,6 +144,27 @@ public final class AclLocationManager {
                 case "unregisterLocationPendingIntent": {
                     if (a != null && a.length > 0 && a[0] instanceof PendingIntent)
                         sIntents.remove(a[0]);
+                    stopIfIdle();
+                    return null;
+                }
+                case "requestGeofence": {
+                    // (Geofence, PendingIntent, String pkg, String tag)
+                    if (!(a[0] instanceof Geofence) || !(a[1] instanceof PendingIntent))
+                        return null;
+                    PendingIntent pi = (PendingIntent) a[1];
+                    Fence f = new Fence((Geofence) a[0]);
+                    synchronized (sStartStop) {
+                        sFences.put(pi, f);
+                        start();
+                    }
+                    Location last = sLast;
+                    if (last != null && ageMs(last) <= FENCE_MAX_FIX_AGE_MS)
+                        checkFence(pi, f, last);
+                    return null;
+                }
+                case "removeGeofence": {
+                    if (a != null && a.length > 0 && a[0] instanceof PendingIntent)
+                        sFences.remove(a[0]);
                     stopIfIdle();
                     return null;
                 }
@@ -268,12 +294,14 @@ public final class AclLocationManager {
         }
     }
 
-    // Stops the host source once no listener, PendingIntent or getCurrentLocation call is left.
+    // Stops the host source once no listener, PendingIntent, getCurrentLocation call or fence is
+    // left.
     // It runs on the timer's thread, never the source's: nStop may wait for that thread to end.
     private static void stopIfIdle() {
         timer().execute(() -> {
             synchronized (sStartStop) {
-                if (sListeners.isEmpty() && sIntents.isEmpty() && sWaiting.isEmpty()) {
+                if (sListeners.isEmpty() && sIntents.isEmpty() && sWaiting.isEmpty()
+                        && sFences.isEmpty()) {
                     nStop();
                     if (sRunning) {
                         sRunning = false;
@@ -364,6 +392,8 @@ public final class AclLocationManager {
             deliver(e.getKey(), e.getValue(), base);
         for (Map.Entry<PendingIntent, String> e : sIntents.entrySet())
             send(e.getKey(), e.getValue(), base);
+        for (Map.Entry<PendingIntent, Fence> e : sFences.entrySet())
+            checkFence(e.getKey(), e.getValue(), base);
         boolean answered = false;
         for (Map.Entry<ILocationCallback, Waiting> e : sWaiting.entrySet()) {
             Waiting w = e.getValue();
@@ -393,6 +423,45 @@ public final class AclLocationManager {
             } catch (Throwable t) {
                 sGnss.remove(g);
             }
+        }
+    }
+
+    // A fence and whether the last fix was inside it, as AOSP's GeofenceManager keeps them.
+    private static final class Fence {
+        static final int UNKNOWN = 0, INSIDE = 1, OUTSIDE = 2;
+        final Geofence geofence;
+        int state = UNKNOWN;
+
+        Fence(Geofence g) {
+            geofence = g;
+        }
+    }
+
+    // AOSP's rule: inside is within the larger of the radius and the fix's accuracy. Coming
+    // inside sends KEY_PROXIMITY_ENTERING true; going outside sends false, only after an
+    // enter. An expired fence, or one whose PendingIntent is cancelled, is removed.
+    private static void checkFence(PendingIntent pi, Fence f, Location loc) {
+        Boolean entering = null;
+        synchronized (f) {
+            if (f.geofence.isExpired()) {
+                if (sFences.remove(pi, f)) stopIfIdle();
+                return;
+            }
+            float[] d = new float[1];
+            Location.distanceBetween(f.geofence.getLatitude(), f.geofence.getLongitude(),
+                    loc.getLatitude(), loc.getLongitude(), d);
+            int old = f.state;
+            if (d[0] <= Math.max(f.geofence.getRadius(), loc.getAccuracy())) {
+                f.state = Fence.INSIDE;
+                if (old != Fence.INSIDE) entering = Boolean.TRUE;
+            } else {
+                f.state = Fence.OUTSIDE;
+                if (old == Fence.INSIDE) entering = Boolean.FALSE;
+            }
+        }
+        if (entering != null && !sendIntent(pi, new Intent()
+                .putExtra(LocationManager.KEY_PROXIMITY_ENTERING, entering.booleanValue()))) {
+            if (sFences.remove(pi, f)) stopIfIdle();
         }
     }
 

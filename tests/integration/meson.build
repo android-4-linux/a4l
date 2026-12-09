@@ -1073,6 +1073,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # Proximity alerts (requestGeofence) against a replayed track: enter, exit, and nothing for
+    # an expired or a removed alert. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'location-geofence',
+      py3,
+      args : [files('run_location_geofence_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The Bluetooth LE and GATT classes, used as an app uses them with no device in reach.
     # Needs host ART; SKIPs otherwise, which includes CI.
     test(

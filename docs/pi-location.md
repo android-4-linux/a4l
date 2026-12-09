@@ -86,8 +86,14 @@ last one is removed.
   each one's system, number, signal, elevation and azimuth, and whether the fix used it.
   GeoClue2 knows no satellites. Registering a callback does not start the source.
 
-Not answered: geofences, NMEA callbacks, GNSS measurements and navigation messages, and
-batching. `getGnssCapabilities` reports none.
+- Proximity alerts (`addProximityAlert`, `removeProximityAlert`), as AOSP keeps them: inside
+  is within the larger of the radius and the fix's accuracy. Coming inside sends the
+  `PendingIntent` with `KEY_PROXIMITY_ENTERING` true; going out sends false, only after an
+  enter. A new alert is checked against the last fix if it is under 5 minutes old, and an
+  expired one is removed at the next fix. Alerts keep the source running.
+
+Not answered: NMEA callbacks, GNSS measurements and navigation messages, and batching.
+`getGnssCapabilities` reports none.
 
 ## gpsd
 
