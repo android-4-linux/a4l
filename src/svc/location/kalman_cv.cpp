@@ -3,7 +3,8 @@
 // ivi-homescreen's location service (shared/src/location/kalman_cv.cc,
 // Apache-2.0), re-implemented over a4l's LocationFix: the same state, process
 // noise, gate, restart and re-anchoring. The fix's accuracy radius is mapped to
-// a variance here. No GPL-3.0 sources.
+// a variance here, and the accuracy reported is never better than the fix's
+// own. No GPL-3.0 sources.
 #include "svc/location/kalman_cv.h"
 
 #include <cmath>
@@ -197,6 +198,13 @@ void KalmanCv::write(const LocationFix& fix, LocationFix* out) const {
   out->longitude = anchor_lon_ + x_[0] / meters_per_deg_lon(anchor_lat_);
   const double var = 0.5 * (p_[0][0] + p_[1][1]);
   out->accuracy_m = kRadius68PerSigma * std::sqrt(var > 0.0 ? var : 0.0);
+  // The covariance takes each fix's error as independent of the last. A
+  // receiver's error drifts slowly instead (measured on the Pi 4's u-blox:
+  // standing still, the filtered fixes spread as far as the raw ones while the
+  // covariance claimed half the radius), so the radius reported is never
+  // smaller than the fix's own.
+  if (std::isfinite(fix.accuracy_m) && fix.accuracy_m > out->accuracy_m)
+    out->accuracy_m = fix.accuracy_m;
   const double speed = std::sqrt(x_[2] * x_[2] + x_[3] * x_[3]);
   out->speed_mps = speed;
   out->has_speed = true;

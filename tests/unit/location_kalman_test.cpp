@@ -219,6 +219,32 @@ TEST_CASE("kalman.cv: near a pole the output stays finite",
   }
 }
 
+TEST_CASE("kalman.cv: the accuracy is never better than the fix's own",
+          "[location][kalman]") {
+  // Standing still, 60 fixes of 6 m: the covariance alone would shrink the
+  // radius well below that.
+  KalmanCv k(0.01);
+  LocationFix out;
+  for (int i = 0; i < 60; ++i) {
+    LocationFix f{};
+    f.latitude = 10.0;
+    f.longitude = 20.0;
+    f.accuracy_m = 6.0;
+    f.timestamp_ms = kT0 + i * 1000;
+    k.update(f, &out);
+    CHECK(out.accuracy_m >= 6.0);
+  }
+  // A fix with no accuracy keeps the filter's radius, finite and above 0.
+  LocationFix f{};
+  f.latitude = 10.0;
+  f.longitude = 20.0;
+  f.accuracy_m = 0.0;
+  f.timestamp_ms = kT0 + 60 * 1000;
+  k.update(f, &out);
+  CHECK(std::isfinite(out.accuracy_m));
+  CHECK(out.accuracy_m > 0.0);
+}
+
 TEST_CASE("ACL_LOCATION_FILTER spec", "[location][kalman]") {
   double q = 0.0;
   CHECK(parse_filter_spec("kalman.cv", &q));
