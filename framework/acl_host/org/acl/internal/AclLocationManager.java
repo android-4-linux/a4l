@@ -17,6 +17,7 @@ import android.content.Intent;
 import android.location.Geofence;
 import android.location.GnssCapabilities;
 import android.location.GnssStatus;
+import android.location.IGnssNmeaListener;
 import android.location.IGnssStatusListener;
 import android.location.ILocationCallback;
 import android.location.ILocationListener;
@@ -69,6 +70,9 @@ public final class AclLocationManager {
     private static volatile GnssStatus sStatus;
     // requestGeofence fences (addProximityAlert), by the PendingIntent each one sends.
     private static final Map<PendingIntent, Fence> sFences = new ConcurrentHashMap<>();
+    // NMEA callbacks. As with GNSS status, they hear the receiver while an app's location
+    // request has it running; they do not start it.
+    private static final Map<IGnssNmeaListener, Boolean> sNmea = new ConcurrentHashMap<>();
 
     // A cached fix this recent answers getCurrentLocation at once; a call waits at most this long
     // for a new one. Both are AOSP's.
@@ -91,6 +95,7 @@ public final class AclLocationManager {
 
     private static native boolean nStart();
     private static native void nStop();
+    private static native void nWantNmea(boolean want);
     private static native boolean nAvailable();
 
     /** Whether the host has a location source: what LocationManager.isLocationEnabled answers. */
@@ -213,6 +218,16 @@ public final class AclLocationManager {
                 }
                 case "unregisterGnssStatusCallback":
                     if (a != null && a.length > 0 && a[0] != null) sGnss.remove(a[0]);
+                    return null;
+                case "registerGnssNmeaCallback":
+                    // (IGnssNmeaListener, String pkg, String tag, String listenerId)
+                    if (!(a[0] instanceof IGnssNmeaListener)) return null;
+                    sNmea.put((IGnssNmeaListener) a[0], Boolean.TRUE);
+                    nWantNmea(true);
+                    return null;
+                case "unregisterGnssNmeaCallback":
+                    if (a != null && a.length > 0 && a[0] != null) sNmea.remove(a[0]);
+                    nWantNmea(!sNmea.isEmpty());
                     return null;
                 case "isProviderEnabled":
                 case "isProviderEnabledForUser":
@@ -463,6 +478,18 @@ public final class AclLocationManager {
                 .putExtra(LocationManager.KEY_PROXIMITY_ENTERING, entering.booleanValue()))) {
             if (sFences.remove(pi, f)) stopIfIdle();
         }
+    }
+
+    // Native up-call (the source's thread): one NMEA sentence and when it came.
+    static void onNmea(long timeMs, String sentence) {
+        for (IGnssNmeaListener l : sNmea.keySet()) {
+            try {
+                l.onNmeaReceived(timeMs, sentence);
+            } catch (Throwable t) {
+                sNmea.remove(l);
+            }
+        }
+        if (sNmea.isEmpty()) nWantNmea(false);
     }
 
     // A fix to a PendingIntent request, as AOSP sends it: the Location as KEY_LOCATION_CHANGED.

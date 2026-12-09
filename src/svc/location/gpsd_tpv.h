@@ -37,6 +37,14 @@ bool fix_from_gpsd_line(std::string_view line,
 bool satellites_from_gpsd_line(std::string_view line,
                                std::vector<Satellite>* out);
 
+// An NMEA sentence, as gpsd sends a watcher that asked for "nmea" and as a
+// capture of that has it. True, with `sentence` pointing into `line`, when
+// the line is "$", then printable ASCII only, at most kMaxNmea characters
+// with its line end taken off. Anything else (a JSON report, an AIS "!"
+// line, a control or 8-bit character) is false.
+inline constexpr std::size_t kMaxNmea = 200;
+bool nmea_from_gpsd_line(std::string_view line, std::string_view* sentence);
+
 bool parse_gpsd_endpoint(std::string_view text,
                          std::string* host,
                          std::string* port);

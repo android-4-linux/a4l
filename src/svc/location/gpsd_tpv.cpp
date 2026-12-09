@@ -562,4 +562,19 @@ bool parse_gpsd_endpoint(std::string_view text,
   return true;
 }
 
+bool nmea_from_gpsd_line(std::string_view line, std::string_view* sentence) {
+  while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
+    line.remove_suffix(1);
+  // "$", a talker and a type ("$GPRMC"), at the least.
+  if (sentence == nullptr || line.size() < 6 || line.size() > kMaxNmea ||
+      line.front() != '$')
+    return false;
+  for (const char c : line) {
+    if (c < 0x20 || c > 0x7e)
+      return false;
+  }
+  *sentence = line;
+  return true;
+}
+
 }  // namespace acl::svc::location

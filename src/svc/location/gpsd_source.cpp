@@ -51,7 +51,8 @@ class GpsdWorker {
                 std::string port,
                 bool asked,
                 LocationSink sink,
-                SatelliteSink satellites) {
+                SatelliteSink satellites,
+                NmeaSink nmea) {
     {
       const std::lock_guard<std::mutex> lock(m_);
       host_ = std::move(host);
@@ -59,6 +60,7 @@ class GpsdWorker {
       asked_ = asked;
       sink_ = std::move(sink);
       satellites_ = std::move(satellites);
+      nmea_ = std::move(nmea);
       active_ = true;
       ++generation_;
       if (wake_fd_ < 0)
@@ -77,6 +79,7 @@ class GpsdWorker {
       active_ = false;
       sink_ = nullptr;
       satellites_ = nullptr;
+      nmea_ = nullptr;
       ++generation_;
     }
     wake();
@@ -90,11 +93,13 @@ class GpsdWorker {
     std::string host, port;
     LocationSink sink;
     SatelliteSink satellites;
+    NmeaSink nmea;
   };
 
   Job job() {
     const std::lock_guard<std::mutex> lock(m_);
-    return Job{generation_, active_, asked_, host_, port_, sink_, satellites_};
+    return Job{generation_, active_, asked_,      host_,
+               port_,       sink_,   satellites_, nmea_};
   }
   bool current(const Job& j) {
     const std::lock_guard<std::mutex> lock(m_);
@@ -163,12 +168,15 @@ class GpsdWorker {
   // Reads gpsd's lines and delivers the fixes among them until the
   // connection ends or the job changes.
   void watch(int fd, const Job& j) {
-    static constexpr std::string_view kWatch =
-        "?WATCH={\"enable\":true,\"json\":true};\n";
+    // With an NMEA sink, gpsd sends the receiver's sentences between its
+    // JSON reports.
+    const std::string_view watch =
+        j.nmea ? "?WATCH={\"enable\":true,\"json\":true,\"nmea\":true};\n"
+               : "?WATCH={\"enable\":true,\"json\":true};\n";
     std::size_t sent = 0;
-    while (sent < kWatch.size()) {
+    while (sent < watch.size()) {
       const ssize_t n =
-          ::send(fd, kWatch.data() + sent, kWatch.size() - sent, MSG_NOSIGNAL);
+          ::send(fd, watch.data() + sent, watch.size() - sent, MSG_NOSIGNAL);
       if (n > 0) {
         sent += static_cast<std::size_t>(n);
       } else if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
@@ -208,7 +216,10 @@ class GpsdWorker {
         LocationFix fix{};
         int mode = -1;
         std::vector<Satellite> sats;
-        if (fix_from_gpsd_line(line, &fix, &mode)) {
+        std::string_view sentence;
+        if (j.nmea && nmea_from_gpsd_line(line, &sentence)) {
+          j.nmea(sentence);
+        } else if (fix_from_gpsd_line(line, &fix, &mode)) {
           if (!told_fix) {
             told_fix = true;
             log::i(kTag, "gpsd: the receiver has a fix ({})",
@@ -285,6 +296,7 @@ class GpsdWorker {
   std::string host_, port_;
   LocationSink sink_;
   SatelliteSink satellites_;
+  NmeaSink nmea_;
   int wake_fd_ = -1;
 };
 
@@ -297,10 +309,11 @@ class GpsdSource final : public LocationSource {
   void set_satellite_sink(SatelliteSink sink) override {
     satellites_ = std::move(sink);
   }
+  void set_nmea_sink(NmeaSink sink) override { nmea_ = std::move(sink); }
   bool start(LocationSink sink) override {
     started_ = true;
     GpsdWorker::instance().activate(host_, port_, asked_, std::move(sink),
-                                    satellites_);
+                                    satellites_, nmea_);
     return true;  // the provider is there, with or without a fix
   }
   void stop() override {
@@ -315,6 +328,7 @@ class GpsdSource final : public LocationSource {
   bool asked_;
   bool started_ = false;
   SatelliteSink satellites_;
+  NmeaSink nmea_;
 };
 
 }  // namespace

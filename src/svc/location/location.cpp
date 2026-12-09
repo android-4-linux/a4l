@@ -415,6 +415,11 @@ void LocationHub::set_satellite_listener(SatelliteSink listener) {
   satellite_listener_ = std::move(listener);
 }
 
+void LocationHub::set_nmea_listener(NmeaSink listener) {
+  std::lock_guard<std::mutex> lk(m_);
+  nmea_listener_ = std::move(listener);
+}
+
 bool LocationHub::start() {
   const std::lock_guard<std::mutex> life(life_);
   {
@@ -433,6 +438,7 @@ bool LocationHub::start() {
   // re-entrantly).
   source_->set_satellite_sink(
       [this](const std::vector<Satellite>& s) { on_satellites(s); });
+  source_->set_nmea_sink([this](std::string_view s) { on_nmea(s); });
   const bool ok = source_->start([this](const LocationFix& f) { on_fix(f); });
   log::i(kTag, "location hub started (source={}, delivering={})",
          source_->name(), ok);
@@ -476,6 +482,18 @@ void LocationHub::on_satellites(const std::vector<Satellite>& s) {
   }
   if (cb)
     cb(s);
+}
+
+void LocationHub::on_nmea(std::string_view sentence) {
+  NmeaSink cb;
+  {
+    std::lock_guard<std::mutex> lk(m_);
+    if (!started_)
+      return;  // the source is stopping
+    cb = nmea_listener_;
+  }
+  if (cb)
+    cb(sentence);
 }
 
 bool LocationHub::last(LocationFix* out) const {

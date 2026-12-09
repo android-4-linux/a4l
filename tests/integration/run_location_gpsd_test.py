@@ -11,7 +11,9 @@
 #   - reconnect when the daemon drops the connection, and deliver the two fixes the second
 #     connection sends, a 2D one (no height) among them, past a SKY report between them;
 #   - report that SKY report's satellites: two placed by PRN only, as an older gpsd sends
-#     them, and one by gnssid and svid.
+#     them, and one by gnssid and svid;
+#   - ask for NMEA too, and pass on the two NMEA sentences of the second connection, but not
+#     an AIS line or a sentence with a control character in it.
 # Then, with nothing listening at ACL_GPSD, the probe must say the source is gpsd, report
 # no fix and end; it must not hang or crash.
 #
@@ -22,7 +24,7 @@ import sys
 import threading
 import time
 
-WATCH = b'?WATCH={"enable":true,"json":true};'
+WATCH = b'?WATCH={"enable":true,"json":true,"nmea":true};'
 VERSION = b'{"class":"VERSION","release":"3.25","rev":"3.25","proto_major":3,"proto_minor":15}\r\n'
 DEVICES = (b'{"class":"DEVICES","devices":[{"class":"DEVICE","path":"/dev/ttyACM0",'
            b'"driver":"u-blox","activated":"2026-11-27T20:50:00.000Z"}]}\r\n')
@@ -32,6 +34,10 @@ NO_FIX = b'{"class":"TPV","device":"/dev/ttyACM0","mode":1,"time":"2026-11-27T20
 FIX_A = (b'{"class":"TPV","device":"/dev/ttyACM0","mode":3,"time":"2026-11-27T20:50:41.000Z",'
          b'"lat":48.117300,"lon":11.516670,"altHAE":545.4,"altMSL":499.6,"epx":4.2,"epy":6.1,'
          b'"track":84.4,"speed":11.52,"eph":7.5}\r\n')
+NMEA = (b'$GPRMC,205043.00,A,4807.044,N,01131.008,E,0.0,0.0,271126,,,A*6E\r\n'
+        b'!AIVDM,1,1,,A,13aEOK?P00PD2wVMdLDRhgvL289?,0*26\r\n'
+        b'$GPTXT,01,01,02,\x01bad*00\r\n'
+        b'$GPGGA,205043.00,4807.044,N,01131.008,E,1,08,1.2,499.6,M,45.8,M,,*5C\r\n')
 SKY = (b'{"class":"SKY","device":"/dev/ttyACM0","hdop":1.2,"satellites":['
        b'{"PRN":5,"el":31.0,"az":86.0,"ss":41.0,"used":true},'
        b'{"PRN":13,"el":12.0,"az":310.0,"ss":20.0,"used":false},'
@@ -83,7 +89,7 @@ class StandIn:
             conn, _ = self.listener.accept()  # the reconnection
             with conn:
                 self.greet(conn)
-                conn.sendall(FIX_B + SKY + FIX_C)
+                conn.sendall(FIX_B + NMEA + SKY + FIX_C)
                 self.done.wait(15)            # held open until the probe is finished
         except Exception as e:  # noqa: BLE001 - reported by the test
             self.error = e
@@ -135,6 +141,9 @@ def main() -> int:
     if sky != ["sky: 3 in view, 1 used: 1/5* 1/13 6/5"]:
         problems.append(f"the satellites reported are {sky}, not GPS 5 (used), GPS 13 and "
                         "Galileo 5")
+    nmea = [ln for ln in out.splitlines() if ln.startswith("nmea: ")]
+    if nmea != ["nmea: GPRMC", "nmea: GPGGA", "nmea: 2 sentence(s)"]:
+        problems.append(f"the NMEA passed on is {nmea}, not the RMC and GGA sentences")
     if problems:
         sys.stderr.write("FAIL: " + "; ".join(problems) + f"\n--- probe ---\n{out}\n")
         return 1
@@ -155,7 +164,7 @@ def main() -> int:
         return 1
 
     sys.stdout.write("OK: three fixes from a stand-in gpsd, one split across packets and two "
-                     "after it dropped the connection; no gpsd is no fix\n")
+                     "after it dropped the connection, with its NMEA; no gpsd is no fix\n")
     return 0
 
 
