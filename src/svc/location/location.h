@@ -18,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <vector>
 
 namespace acl::svc::location {
@@ -53,6 +54,9 @@ struct Satellite {
   bool used = false;  // in the receiver's last fix
 };
 using SatelliteSink = std::function<void(const std::vector<Satellite>&)>;
+// One NMEA 0183 sentence from the receiver, "$" to the checksum, with no line
+// end (android.location.OnNmeaMessageListener's message).
+using NmeaSink = std::function<void(std::string_view)>;
 
 // A backend that produces position fixes. start() begins asynchronous delivery
 // (the sink is called on the backend's own thread); stop() ends it. A new
@@ -66,6 +70,9 @@ class LocationSource {
   // Where the satellites in view go, for a source that knows them (gpsd, and
   // a replay of gpsd's reports). Set before start(); others ignore it.
   virtual void set_satellite_sink(SatelliteSink) {}
+  // Where the receiver's NMEA sentences go, likewise (gpsd, and a replay of a
+  // capture that has them).
+  virtual void set_nmea_sink(NmeaSink) {}
 };
 
 // Pick the source: an ACL_LOCATION_LATLON override (synthetic, for tests)
@@ -91,6 +98,7 @@ class LocationHub {
   // the source thread.
   void set_listener(LocationSink listener);
   void set_satellite_listener(SatelliteSink listener);
+  void set_nmea_listener(NmeaSink listener);
 
   // Most recent fix, if any (for getLastKnownLocation). Returns false when none
   // seen yet.
@@ -107,6 +115,7 @@ class LocationHub {
   LocationHub() = default;
   void on_fix(const LocationFix& f);
   void on_satellites(const std::vector<Satellite>& s);
+  void on_nmea(std::string_view sentence);
 
   // Held through start() and stop(), never by the delivery callbacks, so a
   // source is started and stopped one at a time without holding m_.
@@ -117,6 +126,7 @@ class LocationHub {
   bool source_used_ = false;  // start() has been called on source_
   LocationSink listener_;
   SatelliteSink satellite_listener_;
+  NmeaSink nmea_listener_;
   LocationFix last_;
   bool have_last_ = false;
   bool started_ = false;

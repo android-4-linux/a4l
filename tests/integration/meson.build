@@ -1083,6 +1083,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # NMEA (addNmeaListener) from a replayed capture: the good sentences in order, stamped
+    # now, and not an AIS line or a bad one. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'location-nmea',
+      py3,
+      args : [files('run_location_nmea_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The Bluetooth LE and GATT classes, used as an app uses them with no device in reach.
     # Needs host ART; SKIPs otherwise, which includes CI.
     test(

@@ -58,13 +58,15 @@ class ReplayWorker {
   void activate(std::string path,
                 ReplayOptions options,
                 LocationSink sink,
-                SatelliteSink satellites) {
+                SatelliteSink satellites,
+                NmeaSink nmea) {
     {
       const std::lock_guard<std::mutex> lock(m_);
       path_ = std::move(path);
       options_ = options;
       sink_ = std::move(sink);
       satellites_ = std::move(satellites);
+      nmea_ = std::move(nmea);
       active_ = true;
       ++generation_;
       if (wake_fd_ < 0)
@@ -83,6 +85,7 @@ class ReplayWorker {
       active_ = false;
       sink_ = nullptr;
       satellites_ = nullptr;
+      nmea_ = nullptr;
       ++generation_;
     }
     wake();
@@ -96,11 +99,13 @@ class ReplayWorker {
     ReplayOptions options;
     LocationSink sink;
     SatelliteSink satellites;
+    NmeaSink nmea;
   };
 
   Job job() {
     const std::lock_guard<std::mutex> lock(m_);
-    return Job{generation_, active_, path_, options_, sink_, satellites_};
+    return Job{generation_, active_,     path_, options_,
+               sink_,       satellites_, nmea_};
   }
   bool current(const Job& j) {
     const std::lock_guard<std::mutex> lock(m_);
@@ -160,8 +165,14 @@ class ReplayWorker {
           continue;
         }
         const std::string_view text(line.data(), len);
-        // The satellites in view go out as they are read; the fixes either
-        // side of them set the pace.
+        // The satellites in view and NMEA sentences go out as they are read;
+        // the fixes either side of them set the pace.
+        std::string_view sentence;
+        if (j.nmea && nmea_from_gpsd_line(text, &sentence)) {
+          if (current(j))
+            j.nmea(sentence);
+          continue;
+        }
         std::vector<Satellite> sats;
         if (j.satellites && satellites_from_gpsd_line(text, &sats)) {
           if (current(j))
@@ -236,6 +247,7 @@ class ReplayWorker {
   ReplayOptions options_;
   LocationSink sink_;
   SatelliteSink satellites_;
+  NmeaSink nmea_;
   int wake_fd_ = -1;
 };
 
@@ -248,10 +260,11 @@ class ReplaySource final : public LocationSource {
   void set_satellite_sink(SatelliteSink sink) override {
     satellites_ = std::move(sink);
   }
+  void set_nmea_sink(NmeaSink sink) override { nmea_ = std::move(sink); }
   bool start(LocationSink sink) override {
     started_ = true;
     ReplayWorker::instance().activate(path_, options_, std::move(sink),
-                                      satellites_);
+                                      satellites_, nmea_);
     return true;
   }
   void stop() override {
@@ -266,6 +279,7 @@ class ReplaySource final : public LocationSource {
   ReplayOptions options_;
   bool started_ = false;
   SatelliteSink satellites_;
+  NmeaSink nmea_;
 };
 
 }  // namespace

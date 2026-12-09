@@ -9,7 +9,11 @@
 // table is read-only.
 #pragma GCC diagnostic ignored "-Wwrite-strings"
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "log/log.h"
@@ -23,6 +27,9 @@ JavaVM* g_vm = nullptr;
 jclass g_cls = nullptr;               // global ref to AclLocationManager
 jmethodID g_on_location = nullptr;    // static onLocationChanged(DDDDDDJZZZ)V
 jmethodID g_on_satellites = nullptr;  // static onSatellites([I[I[F[F[F[Z)V
+jmethodID g_on_nmea = nullptr;        // static onNmea(JLjava/lang/String;)V
+// Whether an app has an NMEA listener: sentences cross into Java only then.
+std::atomic<bool> g_want_nmea{false};
 
 // android.location.LocationManager.isProviderEnabled backing: does a real
 // source exist?
@@ -38,6 +45,11 @@ jboolean nStart(JNIEnv*, jclass) {
 
 void nStop(JNIEnv*, jclass) {
   LocationHub::instance().stop();
+}
+
+// registerGnssNmeaCallback / unregisterGnssNmeaCallback: whether any are left.
+void nWantNmea(JNIEnv*, jclass, jboolean want) {
+  g_want_nmea = want == JNI_TRUE;
 }
 
 // Hub listener (runs on the source's D-Bus loop thread): push one fix up to
@@ -109,10 +121,37 @@ void deliver_satellites(const std::vector<Satellite>& sats) {
       env->DeleteLocalRef(r);
 }
 
+// Hub NMEA listener (the source's thread): one sentence, with the time it
+// came, as AOSP stamps it (System.currentTimeMillis()). The sentence is
+// printable ASCII (nmea_from_gpsd_line), so it is valid modified UTF-8.
+void deliver_nmea(std::string_view sentence) {
+  if (!g_want_nmea || g_vm == nullptr || g_cls == nullptr ||
+      g_on_nmea == nullptr)
+    return;
+  JNIEnv* env = nullptr;
+  if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+    if (g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env),
+                                          nullptr) != JNI_OK)
+      return;
+  }
+  const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::system_clock::now().time_since_epoch())
+                       .count();
+  const std::string text(sentence);
+  jstring js = env->NewStringUTF(text.c_str());
+  if (js != nullptr) {
+    env->CallStaticVoidMethod(g_cls, g_on_nmea, static_cast<jlong>(now), js);
+    env->DeleteLocalRef(js);
+  }
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+}
+
 const JNINativeMethod kMethods[] = {
     {"nAvailable", "()Z", reinterpret_cast<void*>(nAvailable)},
     {"nStart", "()Z", reinterpret_cast<void*>(nStart)},
     {"nStop", "()V", reinterpret_cast<void*>(nStop)},
+    {"nWantNmea", "(Z)V", reinterpret_cast<void*>(nWantNmea)},
 };
 }  // namespace
 
@@ -138,6 +177,11 @@ jint register_location_natives(JNIEnv* env) {
     env->ExceptionClear();  // an older framework: no satellite status
     log::w(kTag, "AclLocationManager.onSatellites missing");
   }
+  g_on_nmea = env->GetStaticMethodID(g_cls, "onNmea", "(JLjava/lang/String;)V");
+  if (g_on_nmea == nullptr) {
+    env->ExceptionClear();
+    log::w(kTag, "AclLocationManager.onNmea missing");
+  }
   const jint rc = env->RegisterNatives(
       g_cls, kMethods,
       static_cast<jint>(sizeof(kMethods) / sizeof(kMethods[0])));
@@ -148,6 +192,7 @@ jint register_location_natives(JNIEnv* env) {
   }
   LocationHub::instance().set_listener(deliver);
   LocationHub::instance().set_satellite_listener(deliver_satellites);
+  LocationHub::instance().set_nmea_listener(deliver_nmea);
   log::i(kTag, "LocationManager natives registered");
   return JNI_OK;
 }

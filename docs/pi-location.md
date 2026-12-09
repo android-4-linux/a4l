@@ -85,15 +85,21 @@ last one is removed.
   the satellites in view. The satellites come from gpsd's `SKY` reports, live or replayed:
   each one's system, number, signal, elevation and azimuth, and whether the fix used it.
   GeoClue2 knows no satellites. Registering a callback does not start the source.
-
+- NMEA listeners (`addNmeaListener`). They get the receiver's sentences as gpsd passes them
+  on, live or replayed, each stamped with the wall-clock time it came, as on a phone. a4l
+  passes on only `$` sentences of printable ASCII, 200 characters at most. Like GNSS status,
+  a listener hears the receiver only while a location request runs it, and GeoClue2 has no
+  NMEA.
 - Proximity alerts (`addProximityAlert`, `removeProximityAlert`), as AOSP keeps them: inside
   is within the larger of the radius and the fix's accuracy. Coming inside sends the
   `PendingIntent` with `KEY_PROXIMITY_ENTERING` true; going out sends false, only after an
   enter. A new alert is checked against the last fix if it is under 5 minutes old, and an
   expired one is removed at the next fix. Alerts keep the source running.
 
-Not answered: NMEA callbacks, GNSS measurements and navigation messages, and batching.
-`getGnssCapabilities` reports none.
+Not answered: GNSS measurements and navigation messages, and batching. gpsd does not pass
+raw measurements on, so `getGnssCapabilities` reports none, a measurements or navigation
+message listener is taken but never called, and `getGnssBatchSize` is 0, which tells an app
+to ask for fixes as they come.
 
 ## gpsd
 

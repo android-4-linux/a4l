@@ -61,6 +61,21 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
       });
 
+  // Each NMEA sentence type the first time it comes ("nmea: GPRMC"), and how
+  // many came. Never a sentence: it holds the position.
+  std::vector<std::string> nmea_types;
+  std::atomic<int> nmea_count{0};
+  LocationHub::instance().set_nmea_listener([&](std::string_view s) {
+    ++nmea_count;
+    const std::string type(s.substr(1, s.find(',') - 1));
+    if (std::find(nmea_types.begin(), nmea_types.end(), type) !=
+        nmea_types.end())
+      return;
+    nmea_types.push_back(type);
+    std::printf("nmea: %s\n", type.c_str());
+    std::fflush(stdout);
+  });
+
   const bool delivering = LocationHub::instance().start();
   std::printf("source=%s available=%d delivering=%d\n",
               LocationHub::instance().source_name(),
@@ -71,6 +86,8 @@ int main(int argc, char** argv) {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
   LocationHub::instance().stop();
+  if (nmea_count.load() > 0)
+    std::printf("nmea: %d sentence(s)\n", nmea_count.load());
   std::printf("done (%d fix(es)), the last at %lldms\n", count.load(),
               last_ms.load());
   return count.load() > 0 ? 0 : 1;

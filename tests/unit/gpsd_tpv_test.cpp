@@ -5,12 +5,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "svc/location/gpsd_tpv.h"
 
 using acl::svc::location::fix_from_gpsd_line;
+using acl::svc::location::kMaxNmea;
 using acl::svc::location::LocationFix;
+using acl::svc::location::nmea_from_gpsd_line;
 using acl::svc::location::parse_gpsd_endpoint;
 using acl::svc::location::Satellite;
 using acl::svc::location::satellites_from_gpsd_line;
@@ -230,4 +233,37 @@ TEST_CASE("a report that lists no satellites leaves them as they were",
   // An empty sky is a sky.
   REQUIRE(satellites_from_gpsd_line(R"({"class":"SKY","satellites":[]})", &s));
   CHECK(s.empty());
+}
+
+TEST_CASE("an NMEA sentence from gpsd loses its line end and nothing else",
+          "[location][gpsd]") {
+  const std::string line =
+      "$GPRMC,120000.00,A,1000.000,N,02000.000,E,0.0,0.0,091226,,,A*6B\r\n";
+  std::string_view s;
+  REQUIRE(nmea_from_gpsd_line(line, &s));
+  CHECK(s == "$GPRMC,120000.00,A,1000.000,N,02000.000,E,0.0,0.0,091226,,,A*6B");
+  CHECK(s.data() == line.data());  // a view of the line, not a copy
+  REQUIRE(nmea_from_gpsd_line("$GNGSA,A,3,,,,,,,,,,,,,2.0,1.0,1.7*2D", &s));
+  CHECK(s.size() == 37);
+}
+
+TEST_CASE("only printable \"$\" sentences of a sane length are NMEA",
+          "[location][gpsd]") {
+  std::string_view s = "unchanged";
+  CHECK_FALSE(nmea_from_gpsd_line(R"({"class":"TPV","mode":1})", &s));
+  CHECK_FALSE(
+      nmea_from_gpsd_line("!AIVDM,1,1,,A,13aEOK?P00PD2wVMdLDRhgvL289?,0*26",
+                          &s));  // AIS, not a receiver's
+  CHECK_FALSE(
+      nmea_from_gpsd_line("$GPTXT,01,01,02,\x01"
+                          "bad*00",
+                          &s));
+  CHECK_FALSE(nmea_from_gpsd_line("$GPTXT,01,01,02,caf\xc3\xa9*00", &s));
+  CHECK_FALSE(nmea_from_gpsd_line("$GP\r\n", &s));  // too short to have a type
+  CHECK_FALSE(nmea_from_gpsd_line("", &s));
+  CHECK_FALSE(nmea_from_gpsd_line("$GPRMC,1*00", nullptr));
+  CHECK(s == "unchanged");
+  std::string longest = "$GPTXT," + std::string(kMaxNmea - 7, 'x');
+  CHECK(nmea_from_gpsd_line(longest + "\r\n", &s));
+  CHECK_FALSE(nmea_from_gpsd_line(longest + "x", &s));
 }

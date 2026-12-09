@@ -242,6 +242,9 @@ class FilteredSource final : public LocationSource {
   void set_satellite_sink(SatelliteSink sink) override {
     inner_->set_satellite_sink(std::move(sink));
   }
+  void set_nmea_sink(NmeaSink sink) override {
+    inner_->set_nmea_sink(std::move(sink));
+  }
   bool start(LocationSink sink) override {
     {
       const std::lock_guard<std::mutex> lk(m_);
