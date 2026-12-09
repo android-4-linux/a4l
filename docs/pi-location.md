@@ -182,7 +182,11 @@ places by PRN only, and those a newer one gives a system and number. The unit te
 GPS, SBAS, GLONASS, QZSS, BeiDou and Galileo (not NavIC), and reports that list no
 satellites. The `app-service`
 test asks for a location the ways listed above, against the fixed point, and has a GNSS
-status callback hear the start and the first fix.
+status callback hear the start and the first fix. `location-app` runs an app against a
+stand-in gpsd that gives satellites and no fix for 4 s: `getCurrentLocation` answers null when
+a 1 s duration ends, a cancelled one is dropped and the source stops, and the next is answered
+with the first fix; the app's GNSS status callback sees the satellites, and the source start and
+stop around each request.
 
 `location-auto` runs `auto` with a stand-in gpsd that goes silent for 8 s and comes back, and a
 stand-in GeoClue2 on a private bus standing in for the system bus: gpsd's fixes, then
