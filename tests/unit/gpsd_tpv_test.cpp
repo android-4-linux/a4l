@@ -17,6 +17,7 @@ using acl::svc::location::nmea_from_gpsd_line;
 using acl::svc::location::parse_gpsd_endpoint;
 using acl::svc::location::Satellite;
 using acl::svc::location::satellites_from_gpsd_line;
+using acl::svc::location::SkyReports;
 using Catch::Approx;
 
 TEST_CASE("a gpsd TPV report with a 3D fix is a location", "[location][gpsd]") {
@@ -275,9 +276,9 @@ TEST_CASE("a satellite sent once per band is a signal per band, by carrier",
   const std::string line =
       R"({"class":"SKY","device":"/dev/ttyACM0","satellites":[)"
       R"({"PRN":2,"gnssid":0,"svid":2,"el":21.0,"az":58.0,"ss":19.0,"used":true},)"
-      R"({"PRN":2,"gnssid":0,"svid":2,"sigid":4,"el":21.0,"az":58.0,"ss":0.0,"used":false},)"
+      R"({"PRN":2,"gnssid":0,"svid":2,"sigid":4,"el":21.0,"az":58.0,"ss":12.0,"used":false},)"
       R"({"PRN":80,"gnssid":6,"svid":16,"freqid":6,"el":58.0,"az":49.0,"ss":33.0,"used":true},)"
-      R"({"PRN":80,"gnssid":6,"svid":16,"sigid":2,"freqid":6,"el":58.0,"az":49.0,"ss":0.0,"used":false}]})";
+      R"({"PRN":80,"gnssid":6,"svid":16,"sigid":2,"freqid":6,"el":58.0,"az":49.0,"ss":9.0,"used":false}]})";
   std::vector<Satellite> s;
   REQUIRE(satellites_from_gpsd_line(line, &s));
   REQUIRE(s.size() == 4);
@@ -286,7 +287,7 @@ TEST_CASE("a satellite sent once per band is a signal per band, by carrier",
   CHECK(s[0].cn0_dbhz == Approx(19.0));
   CHECK((s[1].constellation == 1 && s[1].svid == 2 && !s[1].used));
   CHECK(s[1].carrier_hz == Approx(1227.60e6));
-  CHECK(s[1].cn0_dbhz == Approx(0.0));
+  CHECK(s[1].cn0_dbhz == Approx(12.0));
   CHECK((s[2].constellation == 3 && s[2].svid == 16 && s[2].used));
   CHECK(s[2].carrier_hz == Approx(1601.4375e6));  // L1, slot -1
   CHECK((s[3].constellation == 3 && s[3].svid == 16));
@@ -326,4 +327,113 @@ TEST_CASE("a band a4l does not know keeps its entry, with no carrier",
   CHECK(s[1].carrier_hz == Approx(0.0));  // GPS sigid 7 (L5Q): not in the table
   CHECK(s[2].carrier_hz == Approx(0.0));  // GLONASS with no frequency slot
   CHECK(s[3].carrier_hz == Approx(1207.14e6));  // Galileo E5b Q
+}
+
+TEST_CASE("a report says whether it has signal ids", "[location][gpsd]") {
+  std::vector<Satellite> s;
+  bool banded = true;
+  REQUIRE(satellites_from_gpsd_line(
+      R"({"class":"SKY","satellites":[{"gnssid":0,"svid":7,"ss":30.0}]})", &s,
+      &banded));
+  CHECK_FALSE(banded);
+  REQUIRE(satellites_from_gpsd_line(
+      R"({"class":"SKY","satellites":[{"gnssid":0,"svid":7,"ss":30.0},)"
+      R"({"gnssid":0,"svid":7,"sigid":4,"ss":20.0}]})",
+      &s, &banded));
+  CHECK(banded);
+}
+
+TEST_CASE("of gpsd's two reports a second, only the one with bands is kept",
+          "[location][gpsd]") {
+  SkyReports sky;
+  // Before any report with signal ids, one without them is all there is.
+  CHECK(sky.keep(false, nullptr));
+  CHECK(sky.keep(false, nullptr));
+  // Then a second at a time: without, then with.
+  CHECK(sky.keep(true, nullptr));
+  for (int second = 0; second < 5; ++second) {
+    CHECK_FALSE(sky.keep(false, nullptr));
+    CHECK(sky.keep(true, nullptr));
+  }
+  // The receiver stops sending signal ids: the second report without them
+  // gets through, and every one after it.
+  CHECK_FALSE(sky.keep(false, nullptr));
+  CHECK(sky.keep(false, nullptr));
+  CHECK(sky.keep(false, nullptr));
+}
+
+TEST_CASE("an untracked signal on a later band is left out",
+          "[location][gpsd]") {
+  const std::string line = R"({"class":"SKY","satellites":[)"
+                           R"({"gnssid":0,"svid":7,"ss":30.0,"used":true},)"
+                           R"({"gnssid":0,"svid":7,"sigid":4,"ss":0.0},)"
+                           R"({"gnssid":0,"svid":8,"ss":0.0},)"
+                           R"({"gnssid":0,"svid":8,"sigid":4,"ss":0.0},)"
+                           R"({"gnssid":0,"svid":9,"sigid":4,"ss":15.0}]})";
+  std::vector<Satellite> s;
+  REQUIRE(satellites_from_gpsd_line(line, &s));
+  // GPS 7 on L1; GPS 8 untracked, in view on L1; GPS 9 tracked on L2 only.
+  REQUIRE(s.size() == 3);
+  CHECK((s[0].svid == 7 && s[0].carrier_hz == Approx(1575.42e6)));
+  CHECK((s[1].svid == 8 && s[1].carrier_hz == Approx(1575.42e6)));
+  CHECK((s[2].svid == 9 && s[2].carrier_hz == Approx(1227.60e6)));
+}
+
+TEST_CASE("untracked satellites listed in turns stay listed",
+          "[location][gpsd]") {
+  auto sat = [](int svid, float cn0) {
+    Satellite s{};
+    s.constellation = 1;
+    s.svid = svid;
+    s.cn0_dbhz = cn0;
+    s.carrier_hz = 1575.42e6F;
+    return s;
+  };
+  auto svids = [](const std::vector<Satellite>& v) {
+    std::vector<int> n;
+    for (const Satellite& s : v)
+      n.push_back(s.svid);
+    return n;
+  };
+  SkyReports sky;
+  // The receiver lists untracked 20 one second and 21 the next.
+  std::vector<Satellite> a{sat(7, 30.0F), sat(20, 0.0F)};
+  REQUIRE(sky.keep(true, &a));
+  CHECK(svids(a) == std::vector<int>{7, 20});
+  std::vector<Satellite> b{sat(7, 31.0F), sat(21, 0.0F)};
+  REQUIRE(sky.keep(true, &b));
+  CHECK(svids(b) == std::vector<int>{7, 21, 20});
+  std::vector<Satellite> c{sat(7, 30.0F), sat(20, 0.0F)};
+  REQUIRE(sky.keep(true, &c));
+  CHECK(svids(c) == std::vector<int>{7, 20, 21});
+  // 21 has set: listed by neither of the receiver's last two reports, gone.
+  std::vector<Satellite> d{sat(7, 30.0F)};
+  REQUIRE(sky.keep(true, &d));
+  CHECK(svids(d) == std::vector<int>{7, 20});
+  std::vector<Satellite> e{sat(7, 30.0F)};
+  REQUIRE(sky.keep(true, &e));
+  CHECK(svids(e) == std::vector<int>{7});
+  // A tracked satellite that drops out is not carried: it has a signal, so it
+  // is not one the receiver lists in turns.
+  std::vector<Satellite> f{sat(7, 30.0F), sat(9, 25.0F)};
+  REQUIRE(sky.keep(true, &f));
+  std::vector<Satellite> g{sat(7, 30.0F)};
+  REQUIRE(sky.keep(true, &g));
+  CHECK(svids(g) == std::vector<int>{7});
+}
+
+TEST_CASE("untracked satellites carry only between reports of one kind",
+          "[location][gpsd]") {
+  Satellite seven{}, eight{};
+  seven.constellation = eight.constellation = 1;
+  seven.svid = 7, eight.svid = 8;
+  seven.cn0_dbhz = 30.0F;
+  SkyReports sky;
+  // Before signal ids come, a report without them lists untracked GPS 8.
+  std::vector<Satellite> plain{seven, eight};
+  REQUIRE(sky.keep(false, &plain));
+  // The first report with signal ids does not get GPS 8, unbanded, back.
+  std::vector<Satellite> banded{seven};
+  REQUIRE(sky.keep(true, &banded));
+  CHECK(banded.size() == 1);
 }

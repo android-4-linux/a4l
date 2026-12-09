@@ -35,8 +35,34 @@ bool fix_from_gpsd_line(std::string_view line,
 // with counts only). A satellite of a system GnssStatus has no number for,
 // or with no number a4l can place, is left out. A receiver that reports
 // signals gives an entry per band, each with its carrier_hz; see the .cpp.
+// `banded`, when given, says whether the report has signal ids (sigid).
 bool satellites_from_gpsd_line(std::string_view line,
-                               std::vector<Satellite>* out);
+                               std::vector<Satellite>* out,
+                               bool* banded = nullptr);
+
+// gpsd sends a receiver that reports signals (a dual-band u-blox) two
+// satellite reports a second: one without signal ids, then one with them,
+// an entry per band. Passed on alike, an app's satellite list would switch
+// between the two every second. keep() says whether to pass a report on: one
+// without signal ids is dropped when the report before it had them. If the
+// receiver stops sending signal ids, the second report without them gets
+// through.
+//
+// A receiver also lists the satellites it does not track in turns, half one
+// second and half the next. A report passed on gets back, from the report
+// before it, the untracked satellites it left out; only from the receiver's
+// own last report, so one that has set is gone after a second, and only
+// between reports of the same kind (with or without signal ids).
+// One per connection or replay.
+class SkyReports {
+ public:
+  bool keep(bool banded, std::vector<Satellite>* sats);
+
+ private:
+  bool last_banded_ = false;
+  std::vector<Satellite> last_untracked_;
+  bool untracked_banded_ = false;  // the kind of report they came from
+};
 
 // An NMEA sentence, as gpsd sends a watcher that asked for "nmea" and as a
 // capture of that has it. True, with `sentence` pointing into `line`, when

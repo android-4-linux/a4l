@@ -10,7 +10,10 @@
 #   - at the recorded pace, take as long as the recording did;
 #   - with loop, start again at the end, the times going on;
 #   - space reports that have no time a second apart;
-#   - give no source for a capture that is not there or a spec that is not one.
+#   - give no source for a capture that is not there or a spec that is not one;
+#   - of the two satellite reports gpsd sends a dual-band receiver each second, one without
+#     signal ids and one with them, pass on only the one with them once it has come, so the
+#     satellite list does not switch between the two.
 # auto (ACL_LOCATION unset), with a stand-in gpsd that has a fix, must name itself and
 # deliver gpsd's fixes. GeoClue2 is kept out: the system bus is pointed at nothing.
 #
@@ -35,6 +38,18 @@ CAPTURE = (
     + '{"class":"PAD","x":"' + "x" * 70000 + '"}\n' +
     '{"class":"TPV","device":"/dev/ttyACM0","mode":2,"time":"2026-11-27T20:50:43.500Z",'
     '"lat":48.117500,"lon":11.516900,"epx":12.0,"epy":9.0}\n')
+# A second at a time as gpsd sends a dual-band receiver's: a SKY report without signal ids,
+# then one with them (GPS 7 on L1 and L2), then the fix. Before the first report with signal
+# ids, the one without them is all there is.
+SKY_PLAIN = ('{"class":"SKY","device":"/dev/ttyACM0","satellites":['
+             '{"gnssid":0,"svid":7,"ss":30.0},{"gnssid":0,"svid":8,"ss":0.0}]}\n')
+SKY_BANDED = ('{"class":"SKY","device":"/dev/ttyACM0","satellites":['
+              '{"gnssid":0,"svid":7,"ss":31.0},{"gnssid":0,"svid":7,"sigid":4,"ss":20.0}]}\n')
+SKY_CAPTURE = ''.join(
+    SKY_PLAIN + (SKY_BANDED if i else '')
+    + '{"class":"TPV","device":"/dev/ttyACM0","mode":3,'
+      f'"time":"2026-11-27T20:50:4{i}.000Z","lat":1.0,"lon":2.0,"eph":5.0}}\n'
+    for i in range(4))
 UNTIMED = (
     '{"class":"TPV","mode":2,"lat":1.0,"lon":2.0,"eph":5.0}\n'
     '{"class":"TPV","mode":2,"lat":1.1,"lon":2.1,"eph":5.0}\n'
@@ -99,6 +114,9 @@ def main() -> int:
         cap = os.path.join(d, "drive.jsonl")
         with open(cap, "w") as f:
             f.write(CAPTURE)
+        sky = os.path.join(d, "sky.jsonl")
+        with open(sky, "w") as f:
+            f.write(SKY_CAPTURE)
         untimed = os.path.join(d, "untimed.jsonl")
         with open(untimed, "w") as f:
             f.write(UNTIMED)
@@ -120,6 +138,13 @@ def main() -> int:
                 problems.append(f"fast: the last fix came at {last} ms")
         if "a line of over" not in out:
             problems.append("fast: the long line was not reported skipped")
+
+        # gpsd's two satellite reports a second: the list settles on the one with bands.
+        out, fixes, last, _ = probe(exe, {"ACL_LOCATION": f"file:{sky}?fast"}, 4, 5)
+        skies = [ln for ln in out.splitlines() if ln.startswith("sky: ")]
+        if skies != ["sky: 2 in view, 0 used: 1/7 1/8",
+                     "sky: 2 in view, 0 used: 1/7@1575.42 1/7@1227.60"]:
+            problems.append(f"sky: the satellite list went {skies}")
 
         # Filtered (ACL_LOCATION_FILTER=kalman.cv): the first fix as it is, the others moved
         # toward the filter's estimate but near their own, and the same three times.

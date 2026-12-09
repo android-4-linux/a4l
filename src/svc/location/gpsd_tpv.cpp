@@ -417,8 +417,11 @@ struct Signal {
 // sigid on all but its first band's (gpsd leaves out a sigid of 0). Each gets
 // its carrier, so GnssStatus shows L1 and L2 of a satellite as two signals,
 // as a dual-band phone does. Where no object has a sigid the receiver reports
-// one entry a satellite and the carrier stays unknown. Entries alike in system,
-// number and carrier are one signal: the strongest is kept, used if any is.
+// one entry a satellite and the carrier stays unknown. A signal on a later
+// band with no signal strength is left out: the receiver lists such L2
+// signals on and off, and the satellite is in view through its first band.
+// Entries alike in system, number and carrier are one signal: the strongest
+// is kept, used if any is.
 std::vector<Satellite> signals(std::vector<Signal> in) {
   bool banded = false;
   for (const Signal& s : in)
@@ -426,6 +429,8 @@ std::vector<Satellite> signals(std::vector<Signal> in) {
   std::vector<Satellite> out;
   out.reserve(in.size());
   for (Signal& s : in) {
+    if (banded && s.sigid > 0 && s.sat.cn0_dbhz <= 0 && !s.sat.used)
+      continue;
     if (banded)
       s.sat.carrier_hz =
           carrier_hz(s.sat.constellation, s.sigid < 0 ? 0 : s.sigid, s.freqid);
@@ -561,7 +566,8 @@ bool satellite(Scanner& in, std::vector<Signal>* out) {
 }  // namespace
 
 bool satellites_from_gpsd_line(std::string_view line,
-                               std::vector<Satellite>* out) {
+                               std::vector<Satellite>* out,
+                               bool* banded) {
   if (out == nullptr)
     return false;
   Scanner in(line);
@@ -614,6 +620,9 @@ bool satellites_from_gpsd_line(std::string_view line,
   in.skip_space();
   if (!in.at_end() || cls != "SKY" || !listed)
     return false;
+  if (banded != nullptr)
+    *banded = std::any_of(sats.begin(), sats.end(),
+                          [](const Signal& s) { return s.sigid >= 0; });
   *out = signals(std::move(sats));
   return true;
 }
@@ -670,6 +679,32 @@ bool nmea_from_gpsd_line(std::string_view line, std::string_view* sentence) {
   }
   *sentence = line;
   return true;
+}
+
+bool SkyReports::keep(bool banded, std::vector<Satellite>* sats) {
+  const bool kept = banded || !last_banded_;
+  last_banded_ = banded;
+  if (!kept || sats == nullptr)
+    return kept;
+  std::vector<Satellite> untracked;
+  for (const Satellite& s : *sats) {
+    if (s.cn0_dbhz <= 0 && !s.used)
+      untracked.push_back(s);
+  }
+  if (untracked_banded_ != banded)
+    last_untracked_.clear();
+  for (const Satellite& was : last_untracked_) {
+    const bool listed =
+        std::any_of(sats->begin(), sats->end(), [&](const Satellite& s) {
+          return s.constellation == was.constellation && s.svid == was.svid &&
+                 s.carrier_hz == was.carrier_hz;
+        });
+    if (!listed)
+      sats->push_back(was);
+  }
+  last_untracked_ = std::move(untracked);
+  untracked_banded_ = banded;
+  return kept;
 }
 
 }  // namespace acl::svc::location

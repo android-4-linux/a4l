@@ -147,6 +147,7 @@ class ReplayWorker {
     std::int64_t offset = 0;  // the length of the passes before this one
     std::string line(kMaxLine + 2, '\0');
     bool told_long = false;
+    SkyReports sky;
     for (int pass = 0;; ++pass) {
       std::int64_t first = kNone, previous = kNone;
       int delivered = 0;
@@ -174,8 +175,9 @@ class ReplayWorker {
           continue;
         }
         std::vector<Satellite> sats;
-        if (j.satellites && satellites_from_gpsd_line(text, &sats)) {
-          if (current(j))
+        bool banded = false;
+        if (j.satellites && satellites_from_gpsd_line(text, &sats, &banded)) {
+          if (sky.keep(banded, &sats) && current(j))
             j.satellites(sats);
           continue;
         }
