@@ -24,10 +24,21 @@ package com.acl.ndktest;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.util.Log;
 
 public class Main extends Activity {
     static {
+        // Set through Java before the library loads, as Qt's loader passes its plugin
+        // paths: native code must see the first and not the second.
+        try {
+            Os.setenv("ACL_NDK_ENV_EARLY", "early", true);
+            Os.setenv("ACL_NDK_ENV_GONE", "gone", true);
+            Os.unsetenv("ACL_NDK_ENV_GONE");
+        } catch (ErrnoException e) {
+            Log.e("acl", "ENV: setenv failed: " + e);
+        }
         System.loadLibrary("ndktest");   // -> Runtime.nativeLoad -> a4l's bionic loader
     }
 
@@ -75,6 +86,9 @@ public class Main extends Activity {
     // Bound by name. ro.build.version.sdk as the library's native code reads it; see
     // Java_com_acl_ndktest_Main_sdkProperty in tools/build-ndk-repro.sh.
     public static native int sdkProperty();
+    // Bound by name. What native code sees of the variables Java set through Os.setenv; see
+    // Java_com_acl_ndktest_Main_envSeen in tools/build-ndk-repro.sh.
+    public static native int envSeen();
 
     // Bound by name. An AAudio output with a data callback, run for 300 ms; see
     // Java_com_acl_ndktest_Main_aaudioPlay in tools/build-ndk-repro.sh.
@@ -149,6 +163,15 @@ public class Main extends Activity {
                      + " nativeAnswer()=" + nativeAnswer());
 
         Log.i("acl", "PROPS: native ro.build.version.sdk=" + sdkProperty());
+
+        // Set after the library loaded, and one that must not overwrite the early one.
+        try {
+            Os.setenv("ACL_NDK_ENV_LATE", "late", true);
+            Os.setenv("ACL_NDK_ENV_EARLY", "replaced", false);
+        } catch (ErrnoException e) {
+            Log.e("acl", "ENV: setenv failed: " + e);
+        }
+        Log.i("acl", "ENV: native sees " + envSeen());
 
         String nested;
         try {

@@ -161,6 +161,14 @@ void set_color_scheme_config(int scheme);
 // bionic's localtime reads, which reloads on its next call.
 void set_bionic_tz(const std::string& zone);
 
+// Java changed the process environment (android.system.Os.setenv or unsetenv,
+// which reach glibc's). Make the same change in bionic's, which the app's
+// native code reads: on Android the two are one libc's. Qt's Java loader
+// passes its plugin paths, HOME and TMPDIR to its native side this way. A null
+// value removes the name. Call on the thread that made the change; one made
+// before the bionic runtime is up is kept, in order, and made when it is.
+void set_bionic_env(const char* name, const char* value, bool overwrite);
+
 // Bridge the calling thread's NDK ALooper into a Java Looper.
 // `main_looper_bridge_fd` returns an fd (the ALooper's epoll set) that becomes
 // readable whenever a task/timer registered on the ALooper is ready; watch it
