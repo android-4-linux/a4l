@@ -251,6 +251,18 @@ Java_com_acl_ndktest_Main_sdkProperty(JNIEnv* e, jclass c) {
   for (int i = 0; i < n && value[i] >= '0' && value[i] <= '9'; i++) sdk = sdk * 10 + (value[i] - '0');
   return sdk;
 }
+// Bound by name. The variables Main set through Os.setenv, as native code reads them (bionic's
+// getenv): 1 for ACL_NDK_ENV_EARLY=early (set before the load, not overwritten after it), 2
+// for ACL_NDK_ENV_LATE=late (set after), 4 for ACL_NDK_ENV_GONE unset. 7 when all hold.
+extern char* getenv(const char* name);
+extern int strcmp(const char* a, const char* b);
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_envSeen(JNIEnv* e, jclass c) {
+  const char* early = getenv("ACL_NDK_ENV_EARLY");
+  const char* late = getenv("ACL_NDK_ENV_LATE");
+  return (early && strcmp(early, "early") == 0 ? 1 : 0) | (late && strcmp(late, "late") == 0 ? 2 : 0) |
+         (getenv("ACL_NDK_ENV_GONE") == 0 ? 4 : 0);
+}
 // Bound by name. Plays through a4l's libaaudio.so the way an engine does: opens the library
 // itself, makes a 48 kHz stereo 16-bit output with a data callback, runs it for 300 ms and
 // stops it. The callback fills silence and counts. Returns the number of callbacks, which is

@@ -28,6 +28,7 @@
 #include <variant>
 #include <vector>
 
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -906,6 +907,94 @@ void ndk_looper_used(int epoll_fd) {
 acl::ndk::BionicConfig
     g_ndk_cfg;  // validated at boot; the linker bootstraps lazily from it
 bool g_ndk_have_cfg = false;
+
+// libcore.io.Linux.setenv and unsetenv, which android.system.Os.setenv and
+// unsetenv reach, as libcore's do them: glibc's setenv or unsetenv, a
+// NullPointerException for a null string and an ErrnoException when the call
+// fails. Then the same change in bionic's environment, which the app's native
+// code reads (acl::ndk::set_bionic_env): on Android both sides share one libc,
+// and Qt's Java loader hands its native side the plugin paths this way.
+void throw_errno(JNIEnv* env, const char* call, int err) {
+  jclass c = env->FindClass("android/system/ErrnoException");
+  if (c == nullptr)
+    return;  // FindClass threw
+  jmethodID ctor = env->GetMethodID(c, "<init>", "(Ljava/lang/String;I)V");
+  jstring fn = ctor != nullptr ? env->NewStringUTF(call) : nullptr;
+  if (fn != nullptr) {
+    if (auto* e = static_cast<jthrowable>(env->NewObject(c, ctor, fn, err)))
+      env->Throw(e);
+  }
+  env->DeleteLocalRef(c);
+}
+
+void throw_npe(JNIEnv* env) {
+  if (jclass c = env->FindClass("java/lang/NullPointerException"))
+    env->ThrowNew(c, nullptr);
+}
+
+void linux_setenv(JNIEnv* env,
+                  jobject,
+                  jstring name,
+                  jstring value,
+                  jboolean overwrite) {
+  if (name == nullptr || value == nullptr) {
+    throw_npe(env);
+    return;
+  }
+  const char* n = env->GetStringUTFChars(name, nullptr);
+  if (n == nullptr)
+    return;  // OutOfMemoryError is pending
+  const char* v = env->GetStringUTFChars(value, nullptr);
+  if (v == nullptr) {
+    env->ReleaseStringUTFChars(name, n);
+    return;
+  }
+  if (::setenv(n, v, overwrite ? 1 : 0) == -1)
+    throw_errno(env, "setenv", errno);
+  else
+    acl::ndk::set_bionic_env(n, v, overwrite == JNI_TRUE);
+  env->ReleaseStringUTFChars(value, v);
+  env->ReleaseStringUTFChars(name, n);
+}
+
+void linux_unsetenv(JNIEnv* env, jobject, jstring name) {
+  if (name == nullptr) {
+    throw_npe(env);
+    return;
+  }
+  const char* n = env->GetStringUTFChars(name, nullptr);
+  if (n == nullptr)
+    return;
+  if (::unsetenv(n) == -1)
+    throw_errno(env, "unsetenv", errno);
+  else
+    acl::ndk::set_bionic_env(n, nullptr, true);
+  env->ReleaseStringUTFChars(name, n);
+}
+
+void register_env_mirror(JNIEnv* env) {
+  jclass linux = env->FindClass("libcore/io/Linux");
+  if (linux == nullptr) {
+    env->ExceptionClear();
+    log::w(kTag, "libcore.io.Linux not found: Java's setenv stays glibc's");
+    return;
+  }
+  const JNINativeMethod m[] = {
+      {const_cast<char*>("setenv"),
+       const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;Z)V"),
+       reinterpret_cast<void*>(linux_setenv)},
+      {const_cast<char*>("unsetenv"),
+       const_cast<char*>("(Ljava/lang/String;)V"),
+       reinterpret_cast<void*>(linux_unsetenv)},
+  };
+  if (env->RegisterNatives(linux, m, 2) == JNI_OK) {
+    log::i(kTag, "Os.setenv/unsetenv -> glibc and bionic environments");
+  } else {
+    env->ExceptionClear();
+    log::w(kTag, "libcore.io.Linux setenv/unsetenv not replaced");
+  }
+  env->DeleteLocalRef(linux);
+}
 
 // Bootstrap the bionic linker on FIRST use, not at ART boot. Bootstrapping has
 // process-global side effects — it briefly maps bionic libc and touches signal
@@ -7882,6 +7971,8 @@ class ArtVm final : public JniVm {
     register_native_activity_natives(env);
     // Ahead of the early returns: every path follows the host's zone.
     watch_time_zone(env);
+    // And passes Java's environment changes to bionic's.
+    register_env_mirror(env);
     const char* opt = std::getenv("ACL_ART_NATIVE");
     const char* home_c = std::getenv("ACL_ART_HOME");
     if (opt == nullptr || *opt == '\0' || home_c == nullptr ||

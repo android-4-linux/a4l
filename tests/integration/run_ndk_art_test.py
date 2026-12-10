@@ -145,6 +145,8 @@ CHECKS = [
     "Main.onCreate: bionic native answer()=4250 nativeAnswer()=42",
     # native code reads the system properties a4l reports, not libc's empty ones
     "PROPS: native ro.build.version.sdk=33",
+    # Os.setenv reaches bionic's environment, before and after the load.
+    "ENV: native sees 7",
     # a native of a nested class, bound by its exported name (Main$Nested is _00024Nested)
     "NESTED: Main$Nested.nestedAnswer()=77",
 ]

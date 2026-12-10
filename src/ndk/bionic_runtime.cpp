@@ -3576,6 +3576,102 @@ BionicRuntime* BionicRuntime::get() noexcept {
   return g_rt;
 }
 
+// ── The environment Java sets (set_bionic_env)
+// Changes wait in g_env_pending until the runtime is up; g_env_live says it is
+// and the pending ones were made. g_env_mu orders every change, as bionic's
+// setenv and unsetenv are not safe to call at once.
+namespace {
+struct EnvChange {
+  std::string name;
+  std::string value;
+  bool unset = false;
+  bool overwrite = true;
+};
+std::mutex g_env_mu;
+std::vector<EnvChange> g_env_pending;
+bool g_env_live = false;
+bool g_env_dropped_told = false;
+// More than any loader sets before its first native library; past it a change
+// is dropped and said so once.
+constexpr std::size_t kMaxPendingEnv = 256;
+std::string g_bionic_libc;  // the staged libc.so, set at bootstrap
+int (*g_bionic_setenv)(const char*, const char*, int) = nullptr;
+int (*g_bionic_unsetenv)(const char*) = nullptr;
+bool g_env_fns_tried = false;
+
+// Under g_env_mu, on the thread that made the change.
+void apply_env(BionicRuntime& rt, const EnvChange& c) {
+  std::string why;
+  if (rt.attach_current_thread(&why) == 0) {
+    log::w(kTag, "environment: {} not passed to bionic ({})", c.name, why);
+    return;
+  }
+  if (!g_env_fns_tried) {
+    g_env_fns_tried = true;
+    void* h =
+        g_bionic_libc.empty() ? nullptr : rt.load(g_bionic_libc.c_str(), &why);
+    if (h != nullptr) {
+      g_bionic_setenv =
+          reinterpret_cast<int (*)(const char*, const char*, int)>(
+              rt.symbol(h, "setenv"));
+      g_bionic_unsetenv =
+          reinterpret_cast<int (*)(const char*)>(rt.symbol(h, "unsetenv"));
+    }
+    if (g_bionic_setenv == nullptr || g_bionic_unsetenv == nullptr)
+      log::w(kTag,
+             "environment: bionic's setenv/unsetenv not found in {}; Java's "
+             "changes stay in glibc's environment only",
+             g_bionic_libc);
+  }
+  if (g_bionic_setenv == nullptr || g_bionic_unsetenv == nullptr)
+    return;
+  BionicRuntime::RunScope scope(rt);
+  if (c.unset)
+    g_bionic_unsetenv(c.name.c_str());
+  else
+    g_bionic_setenv(c.name.c_str(), c.value.c_str(), c.overwrite ? 1 : 0);
+}
+
+// The runtime is up (instance(), on the bootstrapping thread): make the
+// changes that waited, then make each as it comes.
+void env_live(BionicRuntime& rt) {
+  const std::lock_guard<std::mutex> lock(g_env_mu);
+  for (const EnvChange& c : g_env_pending)
+    apply_env(rt, c);
+  g_env_pending.clear();
+  g_env_pending.shrink_to_fit();
+  g_env_live = true;
+}
+}  // namespace
+
+void set_bionic_env(const char* name, const char* value, bool overwrite) {
+  if (name == nullptr || *name == '\0')
+    return;
+  EnvChange c;
+  c.name = name;
+  c.unset = value == nullptr;
+  if (value != nullptr)
+    c.value = value;
+  c.overwrite = overwrite;
+  const std::lock_guard<std::mutex> lock(g_env_mu);
+  BionicRuntime* rt = BionicRuntime::get();
+  if (g_env_live && rt != nullptr) {
+    apply_env(*rt, c);
+    return;
+  }
+  if (g_env_pending.size() >= kMaxPendingEnv) {
+    if (!g_env_dropped_told) {
+      g_env_dropped_told = true;
+      log::w(kTag,
+             "environment: over {} changes before the bionic runtime is up; "
+             "{} and later ones are not passed to it",
+             kMaxPendingEnv, c.name);
+    }
+    return;
+  }
+  g_env_pending.push_back(std::move(c));
+}
+
 BionicRuntime* BionicRuntime::instance(const BionicConfig& cfg,
                                        std::string* error) {
   if (g_rt)
@@ -3620,6 +3716,10 @@ BionicRuntime* BionicRuntime::instance(const BionicConfig& cfg,
   // an exported function's address, and the two local symbols from its table.
   {
     const std::string libc = cfg.sysroot + "/libc.so";
+    {
+      const std::lock_guard<std::mutex> lock(g_env_mu);
+      g_bionic_libc = libc;
+    }
     std::string err;
     void* h = rt.load(libc.c_str(), &err);
     const auto kill_at = reinterpret_cast<std::uintptr_t>(
@@ -3668,6 +3768,7 @@ BionicRuntime* BionicRuntime::instance(const BionicConfig& cfg,
   }
 #endif
   log::i(kTag, "bionic linker bootstrapped in-process (fs={:#x})", fs);
+  env_live(rt);
   return g_rt;
 }
 
