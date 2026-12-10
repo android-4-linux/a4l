@@ -1062,6 +1062,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # tools/run-apk.sh on an APKPure .xapk, whose base is named after the package and whose
+    # splits manifest.json lists. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'xapk-bundle',
+      py3,
+      args : [files('run_xapk_bundle_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # getCurrentLocation's timeout and cancel, and GNSS status with satellites, as an app sees
     # them, against a stand-in gpsd that is slow to give a fix. Needs host ART; SKIPs otherwise,
     # which includes CI.

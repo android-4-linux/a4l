@@ -111,6 +111,33 @@ case "$APK" in
     BUNDLE=1
     BDIR="$W/bundle"; mkdir -p "$BDIR"
     unzip -o -q "$APK" '*.apk' -d "$BDIR" 2>/dev/null || die_skip "cannot unzip app-bundle $APK"
+    # An .xapk (APKPure's) names its splits in manifest.json: the base as <package>.apk, the
+    # config splits config.<abi|density|lang>.apk. They are renamed to the names a Play bundle
+    # uses (base.apk, split_config.*.apk, split_<id>.apk), which the rest of this reads. The
+    # names come from a downloaded file: only a plain file name of the bundle's top level, and
+    # an id of letters, digits, '.', '_' and '-', is used; a split already so named is left.
+    if unzip -o -q "$APK" manifest.json -d "$BDIR" 2>/dev/null && [ -f "$BDIR/manifest.json" ]; then
+      python3 -I - "$BDIR" <<'XAPK' || die_skip "cannot read the manifest.json of app-bundle $APK"
+import json
+import os
+import re
+import sys
+
+d = sys.argv[1]
+with open(os.path.join(d, "manifest.json"), encoding="utf-8") as fh:
+    m = json.load(fh)
+NAME = re.compile(r"[A-Za-z0-9._-]+")
+for s in m.get("split_apks") or []:
+    f, i = s.get("file"), s.get("id")
+    if not (isinstance(f, str) and isinstance(i, str) and NAME.fullmatch(i)
+            and NAME.fullmatch(f) and f.endswith(".apk") and not f.startswith(".")):
+        continue
+    to = "base.apk" if i == "base" else "split_" + i + ".apk"
+    src, dst = os.path.join(d, f), os.path.join(d, to)
+    if f != to and os.path.isfile(src) and not os.path.lexists(dst):
+        os.rename(src, dst)
+XAPK
+    fi
     BASEAPK=$(first "$BDIR/base.apk" "$BDIR"/*base*.apk)
     [ -n "$BASEAPK" ] || die_skip "no base.apk inside app-bundle $APK"
     # The APKs run as they were signed, as an installed bundle does: base.apk is the app, and
