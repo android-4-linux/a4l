@@ -102,6 +102,9 @@ last one is removed.
 - GNSS status callbacks. They hear the source start and stop, the time to its first fix, and
   the satellites in view. The satellites come from gpsd's `SKY` reports, live or replayed:
   each one's system, number, signal, elevation and azimuth, and whether the fix used it.
+  A satellite heard on two or three bands is an entry per band, each with its carrier
+  frequency: L1, L2, L5, E5a, E5b, E6, B1I, B1C, B2I, B2a, B3I, GLONASS L1 and L2 by
+  frequency slot, and NavIC L5.
   GeoClue2 knows no satellites. Registering a callback does not start the source.
 - NMEA listeners (`addNmeaListener`). They get the receiver's sentences as gpsd passes them
   on, live or replayed, each stamped with the wall-clock time it came, as on a phone. a4l
