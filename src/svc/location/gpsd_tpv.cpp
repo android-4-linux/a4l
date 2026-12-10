@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: original a4l code; gpsd's JSON protocol as gpsd_json(5)
 // documents it, and JSON as RFC 8259 defines it. The signal ids (sigid) are
-// u-blox's, as the id_map table of gpsd's gps/ubx.py (BSD-2-Clause) names
-// them; the carrier frequencies are those of each system's public signal
+// u-blox's, as gpsd (BSD-2-Clause) names them in the sig_xlate table of
+// libgps/gpsutils.c and the sigid comment of include/gps.h, 3.27.5 (the
+// id_map table of its gps/ubx.py puts GPS L5I at 5; its decoder uses 6, as
+// here); the carrier frequencies are those of each system's public signal
 // specification. No gpsd code. No GPL-3.0 sources.
 #include "svc/location/gpsd_tpv.h"
 
@@ -367,29 +369,53 @@ int constellation_from_gnssid(int gnssid) {
 // sigid (u-blox's numbering) and, for GLONASS, freqid (the frequency slot plus
 // 7, 0 to 13). 0 for a signal this does not know.
 float carrier_hz(int constellation, int sigid, int freqid) {
-  constexpr double kL1 = 1575.42e6, kL2 = 1227.60e6;
+  constexpr float kL1 = 1575.42e6F;  // also E1, B1C, QZSS L1C/B
+  constexpr float kL2 = 1227.60e6F;
+  constexpr float kL5 = 1176.45e6F;   // also E5a, B2a, NavIC L5
+  constexpr float kE5b = 1207.14e6F;  // also B2I
   switch (constellation) {
     case 1:  // GPS
+      if (sigid == 0)
+        return kL1;  // L1C/A
+      if (sigid == 3 || sigid == 4)
+        return kL2;  // L2C (CL, CM)
+      if (sigid == 6 || sigid == 7)
+        return kL5;  // L5 (I, Q)
+      return 0.0F;
     case 4:  // QZSS
-      if (sigid == 0 || (constellation == 4 && sigid == 1))
-        return static_cast<float>(kL1);  // L1C/A, QZSS L1S
-      if (sigid == 3 || sigid == 4 || (constellation == 4 && sigid == 5))
-        return static_cast<float>(kL2);  // L2C (CL, CM)
+      if (sigid == 0 || sigid == 1 || sigid == 12)
+        return kL1;  // L1C/A, L1S, L1C/B
+      if (sigid == 4 || sigid == 5)
+        return kL2;  // L2C (CM, CL)
+      if (sigid == 8 || sigid == 9)
+        return kL5;  // L5 (I, Q)
       return 0.0F;
     case 2:  // SBAS
-      return sigid == 0 ? static_cast<float>(kL1) : 0.0F;
+      return sigid == 0 ? kL1 : 0.0F;
     case 6:  // Galileo
       if (sigid == 0 || sigid == 1)
-        return static_cast<float>(kL1);  // E1
+        return kL1;  // E1 (C, B)
+      if (sigid == 3 || sigid == 4)
+        return kL5;  // E5a (I, Q)
       if (sigid == 5 || sigid == 6)
-        return 1207.14e6F;  // E5b
+        return kE5b;  // E5b (I, Q)
+      if (sigid >= 8 && sigid <= 10)
+        return 1278.75e6F;  // E6 (B, C, A)
       return 0.0F;
     case 5:  // BeiDou
       if (sigid == 0 || sigid == 1)
-        return 1561.098e6F;  // B1I
+        return 1561.098e6F;  // B1I (D1, D2)
       if (sigid == 2 || sigid == 3)
-        return 1207.14e6F;  // B2I
+        return kE5b;  // B2I (D1, D2)
+      if (sigid == 4 || sigid == 10)
+        return 1268.52e6F;  // B3I (D1, D2)
+      if (sigid == 5 || sigid == 6)
+        return kL1;  // B1C (pilot, data)
+      if (sigid == 7 || sigid == 8)
+        return kL5;  // B2a (pilot, data)
       return 0.0F;
+    case 7:  // NavIC
+      return sigid == 0 ? kL5 : 0.0F;
     case 3: {  // GLONASS: FDMA, a frequency per slot k (-7 to 6)
       if (freqid < 0 || freqid > 13)
         return 0.0F;

@@ -317,16 +317,46 @@ TEST_CASE("a band a4l does not know keeps its entry, with no carrier",
           "[location][gpsd]") {
   const std::string line = R"({"class":"SKY","satellites":[)"
                            R"({"gnssid":0,"svid":7,"ss":30.0},)"
-                           R"({"gnssid":0,"svid":7,"sigid":7,"ss":25.0},)"
+                           R"({"gnssid":0,"svid":7,"sigid":5,"ss":25.0},)"
                            R"({"gnssid":6,"svid":9,"ss":26.0},)"
                            R"({"gnssid":2,"svid":5,"sigid":6,"ss":28.0}]})";
   std::vector<Satellite> s;
   REQUIRE(satellites_from_gpsd_line(line, &s));
   REQUIRE(s.size() == 4);
   CHECK(s[0].carrier_hz == Approx(1575.42e6));
-  CHECK(s[1].carrier_hz == Approx(0.0));  // GPS sigid 7 (L5Q): not in the table
+  CHECK(s[1].carrier_hz == Approx(0.0));  // GPS sigid 5: no signal
   CHECK(s[2].carrier_hz == Approx(0.0));  // GLONASS with no frequency slot
   CHECK(s[3].carrier_hz == Approx(1207.14e6));  // Galileo E5b Q
+}
+
+TEST_CASE("the third bands: L5, E5a, E6, B1C, B2a, B3I and NavIC L5",
+          "[location][gpsd]") {
+  // gpsd's sigid numbering for these (u-blox's), one entry each.
+  const std::string line =
+      R"({"class":"SKY","satellites":[)"
+      R"({"gnssid":0,"svid":3,"sigid":0,"ss":40.0},)"
+      R"({"gnssid":0,"svid":3,"sigid":7,"ss":38.0},)"    // GPS L5Q
+      R"({"gnssid":5,"svid":2,"sigid":9,"ss":37.0},)"    // QZSS L5Q
+      R"({"gnssid":5,"svid":2,"sigid":12,"ss":36.0},)"   // QZSS L1C/B
+      R"({"gnssid":2,"svid":11,"sigid":3,"ss":35.0},)"   // Galileo E5aI
+      R"({"gnssid":2,"svid":11,"sigid":9,"ss":34.0},)"   // Galileo E6C
+      R"({"gnssid":3,"svid":20,"sigid":0,"ss":33.0},)"   // BeiDou B1I
+      R"({"gnssid":3,"svid":20,"sigid":5,"ss":32.0},)"   // BeiDou B1Cp
+      R"({"gnssid":3,"svid":20,"sigid":7,"ss":31.0},)"   // BeiDou B2ap
+      R"({"gnssid":3,"svid":20,"sigid":10,"ss":30.0},)"  // BeiDou B3I D2
+      R"({"gnssid":7,"svid":4,"sigid":0,"ss":29.0}]})";  // NavIC L5
+  std::vector<Satellite> s;
+  REQUIRE(satellites_from_gpsd_line(line, &s));
+  REQUIRE(s.size() == 11);
+  const double want[] = {1575.42e6, 1176.45e6, 1176.45e6,  1575.42e6,
+                         1176.45e6, 1278.75e6, 1561.098e6, 1575.42e6,
+                         1176.45e6, 1268.52e6, 1176.45e6};
+  const int sys[] = {1, 1, 4, 4, 6, 6, 5, 5, 5, 5, 7};
+  for (std::size_t i = 0; i < 11; ++i) {
+    INFO("entry " << i);
+    CHECK(s[i].constellation == sys[i]);
+    CHECK(s[i].carrier_hz == Approx(want[i]));
+  }
 }
 
 TEST_CASE("a report says whether it has signal ids", "[location][gpsd]") {
