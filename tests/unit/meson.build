@@ -33,6 +33,7 @@ unit_test_sources = files(
   'vsync_cap_test.cpp',
   'test_fling_test.cpp',
   'video_geometry_test.cpp',
+  'toplevel_bounds_test.cpp',
   'audio_track_test.cpp',
   'tone_generator_test.cpp',
   'audio_record_test.cpp',

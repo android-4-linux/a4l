@@ -17,6 +17,7 @@
 #include "wm/present.h"
 #include "wm/shell_env.h"
 #include "wm/split_present.h"
+#include "wm/toplevel_bounds.h"
 #include "wm/touch_pointer.h"
 #include "wm/video_geometry.h"
 
@@ -536,6 +537,10 @@ class ToplevelH : public CXdgToplevel<ToplevelH> {
   // its own size unless the caller takes this up (IPresenter::take_resize).
   std::int32_t* asked_w = nullptr;
   std::int32_t* asked_h = nullptr;
+  // -> the presenter's record of the room the compositor last said the
+  // window has (configure_bounds: on a desktop, its work area).
+  std::int32_t* bounds_w = nullptr;
+  std::int32_t* bounds_h = nullptr;
   void OnConfigure(std::int32_t w, std::int32_t h, wl_array* states) override {
     if (w > 0 && h > 0 && asked_w != nullptr && asked_h != nullptr) {
       *asked_w = w;
@@ -563,7 +568,12 @@ class ToplevelH : public CXdgToplevel<ToplevelH> {
     if (closed != nullptr)
       *closed = true;
   }
-  void OnConfigureBounds(std::int32_t, std::int32_t) override {}
+  void OnConfigureBounds(std::int32_t w, std::int32_t h) override {
+    if (bounds_w != nullptr && bounds_h != nullptr) {
+      *bounds_w = w;
+      *bounds_h = h;
+    }
+  }
   void OnWmCapabilities(wl_array*) override {}
 };
 
@@ -1627,6 +1637,14 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // a4l opens at its own size. A compositor that wants another one says so
   // in a configure, the first included (a tiling compositor's tile).
   bool take_resize(int* width, int* height) noexcept override {
+    // A configure of 0x0 leaves the size to a4l, within the bounds sent
+    // with it (toplevel_bounds.h).
+    int bw = 0, bh = 0;
+    if (size_within_bounds(asked_w_, asked_h_, to_surface(w_), to_surface(h_),
+                           bounds_w_, bounds_h_, &bw, &bh)) {
+      asked_w_ = bw;
+      asked_h_ = bh;
+    }
     if (asked_w_ <= 0 || asked_h_ <= 0 || asked_w_ > kMaxToplevelDim ||
         asked_h_ > kMaxToplevelDim)
       return false;
@@ -2017,6 +2035,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     xdg_toplevel_.Get()->closed = &closed_;
     xdg_toplevel_.Get()->asked_w = &asked_w_;
     xdg_toplevel_.Get()->asked_h = &asked_h_;
+    xdg_toplevel_.Get()->bounds_w = &bounds_w_;
+    xdg_toplevel_.Get()->bounds_h = &bounds_h_;
     // The size a4l opens at counts as taken, so a first configure that names
     // another one (a tile) is a resize like any later one.
     taken_w_ = w_;
@@ -2716,6 +2736,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   std::uint32_t last_flags_ = 0;  // last WP_PRESENTATION_FEEDBACK_KIND_* flags
   std::uint64_t max_frames_ = 0, frame_index_ = 0, frame_callbacks_ = 0;
   bool configured_ = false, need_frame_ = false, closed_ = false;
+  // The compositor's latest configure_bounds, in its units. 0: none sent.
+  std::int32_t bounds_w_ = 0, bounds_h_ = 0;
   bool suspended_ = false;  // xdg_toplevel.suspended: surface occluded
                             // (locked/minimized) — pause present
   // Diagnostic override: keep presenting even while the compositor reports the
