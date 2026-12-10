@@ -103,6 +103,10 @@ class FallbackSource final : public LocationSource {
     primary_->set_nmea_sink(sink);
     secondary_->set_nmea_sink(std::move(sink));
   }
+  void set_nmea_wanted(bool wanted) override {
+    primary_->set_nmea_wanted(wanted);
+    secondary_->set_nmea_wanted(wanted);
+  }
 
   bool start(LocationSink sink) override {
     auto s = std::make_shared<Shared>();

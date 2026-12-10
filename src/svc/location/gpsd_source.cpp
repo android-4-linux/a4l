@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -70,6 +71,14 @@ class GpsdWorker {
         std::thread([this] { run(); }).detach();
       }
     }
+    wake();
+  }
+
+  // Whether an app listens for NMEA. gpsd sends the sentences only when
+  // asked, about 30 lines a second from a u-blox, so a live connection is
+  // asked again (a new ?WATCH) when this changes.
+  void want_nmea(bool wanted) {
+    nmea_wanted_ = wanted;
     wake();
   }
 
@@ -165,14 +174,12 @@ class GpsdWorker {
     return fd;
   }
 
-  // Reads gpsd's lines and delivers the fixes among them until the
-  // connection ends or the job changes.
-  void watch(int fd, const Job& j) {
-    // With an NMEA sink, gpsd sends the receiver's sentences between its
-    // JSON reports.
+  // Asks gpsd for its reports, and for the receiver's NMEA sentences between
+  // them or not. A later ?WATCH on the same connection replaces the first.
+  static bool send_watch(int fd, bool nmea) {
     const std::string_view watch =
-        j.nmea ? "?WATCH={\"enable\":true,\"json\":true,\"nmea\":true};\n"
-               : "?WATCH={\"enable\":true,\"json\":true};\n";
+        nmea ? "?WATCH={\"enable\":true,\"json\":true,\"nmea\":true};\n"
+             : "?WATCH={\"enable\":true,\"json\":true,\"nmea\":false};\n";
     std::size_t sent = 0;
     while (sent < watch.size()) {
       const ssize_t n =
@@ -182,11 +189,20 @@ class GpsdWorker {
       } else if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
         struct pollfd p{fd, POLLOUT, 0};
         if (::poll(&p, 1, kConnectTimeoutMs) <= 0)
-          return;
+          return false;
       } else {
-        return;
+        return false;
       }
     }
+    return true;
+  }
+
+  // Reads gpsd's lines and delivers the fixes among them until the
+  // connection ends or the job changes.
+  void watch(int fd, const Job& j) {
+    bool nmea = j.nmea && nmea_wanted_;
+    if (!send_watch(fd, nmea))
+      return;
     std::string pending;
     bool told_waiting = false, told_fix = false;
     SkyReports sky;
@@ -200,6 +216,12 @@ class GpsdWorker {
         (void)!::read(wake_fd_, &n, sizeof(n));
         if (!current(j))
           return;
+        if (const bool want = j.nmea && nmea_wanted_; want != nmea) {
+          nmea = want;
+          if (!send_watch(fd, nmea))
+            return;
+          log::i(kTag, "gpsd: NMEA {}", nmea ? "on" : "off");
+        }
       }
       if ((p[0].revents & (POLLIN | POLLERR | POLLHUP)) == 0)
         continue;
@@ -218,7 +240,9 @@ class GpsdWorker {
         int mode = -1;
         std::vector<Satellite> sats;
         std::string_view sentence;
-        if (j.nmea && nmea_from_gpsd_line(line, &sentence)) {
+        // Sentences come only as asked; any that arrive otherwise (just after
+        // the last listener went) are dropped.
+        if (nmea && nmea_from_gpsd_line(line, &sentence)) {
           j.nmea(sentence);
         } else if (fix_from_gpsd_line(line, &fix, &mode)) {
           if (!told_fix) {
@@ -301,6 +325,7 @@ class GpsdWorker {
   LocationSink sink_;
   SatelliteSink satellites_;
   NmeaSink nmea_;
+  std::atomic<bool> nmea_wanted_{false};
   int wake_fd_ = -1;
 };
 
@@ -314,6 +339,9 @@ class GpsdSource final : public LocationSource {
     satellites_ = std::move(sink);
   }
   void set_nmea_sink(NmeaSink sink) override { nmea_ = std::move(sink); }
+  void set_nmea_wanted(bool wanted) override {
+    GpsdWorker::instance().want_nmea(wanted);
+  }
   bool start(LocationSink sink) override {
     started_ = true;
     GpsdWorker::instance().activate(host_, port_, asked_, std::move(sink),

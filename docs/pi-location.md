@@ -110,7 +110,9 @@ last one is removed.
   on, live or replayed, each stamped with the wall-clock time it came, as on a phone. a4l
   passes on only `$` sentences of printable ASCII, 200 characters at most. Like GNSS status,
   a listener hears the receiver only while a location request runs it, and GeoClue2 has no
-  NMEA.
+  NMEA. gpsd is asked for the sentences only while a listener is registered (about 30 lines
+  a second from the Pi 4's u-blox); adding or removing the last one asks again on the open
+  connection.
 - Proximity alerts (`addProximityAlert`, `removeProximityAlert`), as AOSP keeps them: inside
   is within the larger of the radius and the fix's accuracy. Coming inside sends the
   `PendingIntent` with `KEY_PROXIMITY_ENTERING` true; going out sends false, only after an

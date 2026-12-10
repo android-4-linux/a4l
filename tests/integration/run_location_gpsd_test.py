@@ -13,7 +13,10 @@
 #   - report that SKY report's satellites: two placed by PRN only, as an older gpsd sends
 #     them, and one by gnssid and svid;
 #   - ask for NMEA too, and pass on the two NMEA sentences of the second connection, but not
-#     an AIS line or a sentence with a control character in it.
+#     an AIS line or a sentence with a control character in it;
+#   - with ACL_PROBE_NMEA=0, ask with "nmea":false and pass on none; with "later", ask
+#     with "nmea":false, then, after the first fix, ask again with "nmea":true on the
+#     same connection and pass on the sentences that follow.
 # Then, with nothing listening at ACL_GPSD, the probe must say the source is gpsd, report
 # no fix and end; it must not hang or crash.
 #
@@ -97,9 +100,68 @@ class StandIn:
             self.listener.close()
 
 
-def run_probe(probe, port, timeout):
+class NmeaStandIn:
+    """One connection: answers the first ?WATCH with a fix, then waits for the rest
+    (each a line of its own) and sends NMEA and a second fix after the last."""
+
+    def __init__(self, watches):
+        self.want = watches
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(2)
+        self.listener.settimeout(20)
+        self.port = self.listener.getsockname()[1]
+        self.watches = []
+        self.connections = 0
+        self.error = None
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def next_watch(self, conn, buf):
+        while b"\n" not in buf:
+            chunk = conn.recv(256)
+            if not chunk:
+                raise RuntimeError(f"closed before a ?WATCH; got {buf!r}")
+            buf += chunk
+        line, _, rest = buf.partition(b"\n")
+        if not line.startswith(b"?WATCH="):
+            raise RuntimeError(f"not a ?WATCH: {line!r}")
+        self.watches.append(line)
+        return rest
+
+    def run(self):
+        try:
+            conn, _ = self.listener.accept()
+            self.connections += 1
+            self.listener.settimeout(0.5)
+            with conn:
+                conn.settimeout(10)
+                conn.sendall(VERSION)
+                buf = self.next_watch(conn, b"")
+                conn.sendall(DEVICES + WATCHING + FIX_B)
+                for _ in range(self.want - 1):
+                    buf = self.next_watch(conn, buf)
+                conn.sendall(NMEA + FIX_C)
+                self.done.wait(15)
+            try:  # a second connection would be a fault
+                extra, _ = self.listener.accept()
+                self.connections += 1
+                extra.close()
+            except socket.timeout:
+                pass
+        except Exception as e:  # noqa: BLE001 - reported by the test
+            self.error = e
+        finally:
+            self.listener.close()
+
+
+def run_probe(probe, port, timeout, nmea=None, fixes=None):
     env = {"PATH": "/usr/bin:/bin", "ACL_LOCATION": "gpsd", "ACL_GPSD": f"127.0.0.1:{port}"}
-    p = subprocess.run([probe], env=env, capture_output=True, text=True, timeout=timeout)
+    if nmea is not None:
+        env["ACL_PROBE_NMEA"] = nmea
+    cmd = [probe] if fixes is None else [probe, str(fixes), "20"]
+    p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -148,6 +210,38 @@ def main() -> int:
         sys.stderr.write("FAIL: " + "; ".join(problems) + f"\n--- probe ---\n{out}\n")
         return 1
 
+    # NMEA asked for only while wanted: never (ACL_PROBE_NMEA=0), and from the first fix
+    # on (later), which asks again on the open connection. The stand-in sends its NMEA
+    # either way: with 0, a4l must drop sentences it did not ask for.
+    for mode, watches, want_nmea in (
+            ("0", [b'"nmea":false'], []),
+            ("later", [b'"nmea":false', b'"nmea":true'],
+             ["nmea: GPRMC", "nmea: GPGGA", "nmea: 2 sentence(s)"])):
+        stand_in = NmeaStandIn(len(watches))
+        try:
+            rc, out = run_probe(probe, stand_in.port, 40, nmea=mode, fixes=2)
+        except subprocess.TimeoutExpired:
+            sys.stderr.write(f"FAIL: ACL_PROBE_NMEA={mode}: the probe did not end\n")
+            return 1
+        finally:
+            stand_in.done.set()
+        stand_in.thread.join(5)
+        got = [ln for ln in out.splitlines() if ln.startswith("nmea: ")]
+        bad = []
+        if stand_in.error is not None:
+            bad.append(f"stand-in gpsd: {stand_in.error}")
+        if len(stand_in.watches) != len(watches) or not all(
+                w in got_w for w, got_w in zip(watches, stand_in.watches)):
+            bad.append(f"?WATCH sent {stand_in.watches}, not {watches}")
+        if stand_in.connections != 1:
+            bad.append(f"{stand_in.connections} connections, not 1")
+        if got != want_nmea:
+            bad.append(f"the NMEA passed on is {got}, not {want_nmea}")
+        if bad:
+            sys.stderr.write(f"FAIL: ACL_PROBE_NMEA={mode}: " + "; ".join(bad)
+                             + f"\n--- probe ---\n{out}\n")
+            return 1
+
     # Nothing listening where ACL_GPSD points: no fix, and the probe ends.
     free = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     free.bind(("127.0.0.1", 0))
@@ -164,7 +258,8 @@ def main() -> int:
         return 1
 
     sys.stdout.write("OK: three fixes from a stand-in gpsd, one split across packets and two "
-                     "after it dropped the connection, with its NMEA; no gpsd is no fix\n")
+                     "after it dropped the connection, with its NMEA; NMEA asked for only while "
+                     "wanted; no gpsd is no fix\n")
     return 0
 
 

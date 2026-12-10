@@ -420,8 +420,23 @@ void LocationHub::set_nmea_listener(NmeaSink listener) {
   nmea_listener_ = std::move(listener);
 }
 
+void LocationHub::set_nmea_wanted(bool wanted) {
+  // life_ keeps start() and stop() from replacing the source meanwhile.
+  const std::lock_guard<std::mutex> life(life_);
+  LocationSource* src = nullptr;
+  {
+    std::lock_guard<std::mutex> lk(m_);
+    nmea_wanted_ = wanted;
+    if (started_)
+      src = source_.get();
+  }
+  if (src != nullptr)
+    src->set_nmea_wanted(wanted);
+}
+
 bool LocationHub::start() {
   const std::lock_guard<std::mutex> life(life_);
+  bool nmea_wanted = false;
   {
     std::lock_guard<std::mutex> lk(m_);
     if (started_)
@@ -433,12 +448,14 @@ bool LocationHub::start() {
     if (source_ == nullptr || source_used_)
       source_ = make_location_source();
     source_used_ = true;
+    nmea_wanted = nmea_wanted_;
   }
   // start() the source outside the lock (it may block on D-Bus / call the sink
   // re-entrantly).
   source_->set_satellite_sink(
       [this](const std::vector<Satellite>& s) { on_satellites(s); });
   source_->set_nmea_sink([this](std::string_view s) { on_nmea(s); });
+  source_->set_nmea_wanted(nmea_wanted);
   const bool ok = source_->start([this](const LocationFix& f) { on_fix(f); });
   log::i(kTag, "location hub started (source={}, delivering={})",
          source_->name(), ok);

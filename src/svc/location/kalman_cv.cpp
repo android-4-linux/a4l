@@ -253,6 +253,9 @@ class FilteredSource final : public LocationSource {
   void set_nmea_sink(NmeaSink sink) override {
     inner_->set_nmea_sink(std::move(sink));
   }
+  void set_nmea_wanted(bool wanted) override {
+    inner_->set_nmea_wanted(wanted);
+  }
   bool start(LocationSink sink) override {
     {
       const std::lock_guard<std::mutex> lk(m_);
