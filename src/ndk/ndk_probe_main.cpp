@@ -600,11 +600,77 @@ class EarlyThread {
   std::thread th_;  // last: it runs as soon as it is made
 };
 
+// Off-main mode: start bionic on a thread that is not the process's first, as
+// an app does when its first native library loads off the main thread (Qt's
+// qtMainLoopThread), and ask bionic, on that thread, who it is and where its
+// stack is. bionic took the thread it started on for the main thread: gettid()
+// was the pid, and pthread_getattr_np gave the process's [stack], not the
+// thread's. The caller then joins the thread, which only returns if glibc
+// still hears of its exit.
+int run_offmain(const acl::ndk::BionicConfig& cfg) {
+  acl::ndk::BionicRuntime* rt = nullptr;
+  std::string err;
+  rt = acl::ndk::BionicRuntime::instance(cfg, &err);
+  if (rt == nullptr) {
+    std::fprintf(stderr, "bootstrap failed: %s\n", err.c_str());
+    return 1;
+  }
+  void* libc = rt->load((cfg.sysroot + "/libc.so").c_str(), &err);
+  auto* b_gettid = reinterpret_cast<pid_t (*)()>(
+      libc ? rt->symbol(libc, "gettid") : nullptr);
+  auto* b_self = reinterpret_cast<void* (*)()>(
+      libc ? rt->symbol(libc, "pthread_self") : nullptr);
+  auto* b_getattr = reinterpret_cast<int (*)(void*, void*)>(
+      libc ? rt->symbol(libc, "pthread_getattr_np") : nullptr);
+  auto* b_getstack = reinterpret_cast<int (*)(const void*, void**, size_t*)>(
+      libc ? rt->symbol(libc, "pthread_attr_getstack") : nullptr);
+  if (!b_gettid || !b_self || !b_getattr || !b_getstack) {
+    std::fprintf(stderr, "bionic libc functions not found: %s\n", err.c_str());
+    return 1;
+  }
+  alignas(16) unsigned char attr[128] = {};  // bionic's pthread_attr_t is 56
+  void* base = nullptr;
+  std::size_t size = 0;
+  pid_t btid = 0;
+  int rc = -1;
+  {
+    const acl::ndk::BionicRuntime::RunScope scope(*rt);
+    btid = b_gettid();
+    rc = b_getattr(b_self(), attr);
+    if (rc == 0)
+      rc = b_getstack(attr, &base, &size);
+  }
+  const auto tid = static_cast<pid_t>(::syscall(SYS_gettid));
+  const auto here = reinterpret_cast<std::uintptr_t>(&attr);
+  const auto lo = reinterpret_cast<std::uintptr_t>(base);
+  const bool tid_ok = btid == tid && tid != ::getpid();
+  const bool stack_ok = rc == 0 && lo <= here && here < lo + size;
+  std::printf(
+      "acl-ndk-probe: off-main bootstrap: bionic gettid %d, kernel %d, "
+      "pid %d %s\n",
+      btid, tid, ::getpid(), tid_ok ? "(PASS)" : "(FAIL)");
+  std::printf(
+      "acl-ndk-probe: off-main bootstrap: bionic stack %#zx+%zu KiB "
+      "%s this frame %#zx %s\n",
+      static_cast<std::size_t>(lo), size >> 10,
+      stack_ok ? "holds" : "does not hold", static_cast<std::size_t>(here),
+      stack_ok ? "(PASS)" : "(FAIL)");
+  return tid_ok && stack_ok ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string(argv[1]) == "--offmain") {
+    const acl::ndk::BionicConfig cfg = acl::ndk::BionicConfig::from_env();
+    int rc = 1;
+    std::thread t([&] { rc = run_offmain(cfg); });
+    t.join();  // hangs if the thread's exit never reached glibc
+    std::printf("acl-ndk-probe: off-main bootstrap: thread joined\n");
+    return rc;
+  }
   if (argc != 3) {
     std::fprintf(
         stderr,
-        "usage: %s <abs-path-to.so> "
+        "usage: %s --offmain | <abs-path-to.so> "
         "<symbol>|--boundary|--jni|--realvm|--thread|--looper|--mediaformat|"
         "--load|--glforward|--glhost\n",
         argv[0]);
