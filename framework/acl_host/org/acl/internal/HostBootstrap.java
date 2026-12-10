@@ -3129,18 +3129,18 @@ public final class HostBootstrap {
     // The handler such an intent resolves to. There is no browser Activity in the process: the
     // start goes to the host's handler for the URI (NoopInstrumentation), and this entry is
     // what tells an app that asks first that there is one.
+    static final String WEB_LINK_PACKAGE = "org.acl.browser";
+
     static android.content.pm.ResolveInfo webLinkResolveInfo() {
         android.content.pm.ResolveInfo ri = new android.content.pm.ResolveInfo();
         android.content.pm.ActivityInfo ai = new android.content.pm.ActivityInfo();
-        ai.packageName = "org.acl.browser";
-        ai.name = "org.acl.browser.ViewActivity";
+        ai.packageName = WEB_LINK_PACKAGE;
+        ai.name = WEB_LINK_PACKAGE + ".ViewActivity";
         ai.exported = true;
         ai.enabled = true;
-        android.content.pm.ApplicationInfo app = new android.content.pm.ApplicationInfo();
-        app.packageName = "org.acl.browser";
-        ai.applicationInfo = app;
+        ai.applicationInfo = webLinkApplicationInfo();
         ri.activityInfo = ai;
-        ri.resolvePackageName = "org.acl.browser";
+        ri.resolvePackageName = WEB_LINK_PACKAGE;
         // The filter a browser declares, which Android hands back for GET_RESOLVED_FILTER.
         // AppAuth (Nest's sign-in) asks with that flag and reads the filter of each answer to
         // tell a full browser from an app that opens only some links; a null one was an NPE in
@@ -3153,6 +3153,37 @@ public final class HostBootstrap {
         f.addDataScheme("https");
         ri.filter = f;
         return ri;
+    }
+
+    private static android.content.pm.ApplicationInfo webLinkApplicationInfo() {
+        final android.content.pm.ApplicationInfo app = new android.content.pm.ApplicationInfo();
+        app.packageName = WEB_LINK_PACKAGE;
+        app.enabled = true;
+        return app;
+    }
+
+    // The package of that handler, for an app that looks up each browser it is offered.
+    // AppAuth (Nest's Google sign-in) asks for every answer's package with its signatures,
+    // to tell browsers apart by who signed them, and drops one whose package is not found:
+    // left out, a4l's handler was dropped and Nest said no app could open the link. The
+    // certificate is a fixed placeholder: no APK stands behind the handler, and an app that
+    // keeps a list of known browsers by certificate does not find it there.
+    private static final byte[] WEB_LINK_CERT =
+            "a4l web link handler".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
+    static android.content.pm.PackageInfo webLinkPackageInfo(int flags) {
+        final android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
+        pi.packageName = WEB_LINK_PACKAGE;
+        pi.versionName = "1.0";
+        pi.setLongVersionCode(1L);
+        pi.applicationInfo = webLinkApplicationInfo();
+        // GET_SIGNATURES only, which is what AppAuth asks for: the placeholder is not a
+        // certificate, and SigningInfo (GET_SIGNING_CERTIFICATES) parses each one as X.509.
+        if ((flags & android.content.pm.PackageManager.GET_SIGNATURES) != 0) {
+            pi.signatures = new android.content.pm.Signature[] {
+                    new android.content.pm.Signature(WEB_LINK_CERT)};
+        }
+        return pi;
     }
 
     static final class AppPackageManager extends StubPackageManager {
@@ -3326,6 +3357,7 @@ public final class HostBootstrap {
         @Override public android.content.pm.PackageInfo getPackageInfo(String p, int flags)
                 throws android.content.pm.PackageManager.NameNotFoundException {
             if (p != null && p.equals(pkg)) return signed(ownPackageInfo(), flags);
+            if (WEB_LINK_PACKAGE.equals(p)) return webLinkPackageInfo(flags);
             // The vendored WebView package (chromium queries it during provider init).
             if (sWebViewPackageInfo != null && "com.android.webview".equals(p)) return sWebViewPackageInfo;
             throw new android.content.pm.PackageManager.NameNotFoundException(p);

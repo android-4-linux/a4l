@@ -6,7 +6,8 @@
 # $java.io.tmpdir/acl-prefs-<pkg>, in the app's cache, with one cache per context, so an
 # Activity and the Application could hold two stores for one file. It had no
 # deleteSharedPreferences, which Nest calls in Application.onCreate, and it answered a web link
-# with no IntentFilter, which AppAuth reads. The harness puts a store where a4l used to keep
+# with no IntentFilter, which AppAuth reads, and with a package it then could not look up, so
+# AppAuth dropped it. The harness puts a store where a4l used to keep
 # them; the fixture checks it was moved, and checks the rest (see the fixture).
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node and a Wayland
@@ -24,7 +25,8 @@ import tempfile
 from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
-SAMPLES = ("moved", "shared", "written", "deleted", "separator", "browser")
+SAMPLES = ("moved", "shared", "written", "deleted", "separator", "browser",
+           "browserpkg")
 PKG = "com.acl.prefs"
 STORE = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
@@ -125,7 +127,7 @@ def main() -> int:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n")
             return 1
         sys.stdout.write("OK: stores in shared_prefs, one per file, moved from the old place, "
-                         "deleted; a web link resolves to a browser's filter\n")
+                         "deleted; a web link resolves to a browser's filter and package\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

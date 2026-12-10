@@ -12,6 +12,8 @@
 //   deleted    deleteSharedPreferences removes the file and the store starts empty
 //   separator  a name with a '/' is refused
 //   browser    a web link resolves with the filter of a full browser (AppAuth's check)
+//   browserpkg the package of that browser is found, with a signature (AppAuth drops a
+//              browser whose package lookup fails)
 package com.acl.prefs;
 
 import android.app.Activity;
@@ -19,6 +21,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
@@ -84,5 +87,18 @@ public class Main extends Activity {
                           && fl.hasCategory(Intent.CATEGORY_BROWSABLE)
                           && fl.hasDataScheme("http") && fl.hasDataScheme("https")
                           ? null : l.isEmpty() ? "no answer" : "filter " + fl);
+        String pkgFailure = l.isEmpty() ? "no answer" : null;
+        if (pkgFailure == null) {
+            try {
+                final PackageInfo pi = getPackageManager().getPackageInfo(
+                        l.get(0).activityInfo.packageName, PackageManager.GET_SIGNATURES);
+                if (pi.signatures == null || pi.signatures.length == 0) {
+                    pkgFailure = "no signatures";
+                }
+            } catch (PackageManager.NameNotFoundException e) {
+                pkgFailure = "not found: " + e.getMessage();
+            }
+        }
+        report("browserpkg", pkgFailure);
     }
 }
