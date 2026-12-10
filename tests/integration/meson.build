@@ -1062,6 +1062,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # An app's SharedPreferences (where they are kept, one store per file, delete) and the
+    # browser a4l reports for a web link. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'app-prefs',
+      py3,
+      args : [files('run_app_prefs_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # tools/run-apk.sh on an APKPure .xapk, whose base is named after the package and whose
     # splits manifest.json lists. Needs host ART; SKIPs otherwise, which includes CI.
     test(

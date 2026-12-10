@@ -2441,32 +2441,92 @@ public final class HostBootstrap {
             AppServices.unbind(conn);
         }
 
-        // File-backed SharedPreferences (real android.app.SharedPreferencesImpl over a temp
-        // dir) — apps read/write prefs in Application.onCreate. No app data dir yet, so a temp.
-        private final java.util.Map<String, android.content.SharedPreferences> prefs =
-                new java.util.HashMap<>();
-        private java.io.File prefsDir;
+        // File-backed SharedPreferences: the real android.app.SharedPreferencesImpl, over
+        // <data dir>/shared_prefs as on Android. One store per file for the whole process, as
+        // ContextImpl keeps them: the Application and each Activity have AppContexts of their
+        // own, and a store each would not see the others' writes.
+        private static final java.util.Map<java.io.File, android.content.SharedPreferences>
+                sPrefs = new java.util.HashMap<>();
+        // Packages whose stores have been looked for where a4l used to keep them.
+        private static final java.util.Set<String> sPrefsMoved = new java.util.HashSet<>();
+
+        // Under sPrefs. a4l kept stores in $java.io.tmpdir/acl-prefs-<pkg>: the app's cache
+        // root, which a cleaner may empty (with /tmp where java.io.tmpdir is left unset). Move
+        // those still there into shared_prefs once, leaving any file that is already in
+        // shared_prefs as it is.
+        private void movePrefsFromTmp(java.io.File dir) {
+            if (!sPrefsMoved.add(pkg)) return;
+            final java.io.File old = new java.io.File(System.getProperty("java.io.tmpdir", "/tmp"),
+                                                      "acl-prefs-" + pkg);
+            final java.io.File[] files = old.listFiles();
+            if (files == null) return;
+            for (java.io.File f : files) {
+                final String n = f.getName();
+                if (!f.isFile() || !(n.endsWith(".xml") || n.endsWith(".xml.bak"))) continue;
+                final java.io.File to = new java.io.File(dir, n);
+                if (to.exists()) continue;
+                try {
+                    java.nio.file.Files.move(f.toPath(), to.toPath());
+                } catch (java.io.IOException | RuntimeException e) {
+                    System.err.println("acl HostBootstrap: preferences " + n + " not moved from "
+                                       + old + ": " + e);
+                }
+            }
+            old.delete();  // only if it is now empty
+        }
+        // Under sPrefs. The directory stores are kept in.
+        private java.io.File prefsDir() {
+            final java.io.File dir = ensure(new java.io.File(dataRoot(), "shared_prefs"));
+            movePrefsFromTmp(dir);
+            return dir;
+        }
+        // Under sPrefs. A store's file; a name with a path separator is refused, as Android's.
+        private java.io.File prefsFile(String name) {
+            if (name != null && name.indexOf(java.io.File.separatorChar) >= 0) {
+                throw new IllegalArgumentException(
+                        "File " + name + " contains a path separator");
+            }
+            return new java.io.File(prefsDir(), name + ".xml");
+        }
+        @Override public java.io.File getSharedPreferencesPath(String name) {
+            synchronized (sPrefs) {
+                return prefsFile(name);
+            }
+        }
         @Override public android.content.SharedPreferences getSharedPreferences(String name,
                 int mode) {
-            android.content.SharedPreferences sp = prefs.get(name);
-            if (sp != null) return sp;
-            try {
-                if (prefsDir == null) {
-                    prefsDir = new java.io.File(System.getProperty("java.io.tmpdir"),
-                                                "acl-prefs-" + pkg);
-                    prefsDir.mkdirs();
+            return getSharedPreferences(getSharedPreferencesPath(name), mode);
+        }
+        @Override public android.content.SharedPreferences getSharedPreferences(java.io.File file,
+                int mode) {
+            synchronized (sPrefs) {
+                android.content.SharedPreferences sp = sPrefs.get(file);
+                if (sp != null) return sp;
+                try {
+                    java.lang.reflect.Constructor<?> ctor =
+                            Class.forName("android.app.SharedPreferencesImpl")
+                                    .getDeclaredConstructor(java.io.File.class, int.class);
+                    ctor.setAccessible(true);
+                    sp = (android.content.SharedPreferences) ctor.newInstance(file, mode);
+                    sPrefs.put(file, sp);
+                } catch (Throwable t) {
+                    System.err.println("acl HostBootstrap: getSharedPreferences failed: " + t);
                 }
-                java.io.File f = new java.io.File(prefsDir, name + ".xml");
-                java.lang.reflect.Constructor<?> ctor =
-                        Class.forName("android.app.SharedPreferencesImpl")
-                                .getDeclaredConstructor(java.io.File.class, int.class);
-                ctor.setAccessible(true);
-                sp = (android.content.SharedPreferences) ctor.newInstance(f, mode);
-                prefs.put(name, sp);
-            } catch (Throwable t) {
-                System.err.println("acl HostBootstrap: getSharedPreferences failed: " + t);
+                return sp;
             }
-            return sp;
+        }
+        // As Android's: forget the store and remove its file and the backup SharedPreferencesImpl
+        // keeps while writing; true if neither is left. Nest's sign-in store calls this from
+        // Application.onCreate, and the default would have called it on the null base.
+        @Override public boolean deleteSharedPreferences(String name) {
+            synchronized (sPrefs) {
+                final java.io.File f = prefsFile(name);
+                final java.io.File bak = new java.io.File(f.getPath() + ".bak");
+                sPrefs.remove(f);
+                f.delete();
+                bak.delete();
+                return !f.exists() && !bak.exists();
+            }
         }
         // ── App storage, mapped onto the XDG Base Directory spec ─────────────────────────
         // Android's per-app sandbox (/data/data/<pkg>/{files,databases,cache,app_*}) has no
@@ -3081,6 +3141,17 @@ public final class HostBootstrap {
         ai.applicationInfo = app;
         ri.activityInfo = ai;
         ri.resolvePackageName = "org.acl.browser";
+        // The filter a browser declares, which Android hands back for GET_RESOLVED_FILTER.
+        // AppAuth (Nest's sign-in) asks with that flag and reads the filter of each answer to
+        // tell a full browser from an app that opens only some links; a null one was an NPE in
+        // Application.onCreate.
+        final android.content.IntentFilter f =
+                new android.content.IntentFilter(android.content.Intent.ACTION_VIEW);
+        f.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+        f.addCategory(android.content.Intent.CATEGORY_BROWSABLE);
+        f.addDataScheme("http");
+        f.addDataScheme("https");
+        ri.filter = f;
         return ri;
     }
 
