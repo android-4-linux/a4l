@@ -443,11 +443,13 @@ public final class AclLocationManager {
         }
     }
 
-    // A fence and whether the last fix was inside it, as AOSP's GeofenceManager keeps them.
+    // A fence and whether the last fix was inside it, as AOSP's GeofenceManager keeps them,
+    // and that fix's time, so an older fix checked late cannot undo a newer one.
     private static final class Fence {
         static final int UNKNOWN = 0, INSIDE = 1, OUTSIDE = 2;
         final Geofence geofence;
         int state = UNKNOWN;
+        long fixNanos = Long.MIN_VALUE;
 
         Fence(Geofence g) {
             geofence = g;
@@ -457,13 +459,22 @@ public final class AclLocationManager {
     // AOSP's rule: inside is within the larger of the radius and the fix's accuracy. Coming
     // inside sends KEY_PROXIMITY_ENTERING true; going outside sends false, only after an
     // enter. An expired fence, or one whose PendingIntent is cancelled, is removed.
+    //
+    // Two threads can check one fence at once: the app's, registering it against the last
+    // fix, and the source's, with a new fix. A fix no newer than the fence's last is skipped,
+    // and the intent is sent under the fence's lock, so the app hears the changes in the
+    // order they happened. AOSP gets the same order by checking fences on one thread.
+    // stopIfIdle only queues work on the timer thread, so it is safe under the lock.
     private static void checkFence(PendingIntent pi, Fence f, Location loc) {
-        Boolean entering = null;
         synchronized (f) {
             if (f.geofence.isExpired()) {
                 if (sFences.remove(pi, f)) stopIfIdle();
                 return;
             }
+            long nanos = loc.getElapsedRealtimeNanos();
+            if (nanos <= f.fixNanos) return;
+            f.fixNanos = nanos;
+            Boolean entering = null;
             float[] d = new float[1];
             Location.distanceBetween(f.geofence.getLatitude(), f.geofence.getLongitude(),
                     loc.getLatitude(), loc.getLongitude(), d);
@@ -475,10 +486,10 @@ public final class AclLocationManager {
                 f.state = Fence.OUTSIDE;
                 if (old == Fence.INSIDE) entering = Boolean.FALSE;
             }
-        }
-        if (entering != null && !sendIntent(pi, new Intent()
-                .putExtra(LocationManager.KEY_PROXIMITY_ENTERING, entering.booleanValue()))) {
-            if (sFences.remove(pi, f)) stopIfIdle();
+            if (entering != null && !sendIntent(pi, new Intent()
+                    .putExtra(LocationManager.KEY_PROXIMITY_ENTERING, entering.booleanValue()))) {
+                if (sFences.remove(pi, f)) stopIfIdle();
+            }
         }
     }
 
