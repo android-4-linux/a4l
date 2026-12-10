@@ -50,6 +50,7 @@ void nStop(JNIEnv*, jclass) {
 // registerGnssNmeaCallback / unregisterGnssNmeaCallback: whether any are left.
 void nWantNmea(JNIEnv*, jclass, jboolean want) {
   g_want_nmea = want == JNI_TRUE;
+  LocationHub::instance().set_nmea_wanted(want == JNI_TRUE);
 }
 
 // Hub listener (runs on the source's D-Bus loop thread): push one fix up to

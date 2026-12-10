@@ -77,6 +77,9 @@ class LocationSource {
   // Where the receiver's NMEA sentences go, likewise (gpsd, and a replay of a
   // capture that has them).
   virtual void set_nmea_sink(NmeaSink) {}
+  // Whether an app listens for NMEA. A source that has to ask for the
+  // sentences (gpsd) asks only while one does. Any time, from any thread.
+  virtual void set_nmea_wanted(bool) {}
 };
 
 // Pick the source: an ACL_LOCATION_LATLON override (synthetic, for tests)
@@ -103,6 +106,9 @@ class LocationHub {
   void set_listener(LocationSink listener);
   void set_satellite_listener(SatelliteSink listener);
   void set_nmea_listener(NmeaSink listener);
+  // Whether an app listens for NMEA; passed on to the source, now and at each
+  // start().
+  void set_nmea_wanted(bool wanted);
 
   // Most recent fix, if any (for getLastKnownLocation). Returns false when none
   // seen yet.
@@ -131,6 +137,7 @@ class LocationHub {
   LocationSink listener_;
   SatelliteSink satellite_listener_;
   NmeaSink nmea_listener_;
+  bool nmea_wanted_ = false;
   LocationFix last_;
   bool have_last_ = false;
   bool started_ = false;

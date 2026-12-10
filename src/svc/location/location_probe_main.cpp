@@ -18,7 +18,9 @@
 // fixes as they arrive. The source is what ACL_LOCATION picks (see
 // location.h), or a fixed point via ACL_LOCATION_LATLON="lat,lon[,accM]".
 // Exits after `fixes` fixes (3) or `seconds` seconds (10), and says when the
-// last fix came, from the start.
+// last fix came, from the start. ACL_PROBE_NMEA says whether it asks for the
+// receiver's NMEA sentences: "1" (the default) from the start, "0" never,
+// "later" from the first fix on.
 int main(int argc, char** argv) {
   using namespace acl::svc::location;
   using Clock = std::chrono::steady_clock;
@@ -81,14 +83,24 @@ int main(int argc, char** argv) {
     std::fflush(stdout);
   });
 
+  const char* nmea_env = std::getenv("ACL_PROBE_NMEA");
+  const std::string nmea_mode = nmea_env != nullptr ? nmea_env : "1";
+  LocationHub::instance().set_nmea_wanted(nmea_mode == "1");
+
   const bool delivering = LocationHub::instance().start();
   std::printf("source=%s available=%d delivering=%d\n",
               LocationHub::instance().source_name(),
               LocationHub::instance().available(), delivering);
   std::fflush(stdout);
 
-  for (int i = 0; i < seconds * 10 && count.load() < want; ++i)
+  bool asked_later = false;
+  for (int i = 0; i < seconds * 10 && count.load() < want; ++i) {
+    if (nmea_mode == "later" && !asked_later && count.load() > 0) {
+      asked_later = true;
+      LocationHub::instance().set_nmea_wanted(true);
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
 
   LocationHub::instance().stop();
   if (nmea_count.load() > 0)
