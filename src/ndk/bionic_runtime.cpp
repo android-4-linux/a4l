@@ -60,11 +60,11 @@
 #include <algorithm>
 #include <cstdio>
 #endif
+#include <sys/prctl.h>
 #if defined(__x86_64__)
 #include <asm/prctl.h>
 #endif
 #if defined(__aarch64__)
-#include <sys/prctl.h>
 #ifndef PR_SET_TAGGED_ADDR_CTRL
 #define PR_SET_TAGGED_ADDR_CTRL 55
 #endif
@@ -3672,6 +3672,57 @@ void set_bionic_env(const char* name, const char* value, bool overwrite) {
   g_env_pending.push_back(std::move(c));
 }
 
+#if (defined(__x86_64__) || defined(__aarch64__)) && \
+    ACL_BIONIC_OFFSETS_AVAILABLE
+namespace {
+// Give a bionic pthread_internal_t the stack the calling thread is really on,
+// the glibc thread's, so bionic's unwinder and pthread_getattr_np see it
+// rather than a stack bionic never allocated.
+void describe_glibc_stack(char* thr) {
+  void* stack_base = nullptr;
+  std::size_t stack_size = 0;
+  pthread_attr_t gattr;
+  if (::pthread_getattr_np(::pthread_self(), &gattr) == 0) {
+    ::pthread_attr_getstack(&gattr, &stack_base, &stack_size);
+    ::pthread_attr_destroy(&gattr);
+  }
+  if (stack_base == nullptr)
+    return;
+  *reinterpret_cast<void**>(thr + ACL_BIONIC_OFF_PTHREAD_ATTR +
+                            ACL_BIONIC_OFF_ATTR_STACK_BASE) = stack_base;
+  *reinterpret_cast<std::size_t*>(thr + ACL_BIONIC_OFF_PTHREAD_ATTR +
+                                  ACL_BIONIC_OFF_ATTR_STACK_SIZE) = stack_size;
+  *reinterpret_cast<std::uintptr_t*>(thr + ACL_BIONIC_OFF_PTHREAD_STACK_TOP) =
+      reinterpret_cast<std::uintptr_t>(stack_base) + stack_size;
+}
+
+// The linker's start-up makes the thread it runs on bionic's main thread:
+// __libc_init_main_thread_early records its tid as getpid(), and _late points
+// the kernel's clear-on-exit tid address at that record. a4l starts bionic on
+// whichever thread loads the first native library, which for a Qt app is
+// qtMainLoopThread. Taken for the main thread, it was given the process's
+// [stack] and RLIMIT_STACK by pthread_getattr_np, a stack it is not on, and
+// Qt's JavaScript engine, which sets its limit from that, threw "Maximum call
+// stack size exceeded" from bindings that do not recurse. So, on a thread that
+// is not the process's first: its own tid and its own stack, and the glibc
+// tid address (saved before the bootstrap) back, so glibc still sees the
+// thread exit.
+void correct_bootstrap_thread(char* thr, int* glibc_tid_address) {
+  const auto tid = static_cast<pid_t>(::syscall(SYS_gettid));
+  if (glibc_tid_address != nullptr)
+    ::syscall(SYS_set_tid_address, glibc_tid_address);
+  if (thr == nullptr || tid == ::getpid())
+    return;  // the real main thread: bionic's view of it is right
+  *reinterpret_cast<pid_t*>(thr + ACL_BIONIC_OFF_PTHREAD_TID) = tid;
+  describe_glibc_stack(thr);
+  log::i(kTag,
+         "bionic bootstrapped on thread {} (not the main thread): gave it its "
+         "own tid and stack",
+         tid);
+}
+}  // namespace
+#endif
+
 BionicRuntime* BionicRuntime::instance(const BionicConfig& cfg,
                                        std::string* error) {
   if (g_rt)
@@ -3692,6 +3743,12 @@ BionicRuntime* BionicRuntime::instance(const BionicConfig& cfg,
                                 // before bootstrap
   std::uintptr_t fs = 0;
   void *dlo = nullptr, *dls = nullptr, *dle = nullptr, *sg = nullptr;
+  // The bootstrap repoints this thread's clear-on-exit tid address (see
+  // correct_bootstrap_thread); keep glibc's to put back. Null if the kernel
+  // will not say (PR_GET_TID_ADDRESS needs CONFIG_CHECKPOINT_RESTORE).
+  int* glibc_tid_address = nullptr;
+  if (::prctl(PR_GET_TID_ADDRESS, &glibc_tid_address, 0, 0, 0) != 0)
+    glibc_tid_address = nullptr;
   if (!BionicRuntime_bootstrap(cfg, &fs, &dlo, &dls, &dle, &sg)) {
     if (error)
       *error = "bionic loader: linker bootstrap failed (see log)";
@@ -3711,6 +3768,13 @@ BionicRuntime* BionicRuntime::instance(const BionicConfig& cfg,
   register_fs_pair(
       fs,
       rt.glibc_fs_);  // so this thread's up-calls find their way back to glibc
+#if ACL_BIONIC_OFFSETS_AVAILABLE
+  correct_bootstrap_thread(static_cast<char*>(rt.bootstrap_thread_struct()),
+                           glibc_tid_address);
+#else
+  if (glibc_tid_address != nullptr)
+    ::syscall(SYS_set_tid_address, glibc_tid_address);
+#endif
 #endif
   // bionic's thread list calls (see g_bionic_thread_add): libc's load base from
   // an exported function's address, and the two local symbols from its table.
@@ -3937,25 +4001,8 @@ std::uintptr_t BionicRuntime::attach_current_thread(std::string* error) {
       static_cast<pid_t>(::syscall(SYS_gettid));
   *reinterpret_cast<void**>(thr + ACL_BIONIC_OFF_PTHREAD_BIONIC_TLS) =
       blk + off_tls;
-  // Describe the stack this code is REALLY on — the glibc thread's — so
-  // bionic's unwinder and pthread_getattr_np see the truth rather than a stack
-  // a4l never allocated.
-  void* stack_base = nullptr;
-  std::size_t stack_size = 0;
-  pthread_attr_t gattr;
-  if (::pthread_getattr_np(::pthread_self(), &gattr) == 0) {
-    ::pthread_attr_getstack(&gattr, &stack_base, &stack_size);
-    ::pthread_attr_destroy(&gattr);
-  }
-  if (stack_base != nullptr) {
-    *reinterpret_cast<void**>(thr + ACL_BIONIC_OFF_PTHREAD_ATTR +
-                              ACL_BIONIC_OFF_ATTR_STACK_BASE) = stack_base;
-    *reinterpret_cast<std::size_t*>(thr + ACL_BIONIC_OFF_PTHREAD_ATTR +
-                                    ACL_BIONIC_OFF_ATTR_STACK_SIZE) =
-        stack_size;
-    *reinterpret_cast<std::uintptr_t*>(thr + ACL_BIONIC_OFF_PTHREAD_STACK_TOP) =
-        reinterpret_cast<std::uintptr_t>(stack_base) + stack_size;
-  }
+  // Describe the stack this code is REALLY on.
+  describe_glibc_stack(thr);
 
   // 5. The TCB slots, indexed from the thread pointer. The first slot's index,
   //    MIN_TLS_SLOT, is 0 on x86_64, where the thread pointer is the TCB, and
