@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l test fixture; Android SDK docs (android.os.Binder, IBinder, Parcel,
+// ParcelFileDescriptor). android.os.ServiceManager is reached by reflection, as it is hidden.
+// No GPL-3.0 sources.
+//
+// Binder between two a4l processes (#155). The harness runs this app twice, joined by a
+// socket: A4L_BINDER_ROLE=server publishes a service, =client calls it. The client logs
+// "BLINK: <name> ok" or "BLINK: <name> FAIL <why>" for each check, then "BLINK: done".
+//   lookup     the server's service is found by name
+//   descriptor its interface descriptor comes across
+//   echo       bytes go there and back
+//   nested     the server calls back into the client during the client's call, and the
+//              callback runs on the client's calling thread
+//   fd         a pipe's read end goes to the server, which reads it
+//   back       a binder of the client's, sent and returned, is the client's own object
+//   object     a binder the server makes and returns can be called
+//   exception  an exception thrown in the server is thrown in the client
+//   unknown    a code the server does not take makes transact return false
+//   oneway     fifty oneway calls all run, in the order sent
+//   big        a payload larger than one datagram
+//   death      the server ends: the death recipient runs, and a call then throws
+//              DeadObjectException
+// It also logs "BLINK: rtt median <us> p99 <us>" for 2000 calls of 64 bytes.
+package com.acl.blink;
+
+import android.app.Activity;
+import android.os.Binder;
+import android.os.Bundle;
+import android.os.DeadObjectException;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.ParcelFileDescriptor;
+import android.os.Process;
+import android.os.RemoteException;
+import android.util.Log;
+
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+public class Main extends Activity {
+    static final String NAME = "com.acl.blink.echo";
+    static final String DESCRIPTOR = "com.acl.blink.IEcho";
+    static final int ECHO = 1, CALLBACK = 2, FD = 3, ONEWAY = 4, ORDER = 5, BACK = 6,
+            OBJECT = 7, THROW = 8, EXIT = 9, UNKNOWN = 500;
+
+    private static void report(String name, String failure) {
+        Log.i("acl", "BLINK: " + name + (failure == null ? " ok" : " FAIL " + failure));
+    }
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        String role = System.getenv("A4L_BINDER_ROLE");
+        try {
+            if ("server".equals(role)) {
+                serve();
+            } else {
+                Thread t = new Thread(() -> {
+                    try {
+                        check();
+                    } catch (Throwable e) {
+                        report("all", String.valueOf(e));
+                    }
+                    Log.i("acl", "BLINK: done");
+                    runOnUiThread(this::finish);
+                }, "blink-client");
+                t.start();
+            }
+        } catch (Throwable e) {
+            Log.i("acl", "BLINK: server FAIL " + e);
+        }
+    }
+
+    // ── Server ─────────────────────────────────────────────────────────────────────────────
+
+    static final class Echo extends Binder {
+        final List<Integer> order = new ArrayList<>();
+
+        Echo() {
+            attachInterface(null, DESCRIPTOR);
+        }
+
+        @Override
+        protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
+                throws RemoteException {
+            switch (code) {
+                case ECHO:
+                    reply.writeByteArray(data.createByteArray());
+                    return true;
+                case CALLBACK: {
+                    IBinder cb = data.readStrongBinder();
+                    int x = data.readInt();
+                    Parcel d = Parcel.obtain();
+                    Parcel r = Parcel.obtain();
+                    try {
+                        d.writeInt(x);
+                        cb.transact(1, d, r, 0);
+                        reply.writeInt(r.readInt() + 1);
+                    } finally {
+                        d.recycle();
+                        r.recycle();
+                    }
+                    return true;
+                }
+                case FD: {
+                    ParcelFileDescriptor pfd = data.readFileDescriptor();
+                    StringBuilder sb = new StringBuilder();
+                    try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor())) {
+                        byte[] buf = new byte[256];
+                        int n;
+                        while ((n = in.read(buf)) > 0) sb.append(new String(buf, 0, n));
+                        pfd.close();
+                    } catch (IOException e) {
+                        sb.append("io: ").append(e);
+                    }
+                    reply.writeString(sb.toString());
+                    return true;
+                }
+                case ONEWAY:
+                    synchronized (order) {
+                        order.add(data.readInt());
+                    }
+                    return true;
+                case ORDER:
+                    synchronized (order) {
+                        int[] a = new int[order.size()];
+                        for (int i = 0; i < a.length; i++) a[i] = order.get(i);
+                        reply.writeIntArray(a);
+                    }
+                    return true;
+                case BACK:
+                    reply.writeStrongBinder(data.readStrongBinder());
+                    return true;
+                case OBJECT:
+                    reply.writeStrongBinder(new Binder() {
+                        @Override
+                        protected boolean onTransact(int c, Parcel d, Parcel r, int f) {
+                            r.writeInt(d.readInt() * 2);
+                            return true;
+                        }
+                    });
+                    return true;
+                case THROW:
+                    throw new IllegalStateException("thrown in the server");
+                case EXIT:
+                    Log.i("acl", "BLINK: server exits");
+                    Process.killProcess(Process.myPid());
+                    return true;
+                default:
+                    return super.onTransact(code, data, reply, flags);
+            }
+        }
+    }
+
+    private void serve() throws Exception {
+        Method add = Class.forName("android.os.ServiceManager")
+                .getMethod("addService", String.class, IBinder.class);
+        add.invoke(null, NAME, new Echo());
+        Log.i("acl", "BLINK: published");
+    }
+
+    // ── Client ─────────────────────────────────────────────────────────────────────────────
+
+    private static boolean call(IBinder s, int code, Parcel d, Parcel r) throws RemoteException {
+        return s.transact(code, d, r, 0);
+    }
+
+    private void check() throws Exception {
+        Method get = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String.class);
+        IBinder s = null;
+        for (int i = 0; i < 300 && s == null; i++) {
+            s = (IBinder) get.invoke(null, NAME);
+            if (s == null) Thread.sleep(100);
+        }
+        report("lookup", s == null ? "not found after 30 s" : null);
+        if (s == null) return;
+
+        report("descriptor", DESCRIPTOR.equals(s.getInterfaceDescriptor()) ? null
+                : "got " + s.getInterfaceDescriptor());
+
+        Parcel d = Parcel.obtain();
+        Parcel r = Parcel.obtain();
+        byte[] bytes = new byte[64];
+        for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) (i * 7);
+        d.writeByteArray(bytes);
+        call(s, ECHO, d, r);
+        report("echo", Arrays.equals(bytes, r.createByteArray()) ? null : "bytes differ");
+
+        // nested
+        final Thread caller = Thread.currentThread();
+        final Thread[] ranOn = {null};
+        Binder cb = new Binder() {
+            @Override
+            protected boolean onTransact(int c, Parcel cd, Parcel cr, int f) {
+                ranOn[0] = Thread.currentThread();
+                cr.writeInt(cd.readInt() * 10);
+                return true;
+            }
+        };
+        d = fresh(d);
+        r = fresh(r);
+        d.writeStrongBinder(cb);
+        d.writeInt(4);
+        call(s, CALLBACK, d, r);
+        int got = r.readInt();
+        report("nested", got != 41 ? "got " + got
+                : ranOn[0] != caller ? "callback ran on " + ranOn[0] : null);
+
+        // fd
+        ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+        try (FileOutputStream out = new FileOutputStream(pipe[1].getFileDescriptor())) {
+            out.write("through a pipe".getBytes());
+        }
+        pipe[1].close();
+        d = fresh(d);
+        r = fresh(r);
+        d.writeFileDescriptor(pipe[0].getFileDescriptor());
+        pipe[0].close();
+        call(s, FD, d, r);
+        String text = r.readString();
+        report("fd", "through a pipe".equals(text) ? null : "read " + text);
+
+        // back
+        Binder mine = new Binder();
+        d = fresh(d);
+        r = fresh(r);
+        d.writeStrongBinder(mine);
+        call(s, BACK, d, r);
+        IBinder returned = r.readStrongBinder();
+        report("back", returned == mine ? null : "got " + returned);
+
+        // object
+        d = fresh(d);
+        r = fresh(r);
+        call(s, OBJECT, d, r);
+        IBinder obj = r.readStrongBinder();
+        String objFail = null;
+        if (obj == null) {
+            objFail = "no binder returned";
+        } else {
+            Parcel od = Parcel.obtain();
+            Parcel or = Parcel.obtain();
+            od.writeInt(21);
+            obj.transact(1, od, or, 0);
+            int v = or.readInt();
+            if (v != 42) objFail = "got " + v;
+            od.recycle();
+            or.recycle();
+        }
+        report("object", objFail);
+
+        // exception
+        d = fresh(d);
+        r = fresh(r);
+        call(s, THROW, d, r);
+        String exFail = "nothing thrown";
+        try {
+            r.readException();
+        } catch (IllegalStateException e) {
+            exFail = "thrown in the server".equals(e.getMessage()) ? null
+                    : "message " + e.getMessage();
+        }
+        report("exception", exFail);
+
+        // unknown
+        d = fresh(d);
+        r = fresh(r);
+        report("unknown", call(s, UNKNOWN, d, r) ? "transact returned true" : null);
+
+        // oneway
+        for (int i = 0; i < 50; i++) {
+            Parcel od = Parcel.obtain();
+            od.writeInt(i);
+            s.transact(ONEWAY, od, null, IBinder.FLAG_ONEWAY);
+            od.recycle();
+        }
+        // A synchronous call is not held behind oneway calls still queued, on Binder or here,
+        // so ask until all fifty have run (or 5 s pass).
+        int[] order = null;
+        for (int i = 0; i < 100 && (order == null || order.length < 50); i++) {
+            if (order != null) Thread.sleep(50);
+            d = fresh(d);
+            r = fresh(r);
+            call(s, ORDER, d, r);
+            order = r.createIntArray();
+        }
+        boolean inOrder = order != null && order.length == 50;
+        for (int i = 0; inOrder && i < 50; i++) inOrder = order[i] == i;
+        report("oneway", inOrder ? null : "got " + Arrays.toString(order));
+
+        // big
+        byte[] big = new byte[300 * 1024];
+        for (int i = 0; i < big.length; i++) big[i] = (byte) (i * 13 + 1);
+        d = fresh(d);
+        r = fresh(r);
+        d.writeByteArray(big);
+        call(s, ECHO, d, r);
+        report("big", Arrays.equals(big, r.createByteArray()) ? null : "bytes differ");
+
+        // rtt
+        long[] t = new long[2000];
+        for (int i = 0; i < 2200; i++) {
+            d = fresh(d);
+            r = fresh(r);
+            d.writeByteArray(bytes);
+            long t0 = System.nanoTime();
+            call(s, ECHO, d, r);
+            long dt = System.nanoTime() - t0;
+            if (i >= 200) t[i - 200] = dt;
+        }
+        Arrays.sort(t);
+        Log.i("acl", "BLINK: rtt median " + t[1000] / 1000 + " us p99 " + t[1980] / 1000 + " us");
+
+        // death
+        final CountDownLatch died = new CountDownLatch(1);
+        s.linkToDeath(() -> died.countDown(), 0);
+        d = fresh(d);
+        s.transact(EXIT, d, null, IBinder.FLAG_ONEWAY);
+        boolean ran = died.await(10, TimeUnit.SECONDS);
+        String deathFail = ran ? null : "no death notice in 10 s";
+        if (ran) {
+            try {
+                d = fresh(d);
+                r = fresh(r);
+                call(s, ECHO, d, r);
+                deathFail = "a call after death returned";
+            } catch (DeadObjectException e) {
+                deathFail = s.isBinderAlive() ? "isBinderAlive true" : null;
+            }
+        }
+        report("death", deathFail);
+        d.recycle();
+        r.recycle();
+    }
+
+    private static Parcel fresh(Parcel p) {
+        p.recycle();
+        return Parcel.obtain();
+    }
+}

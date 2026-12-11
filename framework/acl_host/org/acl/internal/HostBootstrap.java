@@ -316,6 +316,17 @@ public final class HostBootstrap {
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: ServiceManager seed failed: " + t);
         }
+        // Binder to one other a4l process over a socket it inherited (#155). Set by whatever
+        // started both; nothing sets it for an ordinary run.
+        String linkFd = System.getenv("ACL_BINDER_LINK_FD");
+        if (linkFd != null) {
+            try {
+                int fd = Integer.parseInt(linkFd.trim());
+                if (fd > 2) BinderLink.start(fd);
+            } catch (NumberFormatException | UnsatisfiedLinkError e) {
+                System.err.println("acl HostBootstrap: no binder link: " + e);
+            }
+        }
         seedHeapProperties();
         seedTimeZone();
         seedTelephonyFrameworkInitializer();
@@ -7201,10 +7212,11 @@ public final class HostBootstrap {
                         ? binder : defaultValue(method.getReturnType()));
     }
 
-    // IBinders an app has written to a Parcel, by the handle written in their place (jvm_vm's
-    // Parcel natives). A Parcel does not leave the process, so the handle reads back as the
-    // same object. Kept for the life of the process: the bytes of a Parcel can be read long
-    // after they were written, and an app writes few distinct binders.
+    // IBinders an app has written to a Parcel, by the handle written in their place
+    // (binder_link_jni.cpp): in the process the handle reads back as the same object, and a
+    // BinderLink turns it into an id of the link's own when the Parcel goes to another
+    // process. Kept for the life of the process: the bytes of a Parcel can be read long after
+    // they were written, and an app writes few distinct binders.
     private static final java.util.IdentityHashMap<android.os.IBinder, Long> sBinderHandles =
             new java.util.IdentityHashMap<android.os.IBinder, Long>();
     private static final java.util.ArrayList<android.os.IBinder> sBindersByHandle =
@@ -8331,10 +8343,19 @@ public final class HostBootstrap {
                 ism.getClassLoader(), new Class<?>[]{ism},
                 (p, method, a) -> {
                     final String mn = method.getName();
+                    if ("addService".equals(mn) && a != null && a.length >= 2
+                            && a[1] instanceof android.os.IBinder) {
+                        // Published for the other a4l process on the link, if there is one.
+                        BinderLink.publish((String) a[0], (android.os.IBinder) a[1]);
+                        return null;
+                    }
                     if ("getService".equals(mn) || "checkService".equals(mn)) {
                         String name = (String) a[0];
                         String ifaceName = svc.get(name);
-                        if (ifaceName == null) return null;
+                        if (ifaceName == null) {
+                            // Not one of a4l's: the other process may have published it.
+                            return BinderLink.active() ? BinderLink.lookup(name) : null;
+                        }
                         Class<?> iface = Class.forName(ifaceName);
                         final Object localIface = "notification".equals(name)
                                 ? makeNotificationHandler(iface)
