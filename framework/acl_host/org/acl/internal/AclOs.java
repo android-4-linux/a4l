@@ -20,25 +20,42 @@
 package org.acl.internal;
 
 public final class AclOs extends libcore.io.ForwardingOs {
-    // Android's first application uid (Process.FIRST_APPLICATION_UID). Any value >= this reads as a
-    // normal, non-privileged app to the framework.
-    // src/runtime/jvm_vm.cpp's kAclAppUid is this value: Binder.getCallingUid() returns it.
-    private static final int ACL_APP_UID = 10000;
+    // Android's first application uid (Process.FIRST_APPLICATION_UID) and the last
+    // (LAST_APPLICATION_UID). Any value in between reads as a normal, non-privileged app.
+    private static final int FIRST_APP_UID = 10000, LAST_APP_UID = 19999;
+
+    // ACL_APP_UID when it names an application uid, else 0. Apps that call each other over a
+    // Binder link (#155) are told apart by their uids, so whoever starts them gives each its
+    // own. src/runtime/jvm_vm.cpp (java_uid) reads it by the same rule for Binder.getCallingUid,
+    // and must agree with getuid() here.
+    private static int namedUid() {
+        try {
+            int v = Integer.parseInt(System.getenv("ACL_APP_UID"));
+            if (v >= FIRST_APP_UID && v <= LAST_APP_UID) return v;
+        } catch (RuntimeException ignored) {
+            // unset or not a number
+        }
+        return 0;
+    }
 
     // The host user's real uid: what a file it owns has as its owner.
     private final int mRealUid;
-    // Whether that uid is reported as ACL_APP_UID. A host uid that is already an application
-    // uid is reported as it is.
+    // The uid reported in its place.
+    private final int mAppUid;
+    // Whether the real uid is reported as mAppUid. A host uid that is already an application
+    // uid is reported as it is, unless ACL_APP_UID names one.
     private final boolean mMapUid;
 
     private AclOs(libcore.io.Os delegate, int realUid) {
         super(delegate);
         mRealUid = realUid;
-        mMapUid = realUid < ACL_APP_UID;
+        int named = namedUid();
+        mAppUid = named != 0 ? named : FIRST_APP_UID;
+        mMapUid = named != 0 || realUid < FIRST_APP_UID;
     }
 
-    @Override public int getuid() { return mMapUid ? ACL_APP_UID : mRealUid; }
-    @Override public int geteuid() { return mMapUid ? ACL_APP_UID : mRealUid; }
+    @Override public int getuid() { return mMapUid ? mAppUid : mRealUid; }
+    @Override public int geteuid() { return mMapUid ? mAppUid : mRealUid; }
 
     // Code that wants the data partition's block size or free space asks about "/data" by
     // name, not through Environment.getDataDirectory(): android.database.sqlite.SQLiteGlobal
@@ -65,7 +82,7 @@ public final class AclOs extends libcore.io.ForwardingOs {
     private android.system.StructStat own(android.system.StructStat st) {
         if (!mMapUid || st == null || st.st_uid != mRealUid) return st;
         return new android.system.StructStat(st.st_dev, st.st_ino, st.st_mode, st.st_nlink,
-                ACL_APP_UID, st.st_gid, st.st_rdev, st.st_size, st.st_atim, st.st_mtim,
+                mAppUid, st.st_gid, st.st_rdev, st.st_size, st.st_atim, st.st_mtim,
                 st.st_ctim, st.st_blksize, st.st_blocks);
     }
     @Override public android.system.StructStat stat(String path)

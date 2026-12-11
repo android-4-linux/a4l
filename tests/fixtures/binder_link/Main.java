@@ -11,6 +11,9 @@
 //   echo       bytes go there and back
 //   nested     the server calls back into the client during the client's call, and the
 //              callback runs on the client's calling thread
+//   identity   the server sees the client's uid (ACL_APP_UID), pid and package as the
+//              caller's; the client's callback sees the server's uid; and the client's own
+//              thread is its own caller again after the calls
 //   fd         a pipe's read end goes to the server, which reads it
 //   back       a binder of the client's, sent and returned, is the client's own object
 //   object     a binder the server makes and returns can be called
@@ -24,6 +27,7 @@
 package com.acl.blink;
 
 import android.app.Activity;
+import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.DeadObjectException;
@@ -48,7 +52,7 @@ public class Main extends Activity {
     static final String NAME = "com.acl.blink.echo";
     static final String DESCRIPTOR = "com.acl.blink.IEcho";
     static final int ECHO = 1, CALLBACK = 2, FD = 3, ONEWAY = 4, ORDER = 5, BACK = 6,
-            OBJECT = 7, THROW = 8, EXIT = 9, UNKNOWN = 500;
+            OBJECT = 7, THROW = 8, EXIT = 9, WHO = 10, UNKNOWN = 500;
 
     private static void report(String name, String failure) {
         Log.i("acl", "BLINK: " + name + (failure == null ? " ok" : " FAIL " + failure));
@@ -82,8 +86,10 @@ public class Main extends Activity {
 
     static final class Echo extends Binder {
         final List<Integer> order = new ArrayList<>();
+        final PackageManager pm;
 
-        Echo() {
+        Echo(PackageManager pm) {
+            this.pm = pm;
             attachInterface(null, DESCRIPTOR);
         }
 
@@ -147,6 +153,15 @@ public class Main extends Activity {
                         }
                     });
                     return true;
+                case WHO: {
+                    int uid = Binder.getCallingUid();
+                    String[] pkgs = pm.getPackagesForUid(uid);
+                    reply.writeInt(Process.myUid());
+                    reply.writeInt(uid);
+                    reply.writeInt(Binder.getCallingPid());
+                    reply.writeString(pkgs == null || pkgs.length == 0 ? null : pkgs[0]);
+                    return true;
+                }
                 case THROW:
                     throw new IllegalStateException("thrown in the server");
                 case EXIT:
@@ -162,7 +177,7 @@ public class Main extends Activity {
     private void serve() throws Exception {
         Method add = Class.forName("android.os.ServiceManager")
                 .getMethod("addService", String.class, IBinder.class);
-        add.invoke(null, NAME, new Echo());
+        add.invoke(null, NAME, new Echo(getPackageManager()));
         Log.i("acl", "BLINK: published");
     }
 
@@ -197,10 +212,12 @@ public class Main extends Activity {
         // nested
         final Thread caller = Thread.currentThread();
         final Thread[] ranOn = {null};
+        final int[] callbackCaller = {-1};
         Binder cb = new Binder() {
             @Override
             protected boolean onTransact(int c, Parcel cd, Parcel cr, int f) {
                 ranOn[0] = Thread.currentThread();
+                callbackCaller[0] = Binder.getCallingUid();
                 cr.writeInt(cd.readInt() * 10);
                 return true;
             }
@@ -213,6 +230,31 @@ public class Main extends Activity {
         int got = r.readInt();
         report("nested", got != 41 ? "got " + got
                 : ranOn[0] != caller ? "callback ran on " + ranOn[0] : null);
+
+        // identity
+        d = fresh(d);
+        r = fresh(r);
+        call(s, WHO, d, r);
+        int serverUid = r.readInt(), seenUid = r.readInt(), seenPid = r.readInt();
+        String seenPkg = r.readString();
+        String want = System.getenv("ACL_APP_UID");
+        String idFail = null;
+        if (want != null && Process.myUid() != Integer.parseInt(want))
+            idFail = "myUid " + Process.myUid() + ", ACL_APP_UID " + want;
+        else if (serverUid == Process.myUid())
+            idFail = "both sides have uid " + serverUid;
+        else if (seenUid != Process.myUid())
+            idFail = "server saw uid " + seenUid + ", mine is " + Process.myUid();
+        else if (seenPid != Process.myPid())
+            idFail = "server saw pid " + seenPid + ", mine is " + Process.myPid();
+        else if (!getPackageName().equals(seenPkg))
+            idFail = "server named the caller " + seenPkg;
+        else if (callbackCaller[0] != serverUid)
+            idFail = "callback saw uid " + callbackCaller[0] + ", server's is " + serverUid;
+        else if (Binder.getCallingUid() != Process.myUid()
+                || Binder.getCallingPid() != Process.myPid())
+            idFail = "after the calls this thread's caller is " + Binder.getCallingUid();
+        report("identity", idFail);
 
         // fd
         ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();

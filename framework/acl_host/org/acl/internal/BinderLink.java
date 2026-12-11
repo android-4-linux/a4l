@@ -43,15 +43,20 @@ import java.util.concurrent.atomic.AtomicLong;
  * call (to keep the order), or a call that a caller reads. Each pass costs a thread wakeup,
  * and a call used to take two on each side.
  *
- * <p>Not yet: reference counts (an object given out is kept while the link lives), calling
- * identity (the caller is the process itself), a time limit on calls, more than one link.
+ * <p>A call from the other side runs with the other side's uid and pid as its calling
+ * identity (Binder.getCallingUid, getCallingPid), as it would under Binder. The two sides say
+ * who they are in their hellos. Both run as the same host user, so neither can check what the
+ * other says; the uid tells apps apart, it does not keep one from another.
+ *
+ * <p>Not yet: reference counts (an object given out is kept while the link lives), a time
+ * limit on calls, more than one link.
  */
 public final class BinderLink {
     static final String TAG = "acl.binder";
 
     // Wire. Every message: u32 type, then the fields of that type, little-endian.
-    private static final int VERSION = 1;
-    private static final int MSG_HELLO = 1;  // u32 version
+    private static final int VERSION = 2;
+    private static final int MSG_HELLO = 1;  // u32 version, u32 uid, u32 pid
     private static final int MSG_CALL = 2;   // u64 call, u64 target, u32 code, u32 flags,
                                              // u64 thread, u64 nestedIn, parcel
     private static final int MSG_REPLY = 3;  // u64 call, u32 status, parcel
@@ -68,7 +73,8 @@ public final class BinderLink {
     private static final int N_BINDER = 0, N_FD = 1;
 
     // Root object codes.
-    static final int ROOT_LOOKUP = 1;  // string name -> binder or null
+    static final int ROOT_LOOKUP = 1;   // string name -> binder or null
+    static final int ROOT_PACKAGE = 2;  // -> string: the app's package, or null
 
     private static final int MAX_FDS_IN = 65;
 
@@ -84,6 +90,11 @@ public final class BinderLink {
     private boolean mReading;
     private final java.util.ArrayDeque<Waiter> mParked = new java.util.ArrayDeque<>();
     private volatile boolean mHello;
+    // The other side, from its hello: uid and pid, and its calling identity as
+    // Binder.clearCallingIdentity gives one (uid << 32 | pid). Set before mHello.
+    private volatile int mPeerUid = -1;
+    private volatile long mPeerIdentity = -1;
+    private volatile String mPeerPackage;
     private static final ThreadLocal<int[]> sFdsIn = ThreadLocal.withInitial(() -> new int[MAX_FDS_IN]);
     // Objects this side gave out, by id, and back; guarded by mExports.
     private final Map<Long, IBinder> mExports = new HashMap<>();
@@ -125,8 +136,9 @@ public final class BinderLink {
     static synchronized void start(int sock) {
         if (sLink != null) return;
         BinderLink link = new BinderLink(sock);
-        ByteBuffer hello = message(MSG_HELLO, 4);
-        hello.putInt(VERSION);
+        ByteBuffer hello = message(MSG_HELLO, 12);
+        hello.putInt(VERSION).putInt(android.os.Process.myUid())
+                .putInt(android.os.Process.myPid());
         if (nSend(sock, array(hello), null) != 0) {
             android.util.Log.w(TAG, "link: the other side is not there");
             nClose(sock);
@@ -147,6 +159,30 @@ public final class BinderLink {
         if (name == null || binder == null) return;
         synchronized (sPublished) {
             sPublished.put(name, binder);
+        }
+    }
+
+    /**
+     * The package of the app on the other side when {@code uid} is its uid, else null. Asked of
+     * the other side once (PackageManager.getPackagesForUid).
+     */
+    static String packageForUid(int uid) {
+        BinderLink l = sLink;
+        if (l == null || l.mDead || !l.mHello || uid != l.mPeerUid) return null;
+        String known = l.mPeerPackage;
+        if (known != null) return known;
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            if (!l.call(0, ROOT_PACKAGE, data, reply, 0)) return null;
+            String pkg = reply.readString();
+            if (pkg != null) l.mPeerPackage = pkg;
+            return pkg;
+        } catch (android.os.RemoteException e) {
+            return null;
+        } finally {
+            data.recycle();
+            reply.recycle();
         }
     }
 
@@ -440,6 +476,13 @@ public final class BinderLink {
                     android.util.Log.w(TAG, "link: other side speaks version " + v);
                     return DEAD;
                 }
+                int uid = b.getInt(), pid = b.getInt();
+                if (uid < 0 || pid <= 0) {
+                    android.util.Log.w(TAG, "link: other side says uid " + uid + " pid " + pid);
+                    return DEAD;
+                }
+                mPeerUid = uid;
+                mPeerIdentity = ((long) uid << 32) | pid;
                 mHello = true;
                 return null;
             }
@@ -503,6 +546,10 @@ public final class BinderLink {
         int status = OK;
         long[] before = sAnswering.get();
         sAnswering.set(new long[] {linkId(), in.callerThread});
+        // The call runs as the other side's, as Binder runs it with the caller's identity; a
+        // callback into our own call gets the same, as it comes from the other side too.
+        final long identity = android.os.Binder.clearCallingIdentity();
+        android.os.Binder.restoreCallingIdentity(mPeerIdentity);
         try {
             IBinder target = in.target == 0 ? null : exported(in.target);
             if (in.target != 0 && target == null) {
@@ -540,6 +587,7 @@ public final class BinderLink {
             android.util.Log.w(TAG, "answering call " + in.code, e);
             status = FAILED;
         } finally {
+            android.os.Binder.restoreCallingIdentity(identity);
             sAnswering.set(before);
         }
         try {
@@ -565,6 +613,11 @@ public final class BinderLink {
     }
 
     private int root(int code, Parcel data, Parcel reply) {
+        if (code == ROOT_PACKAGE) {
+            HostBootstrap.AppContext app = HostBootstrap.sAppContext;
+            reply.writeString(app == null ? null : app.getPackageName());
+            return OK;
+        }
         if (code != ROOT_LOOKUP) return UNKNOWN_TRANSACTION;
         String name = data.readString();
         IBinder b;

@@ -3221,11 +3221,19 @@ public final class HostBootstrap {
                 throws android.content.pm.PackageManager.NameNotFoundException {
             throw new android.content.pm.PackageManager.NameNotFoundException(propertyName);
         }
-        // One app in the process, so every caller is this package whatever uid
-        // Binder.getCallingUid() gives. MediaBrowserService checks a connecting client's
-        // package against these and takes null for a caller it cannot name.
-        @Override public String[] getPackagesForUid(int uid) { return new String[]{pkg}; }
-        @Override public String getNameForUid(int uid) { return pkg; }
+        // The app on the other side of a Binder link is named by its uid; any other uid is
+        // this package, as one app runs in the process. MediaBrowserService checks a
+        // connecting client's package against these and takes null for a caller it cannot
+        // name.
+        @Override public String[] getPackagesForUid(int uid) {
+            return new String[]{nameForUid(uid)};
+        }
+        @Override public String getNameForUid(int uid) { return nameForUid(uid); }
+        private String nameForUid(int uid) {
+            if (uid == android.os.Process.myUid()) return pkg;
+            String peer = BinderLink.packageForUid(uid);
+            return peer != null ? peer : pkg;
+        }
         // The app's own launch intent, as a launcher would start it. A media app builds its
         // notification's content intent from this, and PendingIntent.getActivity throws on null.
         @Override public android.content.Intent getLaunchIntentForPackage(String packageName) {

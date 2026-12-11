@@ -23,8 +23,10 @@ import tempfile
 from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
-CHECKS = ("lookup", "descriptor", "echo", "nested", "fd", "back", "object", "exception",
-          "unknown", "oneway", "big", "death")
+CHECKS = ("lookup", "descriptor", "echo", "nested", "identity", "fd", "back", "object",
+          "exception", "unknown", "oneway", "big", "death")
+# Each side its own application uid, so a call's calling uid tells them apart.
+APP_UID = {"server": "10001", "client": "10002"}
 PKG = "com.acl.blink"
 
 
@@ -90,7 +92,7 @@ def main() -> int:
         for role, end in (("server", server_end), ("client", client_end)):
             env = dict(os.environ)
             env.update(WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
-                       ACL_PRESENT_GPU="1", A4L_BINDER_ROLE=role,
+                       ACL_PRESENT_GPU="1", A4L_BINDER_ROLE=role, ACL_APP_UID=APP_UID[role],
                        ACL_BINDER_LINK_FD=str(end.fileno()),
                        XDG_CACHE_HOME=os.path.join(work, role, "cache"),
                        XDG_DATA_HOME=os.path.join(work, role, "data"))
@@ -128,7 +130,8 @@ def main() -> int:
             return 1
         rtt = re.search(r"BLINK: rtt median (\d+) us p99 (\d+) us", out["client"])
         sys.stdout.write("OK: a service found by name across processes; calls with bytes, a "
-                         "callback on the calling thread, a descriptor, binders both ways, an "
+                         "callback on the calling thread, the caller's identity, a descriptor, "
+                         "binders both ways, an "
                          "exception, oneway order, 300 KiB, death"
                          + (f"; round trip median {rtt.group(1)} us, p99 {rtt.group(2)} us"
                             if rtt else "") + "\n")
