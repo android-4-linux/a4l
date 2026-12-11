@@ -32,10 +32,16 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>A call blocks its thread until the reply. A call the other side makes while it is
  * answering one of ours (a callback in the middle of our call) is run on our waiting thread,
- * as Binder runs it, so a lock that thread holds is still held. Other calls run on a small
- * pool; oneway calls run in the order they were sent, one at a time. When the socket closes,
- * every call waiting on it fails with DeadObjectException and each proxy's death recipients
- * run.
+ * as Binder runs it, so a lock that thread holds is still held. Oneway calls run in the order
+ * they were sent, one at a time. When the socket closes, every call waiting on it fails with
+ * DeadObjectException and each proxy's death recipients run.
+ *
+ * <p>One thread at a time reads the socket: whichever holds the receive slot, a looper or a
+ * caller waiting for its reply. A looper that reads a call lets the slot go and runs the call
+ * itself; a caller that reads its own reply returns with it. A message passes to another thread
+ * only when it is for another thread: a reply or callback another caller waits for, a oneway
+ * call (to keep the order), or a call that a caller reads. Each pass costs a thread wakeup,
+ * and a call used to take two on each side.
  *
  * <p>Not yet: reference counts (an object given out is kept while the link lives), calling
  * identity (the caller is the process itself), a time limit on calls, more than one link.
@@ -71,7 +77,14 @@ public final class BinderLink {
 
     private final int mSock;
     private volatile boolean mDead;
-    private final Thread mReader;
+    private static final int LOOPERS = 4;
+    // The receive slot (see the class comment), guarded by mRecvLock. Loopers wait on the
+    // lock; a caller that wants the slot parks on its own queue and is sent SLOT.
+    private final Object mRecvLock = new Object();
+    private boolean mReading;
+    private final java.util.ArrayDeque<Waiter> mParked = new java.util.ArrayDeque<>();
+    private volatile boolean mHello;
+    private static final ThreadLocal<int[]> sFdsIn = ThreadLocal.withInitial(() -> new int[MAX_FDS_IN]);
     // Objects this side gave out, by id, and back; guarded by mExports.
     private final Map<Long, IBinder> mExports = new HashMap<>();
     private final IdentityHashMap<IBinder, Long> mExportIds = new IdentityHashMap<>();
@@ -93,12 +106,13 @@ public final class BinderLink {
 
     private BinderLink(int sock) {
         mSock = sock;
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(8, 8, 30, TimeUnit.SECONDS,
-                new LinkedBlockingQueue<Runnable>(), r -> daemon(r, "a4l-binder"));
+        // For a call that a caller reads while it waits for its reply: the caller does not run
+        // it, so it goes here. The loopers run every other call.
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>(), r -> daemon(r, "a4l-binder-pool"));
         pool.allowCoreThreadTimeOut(true);
         mPool = pool;
         mOneway = Executors.newSingleThreadExecutor(r -> daemon(r, "a4l-binder-oneway"));
-        mReader = daemon(this::readLoop, "a4l-binder-in");
     }
 
     private static Thread daemon(Runnable r, String name) {
@@ -119,7 +133,7 @@ public final class BinderLink {
             return;
         }
         sLink = link;
-        link.mReader.start();
+        for (int i = 0; i < LOOPERS; i++) daemon(link::looper, "a4l-binder-" + i).start();
         android.util.Log.i(TAG, "link up on fd " + sock);
     }
 
@@ -161,6 +175,7 @@ public final class BinderLink {
     }
 
     private static final class Reply {
+        long callId;
         int status;
         byte[] msg;
         int at;
@@ -168,6 +183,7 @@ public final class BinderLink {
     }
 
     private static final Object DEAD = new Object();
+    private static final Object SLOT = new Object();  // the receive slot is free: try for it
 
     /** One call to the other side's object {@code target}. False: it did not take the code. */
     boolean call(long target, int code, Parcel data, Parcel reply, int flags)
@@ -211,14 +227,21 @@ public final class BinderLink {
             }
             if (oneway) return true;
             for (;;) {
-                Object next;
-                try {
-                    next = w.queue.take();
-                } catch (InterruptedException e) {
-                    // Binder calls are not interruptible; keep waiting, keep the flag.
-                    Thread.currentThread().interrupt();
-                    continue;
+                Object next = w.queue.poll();
+                if (next == null) {
+                    // Read the socket ourselves if no one is; else wait to be given something.
+                    if (takeSlot(w)) {
+                        // The holder before us may have queued our reply just before it let
+                        // the slot go; then there is nothing on the socket for us.
+                        next = w.queue.poll();
+                        if (next != null) releaseSlot();
+                        else next = readAsCaller(w);
+                    } else {
+                        next = takeFrom(w);
+                    }
+                    if (next == null || next == SLOT) continue;
                 }
+                if (next == SLOT) continue;
                 if (next == DEAD) throw new android.os.DeadObjectException();
                 if (next instanceof Incoming) {
                     // The other side calls back into us in the middle of our call.
@@ -240,6 +263,18 @@ public final class BinderLink {
                     mCalls.remove(callId);
                     if (w.queue.isEmpty() && !mCalls.containsValue(w)) mWaiting.remove(me);
                 }
+                unpark(w);
+            }
+        }
+    }
+
+    private static Object takeFrom(Waiter w) {
+        for (;;) {
+            try {
+                return w.queue.take();
+            } catch (InterruptedException e) {
+                // Binder calls are not interruptible; keep waiting, keep the flag.
+                Thread.currentThread().interrupt();
             }
         }
     }
@@ -254,80 +289,191 @@ public final class BinderLink {
     // ── Calls in ───────────────────────────────────────────────────────────────────────────
 
     private static final class Incoming {
-        long callId, target, callerThread;
+        long callId, target, callerThread, nestedIn;
         int code, flags;
         byte[] msg;
         int at;
         int[] fds;
     }
 
-    private void readLoop() {
-        int[] fds = new int[MAX_FDS_IN];
-        boolean hello = false;
-        while (!mDead) {
-            byte[] msg = nRecv(mSock, fds);
-            if (msg == null) {
-                if (fds[0] < 0) android.util.Log.w(TAG, "link: message refused, errno " + -fds[0]);
-                break;
+    // ── The receive slot ───────────────────────────────────────────────────────────────────
+
+    /** Takes the slot if it is free; else, for a caller, parks it to be sent SLOT. */
+    private boolean takeSlot(Waiter parkAs) {
+        synchronized (mRecvLock) {
+            if (mDead) return false;
+            if (!mReading) {
+                mReading = true;
+                return true;
             }
-            int[] got = new int[fds[0]];
-            System.arraycopy(fds, 1, got, 0, got.length);
-            try {
-                ByteBuffer b = ByteBuffer.wrap(msg).order(ByteOrder.LITTLE_ENDIAN);
-                int type = b.getInt();
-                if (type == MSG_HELLO) {
-                    int v = b.getInt();
-                    if (v != VERSION) {
-                        android.util.Log.w(TAG, "link: other side speaks version " + v);
-                        closeAll(got);
-                        break;
+            if (parkAs != null && !mParked.contains(parkAs)) mParked.add(parkAs);
+            return false;
+        }
+    }
+
+    /**
+     * Lets the slot go, and wakes a parked caller and the loopers to take it: whoever is first.
+     * Waking both means a token sent to a caller that has just finished is never the only one.
+     */
+    private void releaseSlot() {
+        synchronized (mRecvLock) {
+            mReading = false;
+            Waiter w = mParked.poll();
+            if (w != null) w.queue.add(SLOT);
+            mRecvLock.notifyAll();
+            if (mDead) closeSocket();  // no one reads any more
+        }
+    }
+
+    private void unpark(Waiter w) {
+        synchronized (mRecvLock) {
+            mParked.remove(w);
+        }
+    }
+
+    /** A looper: holds the slot while what it reads is for others, and runs a call it reads. */
+    private void looper() {
+        for (;;) {
+            synchronized (mRecvLock) {
+                while (!mDead && mReading) {
+                    try {
+                        mRecvLock.wait();
+                    } catch (InterruptedException ignored) {
+                        // a binder thread is not interrupted; carry on
                     }
-                    hello = true;
-                    closeAll(got);
-                    continue;
                 }
-                if (!hello) {
-                    closeAll(got);
-                    break;
+                if (mDead) return;
+                mReading = true;
+            }
+            for (;;) {
+                Object m = receive();
+                if (m == DEAD) {
+                    linkDied();
+                    releaseSlot();
+                    return;
                 }
-                if (type == MSG_CALL) {
-                    Incoming in = new Incoming();
-                    in.callId = b.getLong();
-                    in.target = b.getLong();
-                    in.code = b.getInt();
-                    in.flags = b.getInt();
-                    in.callerThread = b.getLong();
-                    long nestedIn = b.getLong();
-                    in.msg = msg;
-                    in.at = b.position();
-                    in.fds = got;
-                    dispatch(in, nestedIn);
-                } else if (type == MSG_REPLY) {
-                    Reply r = new Reply();
-                    long callId = b.getLong();
-                    r.status = b.getInt();
-                    r.msg = msg;
-                    r.at = b.position();
-                    r.fds = got;
-                    Waiter w;
-                    synchronized (mCalls) {
-                        w = mCalls.get(callId);
-                    }
-                    if (w == null) closeAll(got);  // a reply to no call: dropped
-                    else w.queue.add(r);
-                } else {
-                    android.util.Log.w(TAG, "link: unknown message " + type);
-                    closeAll(got);
-                    break;
-                }
-            } catch (RuntimeException | OutOfMemoryError e) {
-                android.util.Log.w(TAG, "link: bad message", e);
-                closeAll(got);
+                Object mine = route(m, null);
+                if (mine == null) continue;
+                releaseSlot();
+                answer((Incoming) mine);
                 break;
             }
         }
-        linkDied();
-        closeSocket();
+    }
+
+    /** A caller holding the slot: reads until something is its own. */
+    private Object readAsCaller(Waiter self) {
+        for (;;) {
+            Object m = receive();
+            if (m == DEAD) {
+                linkDied();
+                releaseSlot();
+                return DEAD;
+            }
+            Object mine = route(m, self);
+            if (mine != null) {
+                releaseSlot();
+                return mine;
+            }
+        }
+    }
+
+    /**
+     * What the slot holder does with a message. Returns it when it is the holder's to handle:
+     * its own reply or a call back into it, or, for a looper ({@code self} null), a call made
+     * outside any other. Anything else goes to its thread and null is returned.
+     */
+    private Object route(Object m, Waiter self) {
+        if (m == null) return null;
+        if (m instanceof Reply) {
+            Reply r = (Reply) m;
+            Waiter w;
+            synchronized (mCalls) {
+                w = mCalls.get(r.callId);
+            }
+            if (w == null) closeAll(r.fds);  // a reply to no call: dropped
+            else if (w == self) return r;
+            else w.queue.add(r);
+            return null;
+        }
+        Incoming in = (Incoming) m;
+        if (in.nestedIn != 0) {
+            // A callback: ours is the thread waiting on the call it is made inside.
+            Waiter w;
+            synchronized (mCalls) {
+                w = mWaiting.get(in.nestedIn);
+            }
+            if (w != null && w == self) return in;
+            if (w != null) {
+                w.queue.add(in);
+                return null;
+            }
+        }
+        if ((in.flags & IBinder.FLAG_ONEWAY) != 0) {
+            mOneway.execute(() -> answer(in));
+            return null;
+        }
+        if (self == null) return in;
+        mPool.execute(() -> answer(in));  // a caller does not run others' calls
+        return null;
+    }
+
+    /** One message, read by the slot holder. DEAD: the link is over. Null: nothing to do. */
+    private Object receive() {
+        int[] fds = sFdsIn.get();
+        byte[] msg = mDead ? null : nRecv(mSock, fds);
+        if (msg == null) {
+            if (!mDead && fds[0] < 0)
+                android.util.Log.w(TAG, "link: message refused, errno " + -fds[0]);
+            return DEAD;
+        }
+        int[] got = new int[fds[0]];
+        System.arraycopy(fds, 1, got, 0, got.length);
+        try {
+            ByteBuffer b = ByteBuffer.wrap(msg).order(ByteOrder.LITTLE_ENDIAN);
+            int type = b.getInt();
+            if (type == MSG_HELLO) {
+                closeAll(got);
+                int v = b.getInt();
+                if (v != VERSION) {
+                    android.util.Log.w(TAG, "link: other side speaks version " + v);
+                    return DEAD;
+                }
+                mHello = true;
+                return null;
+            }
+            if (!mHello) {
+                closeAll(got);
+                return DEAD;
+            }
+            if (type == MSG_CALL) {
+                Incoming in = new Incoming();
+                in.callId = b.getLong();
+                in.target = b.getLong();
+                in.code = b.getInt();
+                in.flags = b.getInt();
+                in.callerThread = b.getLong();
+                in.nestedIn = b.getLong();
+                in.msg = msg;
+                in.at = b.position();
+                in.fds = got;
+                return in;
+            }
+            if (type == MSG_REPLY) {
+                Reply r = new Reply();
+                r.callId = b.getLong();
+                r.status = b.getInt();
+                r.msg = msg;
+                r.at = b.position();
+                r.fds = got;
+                return r;
+            }
+            android.util.Log.w(TAG, "link: unknown message " + type);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            android.util.Log.w(TAG, "link: bad message", e);
+        }
+        closeAll(got);
+        return DEAD;
     }
 
     // Sends and the close take this lock, so a send never reaches a descriptor number that the
@@ -347,22 +493,6 @@ public final class BinderLink {
             mClosed = true;
             nClose(mSock);
         }
-    }
-
-    private void dispatch(Incoming in, long nestedIn) {
-        if (nestedIn != 0) {
-            // Ours is the thread waiting on the call this one is made inside.
-            Waiter w;
-            synchronized (mCalls) {
-                w = mWaiting.get(nestedIn);
-            }
-            if (w != null) {
-                w.queue.add(in);
-                return;
-            }
-        }
-        if ((in.flags & IBinder.FLAG_ONEWAY) != 0) mOneway.execute(() -> answer(in));
-        else mPool.execute(() -> answer(in));
     }
 
     private void answer(Incoming in) {
@@ -590,6 +720,10 @@ public final class BinderLink {
         synchronized (mCalls) {
             for (Waiter w : mWaiting.values()) w.queue.add(DEAD);
         }
+        synchronized (mRecvLock) {
+            mRecvLock.notifyAll();  // loopers waiting for the slot end
+            if (!mReading) closeSocket();  // else the holder closes it as it lets go
+        }
         synchronized (mProxies) {
             proxies = new ArrayList<>(mProxies.values());
         }
@@ -600,8 +734,7 @@ public final class BinderLink {
         android.util.Log.i(TAG, "link down");
         mPool.shutdown();
         mOneway.shutdown();
-        // Recipients run off the reader thread, as Binder runs them on a binder thread. The
-        // shutdown above wakes the reader, which closes the socket.
+        // Recipients run on a thread of their own, as Binder runs them on a binder thread.
         daemon(() -> {
             for (RemoteBinder r : proxies) r.died();
         }, "a4l-binder-death").start();
