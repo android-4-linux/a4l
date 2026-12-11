@@ -2743,12 +2743,23 @@ public final class HostBootstrap {
         final String permission;
         final boolean enabled;
         final boolean exported;
+        final boolean exportedSaid;  // the manifest gives android:exported
         final java.util.List<String> actions = new java.util.ArrayList<String>();
-        Declared(boolean service, String permission, boolean enabled, boolean exported) {
+        Declared(boolean service, String permission, boolean enabled, boolean exported,
+                boolean exportedSaid) {
             this.service = service;
             this.permission = permission;
             this.enabled = enabled;
             this.exported = exported;
+            this.exportedSaid = exportedSaid;
+        }
+        /**
+         * Whether other apps may use it: android:exported, or where the manifest says nothing,
+         * whether it has an intent filter, as Android decides for an app that targets an SDK
+         * before 31 (a later one must say).
+         */
+        boolean exportedToOthers() {
+            return exportedSaid ? exported : !actions.isEmpty();
         }
     }
     // Fully-qualified class name -> the declaration. Written once by installContentProviders.
@@ -3614,7 +3625,7 @@ public final class HostBootstrap {
         // The <manifest> tag's version, read in the same pass: 0 and null when it states none.
         private static long sVersionCode;
         private static String sVersionName;
-        private static synchronized String[] requestedPermissions() {
+        static synchronized String[] requestedPermissions() {
             if (sPerms != null) return sPerms;
             android.content.Context base = sAppContext;
             // Do NOT cache before the app context exists, or the empty answer sticks forever and
@@ -4216,7 +4227,8 @@ public final class HostBootstrap {
             String name, boolean service) {
         Declared d = new Declared(service, xml.getAttributeValue(ns, "permission"),
                 xml.getAttributeBooleanValue(ns, "enabled", true),
-                xml.getAttributeBooleanValue(ns, "exported", false));
+                xml.getAttributeBooleanValue(ns, "exported", false),
+                xml.getAttributeValue(ns, "exported") != null);
         sDeclared.put(name, d);
         return d;
     }

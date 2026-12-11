@@ -34,7 +34,16 @@ CHECKS = ("lookup", "descriptor", "echo", "nested", "identity", "fd", "back", "o
           "exception", "unknown", "oneway", "big", "death")
 # Each side its own application uid, so a call's calling uid tells them apart.
 APP_UID = {"server": "10001", "client": "10002"}
+# Only where the two are separate packages: the client binds the server app's Services.
+BROKER_CHECKS = ("bind", "unbound")
 PKG = "com.acl.blink"
+# The fixture's Services, for the bind check: (class, actions, attributes).
+SERVICES = [
+    (PKG + ".Main$Open", [], {"exported": True}),
+    (PKG + ".Main$Closed", [], {"exported": False}),
+    (PKG + ".Main$Guarded", [], {"exported": True, "permission": PKG + ".ASKED"}),
+    (PKG + ".Main$Locked", [], {"exported": True, "permission": PKG + ".NOT_ASKED"}),
+]
 
 
 def main() -> int:
@@ -85,7 +94,8 @@ def main() -> int:
         for role in ("server", "client"):
             pkg = PKG + "." + role if use_broker else PKG
             with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
-                fh.write(build_axml(utf8=True, package=pkg, launcher=PKG + ".Main"))
+                fh.write(build_axml(utf8=True, package=pkg, launcher=PKG + ".Main",
+                                    permissions=[PKG + ".ASKED"], services=SERVICES))
             unaligned = os.path.join(work, role + "-u.apk")
             apks[role] = os.path.join(work, role + ".apk")
             run(["zip", "-X", "-0", "-q", unaligned, "AndroidManifest.xml", "classes.dex"],
@@ -161,7 +171,8 @@ def main() -> int:
                              f"{out['client'][-4000:]}\n--- server\n{out['server'][-4000:]}\n")
             return 1
         failed = re.findall(r"BLINK: (\S+ FAIL.*)", out["client"] + out["server"])
-        missing = [n for n in CHECKS if f"BLINK: {n} ok" not in out["client"]
+        checks = CHECKS + (BROKER_CHECKS if use_broker else ())
+        missing = [n for n in checks if f"BLINK: {n} ok" not in out["client"]
                    and not any(f.startswith(n + " ") for f in failed)]
         failed += [f"{n}: not logged" for n in missing]
         if failed:
@@ -182,6 +193,9 @@ def main() -> int:
                          "callback on the calling thread, the caller's identity, a descriptor, "
                          "binders both ways, an "
                          "exception, oneway order, 300 KiB, death"
+                         + ("; bindService to the other app's Services, refused where Android "
+                            "refuses it, and disconnected when that app ends"
+                            if use_broker else "")
                          + (f"; round trip median {rtt.group(1)} us, p99 {rtt.group(2)} us"
                             if rtt else "") + "\n")
         return 0

@@ -234,7 +234,7 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
         body += end_elem(pool, "activity")
     # <service android:name="..."> and <receiver android:name="..."> with an <intent-filter>
     # of its actions, if any: each list holds (class name, [action, ...]) or
-    # (class name, [action, ...], {"permission": name, "enabled": bool}).
+    # (class name, [action, ...], {"permission": name, "enabled": bool, "exported": bool}).
     for tag, entries in (("service", services), ("receiver", receivers)):
         for entry in (entries or []):
             name, actions = entry[0], entry[1]
@@ -244,6 +244,8 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                 attrs.append(a("permission", ("str", extra["permission"])))
             if "enabled" in extra:
                 attrs.append(a("enabled", ("bool", extra["enabled"])))
+            if "exported" in extra:
+                attrs.append(a("exported", ("bool", extra["exported"])))
             body += start_elem(pool, tag, attrs)
             if actions:
                 body += start_elem(pool, "intent-filter", [])

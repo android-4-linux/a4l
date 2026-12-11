@@ -80,6 +80,12 @@ public final class BinderLink {
     // Root object codes.
     static final int ROOT_LOOKUP = 1;   // string name -> binder or null
     static final int ROOT_PACKAGE = 2;  // -> string: the app's package, or null
+    // bindService to the other app's service (AppServices.serveBind): intent, int flags,
+    // binder connection -> int status, string component.
+    static final int ROOT_BIND = 3;
+    static final int ROOT_UNBIND = 4;   // binder connection
+    // Whether this app's manifest asks for a permission: string -> int 1 or 0.
+    static final int ROOT_REQUESTS = 5;
 
     private static final int MAX_FDS_IN = 65;
 
@@ -255,6 +261,23 @@ public final class BinderLink {
         return l == null ? null : l.rootLookup(name);
     }
 
+    /**
+     * The link to the running app of {@code pkg}, or null: the inherited link's, if that is
+     * the package on its other side, else one the broker makes or has.
+     */
+    static BinderLink linkToPackage(String pkg) {
+        if (pkg == null) return null;
+        BinderLink d = sDirect;
+        if (d != null && !d.mDead && pkg.equals(packageForUid(d.mPeerUid))) return d;
+        Broker br = sBroker;
+        return br == null ? null : br.linkFor(Broker.APP_PREFIX + pkg);
+    }
+
+    /** A call to the other side's root object. False: it did not answer. */
+    boolean rootCall(int code, Parcel data, Parcel reply) throws android.os.RemoteException {
+        return call(0, code, data, reply, 0);
+    }
+
     private IBinder rootLookup(String name) {
         Parcel data = Parcel.obtain();
         Parcel reply = Parcel.obtain();
@@ -283,6 +306,7 @@ public final class BinderLink {
         static final int PUBLISH = 3, LOOKUP = 4, LOOKED_UP = 5, CONNECT = 6;
         static final int LINK_NEW = 0, LINK_EXISTING = 1, NOT_FOUND = 2, SELF = 3;
         static final int MAX_NAME = 255;
+        static final String APP_PREFIX = "a4l.app:";  // + package: that app (broker.h)
 
         final int sock;
         final Object sendLock = new Object();
@@ -830,6 +854,19 @@ public final class BinderLink {
     }
 
     private int root(int code, Parcel data, Parcel reply) {
+        if (code == ROOT_BIND) return AppServices.serveBind(this, data, reply) ? OK : FAILED;
+        if (code == ROOT_UNBIND) {
+            AppServices.serveUnbind(data.readStrongBinder());
+            return OK;
+        }
+        if (code == ROOT_REQUESTS) {
+            String perm = data.readString();
+            boolean asked = false;
+            for (String p : HostBootstrap.AppPackageManager.requestedPermissions())
+                asked |= p.equals(perm);
+            reply.writeInt(asked ? 1 : 0);
+            return OK;
+        }
         if (code == ROOT_PACKAGE) {
             HostBootstrap.AppContext app = HostBootstrap.sAppContext;
             reply.writeString(app == null ? null : app.getPackageName());
