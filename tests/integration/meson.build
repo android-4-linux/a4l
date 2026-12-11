@@ -1082,6 +1082,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The same, the two being separate packages joined by the app broker (`a4l broker`):
+    # each gets a uid from it, and the client's lookup makes the link.
+    test(
+      'binder-broker',
+      py3,
+      args : [files('run_binder_link_test.py'), acl_exe, framework_android_jar, '--broker'],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # tools/run-apk.sh on an APKPure .xapk, whose base is named after the package and whose
     # splits manifest.json lists. Needs host ART; SKIPs otherwise, which includes CI.
     test(

@@ -327,6 +327,17 @@ public final class HostBootstrap {
                 System.err.println("acl HostBootstrap: no binder link: " + e);
             }
         }
+        // The app broker's connection, which a4l made when it registered the app
+        // (src/broker/broker.h): links to other apps are made through it.
+        String brokerFd = System.getenv("ACL_BROKER_FD");
+        if (brokerFd != null) {
+            try {
+                int fd = Integer.parseInt(brokerFd.trim());
+                if (fd > 2) BinderLink.startBroker(fd);
+            } catch (NumberFormatException | UnsatisfiedLinkError e) {
+                System.err.println("acl HostBootstrap: no broker: " + e);
+            }
+        }
         seedHeapProperties();
         seedTimeZone();
         seedTelephonyFrameworkInitializer();

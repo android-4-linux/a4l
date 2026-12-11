@@ -143,7 +143,9 @@ TEST_CASE("confine: the child's environment is an allowlist", "[confine]") {
         "AWS_SECRET_ACCESS_KEY", "LD_PRELOAD", "PIPEWIRE_REMOTE",
         // The broker's decisions are not the caller's to make.
         "ACL_APK_VERIFY", "ACL_APK_SIGNER", "ACL_SPLIT_FD",
-        "ACL_SPLIT_CONFINED", "ACL_SPLIT_BROKER", "ACL_BWRAP"}) {
+        "ACL_SPLIT_CONFINED", "ACL_SPLIT_BROKER", "ACL_BWRAP",
+        // Descriptor numbers of the caller's, which the child does not have.
+        "ACL_BROKER_FD", "ACL_BINDER_LINK_FD"}) {
     INFO(name);
     CHECK_FALSE(env_is_passed(name));
   }

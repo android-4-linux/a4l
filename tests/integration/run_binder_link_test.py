@@ -3,14 +3,20 @@
 # sources.
 #
 # Binder between two a4l processes, over a Unix socket in place of the kernel driver (#155).
-# The harness makes a SOCK_SEQPACKET pair, runs the fixture twice with one end each
-# (ACL_BINDER_LINK_FD), as a server that publishes a service and a client that calls it, and
-# checks what the client logs (see the fixture). The server ends itself in the last check.
+# The harness runs the fixture twice, as a server that publishes a service and a client that
+# calls it, and checks what the client logs (see the fixture). The server ends itself in the
+# last check. The two are joined one of two ways:
+#
+#   (default)  a SOCK_SEQPACKET pair the harness makes, one end each (ACL_BINDER_LINK_FD),
+#              and each its own uid (ACL_APP_UID);
+#   --broker   an app broker (`a4l broker`) the two register with (ACL_BROKER): it gives
+#              each package its uid and makes the link when the client looks the service up.
+#              The two are separate packages here, as they must be to have separate uids.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node and a Wayland
 # compositor. Exits 77 (skip) where any is missing.
 #
-# Usage: run_binder_link_test.py <a4l> <android.jar>
+# Usage: run_binder_link_test.py <a4l> <android.jar> [--broker]
 import glob
 import os
 import re
@@ -19,6 +25,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 from run_app_service_test import first, skip, start_weston
 
@@ -31,10 +38,11 @@ PKG = "com.acl.blink"
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        sys.stderr.write("usage: run_binder_link_test.py <a4l> <android.jar>\n")
+    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != "--broker"):
+        sys.stderr.write("usage: run_binder_link_test.py <a4l> <android.jar> [--broker]\n")
         return 2
     acl, android_jar = sys.argv[1], sys.argv[2]
+    use_broker = len(sys.argv) == 4
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     home = os.environ.get("ACL_ART_HOME", "")
     if not home or not os.path.isdir(home):
@@ -73,38 +81,70 @@ def main() -> int:
         run([d8, "--min-api", "28", "--lib", android_jar, "--output", dexdir]
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
         shutil.copy(os.path.join(dexdir, "classes.dex"), app)
-        with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
-            fh.write(build_axml(utf8=True, package=PKG, launcher=PKG + ".Main"))
-        unaligned = os.path.join(work, "u.apk")
-        apk = os.path.join(work, "blink.apk")
-        run(["zip", "-X", "-0", "-q", unaligned, "AndroidManifest.xml", "classes.dex"],
-            cwd=app)
-        run([zipalign, "-f", "4", unaligned, apk])
+        apks = {}
+        for role in ("server", "client"):
+            pkg = PKG + "." + role if use_broker else PKG
+            with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
+                fh.write(build_axml(utf8=True, package=pkg, launcher=PKG + ".Main"))
+            unaligned = os.path.join(work, role + "-u.apk")
+            apks[role] = os.path.join(work, role + ".apk")
+            run(["zip", "-X", "-0", "-q", unaligned, "AndroidManifest.xml", "classes.dex"],
+                cwd=app)
+            run([zipalign, "-f", "4", unaligned, apks[role]])
 
-        # 2. Run it twice, joined by a socket pair.
+        broker_sock = os.path.join(work, "run", "broker.sock")
+        uids_file = os.path.join(work, "uids")
+        if use_broker:
+            os.mkdir(os.path.dirname(broker_sock), 0o700)
+            broker_log = open(os.path.join(work, "broker.log"), "w+")
+            procs.append(subprocess.Popen(
+                [acl, "broker", "--socket=" + broker_sock, "--uids=" + uids_file],
+                stdout=broker_log, stderr=subprocess.STDOUT))
+            for _ in range(100):
+                if os.path.exists(broker_sock) or procs[-1].poll() is not None:
+                    break
+                time.sleep(0.05)
+            if not os.path.exists(broker_sock):
+                broker_log.seek(0)
+                sys.stderr.write("FAIL: the broker did not start\n" + broker_log.read())
+                return 1
+
+        # 2. Run it twice, joined by a socket pair or by the broker.
         display = os.environ.get("ACL_TEST_WAYLAND_DISPLAY", "")
         if not display:
             weston, display = start_weston(runtime_dir, os.path.join(work, "weston.log"))
             if weston is None:
                 return skip(display)
-        server_end, client_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        ends = {}
+        if not use_broker:
+            ends = dict(zip(("server", "client"),
+                            socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)))
         logs = {}
-        for role, end in (("server", server_end), ("client", client_end)):
+        apps = []
+        for role in ("server", "client"):
             env = dict(os.environ)
+            env.pop("ACL_BROKER", None)
+            env.pop("ACL_APP_UID", None)
             env.update(WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
-                       ACL_PRESENT_GPU="1", A4L_BINDER_ROLE=role, ACL_APP_UID=APP_UID[role],
-                       ACL_BINDER_LINK_FD=str(end.fileno()),
+                       ACL_PRESENT_GPU="1", A4L_BINDER_ROLE=role,
                        XDG_CACHE_HOME=os.path.join(work, role, "cache"),
                        XDG_DATA_HOME=os.path.join(work, role, "data"))
+            if use_broker:
+                env.update(ACL_BROKER=broker_sock)
+            else:
+                env.update(ACL_APP_UID=APP_UID[role],
+                           ACL_BINDER_LINK_FD=str(ends[role].fileno()))
             logs[role] = open(os.path.join(work, role + ".log"), "w+")
-            procs.append(subprocess.Popen(
-                [os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off", "--present"],
+            apps.append(subprocess.Popen(
+                [os.path.join(src_root, "tools/run-apk.sh"), apks[role], "--verify=off",
+                 "--present"],
                 env=env, stdout=logs[role], stderr=subprocess.STDOUT,
-                pass_fds=(end.fileno(),)))
+                pass_fds=(ends[role].fileno(),) if ends else ()))
+        procs.extend(apps)
         # Each child has its end; the harness keeps none, so one side ending closes the link.
-        server_end.close()
-        client_end.close()
-        server, client = procs
+        for end in ends.values():
+            end.close()
+        server, client = apps
         try:
             client.wait(timeout=240)
         except subprocess.TimeoutExpired:
@@ -128,8 +168,17 @@ def main() -> int:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n--- server\n"
                              + out["server"][-3000:] + "\n")
             return 1
+        if use_broker:
+            # The broker gave each package a uid of its own, and wrote both down.
+            with open(uids_file) as fh:
+                given = dict(line.split() for line in fh if line.strip())
+            want = {PKG + ".server", PKG + ".client"}
+            if set(given) != want or len(set(given.values())) != 2:
+                sys.stderr.write(f"FAIL: the broker's uid file has {given}\n")
+                return 1
         rtt = re.search(r"BLINK: rtt median (\d+) us p99 (\d+) us", out["client"])
-        sys.stdout.write("OK: a service found by name across processes; calls with bytes, a "
+        sys.stdout.write(("OK (broker): " if use_broker else "OK: ")
+                         + "a service found by name across processes; calls with bytes, a "
                          "callback on the calling thread, the caller's identity, a descriptor, "
                          "binders both ways, an "
                          "exception, oneway order, 300 KiB, death"

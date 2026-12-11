@@ -32,6 +32,7 @@
 
 #include "acl_config.h"
 #include "audio/audio.h"
+#include "broker/broker.h"
 #include "confine/confine.h"
 #include "confine/seccomp_filter.h"
 #include "dex/dex_to_jvm.h"
@@ -113,6 +114,11 @@ void print_usage() {
       "and\n"
       "                       compare with this a4l's; exit 0 only if all "
       "match\n"
+      "  broker [--socket=<path>] [--uids=<path>]\n"
+      "                       run the app broker: apps run with ACL_BROKER "
+      "set\n"
+      "                       get a uid each and can call each other's "
+      "services\n"
       "  (no command)         print version and build profile\n"
       "\n"
       "run options:\n"
@@ -1130,6 +1136,12 @@ int cmd_run(const std::vector<std::string>& args) {
                 acl::pkg::zip_status_name(merr.status), merr.message);
   }
 
+  // With ACL_BROKER set, the app registers with the app broker before the VM
+  // starts: the broker gives the package its uid (ACL_APP_UID, which Java
+  // reads at start) and the connection BinderLink uses to reach other apps.
+  if (!manifest.package.empty())
+    acl::broker::register_app(manifest.package);
+
   // Resolve the launch class: explicit --main wins, else the manifest launcher.
   if (main_class.empty()) {
     if (const acl::pkg::Activity* launch = manifest.launcher()) {
@@ -1738,6 +1750,12 @@ int main(int argc, char** argv) {
   if (cmd == "gst-registry")
     return acl::media::gst_start() ? kOk : kRuntimeError;
 #endif
+  if (cmd == "broker") {
+    std::vector<const char*> rest;
+    for (std::size_t i = 1; i < args.size(); ++i)
+      rest.push_back(args[i].c_str());
+    return acl::broker::run(static_cast<int>(rest.size()), rest.data());
+  }
   if (cmd == "dex") {
     return cmd_dex({args.begin() + 1, args.end()});
   }

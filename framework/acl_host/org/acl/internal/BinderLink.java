@@ -22,8 +22,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Binder between two a4l processes over one SOCK_SEQPACKET socket, in place of the kernel
- * driver (#155).
+ * Binder between a4l processes over SOCK_SEQPACKET sockets, in place of the kernel driver
+ * (#155). A process has a link, one socket, to each process it talks to: one it inherited
+ * (ACL_BINDER_LINK_FD), or ones the app broker made (ACL_BROKER_FD; src/broker/broker.h). A
+ * service is looked up in this app first, then over the inherited link, then at the broker,
+ * which makes a link to the app that published the name if the two have none.
  *
  * <p>A Parcel crosses as its bytes and its object list (binder_link_jni.cpp). Binder handles
  * are per link, as the kernel's are: a process names an object by an id that the link gave
@@ -44,12 +47,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * and a call used to take two on each side.
  *
  * <p>A call from the other side runs with the other side's uid and pid as its calling
- * identity (Binder.getCallingUid, getCallingPid), as it would under Binder. The two sides say
- * who they are in their hellos. Both run as the same host user, so neither can check what the
- * other says; the uid tells apps apart, it does not keep one from another.
+ * identity (Binder.getCallingUid, getCallingPid), as it would under Binder. On a link the
+ * broker made, the broker says who the other side is: the uid it gave the other app's package
+ * and the pid it read from that app's socket. On an inherited link the two sides say who they
+ * are in their hellos. All run as the same host user, so the uid tells apps apart; it does not
+ * keep one from another.
  *
  * <p>Not yet: reference counts (an object given out is kept while the link lives), a time
- * limit on calls, more than one link.
+ * limit on calls, a binder passed on from one link to another (refused).
  */
 public final class BinderLink {
     static final String TAG = "acl.binder";
@@ -78,10 +83,16 @@ public final class BinderLink {
 
     private static final int MAX_FDS_IN = 65;
 
-    private static volatile BinderLink sLink;
+    // The link on an inherited socket (ACL_BINDER_LINK_FD), and the links the app broker made,
+    // by the other app's id there (ACL_BROKER_FD). Links are taken out of sByApp as they die.
+    private static volatile BinderLink sDirect;
+    private static final Map<Integer, BinderLink> sByApp = new HashMap<>();
+    private static volatile Broker sBroker;
     private static final Map<String, IBinder> sPublished = new HashMap<>();
 
     private final int mSock;
+    // The other app's id at the broker, or -1 for the direct link.
+    private final int mPeerApp;
     private volatile boolean mDead;
     private static final int LOOPERS = 4;
     // The receive slot (see the class comment), guarded by mRecvLock. Loopers wait on the
@@ -115,8 +126,14 @@ public final class BinderLink {
     // The call being answered on this thread: whose, and which of the caller's threads waits.
     private static final ThreadLocal<long[]> sAnswering = new ThreadLocal<>();
 
-    private BinderLink(int sock) {
+    private BinderLink(int sock, int peerApp, int peerUid, int peerPid) {
         mSock = sock;
+        mPeerApp = peerApp;
+        if (peerApp >= 0) {
+            // The broker said who the other side is; its hello is not asked.
+            mPeerUid = peerUid;
+            mPeerIdentity = ((long) peerUid << 32) | (peerPid & 0xffffffffL);
+        }
         // For a call that a caller reads while it waits for its reply: the caller does not run
         // it, so it goes here. The loopers run every other call.
         ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS,
@@ -134,73 +151,270 @@ public final class BinderLink {
 
     /** Starts the link on an inherited socket (ACL_BINDER_LINK_FD). Once per process. */
     static synchronized void start(int sock) {
-        if (sLink != null) return;
-        BinderLink link = new BinderLink(sock);
+        if (sDirect != null) return;
+        BinderLink link = new BinderLink(sock, -1, -1, -1);
+        if (link.open()) sDirect = link;
+    }
+
+    /** Sends the hello and starts the loopers. False, with the socket closed, if it fails. */
+    private boolean open() {
         ByteBuffer hello = message(MSG_HELLO, 12);
         hello.putInt(VERSION).putInt(android.os.Process.myUid())
                 .putInt(android.os.Process.myPid());
-        if (nSend(sock, array(hello), null) != 0) {
+        if (nSend(mSock, array(hello), null) != 0) {
             android.util.Log.w(TAG, "link: the other side is not there");
-            nClose(sock);
-            return;
+            mDead = true;
+            nClose(mSock);
+            return false;
         }
-        sLink = link;
-        for (int i = 0; i < LOOPERS; i++) daemon(link::looper, "a4l-binder-" + i).start();
-        android.util.Log.i(TAG, "link up on fd " + sock);
+        for (int i = 0; i < LOOPERS; i++) daemon(this::looper, "a4l-binder-" + i).start();
+        android.util.Log.i(TAG, "link up on fd " + mSock
+                + (mPeerApp >= 0 ? " to app " + mPeerApp + " uid " + mPeerUid : ""));
+        return true;
+    }
+
+    /** Starts talking to the app broker on the connection a4l registered on (ACL_BROKER_FD). */
+    static synchronized void startBroker(int sock) {
+        if (sBroker != null) return;
+        Broker b = new Broker(sock);
+        sBroker = b;
+        daemon(b::readLoop, "a4l-broker").start();
+        android.util.Log.i(TAG, "broker connection on fd " + sock);
     }
 
     static boolean active() {
-        BinderLink l = sLink;
-        return l != null && !l.mDead;
+        BinderLink l = sDirect;
+        return (l != null && !l.mDead) || sBroker != null;
     }
 
-    /** Publishes a service by name for the other side (ServiceManager.addService). */
+    /** Publishes a service by name for other apps (ServiceManager.addService). */
     static void publish(String name, IBinder binder) {
         if (name == null || binder == null) return;
         synchronized (sPublished) {
             sPublished.put(name, binder);
         }
+        Broker b = sBroker;
+        if (b != null) b.publish(name);
+    }
+
+    /** The live links: the direct one and the broker's. */
+    private static List<BinderLink> links() {
+        List<BinderLink> out = new ArrayList<>();
+        BinderLink d = sDirect;
+        if (d != null && !d.mDead) out.add(d);
+        synchronized (sByApp) {
+            for (BinderLink l : sByApp.values()) if (!l.mDead) out.add(l);
+        }
+        return out;
     }
 
     /**
-     * The package of the app on the other side when {@code uid} is its uid, else null. Asked of
-     * the other side once (PackageManager.getPackagesForUid).
+     * The package of the app on the other side of a link when {@code uid} is that app's uid,
+     * else null. Asked of that app once (PackageManager.getPackagesForUid).
      */
     static String packageForUid(int uid) {
-        BinderLink l = sLink;
-        if (l == null || l.mDead || !l.mHello || uid != l.mPeerUid) return null;
-        String known = l.mPeerPackage;
-        if (known != null) return known;
-        Parcel data = Parcel.obtain();
-        Parcel reply = Parcel.obtain();
-        try {
-            if (!l.call(0, ROOT_PACKAGE, data, reply, 0)) return null;
-            String pkg = reply.readString();
-            if (pkg != null) l.mPeerPackage = pkg;
-            return pkg;
-        } catch (android.os.RemoteException e) {
-            return null;
-        } finally {
-            data.recycle();
-            reply.recycle();
+        for (BinderLink l : links()) {
+            if (uid != l.mPeerUid || (l.mPeerApp < 0 && !l.mHello)) continue;
+            String known = l.mPeerPackage;
+            if (known != null) return known;
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                if (!l.call(0, ROOT_PACKAGE, data, reply, 0)) continue;
+                String pkg = reply.readString();
+                if (pkg == null) continue;
+                l.mPeerPackage = pkg;
+                return pkg;
+            } catch (android.os.RemoteException e) {
+                // that link died; try the others
+            } finally {
+                data.recycle();
+                reply.recycle();
+            }
         }
+        return null;
     }
 
-    /** The other side's service by name, or null (ServiceManager.getService). */
+    /**
+     * A service by name, or null (ServiceManager.getService): this app's own, else the direct
+     * link's, else the app's that published it at the broker.
+     */
     static IBinder lookup(String name) {
-        BinderLink l = sLink;
-        if (l == null || l.mDead || name == null) return null;
+        if (name == null) return null;
+        synchronized (sPublished) {
+            IBinder own = sPublished.get(name);
+            if (own != null) return own;
+        }
+        BinderLink d = sDirect;
+        if (d != null && !d.mDead) {
+            IBinder b = d.rootLookup(name);
+            if (b != null) return b;
+        }
+        Broker br = sBroker;
+        BinderLink l = br == null ? null : br.linkFor(name);
+        return l == null ? null : l.rootLookup(name);
+    }
+
+    private IBinder rootLookup(String name) {
         Parcel data = Parcel.obtain();
         Parcel reply = Parcel.obtain();
         try {
             data.writeString(name);
-            if (!l.call(0, ROOT_LOOKUP, data, reply, 0)) return null;
+            if (!call(0, ROOT_LOOKUP, data, reply, 0)) return null;
             return reply.readStrongBinder();
         } catch (android.os.RemoteException e) {
             return null;
         } finally {
             data.recycle();
             reply.recycle();
+        }
+    }
+
+    // ── The app broker ─────────────────────────────────────────────────────────────────────
+
+    /**
+     * This app's connection to the app broker (src/broker/broker.h has the wire). It publishes
+     * names there, and asks for the app that published one; the broker answers with a link to
+     * that app, made for the two, or with the link they have. The other app is told of a new
+     * link on its own connection, before the asking app is answered.
+     */
+    private static final class Broker {
+        // Wire, after the frame word: u32 type, fields.
+        static final int PUBLISH = 3, LOOKUP = 4, LOOKED_UP = 5, CONNECT = 6;
+        static final int LINK_NEW = 0, LINK_EXISTING = 1, NOT_FOUND = 2, SELF = 3;
+        static final int MAX_NAME = 255;
+
+        final int sock;
+        final Object sendLock = new Object();
+        final AtomicLong nextRequest = new AtomicLong(1);
+        // Answers waited for, by request; guarded by itself.
+        final Map<Long, LinkedBlockingQueue<BinderLink[]>> pending = new HashMap<>();
+
+        Broker(int sock) {
+            this.sock = sock;
+        }
+
+        void publish(String name) {
+            byte[] n = name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (n.length == 0 || n.length > MAX_NAME) return;
+            ByteBuffer m = message(PUBLISH, 4 + n.length);
+            m.putInt(n.length).put(n);
+            send(array(m));
+        }
+
+        /** The link to the app that published {@code name}, or null. */
+        BinderLink linkFor(String name) {
+            byte[] n = name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (n.length == 0 || n.length > MAX_NAME) return null;
+            long request = nextRequest.getAndIncrement();
+            LinkedBlockingQueue<BinderLink[]> answer = new LinkedBlockingQueue<>();
+            synchronized (pending) {
+                pending.put(request, answer);
+            }
+            try {
+                ByteBuffer m = message(LOOKUP, 8 + 4 + n.length);
+                m.putLong(request).putInt(n.length).put(n);
+                if (!send(array(m))) return null;
+                // The broker answers at once; one that does not is not waited on for long.
+                BinderLink[] got = answer.poll(10, TimeUnit.SECONDS);
+                return got == null ? null : got[0];
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } finally {
+                synchronized (pending) {
+                    pending.remove(request);
+                }
+            }
+        }
+
+        boolean send(byte[] msg) {
+            synchronized (sendLock) {
+                return sBroker == this && nSend(sock, msg, null) == 0;
+            }
+        }
+
+        void readLoop() {
+            int[] fds = new int[MAX_FDS_IN];
+            for (;;) {
+                byte[] msg = nRecv(sock, fds);
+                if (msg == null) break;
+                int[] got = new int[fds[0]];
+                System.arraycopy(fds, 1, got, 0, got.length);
+                if (!handle(msg, got)) {
+                    closeAll(got);
+                    android.util.Log.w(TAG, "broker: a message not understood");
+                    break;
+                }
+            }
+            // Links made already go on; no new ones are made.
+            android.util.Log.i(TAG, "broker connection closed");
+            synchronized (sendLock) {
+                sBroker = null;
+            }
+            nClose(sock);
+            synchronized (pending) {
+                for (LinkedBlockingQueue<BinderLink[]> q : pending.values())
+                    q.add(new BinderLink[] {null});
+            }
+        }
+
+        /** False: the message did not parse; its descriptors are the caller's to close. */
+        boolean handle(byte[] msg, int[] fds) {
+            ByteBuffer b = ByteBuffer.wrap(msg).order(ByteOrder.LITTLE_ENDIAN);
+            try {
+                int type = b.getInt();
+                if (type == CONNECT) {
+                    int app = b.getInt(), uid = b.getInt(), pid = b.getInt();
+                    if (b.hasRemaining() || fds.length != 1) return false;
+                    adopt(fds[0], app, uid, pid);
+                    return true;
+                }
+                if (type == LOOKED_UP) {
+                    long request = b.getLong();
+                    int status = b.getInt(), app = b.getInt(), uid = b.getInt(),
+                            pid = b.getInt();
+                    if (b.hasRemaining() || fds.length != (status == LINK_NEW ? 1 : 0))
+                        return false;
+                    BinderLink link = null;
+                    if (status == LINK_NEW) {
+                        // Taken even when no one waits any more, so the broker's record of
+                        // the pair and this side's links agree.
+                        link = adopt(fds[0], app, uid, pid);
+                    } else if (status == LINK_EXISTING) {
+                        synchronized (sByApp) {
+                            link = sByApp.get(app);
+                        }
+                    }
+                    LinkedBlockingQueue<BinderLink[]> q;
+                    synchronized (pending) {
+                        q = pending.get(request);
+                    }
+                    if (q != null) q.add(new BinderLink[] {link});
+                    return true;
+                }
+            } catch (java.nio.BufferUnderflowException e) {
+                return false;
+            }
+            return false;
+        }
+
+        /** A link the broker made with another app: started and kept by that app's id. */
+        static BinderLink adopt(int sock, int app, int uid, int pid) {
+            BinderLink link = new BinderLink(sock, app, uid, pid);
+            synchronized (sByApp) {
+                BinderLink old = sByApp.get(app);
+                if (old != null && !old.mDead)
+                    android.util.Log.w(TAG, "broker: a second link to app " + app);
+                sByApp.put(app, link);
+            }
+            if (!link.open()) {
+                synchronized (sByApp) {
+                    sByApp.remove(app, link);
+                }
+                return null;
+            }
+            return link;
         }
     }
 
@@ -481,8 +695,11 @@ public final class BinderLink {
                     android.util.Log.w(TAG, "link: other side says uid " + uid + " pid " + pid);
                     return DEAD;
                 }
-                mPeerUid = uid;
-                mPeerIdentity = ((long) uid << 32) | pid;
+                // On a link the broker made, the broker said who the other side is.
+                if (mPeerApp < 0) {
+                    mPeerUid = uid;
+                    mPeerIdentity = ((long) uid << 32) | pid;
+                }
                 mHello = true;
                 return null;
             }
@@ -792,6 +1009,11 @@ public final class BinderLink {
         synchronized (mExports) {
             mExports.clear();
             mExportIds.clear();
+        }
+        if (mPeerApp >= 0) {
+            synchronized (sByApp) {
+                sByApp.remove(mPeerApp, this);
+            }
         }
         android.util.Log.i(TAG, "link down");
         mPool.shutdown();

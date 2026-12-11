@@ -24,6 +24,7 @@ unit_test_sources = files(
   'egl_attribs_test.cpp',
   'rs_blur_test.cpp',
   'backlight_test.cpp',
+  'broker_test.cpp',
   'gpsd_tpv_test.cpp',
   'location_sources_test.cpp',
   'location_kalman_test.cpp',
