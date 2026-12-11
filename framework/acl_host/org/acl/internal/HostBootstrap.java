@@ -4214,6 +4214,7 @@ public final class HostBootstrap {
                 }
             }
         } catch (Throwable ignored) {}
+        AppServices.applicationCreated();
         return app;  // never null → Activity.getApplication() works even if app init failed
     }
 
@@ -5758,6 +5759,55 @@ public final class HostBootstrap {
     // LaunchedEffect, collectAsStateWithLifecycle and ViewModels wait for RESUMED, so a
     // registry the callbacks did not move is moved here. Reflection only (no compile-time
     // androidx dependency). Best effort.
+    /**
+     * {@code a4l run --background} (#155): the app with no Activity, for other apps that bind
+     * its Services. The main Looper runs their calls into it. The app ends once it has had no
+     * Binder link for ACL_BACKGROUND_IDLE_MS (60 s when unset), as Android ends a process
+     * nothing needs; the app broker starts it again when another app asks for it.
+     */
+    public static void runBackground() {
+        if (android.os.Looper.myLooper() == null) android.os.Looper.prepareMainLooper();
+        final long idleMs = backgroundIdleMs();
+        Thread watch = new Thread(() -> {
+            long idleSince = android.os.SystemClock.uptimeMillis();
+            for (;;) {
+                try {
+                    Thread.sleep(Math.min(1000L, idleMs));
+                } catch (InterruptedException e) {
+                    return;
+                }
+                long now = android.os.SystemClock.uptimeMillis();
+                if (BinderLink.linkCount() > 0) {
+                    idleSince = now;
+                } else if (now - idleSince >= idleMs) {
+                    android.util.Log.i("acl.background",
+                            "no Binder link for " + idleMs + " ms; ending");
+                    // On the main thread, so no call into the app is half run.
+                    new android.os.Handler(android.os.Looper.getMainLooper())
+                            .post(() -> System.exit(0));
+                    return;
+                }
+            }
+        }, "a4l-background");
+        watch.setDaemon(true);
+        watch.start();
+        android.os.Looper.loop();  // the main Looper cannot be quit: System.exit ends it
+    }
+
+    private static long backgroundIdleMs() {
+        String v = System.getenv("ACL_BACKGROUND_IDLE_MS");
+        if (v != null) {
+            try {
+                long ms = Long.parseLong(v.trim());
+                if (ms >= 100 && ms <= 24L * 3600 * 1000) return ms;
+            } catch (NumberFormatException ignored) {
+            }
+            System.err.println("acl HostBootstrap: ACL_BACKGROUND_IDLE_MS '" + v
+                    + "' is not 100 to 86400000; 60000 is used");
+        }
+        return 60_000L;
+    }
+
     public static void ensureResumed(Object activity) {
         if (activity == null) return;
         // An app that renames androidx.lifecycle keeps neither

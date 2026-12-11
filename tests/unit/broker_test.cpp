@@ -11,9 +11,15 @@
 #include <unistd.h>
 
 #include "broker/broker.h"
+#include "broker/launch.h"
 #include "broker/uid_registry.h"
 
+using acl::broker::Launch;
+using acl::broker::launch_arg_kept;
+using acl::broker::launch_env_kept;
+using acl::broker::LaunchRecords;
 using acl::broker::UidRegistry;
+using acl::broker::valid_launch;
 using acl::broker::valid_package;
 
 namespace {
@@ -89,4 +95,112 @@ TEST_CASE("broker: lines that do not parse are skipped", "[broker]") {
   // A new uid comes after the highest kept, never one that was given.
   CHECK(r.uid_for("com.example.b") == 10006);
   std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("broker: what a launch record keeps", "[broker]") {
+  CHECK(launch_arg_kept("--vm=art"));
+  CHECK(launch_arg_kept("--framework=/a:/b"));
+  CHECK(launch_arg_kept("--runtime=/opt/rt"));
+  CHECK(launch_arg_kept("--verify=off"));
+  CHECK_FALSE(launch_arg_kept("app.apk"));  // the APK is its own field
+  CHECK_FALSE(launch_arg_kept("--present"));
+  CHECK_FALSE(launch_arg_kept("--present-frames=0"));
+  CHECK_FALSE(launch_arg_kept("--split=confined"));
+  CHECK_FALSE(launch_arg_kept("--net=host"));
+  CHECK_FALSE(launch_arg_kept("--background"));
+  CHECK_FALSE(launch_arg_kept("--main=com.example.Main"));
+  CHECK_FALSE(launch_arg_kept("--service=com.example.S"));
+
+  CHECK(launch_env_kept("ACL_ART_HOME"));
+  CHECK(launch_env_kept("ACL_SPLIT_APKS"));  // config splits, not --split
+  CHECK(launch_env_kept("ANDROID_ROOT"));
+  CHECK(launch_env_kept("LD_LIBRARY_PATH"));
+  CHECK(launch_env_kept("LC_ALL"));
+  CHECK(launch_env_kept("XDG_DATA_HOME"));
+  CHECK_FALSE(launch_env_kept("ACL_APP_UID"));
+  CHECK_FALSE(launch_env_kept("ACL_BROKER"));
+  CHECK_FALSE(launch_env_kept("ACL_BROKER_FD"));
+  CHECK_FALSE(launch_env_kept("ACL_BINDER_LINK_FD"));
+  CHECK_FALSE(launch_env_kept("ACL_SPLIT_FD"));
+  CHECK_FALSE(launch_env_kept("ACL_RUNTIME_REEXEC"));
+  CHECK_FALSE(launch_env_kept("XDG_RUNTIME_DIR"));
+  CHECK_FALSE(launch_env_kept("PATH"));
+  CHECK_FALSE(launch_env_kept("WAYLAND_DISPLAY"));
+  CHECK_FALSE(launch_env_kept(""));
+  CHECK_FALSE(launch_env_kept("ACL_A=B"));
+}
+
+TEST_CASE("broker: a launch record it can write and run", "[broker]") {
+  Launch l;
+  l.apk = "/apps/a.apk";
+  l.args = {"--vm=art"};
+  l.env = {"ACL_ART_HOME=/art", "LANG=C"};
+  CHECK(valid_launch(l));
+  Launch rel = l;
+  rel.apk = "a.apk";
+  CHECK_FALSE(valid_launch(rel));
+  Launch line = l;
+  line.args.push_back("--x=a\nenv ACL_EVIL=1");
+  CHECK_FALSE(valid_launch(line));
+  Launch nul = l;
+  nul.apk = std::string("/a\0b", 4);
+  CHECK_FALSE(valid_launch(nul));
+  Launch unkept = l;
+  unkept.env.push_back("ACL_BROKER=/elsewhere");
+  CHECK_FALSE(valid_launch(unkept));
+  Launch noeq = l;
+  noeq.env.push_back("ACL_X");
+  CHECK_FALSE(valid_launch(noeq));
+  Launch many = l;
+  many.args.assign(acl::broker::kMaxLaunchArgs + 1, "--vm=art");
+  CHECK_FALSE(valid_launch(many));
+}
+
+TEST_CASE("broker: launch records are kept per package", "[broker]") {
+  const auto dir = scratch() / "launch";
+  const LaunchRecords records(dir.string());
+  Launch l;
+  l.apk = "/apps/a.apk";
+  l.args = {"--vm=art", "--verify=off"};
+  l.env = {"ACL_ART_HOME=/art"};
+  REQUIRE(records.save("com.example.a", l));
+  struct stat st{};
+  REQUIRE(::stat(dir.c_str(), &st) == 0);
+  CHECK((st.st_mode & 077) == 0);
+  REQUIRE(::stat((dir / "com.example.a").c_str(), &st) == 0);
+  CHECK((st.st_mode & 077) == 0);
+  CHECK(read_all(dir / "com.example.a") ==
+        "apk /apps/a.apk\narg --vm=art\narg --verify=off\n"
+        "env ACL_ART_HOME=/art\n");
+  CHECK_FALSE(std::filesystem::exists(dir / "com.example.a.new"));
+
+  Launch got;
+  REQUIRE(records.load("com.example.a", got));
+  CHECK(got.apk == l.apk);
+  CHECK(got.args == l.args);
+  CHECK(got.env == l.env);
+
+  // A second save replaces the first.
+  l.args = {"--vm=art"};
+  REQUIRE(records.save("com.example.a", l));
+  REQUIRE(records.load("com.example.a", got));
+  CHECK(got.args == l.args);
+
+  CHECK_FALSE(records.load("com.example.none", got));
+  CHECK_FALSE(records.save("../x", l));
+  CHECK_FALSE(records.load("../x", got));
+  Launch bad = l;
+  bad.apk = "a.apk";
+  CHECK_FALSE(records.save("com.example.b", bad));
+  CHECK_FALSE(std::filesystem::exists(dir / "com.example.b"));
+
+  // A record changed on disk to something a4l would not write is not run.
+  std::ofstream(dir / "com.example.c")
+      << "apk /apps/c.apk\nenv ACL_BROKER=/x\n";
+  CHECK_FALSE(records.load("com.example.c", got));
+  std::ofstream(dir / "com.example.d") << "apk /apps/d.apk\nrun rm -rf /\n";
+  CHECK_FALSE(records.load("com.example.d", got));
+  std::ofstream(dir / "com.example.e") << "arg --vm=art\n";  // no apk
+  CHECK_FALSE(records.load("com.example.e", got));
+  std::filesystem::remove_all(dir.parent_path());
 }

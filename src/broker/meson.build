@@ -6,7 +6,7 @@
 # `a4l run` does when ACL_BROKER is set.
 broker_lib = static_library(
   'acl_broker',
-  files('broker.cpp', 'uid_registry.cpp'),
+  files('broker.cpp', 'launch.cpp', 'uid_registry.cpp'),
   include_directories : [config_inc, core_inc],
   dependencies : [fmt_dep],
 )

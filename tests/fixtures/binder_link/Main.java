@@ -402,6 +402,11 @@ public class Main extends Activity {
                 : null;
         final CountDownLatch disconnected = new CountDownLatch(1);
         if (serverPkg != null) report("bind", bindChecks(serverPkg, disconnected));
+        // started: an app that is not running, which the broker starts to bind it
+        if (serverPkg != null) {
+            String base = serverPkg.substring(0, serverPkg.length() - 7);
+            report("started", startedChecks(base + ".idle", base + ".nobody"));
+        }
 
         // death
         final CountDownLatch died = new CountDownLatch(1);
@@ -488,6 +493,33 @@ public class Main extends Activity {
             return "Missing: bindService returned true";
         unbindService(open);
         return null;  // guarded stays bound, for the unbound check
+    }
+
+    /**
+     * Null when binding a Service of {@code idle}, which ran once and ended, starts it again and
+     * connects, and binding one of {@code nobody}, which never ran, returns false.
+     */
+    private String startedChecks(String idle, String nobody) throws Exception {
+        Conn conn = new Conn(null);
+        if (!bindService(service(idle, "Open"), conn, BIND_AUTO_CREATE))
+            return idle + ": bindService returned false";
+        if (!conn.connected.await(10, TimeUnit.SECONDS)) return idle + ": not connected in 10 s";
+        Parcel d = Parcel.obtain();
+        Parcel r = Parcel.obtain();
+        try {
+            d.writeInt(5);
+            conn.service.transact(1, d, r, 0);
+            int got = r.readInt(), caller = r.readInt();
+            if (got != 15) return idle + ": got " + got;
+            if (caller != Process.myUid()) return idle + ": the service saw uid " + caller;
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
+        unbindService(conn);
+        if (bindService(service(nobody, "Open"), new Conn(null), BIND_AUTO_CREATE))
+            return nobody + ": bindService returned true";
+        return null;
     }
 
     private static Parcel fresh(Parcel p) {

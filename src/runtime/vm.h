@@ -117,6 +117,12 @@ class Vm {
   // compiled out).
   virtual Error call_car_app(std::string_view service_class) = 0;
 
+  // Run the app with no Activity (`a4l run --background`): its Application,
+  // then its main thread's Looper, for another app's binding to one of its
+  // Services (#155). Returns when the app has had no Binder link for a while.
+  // NotApplicable where there is no host layer to run it.
+  virtual Error run_background() = 0;
+
   // Tear the VM down. Safe to call once after start(); idempotent thereafter.
   virtual Error shutdown() = 0;
 
