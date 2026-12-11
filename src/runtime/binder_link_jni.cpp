@@ -158,53 +158,69 @@ jobject read_strong_binder(JNIEnv* e, jclass, jlong ptr) {
 
 // ── BinderLink: a Parcel out ───────────────────────────────────────────────
 
-jbyteArray parcel_data(JNIEnv* e, jclass, jlong ptr) {
+// One array: `head` zero bytes for the caller's message head, then u32 size,
+// the Parcel's bytes, u32 count and {u32 offset, u32 kind, u64 value} per
+// object, little-endian. One JNI call and one copy of the bytes: a call on a
+// Pi 4 spent about 25 us in the two calls and the copies this replaces.
+jbyteArray parcel_flat(JNIEnv* e, jclass, jlong ptr, jint head) {
   const void* p = reinterpret_cast<const void*>(ptr);
-  const std::size_t n = g_parcel.ipc_data_size(p);
-  if (n > kMaxLarge)
-    return nullptr;
-  jbyteArray out = e->NewByteArray(static_cast<jsize>(n));
-  if (out != nullptr && n > 0)
-    e->SetByteArrayRegion(out, 0, static_cast<jsize>(n),
-                          reinterpret_cast<const jbyte*>(g_parcel.ipc_data(p)));
-  return out;
-}
-
-jlongArray parcel_objects(JNIEnv* e, jclass, jlong ptr) {
-  const void* p = reinterpret_cast<const void*>(ptr);
+  const std::size_t size = g_parcel.ipc_data_size(p);
   const std::size_t n = g_parcel.ipc_objects_count(p);
-  if (n > kMaxObjects)
+  if (head < 0 || head > 64 || size > kMaxLarge || n > kMaxObjects)
     return nullptr;
   const auto* offsets =
       reinterpret_cast<const binder_size_t*>(g_parcel.ipc_objects(p));
   const auto* data =
       reinterpret_cast<const std::uint8_t*>(g_parcel.ipc_data(p));
-  const std::size_t size = g_parcel.ipc_data_size(p);
-  std::vector<jlong> out;
-  out.reserve(n * 3);
-  for (std::size_t i = 0; i < n; ++i) {
+  const std::size_t total =
+      static_cast<std::size_t>(head) + 4 + size + 4 + n * 16;
+  jbyteArray out = e->NewByteArray(static_cast<jsize>(total));
+  if (out == nullptr)
+    return nullptr;  // OutOfMemoryError is pending
+  // No JNI call and nothing that blocks until the release.
+  auto* dst =
+      static_cast<std::uint8_t*>(e->GetPrimitiveArrayCritical(out, nullptr));
+  if (dst == nullptr)
+    return nullptr;
+  bool ok = true;
+  std::uint8_t* w = dst + head;
+  const auto u32 = static_cast<std::uint32_t>(size);
+  std::memcpy(w, &u32, 4);
+  w += 4;
+  if (size > 0)
+    std::memcpy(w, data, size);
+  w += size;
+  const auto count = static_cast<std::uint32_t>(n);
+  std::memcpy(w, &count, 4);
+  w += 4;
+  for (std::size_t i = 0; i < n; ++i, w += 16) {
     const binder_size_t off = offsets[i];
-    if (off > size || size - off < sizeof(flat_binder_object))
-      return nullptr;
+    if (off > size || size - off < sizeof(flat_binder_object)) {
+      ok = false;
+      break;
+    }
     flat_binder_object obj;
     std::memcpy(&obj, data + off, sizeof obj);
-    jlong kind = kKindOther;
-    jlong value = obj.hdr.type;
+    std::uint32_t kind = kKindOther;
+    std::uint64_t value = obj.hdr.type;
     if (obj.hdr.type == BINDER_TYPE_BINDER && obj.binder == 0) {
       kind = kKindBinder;
-      value = static_cast<jlong>(obj.cookie);
+      value = obj.cookie;
     } else if (obj.hdr.type == BINDER_TYPE_FD) {
       kind = kKindFd;
-      value = static_cast<jlong>(obj.handle);
+      value = obj.handle;
     }
-    out.push_back(static_cast<jlong>(off));
-    out.push_back(kind);
-    out.push_back(value);
+    const auto o32 = static_cast<std::uint32_t>(off);
+    std::memcpy(w, &o32, 4);
+    std::memcpy(w + 4, &kind, 4);
+    std::memcpy(w + 8, &value, 8);
   }
-  jlongArray arr = e->NewLongArray(static_cast<jsize>(out.size()));
-  if (arr != nullptr && !out.empty())
-    e->SetLongArrayRegion(arr, 0, static_cast<jsize>(out.size()), out.data());
-  return arr;
+  e->ReleasePrimitiveArrayCritical(out, dst, 0);
+  if (!ok) {
+    e->DeleteLocalRef(out);
+    return nullptr;
+  }
+  return out;
 }
 
 // ── BinderLink: a Parcel in ────────────────────────────────────────────────
@@ -216,13 +232,15 @@ void close_fds_from(const std::vector<jlong>& objs, std::size_t first) {
   }
 }
 
-// Builds the Parcel from bytes and {offset, kind, value} triples, kind 0 a
-// binder handle and kind 1 a descriptor the Parcel then owns. Every
-// descriptor is owned by this call: on a refusal each is closed.
+// Builds the Parcel from msg[at, at + size) and {offset, kind, value}
+// triples, kind 0 a binder handle and kind 1 a descriptor the Parcel then
+// owns. Every descriptor is owned by this call: on a refusal each is closed.
 jboolean parcel_fill(JNIEnv* e,
                      jclass,
                      jlong ptr,
-                     jbyteArray data,
+                     jbyteArray msg,
+                     jint at,
+                     jint size_in,
                      jlongArray objs) {
   std::vector<jlong> o;
   if (objs != nullptr) {
@@ -230,11 +248,12 @@ jboolean parcel_fill(JNIEnv* e,
     if (!o.empty())
       e->GetLongArrayRegion(objs, 0, static_cast<jsize>(o.size()), o.data());
   }
-  const std::size_t size =
-      data != nullptr ? static_cast<std::size_t>(e->GetArrayLength(data)) : 0;
+  const jsize msg_len = msg != nullptr ? e->GetArrayLength(msg) : 0;
+  const std::size_t size = size_in > 0 ? static_cast<std::size_t>(size_in) : 0;
   // Check everything before taking anything.
-  bool ok = ptr != 0 && o.size() % 3 == 0 && o.size() / 3 <= kMaxObjects &&
-            size % 4 == 0 && size <= kMaxLarge;
+  bool ok = ptr != 0 && at >= 0 && size_in >= 0 && at <= msg_len &&
+            msg_len - at >= size_in && o.size() % 3 == 0 &&
+            o.size() / 3 <= kMaxObjects && size % 4 == 0 && size <= kMaxLarge;
   std::size_t end = 0;
   for (std::size_t i = 0; ok && i < o.size(); i += 3) {
     const jlong off = o[i];
@@ -250,9 +269,15 @@ jboolean parcel_fill(JNIEnv* e,
     close_fds_from(o, 0);
     return JNI_FALSE;
   }
-  std::vector<std::uint8_t> bytes(size);
+  // Kept between calls for messages that fit a datagram; a larger one gets
+  // its own, so no thread holds on to the largest message it ever saw.
+  thread_local std::vector<std::uint8_t> kept;
+  std::vector<std::uint8_t> own;
+  std::vector<std::uint8_t>& bytes = size <= kMaxInline ? kept : own;
+  if (bytes.size() < size)
+    bytes.resize(size);
   if (size > 0)
-    e->GetByteArrayRegion(data, 0, static_cast<jsize>(size),
+    e->GetByteArrayRegion(msg, at, static_cast<jsize>(size),
                           reinterpret_cast<jbyte*>(bytes.data()));
   void* p = reinterpret_cast<void*>(ptr);
   g_parcel.set_size(p, 0);
@@ -329,7 +354,13 @@ jint link_send(JNIEnv* e, jclass, jint sock, jbyteArray msg, jintArray fds) {
   }
   if (f.size() > kMaxFds || n > kMaxLarge)
     return EMSGSIZE;
-  std::vector<std::uint8_t> body(n);
+  // Kept between sends for messages that fit a datagram: a new buffer for
+  // each showed in the Pi profile. A larger one gets its own.
+  thread_local std::vector<std::uint8_t> kept;
+  std::vector<std::uint8_t> own;
+  std::vector<std::uint8_t>& body = n <= kMaxInline ? kept : own;
+  if (body.size() < n)
+    body.resize(n);
   if (n > 0)
     e->GetByteArrayRegion(msg, 0, static_cast<jsize>(n),
                           reinterpret_cast<jbyte*>(body.data()));
@@ -526,11 +557,9 @@ void register_link_natives(JNIEnv* env) {
     return;  // no host layer: nothing links
   }
   const JNINativeMethod m[] = {
-      {const_cast<char*>("nParcelData"), const_cast<char*>("(J)[B"),
-       reinterpret_cast<void*>(&parcel_data)},
-      {const_cast<char*>("nParcelObjects"), const_cast<char*>("(J)[J"),
-       reinterpret_cast<void*>(&parcel_objects)},
-      {const_cast<char*>("nParcelFill"), const_cast<char*>("(J[B[J)Z"),
+      {const_cast<char*>("nParcelFlat"), const_cast<char*>("(JI)[B"),
+       reinterpret_cast<void*>(&parcel_flat)},
+      {const_cast<char*>("nParcelFill"), const_cast<char*>("(J[BII[J)Z"),
        reinterpret_cast<void*>(&parcel_fill)},
       {const_cast<char*>("nSend"), const_cast<char*>("(I[B[I)I"),
        reinterpret_cast<void*>(&link_send)},
