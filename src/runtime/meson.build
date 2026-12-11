@@ -44,6 +44,7 @@ runtime_deps = [fmt_dep]   # via log/log.h; split_vm.cpp uses acl_ipc (header-on
 # runtime, so it needs libdl.
 if have_jni
   runtime_sources += files('jvm_vm.cpp', 'framework_natives.cpp', 'audio_track_jni.cpp',
+                           'binder_link_jni.cpp',
                            'ndk_audio.cpp', 'process_proc_jni.cpp',
                            'tone_generator_jni.cpp', 'debug_heap_jni.cpp',
                            'audio_record_jni.cpp')

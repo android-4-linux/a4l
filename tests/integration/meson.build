@@ -1072,6 +1072,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # Binder between two a4l processes over a socket pair (#155): the fixture as a server and
+    # as a client. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'binder-link',
+      py3,
+      args : [files('run_binder_link_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # tools/run-apk.sh on an APKPure .xapk, whose base is named after the package and whose
     # splits manifest.json lists. Needs host ART; SKIPs otherwise, which includes CI.
     test(
