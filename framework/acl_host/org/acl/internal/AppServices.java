@@ -30,8 +30,15 @@ import java.util.concurrent.Executor;
  * onBind returned. In one process that is the Service's own Binder, so a local Binder subclass, an
  * AIDL stub (queryLocalInterface) and a Messenger all work as they do in-process on Android.
  *
- * Other apps' services are not reachable: there is one app (see issue #155). One binder is kept
- * per Service, from the first onBind, where Android keeps one per distinct intent.
+ * Another app's Service is bound over a Binder link to that app, if it runs (#155): the intent
+ * goes to it, it checks that the Service is exported and that this app asks for the Service's
+ * permission, binds it as it would for itself, and sends what onBind returned back to this
+ * app's ServiceConnection. When that app ends, onServiceDisconnected is called. An app that is
+ * not running is not started (not yet), and bindService returns false. startService of another
+ * app's Service is not done either.
+ *
+ * One binder is kept per Service, from the first onBind, where Android keeps one per distinct
+ * intent.
  */
 final class AppServices {
     private AppServices() {}
@@ -172,6 +179,9 @@ final class AppServices {
     static boolean bind(final Context ctx, Intent intent, final ServiceConnection conn, int flags,
             Executor executor) {
         if (conn == null) throw new IllegalArgumentException("connection is null");
+        final String other = targetPackage(intent);
+        if (other != null && !other.equals(appPackage(ctx)))
+            return bindRemote(intent, other, conn, flags, executor);
         final String name = resolve(ctx, intent);
         if (name == null) return false;
         final Record r;
@@ -186,6 +196,7 @@ final class AppServices {
     }
 
     static void unbind(ServiceConnection conn) {
+        if (unbindRemote(conn)) return;
         Record found = null;
         synchronized (AppServices.class) {
             for (Record r : sRecords.values()) {
@@ -221,6 +232,250 @@ final class AppServices {
             }
             maybeDestroy(r);
         });
+    }
+
+    // ── Another app's Services, over a Binder link ───────────────────────────────────────────
+
+    // ROOT_BIND's answer.
+    private static final int BIND_OK = 0, BIND_NONE = 1, BIND_NOT_EXPORTED = 2, BIND_DENIED = 3;
+    // The call a serving app makes on a client's connection: string component, binder or null.
+    private static final int CONNECTED = IBinder.FIRST_CALL_TRANSACTION;
+
+    /** The package an intent is for: its component's, else the one it is set to, else null. */
+    private static String targetPackage(Intent intent) {
+        if (intent == null) return null;
+        final ComponentName cn = intent.getComponent();
+        return cn != null ? cn.getPackageName() : intent.getPackage();
+    }
+
+    /**
+     * A client's binding to another app's Service: the object that app calls with what onBind
+     * returned, as Android's ActivityManager calls an IServiceConnection.
+     */
+    private static final class RemoteConnection extends Binder {
+        final ServiceConnection conn;
+        final Executor executor;  // null: the main thread
+        final BinderLink link;
+        volatile boolean unbound;
+
+        RemoteConnection(ServiceConnection conn, Executor executor, BinderLink link) {
+            this.conn = conn;
+            this.executor = executor;
+            this.link = link;
+        }
+
+        @Override
+        protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply,
+                int flags) {
+            if (code != CONNECTED) return false;
+            final ComponentName cn = ComponentName.unflattenFromString(
+                    String.valueOf(data.readString()));
+            final IBinder service = data.readStrongBinder();
+            if (cn == null) return true;
+            if (service != null) {
+                try {
+                    // That app ending ends the binding, as on Android.
+                    service.linkToDeath(() -> deliver(() -> conn.onServiceDisconnected(cn)), 0);
+                } catch (android.os.RemoteException e) {
+                    deliver(() -> conn.onServiceDisconnected(cn));
+                    return true;
+                }
+            }
+            deliver(() -> {
+                if (service != null) conn.onServiceConnected(cn, service);
+                else conn.onNullBinding(cn);
+            });
+            return true;
+        }
+
+        private void deliver(Runnable r) {
+            final Runnable guarded = () -> {
+                if (!unbound) r.run();
+            };
+            if (executor != null) executor.execute(guarded);
+            else main().post(guarded);
+        }
+    }
+
+    // The client's bindings to other apps' Services, by its ServiceConnection.
+    private static final Map<ServiceConnection, RemoteConnection> sRemote = new HashMap<>();
+
+    private static boolean bindRemote(Intent intent, String pkg, ServiceConnection conn,
+            int flags, Executor executor) {
+        final BinderLink link = BinderLink.linkToPackage(pkg);
+        if (link == null) {
+            android.util.Log.w(TAG, "services: " + pkg + " is not running; cannot bind " + intent);
+            return false;
+        }
+        final RemoteConnection rc = new RemoteConnection(conn, executor, link);
+        synchronized (AppServices.class) {
+            final RemoteConnection old = sRemote.put(conn, rc);
+            if (old != null) old.unbound = true;
+        }
+        android.os.Parcel d = android.os.Parcel.obtain();
+        android.os.Parcel r = android.os.Parcel.obtain();
+        int status = BIND_NONE;
+        String permission = null;
+        try {
+            intent.writeToParcel(d, 0);
+            d.writeInt(flags);
+            d.writeStrongBinder(rc);
+            if (link.rootCall(BinderLink.ROOT_BIND, d, r)) {
+                status = r.readInt();
+                if (status == BIND_DENIED) permission = r.readString();
+            }
+        } catch (android.os.RemoteException | RuntimeException e) {
+            android.util.Log.w(TAG, "services: binding " + intent + " failed: " + e);
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
+        if (status == BIND_OK) return true;
+        synchronized (AppServices.class) {
+            sRemote.remove(conn, rc);
+        }
+        rc.unbound = true;
+        // As ActivityManager answers: a Service another app may not use is a SecurityException.
+        if (status == BIND_NOT_EXPORTED)
+            throw new SecurityException("Not allowed to bind to service " + intent);
+        if (status == BIND_DENIED)
+            throw new SecurityException("Not allowed to bind to service " + intent
+                    + " without permission " + permission);
+        return false;
+    }
+
+    /** False when {@code conn} is not bound to another app's Service. */
+    private static boolean unbindRemote(ServiceConnection conn) {
+        final RemoteConnection rc;
+        synchronized (AppServices.class) {
+            rc = sRemote.remove(conn);
+        }
+        if (rc == null) return false;
+        rc.unbound = true;
+        android.os.Parcel d = android.os.Parcel.obtain();
+        android.os.Parcel r = android.os.Parcel.obtain();
+        try {
+            d.writeStrongBinder(rc);
+            rc.link.rootCall(BinderLink.ROOT_UNBIND, d, r);
+        } catch (android.os.RemoteException e) {
+            // that app has ended; its bindings with it
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
+        return true;
+    }
+
+    /** A binding another app made to one of this app's Services, as this app's own. */
+    private static final class ServedConnection implements ServiceConnection {
+        final IBinder client;  // the client's RemoteConnection
+
+        ServedConnection(IBinder client) {
+            this.client = client;
+        }
+
+        @Override public void onServiceConnected(ComponentName cn, IBinder service) {
+            send(cn, service);
+        }
+
+        @Override public void onNullBinding(ComponentName cn) {
+            send(cn, null);
+        }
+
+        @Override public void onServiceDisconnected(ComponentName cn) {}
+
+        private void send(ComponentName cn, IBinder service) {
+            android.os.Parcel d = android.os.Parcel.obtain();
+            try {
+                d.writeString(cn.flattenToString());
+                d.writeStrongBinder(service);
+                client.transact(CONNECTED, d, null, IBinder.FLAG_ONEWAY);
+            } catch (android.os.RemoteException | RuntimeException e) {
+                android.util.Log.w(TAG, "services: cannot answer a binding to " + cn + ": " + e);
+            } finally {
+                d.recycle();
+            }
+        }
+    }
+
+    // Other apps' bindings to this app's Services, by the client's connection object.
+    private static final Map<IBinder, ServedConnection> sServed = new HashMap<>();
+
+    /**
+     * ROOT_BIND, on a link thread with the client as the calling identity: binds one of this
+     * app's Services for the app on the other side. False when the call did not parse.
+     */
+    static boolean serveBind(BinderLink link, android.os.Parcel data, android.os.Parcel reply) {
+        final Intent intent = Intent.CREATOR.createFromParcel(data);
+        final int flags = data.readInt();
+        final IBinder client = data.readStrongBinder();
+        final Context ctx = HostBootstrap.sAppContext;
+        if (client == null) return false;
+        final String name = ctx == null ? null : resolve(ctx, intent);
+        if (name == null) {
+            reply.writeInt(BIND_NONE);
+            return true;
+        }
+        final HostBootstrap.Declared d = HostBootstrap.sDeclared.get(name);
+        if (d == null || !d.enabled || !d.exportedToOthers()) {
+            android.util.Log.w(TAG, "services: " + name + " is not exported; uid "
+                    + Binder.getCallingUid() + " may not bind it");
+            reply.writeInt(BIND_NOT_EXPORTED);
+            return true;
+        }
+        if (d.permission != null && !requests(link, d.permission)) {
+            android.util.Log.w(TAG, "services: uid " + Binder.getCallingUid() + " does not ask for "
+                    + d.permission + "; it may not bind " + name);
+            reply.writeInt(BIND_DENIED);
+            reply.writeString(d.permission);
+            return true;
+        }
+        final ServedConnection sc = new ServedConnection(client);
+        synchronized (AppServices.class) {
+            sServed.put(client, sc);
+        }
+        try {
+            // The client ending ends its binding.
+            client.linkToDeath(() -> serveUnbind(client), 0);
+        } catch (android.os.RemoteException e) {
+            synchronized (AppServices.class) {
+                sServed.remove(client);
+            }
+            reply.writeInt(BIND_NONE);
+            return true;
+        }
+        bind(ctx, intent, sc, flags, null);
+        reply.writeInt(BIND_OK);
+        return true;
+    }
+
+    /** ROOT_UNBIND, or a client that ended: unbinds what serveBind bound for it. */
+    static void serveUnbind(IBinder client) {
+        final ServedConnection sc;
+        synchronized (AppServices.class) {
+            sc = client == null ? null : sServed.remove(client);
+        }
+        if (sc != null) unbind(sc);
+    }
+
+    /**
+     * Whether the app on the other side of {@code link} asks for {@code permission} in its
+     * manifest. Android grants a normal permission so; a4l grants every permission an app asks
+     * for (ADR-0003) and does not tell protection levels apart, so a signature permission is
+     * granted the same way. Which of these to hold back is for later.
+     */
+    private static boolean requests(BinderLink link, String permission) {
+        android.os.Parcel d = android.os.Parcel.obtain();
+        android.os.Parcel r = android.os.Parcel.obtain();
+        try {
+            d.writeString(permission);
+            return link.rootCall(BinderLink.ROOT_REQUESTS, d, r) && r.readInt() == 1;
+        } catch (android.os.RemoteException e) {
+            return false;
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
     }
 
     // ── Lifecycle, on the main thread ────────────────────────────────────────────────────────

@@ -230,6 +230,10 @@ class Broker {
       std::string name;
       if (!r.str(name, kMaxName) || r.n != 0 || name.empty())
         return false;
+      if (name.rfind(kAppPrefix, 0) == 0) {
+        log::w(kTag, "app {}: may not publish '{}'", app.id, name);
+        return true;
+      }
       if (app.names.size() >= kMaxNamesPerApp && app.names.count(name) == 0)
         return false;
       // As ServiceManager.addService: the last to add a name has it.
@@ -253,13 +257,13 @@ class Broker {
   bool lookup(App& app, std::uint64_t request, const std::string& name) {
     Writer w;
     w.u32(LookedUp).u64(request);
-    const auto it = names_.find(name);
-    if (it == names_.end())
+    const std::uint32_t owner_id = owner_of(name);
+    if (owner_id == 0)
       return send_to(app.fd, w.u32(kNotFound).u32(0).u32(0).u32(0));
-    if (it->second == app.id)
+    if (owner_id == app.id)
       return send_to(app.fd,
                      w.u32(kSelf).u32(app.id).u32(app.uid).u32(app.pid));
-    App& owner = apps_.at(it->second);
+    App& owner = apps_.at(owner_id);
     const auto pair = std::minmax(app.id, owner.id);
     if (pairs_.count(pair) != 0) {
       return send_to(
@@ -287,6 +291,23 @@ class Broker {
         sv[1]);
     ::close(sv[1]);
     return ok;
+  }
+
+  // The app a name leads to, or 0: the app that published it, or for
+  // kAppPrefix + package, an app of that package (the one registered last).
+  std::uint32_t owner_of(const std::string& name) const {
+    if (name.rfind(kAppPrefix, 0) == 0) {
+      const std::string_view package =
+          std::string_view(name).substr(kAppPrefix.size());
+      std::uint32_t found = 0;
+      for (const auto& [id, a] : apps_) {
+        if (a.uid != 0 && a.package == package)
+          found = id;  // ids grow, so the last is the newest
+      }
+      return found;
+    }
+    const auto it = names_.find(name);
+    return it == names_.end() ? 0 : it->second;
   }
 
   void drop(std::uint32_t id) {

@@ -21,12 +21,23 @@
 //   unknown    a code the server does not take makes transact return false
 //   oneway     fifty oneway calls all run, in the order sent
 //   big        a payload larger than one datagram
+//   bind       (two packages only) bindService to the server app's Services: an exported one
+//              connects and is called, with the client as the caller; one not exported, and
+//              one whose permission the client does not ask for, throw SecurityException;
+//              one guarded by a permission the client asks for connects; one the server
+//              does not have returns false
 //   death      the server ends: the death recipient runs, and a call then throws
 //              DeadObjectException
+//   unbound    (two packages only) the server ending calls onServiceDisconnected on a binding
+//              to its Service
 // It also logs "BLINK: rtt median <us> p99 <us>" for 2000 calls of 64 bytes.
 package com.acl.blink;
 
 import android.app.Activity;
+import android.app.Service;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.Bundle;
@@ -83,6 +94,30 @@ public class Main extends Activity {
     }
 
     // ── Server ─────────────────────────────────────────────────────────────────────────────
+
+    // Services for the bind check. The manifest (the harness's) exports Open, Guarded and
+    // Locked, not Closed; Guarded needs a permission the client asks for, Locked one it does not.
+    public static class Open extends Service {
+        @Override
+        public IBinder onBind(Intent intent) {
+            return new Binder() {
+                @Override
+                protected boolean onTransact(int c, Parcel d, Parcel r, int f)
+                        throws RemoteException {
+                    if (c != 1) return super.onTransact(c, d, r, f);
+                    r.writeInt(d.readInt() * 3);
+                    r.writeInt(Binder.getCallingUid());
+                    return true;
+                }
+            };
+        }
+    }
+
+    public static class Closed extends Open {}
+
+    public static class Guarded extends Open {}
+
+    public static class Locked extends Open {}
 
     static final class Echo extends Binder {
         final List<Integer> order = new ArrayList<>();
@@ -361,6 +396,13 @@ public class Main extends Activity {
         Arrays.sort(t);
         Log.i("acl", "BLINK: rtt median " + t[1000] / 1000 + " us p99 " + t[1980] / 1000 + " us");
 
+        // bind: only where the server is another package, so its Services are another app's
+        final String serverPkg = getPackageName().endsWith(".client")
+                ? getPackageName().substring(0, getPackageName().length() - 7) + ".server"
+                : null;
+        final CountDownLatch disconnected = new CountDownLatch(1);
+        if (serverPkg != null) report("bind", bindChecks(serverPkg, disconnected));
+
         // death
         final CountDownLatch died = new CountDownLatch(1);
         s.linkToDeath(() -> died.countDown(), 0);
@@ -379,8 +421,73 @@ public class Main extends Activity {
             }
         }
         report("death", deathFail);
+        if (serverPkg != null) {
+            report("unbound", disconnected.await(10, TimeUnit.SECONDS) ? null
+                    : "no onServiceDisconnected in 10 s");
+        }
         d.recycle();
         r.recycle();
+    }
+
+    /** A binding that records what it is told. */
+    static final class Conn implements ServiceConnection {
+        final CountDownLatch connected = new CountDownLatch(1);
+        final CountDownLatch disconnected;
+        volatile IBinder service;
+
+        Conn(CountDownLatch disconnected) {
+            this.disconnected = disconnected;
+        }
+
+        @Override public void onServiceConnected(ComponentName n, IBinder s) {
+            service = s;
+            connected.countDown();
+        }
+
+        @Override public void onServiceDisconnected(ComponentName n) {
+            if (disconnected != null) disconnected.countDown();
+        }
+    }
+
+    private Intent service(String pkg, String cls) {
+        return new Intent().setComponent(new ComponentName(pkg, "com.acl.blink.Main$" + cls));
+    }
+
+    /** Null when every bind case does what Android does, else what went wrong. */
+    private String bindChecks(String pkg, CountDownLatch disconnected) throws Exception {
+        Conn open = new Conn(null);
+        if (!bindService(service(pkg, "Open"), open, BIND_AUTO_CREATE))
+            return "Open: bindService returned false";
+        if (!open.connected.await(10, TimeUnit.SECONDS)) return "Open: not connected in 10 s";
+        Parcel d = Parcel.obtain();
+        Parcel r = Parcel.obtain();
+        try {
+            d.writeInt(7);
+            open.service.transact(1, d, r, 0);
+            int got = r.readInt(), caller = r.readInt();
+            if (got != 21) return "Open: got " + got;
+            if (caller != Process.myUid()) return "Open: the service saw uid " + caller;
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
+        for (String cls : new String[] {"Closed", "Locked"}) {
+            try {
+                bindService(service(pkg, cls), new Conn(null), BIND_AUTO_CREATE);
+                return cls + ": no SecurityException";
+            } catch (SecurityException expected) {
+                // as Android refuses it
+            }
+        }
+        Conn guarded = new Conn(disconnected);
+        if (!bindService(service(pkg, "Guarded"), guarded, BIND_AUTO_CREATE))
+            return "Guarded: bindService returned false";
+        if (!guarded.connected.await(10, TimeUnit.SECONDS))
+            return "Guarded: not connected in 10 s";
+        if (bindService(service(pkg, "Missing"), new Conn(null), BIND_AUTO_CREATE))
+            return "Missing: bindService returned true";
+        unbindService(open);
+        return null;  // guarded stays bound, for the unbound check
     }
 
     private static Parcel fresh(Parcel p) {

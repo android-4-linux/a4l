@@ -58,6 +58,10 @@ enum LookupStatus : std::uint32_t {
 };
 
 inline constexpr std::size_t kMaxName = 255;
+// A name with this prefix and a package after it is that package's running
+// app, not a published service: Lookup finds the app by it (bindService to
+// another app's service starts there), and Publish of one is refused.
+inline constexpr std::string_view kAppPrefix = "a4l.app:";
 inline constexpr std::uint32_t kFirstUid = 10001;
 inline constexpr std::uint32_t kLastUid = 19999;
 
