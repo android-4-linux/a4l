@@ -5655,6 +5655,31 @@ class JniVm : public Vm {
     return Error::of(Status::NotApplicable, text);
   }
 
+  Error run_background() override {
+    if (env_ == nullptr)
+      return Error::of(Status::NotStarted, "run_background before start()");
+    jclass boot = env_->FindClass("org/acl/internal/HostBootstrap");
+    jmethodID run = boot != nullptr
+                        ? env_->GetStaticMethodID(boot, "runBackground", "()V")
+                        : nullptr;
+    if (run == nullptr) {
+      clear_exception();
+      if (boot != nullptr)
+        env_->DeleteLocalRef(boot);
+      return Error::of(Status::NotApplicable,
+                       "no host layer (HostBootstrap.runBackground)");
+    }
+    // The Application first, as for an Activity; then the main Looper,
+    // which runs until the app has no link (HostBootstrap.runBackground).
+    ensure_application();
+    log::i(kTag, "running in the background: no Activity");
+    env_->CallStaticVoidMethod(boot, run);
+    env_->DeleteLocalRef(boot);
+    if (env_->ExceptionCheck())
+      return fail_with_exception("background run");
+    return Error::ok();
+  }
+
   Error call_media_browser(std::string_view service_class) override {
     if (env_ == nullptr) {
       return Error::of(Status::NotStarted, "call_media_browser before start()");

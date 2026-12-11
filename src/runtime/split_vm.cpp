@@ -230,6 +230,10 @@ class SplitVm final : public Vm {
     return Error::of(Status::NotApplicable,
                      "split: car-app path not yet wired");
   }
+  Error run_background() override {
+    return Error::of(Status::NotApplicable,
+                     "split: background path not yet wired");
+  }
   Error shutdown() override { return Error::ok(); }
 
  private:

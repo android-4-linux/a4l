@@ -214,6 +214,11 @@ public final class BinderLink {
         return out;
     }
 
+    /** How many links to other apps this app has open, the inherited one included. */
+    static int linkCount() {
+        return links().size();
+    }
+
     /**
      * The package of the app on the other side of a link when {@code uid} is that app's uid,
      * else null. Asked of that app once (PackageManager.getPackagesForUid).
@@ -339,8 +344,11 @@ public final class BinderLink {
                 ByteBuffer m = message(LOOKUP, 8 + 4 + n.length);
                 m.putLong(request).putInt(n.length).put(n);
                 if (!send(array(m))) return null;
-                // The broker answers at once; one that does not is not waited on for long.
-                BinderLink[] got = answer.poll(10, TimeUnit.SECONDS);
+                // The broker answers at once, unless it starts the app asked for: then it
+                // answers when the app registers, or after 50 s (kStartTimeoutMs). One that
+                // does not answer is not waited on for long.
+                long wait = name.startsWith(APP_PREFIX) ? 60 : 10;
+                BinderLink[] got = answer.poll(wait, TimeUnit.SECONDS);
                 return got == null ? null : got[0];
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

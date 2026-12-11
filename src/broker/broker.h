@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace acl::broker {
 
@@ -32,10 +33,13 @@ namespace acl::broker {
 // message follows), then u32 type and the fields of that type, little-endian;
 // a string is u32 length then UTF-8 bytes. This framing is BinderLink's, so
 // the Java side reads it with the link's own natives.
-inline constexpr std::uint32_t kVersion = 1;
+inline constexpr std::uint32_t kVersion = 2;
 inline constexpr std::uint32_t kFrame = 1;
 enum Msg : std::uint32_t {
-  // app -> broker: u32 version, string package. Answered by Registered.
+  // app -> broker: u32 version, string package, then how to start the app
+  // again (launch.h): string apk (empty: not to be started), u32 count and
+  // that many strings of options, u32 count and that many NAME=value
+  // strings. Answered by Registered.
   Register = 1,
   // broker -> app: u32 uid, u32 app id.
   Registered = 2,
@@ -57,10 +61,16 @@ enum LookupStatus : std::uint32_t {
   kSelf = 3,          // the asking app published it itself
 };
 
+// How long the broker waits for an app it started to register before it
+// answers the lookups that wait on it with kNotFound.
+inline constexpr int kStartTimeoutMs = 50'000;
+
 inline constexpr std::size_t kMaxName = 255;
-// A name with this prefix and a package after it is that package's running
-// app, not a published service: Lookup finds the app by it (bindService to
-// another app's service starts there), and Publish of one is refused.
+// A name with this prefix and a package after it is that package's app, not
+// a published service: Lookup finds the app by it (bindService to another
+// app's service starts there), and Publish of one is refused. When the app
+// is not running and has registered before, the broker starts it in the
+// background (`a4l run --background`) and answers once it registers.
 inline constexpr std::string_view kAppPrefix = "a4l.app:";
 inline constexpr std::uint32_t kFirstUid = 10001;
 inline constexpr std::uint32_t kLastUid = 19999;
@@ -74,15 +84,21 @@ std::string default_socket_path();
 // $XDG_DATA_HOME/a4l/uids (or ~/.local/share/a4l/uids), or empty.
 std::string default_uids_path();
 
-// `a4l broker [--socket=PATH] [--uids=PATH]`: runs until SIGTERM or SIGINT.
+// `a4l broker [--socket=PATH] [--uids=PATH] [--launch=DIR]`: runs until
+// SIGTERM or SIGINT. Launch records go in DIR, by default "launch" beside
+// the uid file.
 int run(int argc, const char* const* argv);
 
 // For `a4l run`: when ACL_BROKER is set (a socket path, or "1" for the
 // default one), registers `package` with the broker before the VM starts,
 // sets ACL_APP_UID to the uid it gives and ACL_BROKER_FD to the connection
-// for BinderLink. Returns false, and changes nothing, when there is no
-// broker to register with; the app then runs on its own, as without one.
-bool register_app(const std::string& package);
+// for BinderLink. `apk` and `run_args` (a4l run's arguments) and this
+// process's environment tell the broker how to start the app again
+// (launch.h). Returns false, and changes nothing, when there is no broker to
+// register with; the app then runs on its own, as without one.
+bool register_app(const std::string& package,
+                  const std::string& apk,
+                  const std::vector<std::string>& run_args);
 
 }  // namespace acl::broker
 

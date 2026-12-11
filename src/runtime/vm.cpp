@@ -105,6 +105,10 @@ class NullVm final : public Vm {
     return Error::of(Status::NotApplicable, "null backend executes no Java");
   }
 
+  Error run_background() override {
+    return Error::of(Status::NotApplicable, "null backend executes no Java");
+  }
+
   Error shutdown() override {
     if (started_) {
       log::i(kTag, "VM(null) shutdown");

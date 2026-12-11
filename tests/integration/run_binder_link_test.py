@@ -12,6 +12,8 @@
 #   --broker   an app broker (`a4l broker`) the two register with (ACL_BROKER): it gives
 #              each package its uid and makes the link when the client looks the service up.
 #              The two are separate packages here, as they must be to have separate uids.
+#              A third package runs first, in the background, and ends: the client binds
+#              one of its Services, and the broker starts it again for that (#155).
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node and a Wayland
 # compositor. Exits 77 (skip) where any is missing.
@@ -34,8 +36,11 @@ CHECKS = ("lookup", "descriptor", "echo", "nested", "identity", "fd", "back", "o
           "exception", "unknown", "oneway", "big", "death")
 # Each side its own application uid, so a call's calling uid tells them apart.
 APP_UID = {"server": "10001", "client": "10002"}
-# Only where the two are separate packages: the client binds the server app's Services.
-BROKER_CHECKS = ("bind", "unbound")
+# Only where the two are separate packages: the client binds the server app's Services, and
+# those of a third app, which the broker starts.
+BROKER_CHECKS = ("bind", "unbound", "started")
+# How long the third app runs with no link before it ends (ACL_BACKGROUND_IDLE_MS).
+IDLE_MS = "2000"
 PKG = "com.acl.blink"
 # The fixture's Services, for the bind check: (class, actions, attributes).
 SERVICES = [
@@ -91,7 +96,7 @@ def main() -> int:
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
         shutil.copy(os.path.join(dexdir, "classes.dex"), app)
         apks = {}
-        for role in ("server", "client"):
+        for role in ("server", "client") + (("idle",) if use_broker else ()):
             pkg = PKG + "." + role if use_broker else PKG
             with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
                 fh.write(build_axml(utf8=True, package=pkg, launcher=PKG + ".Main",
@@ -107,9 +112,13 @@ def main() -> int:
         if use_broker:
             os.mkdir(os.path.dirname(broker_sock), 0o700)
             broker_log = open(os.path.join(work, "broker.log"), "w+")
+            # The apps it starts have its XDG homes where their record names none.
+            benv = dict(os.environ)
+            benv.update(XDG_DATA_HOME=os.path.join(work, "broker", "data"),
+                        XDG_CACHE_HOME=os.path.join(work, "broker", "cache"))
             procs.append(subprocess.Popen(
                 [acl, "broker", "--socket=" + broker_sock, "--uids=" + uids_file],
-                stdout=broker_log, stderr=subprocess.STDOUT))
+                stdout=broker_log, stderr=subprocess.STDOUT, env=benv))
             for _ in range(100):
                 if os.path.exists(broker_sock) or procs[-1].poll() is not None:
                     break
@@ -125,13 +134,7 @@ def main() -> int:
             weston, display = start_weston(runtime_dir, os.path.join(work, "weston.log"))
             if weston is None:
                 return skip(display)
-        ends = {}
-        if not use_broker:
-            ends = dict(zip(("server", "client"),
-                            socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)))
-        logs = {}
-        apps = []
-        for role in ("server", "client"):
+        def app_env(role):
             env = dict(os.environ)
             env.pop("ACL_BROKER", None)
             env.pop("ACL_APP_UID", None)
@@ -139,6 +142,39 @@ def main() -> int:
                        ACL_PRESENT_GPU="1", A4L_BINDER_ROLE=role,
                        XDG_CACHE_HOME=os.path.join(work, role, "cache"),
                        XDG_DATA_HOME=os.path.join(work, role, "data"))
+            return env
+
+        if use_broker:
+            # The third app, once, in the background: it registers, so the broker keeps how
+            # to start it, and ends when it has had no link for IDLE_MS.
+            env = app_env("idle")
+            env.update(ACL_BROKER=broker_sock, ACL_BACKGROUND_IDLE_MS=IDLE_MS)
+            with open(os.path.join(work, "idle.log"), "w+") as fh:
+                idle = subprocess.Popen(
+                    [os.path.join(src_root, "tools/run-apk.sh"), apks["idle"], "--verify=off",
+                     "--background"], env=env, stdout=fh, stderr=subprocess.STDOUT)
+                procs.append(idle)
+                try:
+                    idle.wait(timeout=120)
+                except subprocess.TimeoutExpired:
+                    pass
+                fh.seek(0)
+                idle_out = fh.read()
+            if idle.returncode == SKIP:
+                return skip("run-apk.sh (vendored framework not built)", idle_out[-2000:])
+            if idle.returncode != 0 or f"no Binder link for {IDLE_MS} ms" not in idle_out:
+                sys.stderr.write(f"FAIL: the app in the background did not end by itself "
+                                 f"(exit {idle.returncode})\n{idle_out[-4000:]}\n")
+                return 1
+
+        ends = {}
+        if not use_broker:
+            ends = dict(zip(("server", "client"),
+                            socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)))
+        logs = {}
+        apps = []
+        for role in ("server", "client"):
+            env = app_env(role)
             if use_broker:
                 env.update(ACL_BROKER=broker_sock)
             else:
@@ -178,14 +214,34 @@ def main() -> int:
         if failed:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n--- server\n"
                              + out["server"][-3000:] + "\n")
+            if use_broker:
+                broker_log.flush()
+                broker_log.seek(0)
+                # Its own lines: the apps it starts write to the same output.
+                sys.stderr.write("--- broker\n" + "".join(
+                    line for line in broker_log if "acl.broker" in line)[-3000:] + "\n")
             return 1
         if use_broker:
-            # The broker gave each package a uid of its own, and wrote both down.
+            # The broker gave each package a uid of its own, and wrote them down.
             with open(uids_file) as fh:
                 given = dict(line.split() for line in fh if line.strip())
-            want = {PKG + ".server", PKG + ".client"}
-            if set(given) != want or len(set(given.values())) != 2:
+            want = {PKG + ".server", PKG + ".client", PKG + ".idle"}
+            if set(given) != want or len(set(given.values())) != 3:
                 sys.stderr.write(f"FAIL: the broker's uid file has {given}\n")
+                return 1
+            # The app it started ends by itself once the client is gone: the broker sees
+            # it go a second time.
+            gone = f"{PKG}.idle gone"
+            for _ in range(150):
+                broker_log.flush()
+                broker_log.seek(0)
+                blog = broker_log.read()
+                if blog.count(gone) >= 2:
+                    break
+                time.sleep(0.1)
+            if blog.count(gone) < 2 or "started it, pid" not in blog:
+                sys.stderr.write("FAIL: the app the broker started did not end by itself\n"
+                                 + blog[-3000:] + "\n")
                 return 1
         rtt = re.search(r"BLINK: rtt median (\d+) us p99 (\d+) us", out["client"])
         sys.stdout.write(("OK (broker): " if use_broker else "OK: ")
@@ -194,7 +250,8 @@ def main() -> int:
                          "binders both ways, an "
                          "exception, oneway order, 300 KiB, death"
                          + ("; bindService to the other app's Services, refused where Android "
-                            "refuses it, and disconnected when that app ends"
+                            "refuses it, and disconnected when that app ends; to an app not "
+                            "running, which the broker starts and which ends when unused"
                             if use_broker else "")
                          + (f"; round trip median {rtt.group(1)} us, p99 {rtt.group(2)} us"
                             if rtt else "") + "\n")

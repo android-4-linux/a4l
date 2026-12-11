@@ -55,6 +55,10 @@
 
 extern char** environ;
 
+// The directory --runtime (or ACL_RUNTIME) named, for the app broker's launch
+// record: use_runtime_dir takes the option out of the arguments.
+static std::string g_runtime_dir;
+
 namespace {
 
 constexpr std::string_view kTag = "acl";
@@ -114,11 +118,14 @@ void print_usage() {
       "and\n"
       "                       compare with this a4l's; exit 0 only if all "
       "match\n"
-      "  broker [--socket=<path>] [--uids=<path>]\n"
+      "  broker [--socket=<path>] [--uids=<path>] [--launch=<dir>]\n"
       "                       run the app broker: apps run with ACL_BROKER "
       "set\n"
       "                       get a uid each and can call each other's "
-      "services\n"
+      "services;\n"
+      "                       one that has run before is started for "
+      "another's\n"
+      "                       bindService\n"
       "  (no command)         print version and build profile\n"
       "\n"
       "run options:\n"
@@ -180,6 +187,12 @@ void print_usage() {
       "Choreographer\n"
       "                       loop (implies --present; 0 = until the window "
       "closes)\n"
+      "  --background         run with no Activity and no window, for other "
+      "apps'\n"
+      "                       bindings to its Services; ends when it has had "
+      "no\n"
+      "                       Binder link for a while (the app broker starts "
+      "apps so)\n"
       "\n"
       "tone options:\n"
       "  --freq=<hz>          tone frequency (default 440)\n"
@@ -888,6 +901,9 @@ int cmd_run(const std::vector<std::string>& args) {
   std::string vm_name;
   std::string main_class;
   std::string service_class;
+  // --background: no Activity and no window; the app runs for other apps'
+  // bindings to its Services (#155), as the app broker starts it.
+  bool background = false;
   std::string cal_class;
   std::string cache_dir;
   std::vector<std::string> extra_classpath;
@@ -935,6 +951,8 @@ int cmd_run(const std::vector<std::string>& args) {
     std::string v;
     if (a == "--convert-dex") {
       convert_dex = true;
+    } else if (a == "--background") {
+      background = true;
     } else if (a == "--present") {
       present = true;
     } else if (a == "--split") {
@@ -1041,6 +1059,12 @@ int cmd_run(const std::vector<std::string>& args) {
   }
   // The broker stops here: the APK is admitted, and everything it supplies
   // runs in the child.
+  if (background && (split || present)) {
+    std::fprintf(stderr,
+                 "run: --background has no window and runs in this process: "
+                 "not with --present or --split\n");
+    return kUsage;
+  }
   if (net_flag_seen && !(split && split_opt.confine)) {
     std::fprintf(stderr, "run: --net applies to a confined --split only\n");
     return kUsage;
@@ -1139,8 +1163,12 @@ int cmd_run(const std::vector<std::string>& args) {
   // With ACL_BROKER set, the app registers with the app broker before the VM
   // starts: the broker gives the package its uid (ACL_APP_UID, which Java
   // reads at start) and the connection BinderLink uses to reach other apps.
-  if (!manifest.package.empty())
-    acl::broker::register_app(manifest.package);
+  if (!manifest.package.empty()) {
+    std::vector<std::string> run_args = args;
+    if (!g_runtime_dir.empty())
+      run_args.push_back("--runtime=" + g_runtime_dir);
+    acl::broker::register_app(manifest.package, apk_path, run_args);
+  }
 
   // Resolve the launch class: explicit --main wins, else the manifest launcher.
   if (main_class.empty()) {
@@ -1338,7 +1366,13 @@ int cmd_run(const std::vector<std::string>& args) {
   // then terminate". A JVM sets its own while it starts: set again.
   acl::shutdown::end_on_signals();
 
-  if (!service_class.empty() && !browse_window) {
+  if (background) {
+    if (r::Error e = vm->run_background()) {
+      acl::log::e(kTag, "background run failed: [{}] {}",
+                  r::status_name(e.status), e.message);
+      end_run(kRuntimeError);
+    }
+  } else if (!service_class.empty() && !browse_window) {
     // Automotive media path: host a MediaBrowserService (no Views, no
     // launcher).
     if (r::Error e = vm->call_media_browser(service_class)) {
@@ -1642,6 +1676,8 @@ int use_runtime_dir(char** argv, std::vector<std::string>& args) {
     std::fprintf(stderr, "run: --runtime: %s\n", error.c_str());
     return kUsage;
   }
+  std::error_code abs_ec;
+  g_runtime_dir = std::filesystem::absolute(dir, abs_ec).string();
   const bool again = std::getenv("ACL_RUNTIME_REEXEC") != nullptr;
   ::unsetenv("ACL_RUNTIME_REEXEC");
   const char* before = std::getenv("LD_LIBRARY_PATH");

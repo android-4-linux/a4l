@@ -21,7 +21,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The app's own Services, run in its process. a4l has no ActivityManager (ADR-0003), so
@@ -30,12 +32,13 @@ import java.util.concurrent.Executor;
  * onBind returned. In one process that is the Service's own Binder, so a local Binder subclass, an
  * AIDL stub (queryLocalInterface) and a Messenger all work as they do in-process on Android.
  *
- * Another app's Service is bound over a Binder link to that app, if it runs (#155): the intent
- * goes to it, it checks that the Service is exported and that this app asks for the Service's
- * permission, binds it as it would for itself, and sends what onBind returned back to this
- * app's ServiceConnection. When that app ends, onServiceDisconnected is called. An app that is
- * not running is not started (not yet), and bindService returns false. startService of another
- * app's Service is not done either.
+ * Another app's Service is bound over a Binder link to that app (#155): the intent goes to it,
+ * it checks that the Service is exported and that this app asks for the Service's permission,
+ * binds it as it would for itself, and sends what onBind returned back to this app's
+ * ServiceConnection. When that app ends, onServiceDisconnected is called. An app that is not
+ * running is started by the app broker, in the background, if it has run before; bindService
+ * waits for that, where Android returns at once. Otherwise bindService returns false.
+ * startService of another app's Service is not done.
  *
  * One binder is kept per Service, from the first onBind, where Android keeps one per distinct
  * intent.
@@ -297,6 +300,24 @@ final class AppServices {
         }
     }
 
+    // Counted down once the app's Application has run onCreate. Another app's bind that comes
+    // sooner, as one does when the app broker starts this app for it, waits for that, as
+    // ActivityManager holds a bind until the process it starts has attached.
+    private static final CountDownLatch sApplicationCreated = new CountDownLatch(1);
+
+    static void applicationCreated() {
+        sApplicationCreated.countDown();
+    }
+
+    private static boolean awaitApplication() {
+        try {
+            return sApplicationCreated.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     // The client's bindings to other apps' Services, by its ServiceConnection.
     private static final Map<ServiceConnection, RemoteConnection> sRemote = new HashMap<>();
 
@@ -304,7 +325,8 @@ final class AppServices {
             int flags, Executor executor) {
         final BinderLink link = BinderLink.linkToPackage(pkg);
         if (link == null) {
-            android.util.Log.w(TAG, "services: " + pkg + " is not running; cannot bind " + intent);
+            android.util.Log.w(TAG, "services: " + pkg
+                    + " is not running and cannot be started; cannot bind " + intent);
             return false;
         }
         final RemoteConnection rc = new RemoteConnection(conn, executor, link);
@@ -409,8 +431,14 @@ final class AppServices {
         final Intent intent = Intent.CREATOR.createFromParcel(data);
         final int flags = data.readInt();
         final IBinder client = data.readStrongBinder();
-        final Context ctx = HostBootstrap.sAppContext;
         if (client == null) return false;
+        if (!awaitApplication()) {
+            android.util.Log.w(TAG, "services: the Application was not made in 30 s; cannot bind "
+                    + intent);
+            reply.writeInt(BIND_NONE);
+            return true;
+        }
+        final Context ctx = HostBootstrap.sAppContext;
         final String name = ctx == null ? null : resolve(ctx, intent);
         if (name == null) {
             reply.writeInt(BIND_NONE);

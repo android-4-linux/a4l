@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l design (#155). No GPL-3.0 sources.
+//
+// How the app broker starts an app that is not running (another app binds
+// one of its Services): what the app said of itself when it last registered,
+// kept in a file per package. The broker runs its own a4l with it:
+//
+//   a4l run <apk> <args...> --background
+//
+// in the broker's environment, with the recorded variables over it and
+// ACL_BROKER naming the broker. A record says what to run, never which
+// program runs it.
+#ifndef ACL_BROKER_LAUNCH_H
+#define ACL_BROKER_LAUNCH_H
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace acl::broker {
+
+struct Launch {
+  std::string apk;                // absolute
+  std::vector<std::string> args;  // a4l run's options, as launch_arg_kept
+  std::vector<std::string> env;   // NAME=value, as launch_env_kept
+};
+
+inline constexpr std::size_t kMaxLaunchArgs = 64;
+inline constexpr std::size_t kMaxLaunchEnv = 128;
+inline constexpr std::size_t kMaxLaunchString = 16 * 1024;
+
+// Whether an `a4l run` option goes in the record. The APK, and what does not
+// fit a run in the background (a window, --split, an entry point of its own),
+// do not.
+bool launch_arg_kept(std::string_view arg);
+
+// Whether an environment variable goes in the record: a4l's and Android's,
+// the library path, the locale and the XDG data, cache and config homes; not
+// the ones that name this run's descriptors, its uid or its broker, which
+// are made new for each run, nor --split's.
+bool launch_env_kept(std::string_view name);
+
+// Whether a record can be written and run: an absolute APK path, and within
+// the bounds above, with no line break or NUL anywhere and every variable
+// one launch_env_kept takes.
+bool valid_launch(const Launch& l);
+
+// The records, one file per package in `dir`: "apk <path>", "arg <option>"
+// and "env <NAME=value>" lines.
+class LaunchRecords {
+ public:
+  explicit LaunchRecords(std::string dir) : dir_(std::move(dir)) {}
+
+  // Replaces the package's record. The directory is made 0700 (its parents
+  // as the umask has it), the file 0600, and written whole or not at all.
+  bool save(const std::string& package, const Launch& l) const;
+  // False when there is none, or it does not parse or is not valid.
+  bool load(const std::string& package, Launch& out) const;
+
+ private:
+  std::string dir_;
+};
+
+}  // namespace acl::broker
+
+#endif  // ACL_BROKER_LAUNCH_H

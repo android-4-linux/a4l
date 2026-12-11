@@ -1,23 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: original a4l design (#155); unix(7), SCM_RIGHTS, SO_PEERCRED,
-// poll(2). No GPL-3.0 sources.
+// poll(2), posix_spawn(3). No GPL-3.0 sources.
 #include "broker/broker.h"
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
 #include <poll.h>
+#include <spawn.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include "broker/launch.h"
 #include "broker/uid_registry.h"
 #include "log/log.h"
 
@@ -27,7 +34,14 @@ namespace {
 constexpr const char* kTag = "acl.broker";
 constexpr std::size_t kMaxApps = 256;
 constexpr std::size_t kMaxNamesPerApp = 256;
-constexpr std::size_t kMaxDatagram = 4096;
+// Register carries a launch record (launch.h); the rest are small.
+constexpr std::size_t kMaxDatagram = 64 * 1024;
+// Lookups that may wait on one app being started.
+constexpr std::size_t kMaxWaiters = 64;
+
+using Clock = std::chrono::steady_clock;
+
+extern "C" char** environ;
 
 // ── Messages ───────────────────────────────────────────────────────────────
 
@@ -64,6 +78,17 @@ struct Reader {
     s.assign(reinterpret_cast<const char*>(p), len);
     p += len;
     n -= len;
+    return true;
+  }
+  bool strs(std::vector<std::string>& out, std::size_t max_count) {
+    std::uint32_t count;
+    if (!u32(count) || count > max_count)
+      return ok = false;
+    out.resize(count);
+    for (std::string& s : out) {
+      if (!str(s, kMaxLaunchString))
+        return false;
+    }
     return true;
   }
   bool take(void* out, std::size_t k) {
@@ -112,9 +137,25 @@ struct App {
   std::set<std::string> names;
 };
 
+// An app the broker started, not registered yet, and the lookups that wait
+// on it: (asking app's id, request).
+struct Start {
+  pid_t pid = -1;
+  Clock::time_point deadline;
+  std::vector<std::pair<std::uint32_t, std::uint64_t>> waiters;
+};
+
 class Broker {
  public:
-  Broker(int listen_fd, UidRegistry& uids) : listen_(listen_fd), uids_(uids) {}
+  Broker(int listen_fd,
+         UidRegistry& uids,
+         const LaunchRecords& records,
+         std::string socket_path)
+      : listen_(listen_fd),
+        uids_(uids),
+        records_(records),
+        socket_path_(std::move(socket_path)),
+        buf_(kMaxDatagram) {}
 
   void loop() {
     for (;;) {
@@ -125,12 +166,15 @@ class Broker {
         fds.push_back({app.fd, POLLIN, 0});
         ids.push_back(id);
       }
-      if (::poll(fds.data(), fds.size(), -1) < 0) {
-        if (errno == EINTR)
-          continue;
+      // While an app is being started, wake at least once a second: for its
+      // deadline, and for its end, should SIGCHLD come just before poll.
+      const int timeout = starting_.empty() ? -1 : 1000;
+      if (::poll(fds.data(), fds.size(), timeout) < 0 && errno != EINTR) {
         log::e(kTag, "poll: {}", std::strerror(errno));
         return;
       }
+      reap();
+      expire();
       if ((fds[0].revents & POLLIN) != 0)
         accept_one();
       for (std::size_t i = 1; i < fds.size(); ++i) {
@@ -164,9 +208,9 @@ class Broker {
 
   void read_one(std::uint32_t id) {
     App& app = apps_.at(id);
-    std::uint8_t buf[kMaxDatagram];
+    std::uint8_t* buf = buf_.data();
     alignas(cmsghdr) std::uint8_t control[CMSG_SPACE(sizeof(int) * 8)];
-    iovec iov{buf, sizeof buf};
+    iovec iov{buf, buf_.size()};
     msghdr msg{};
     msg.msg_iov = &iov;
     msg.msg_iovlen = 1;
@@ -208,12 +252,22 @@ class Broker {
     if (app.uid == 0) {
       std::uint32_t version;
       std::string package;
-      if (type != Register || !r.u32(version) || !r.str(package, kMaxName) ||
-          r.n != 0)
+      Launch launch;
+      // The version first: an a4l of another version is told apart from one
+      // that breaks the protocol.
+      if (type != Register || !r.u32(version))
         return false;
-      if (version != kVersion || !valid_package(package)) {
-        log::w(kTag, "pid {}: refused (version {}, package '{}')", app.pid,
-               version, valid_package(package) ? package : "?");
+      if (version != kVersion) {
+        log::w(kTag, "pid {}: refused (version {}, not {})", app.pid, version,
+               kVersion);
+        return false;
+      }
+      if (!r.str(package, kMaxName) || !r.str(launch.apk, kMaxLaunchString) ||
+          !r.strs(launch.args, kMaxLaunchArgs) ||
+          !r.strs(launch.env, kMaxLaunchEnv) || r.n != 0)
+        return false;
+      if (!valid_package(package)) {
+        log::w(kTag, "pid {}: refused (package '?')", app.pid);
         return false;
       }
       const std::uint32_t uid = uids_.uid_for(package);
@@ -224,7 +278,14 @@ class Broker {
       app.uid = uid;
       app.package = package;
       log::i(kTag, "app {}: {} pid {} uid {}", app.id, package, app.pid, uid);
-      return send_to(app.fd, Writer().u32(Registered).u32(uid).u32(app.id));
+      // A record that does not hold is not kept; the app is registered all
+      // the same, and the last good record stays.
+      if (!launch.apk.empty() && !records_.save(package, launch))
+        log::w(kTag, "app {}: no launch record kept for {}", app.id, package);
+      if (!send_to(app.fd, Writer().u32(Registered).u32(uid).u32(app.id)))
+        return false;
+      started(package);
+      return true;
     }
     if (type == Publish) {
       std::string name;
@@ -258,6 +319,8 @@ class Broker {
     Writer w;
     w.u32(LookedUp).u64(request);
     const std::uint32_t owner_id = owner_of(name);
+    if (owner_id == 0 && name.rfind(kAppPrefix, 0) == 0)
+      return start(app, request, name.substr(kAppPrefix.size()));
     if (owner_id == 0)
       return send_to(app.fd, w.u32(kNotFound).u32(0).u32(0).u32(0));
     if (owner_id == app.id)
@@ -310,6 +373,158 @@ class Broker {
     return it == names_.end() ? 0 : it->second;
   }
 
+  // ── Starting an app ──────────────────────────────────────────────────────
+
+  // A lookup of an app that is not running: start it, or wait on the start
+  // under way, if it has a launch record. Answered when it registers.
+  bool start(App& asker, std::uint64_t request, const std::string& package) {
+    auto not_found = [&] {
+      return send_to(
+          asker.fd,
+          Writer().u32(LookedUp).u64(request).u32(kNotFound).u32(0).u32(0).u32(
+              0));
+    };
+    if (auto it = starting_.find(package); it != starting_.end()) {
+      if (it->second.waiters.size() >= kMaxWaiters)
+        return not_found();
+      it->second.waiters.emplace_back(asker.id, request);
+      return true;
+    }
+    Launch launch;
+    if (starting_.size() >= kMaxApps || !records_.load(package, launch))
+      return not_found();
+    const pid_t pid = spawn(launch);
+    if (pid < 0)
+      return not_found();
+    log::i(kTag, "app {} asked for {}: started it, pid {}", asker.id, package,
+           pid);
+    Start s;
+    s.pid = pid;
+    s.deadline = Clock::now() + std::chrono::milliseconds(kStartTimeoutMs);
+    s.waiters.emplace_back(asker.id, request);
+    starting_.emplace(package, std::move(s));
+    return true;
+  }
+
+  // `a4l run <apk> <args> --background`, by this broker's own a4l, in its
+  // environment with the record's variables over it and ACL_BROKER naming
+  // this broker. In a session of its own, so the broker's terminal does not
+  // reach it.
+  pid_t spawn(const Launch& l) {
+    std::error_code ec;
+    const std::string self =
+        std::filesystem::read_symlink("/proc/self/exe", ec).string();
+    if (ec || self.empty())
+      return -1;
+    std::vector<std::string> argv_s = {self, "run", l.apk};
+    argv_s.insert(argv_s.end(), l.args.begin(), l.args.end());
+    argv_s.emplace_back("--background");
+    std::vector<std::string> env_s;
+    for (char** e = environ; *e != nullptr; ++e) {
+      const std::string_view kv(*e);
+      const std::string_view name = kv.substr(0, kv.find('='));
+      if (!launch_env_kept(name) && name.rfind("ACL_", 0) != 0)
+        env_s.emplace_back(kv);
+    }
+    env_s.insert(env_s.end(), l.env.begin(), l.env.end());
+    env_s.push_back("ACL_BROKER=" + socket_path_);
+    std::vector<char*> argv, envp;
+    for (std::string& a : argv_s)
+      argv.push_back(a.data());
+    argv.push_back(nullptr);
+    for (std::string& e : env_s)
+      envp.push_back(e.data());
+    envp.push_back(nullptr);
+
+    posix_spawn_file_actions_t fa;
+    posix_spawnattr_t attr;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawnattr_init(&attr);
+    sigset_t none, defaults;
+    sigemptyset(&none);
+    sigemptyset(&defaults);
+    sigaddset(&defaults, SIGCHLD);
+    posix_spawnattr_setsigmask(&attr, &none);
+    posix_spawnattr_setsigdefault(&attr, &defaults);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID |
+                                        POSIX_SPAWN_SETSIGMASK |
+                                        POSIX_SPAWN_SETSIGDEF);
+    pid_t pid = -1;
+    const int err =
+        ::posix_spawn(&pid, self.c_str(), &fa, &attr, argv.data(), envp.data());
+    posix_spawnattr_destroy(&attr);
+    posix_spawn_file_actions_destroy(&fa);
+    if (err != 0) {
+      log::w(kTag, "cannot start {}: {}", l.apk, std::strerror(err));
+      return -1;
+    }
+    return pid;
+  }
+
+  // `package` registered: the lookups waiting on it are answered as any
+  // lookup of it is.
+  void started(const std::string& package) {
+    auto it = starting_.find(package);
+    if (it == starting_.end())
+      return;
+    const auto waiters = std::move(it->second.waiters);
+    starting_.erase(it);
+    const std::string name = std::string(kAppPrefix) + package;
+    for (const auto& [id, request] : waiters) {
+      auto a = apps_.find(id);
+      if (a != apps_.end() && !lookup(a->second, request, name))
+        drop(id);
+    }
+  }
+
+  // An app that did not register: its waiters are told it was not found.
+  void fail(const std::string& package, std::string_view why) {
+    auto it = starting_.find(package);
+    if (it == starting_.end())
+      return;
+    log::w(kTag, "{} {}", package, why);
+    const auto waiters = std::move(it->second.waiters);
+    starting_.erase(it);
+    for (const auto& [id, request] : waiters) {
+      auto a = apps_.find(id);
+      if (a != apps_.end() && !send_to(a->second.fd, Writer()
+                                                         .u32(LookedUp)
+                                                         .u64(request)
+                                                         .u32(kNotFound)
+                                                         .u32(0)
+                                                         .u32(0)
+                                                         .u32(0)))
+        drop(id);
+    }
+  }
+
+  // Every child that ended is collected, so none is left a zombie; one being
+  // started fails its waiters.
+  void reap() {
+    int status;
+    pid_t pid;
+    while ((pid = ::waitpid(-1, &status, WNOHANG)) > 0) {
+      for (const auto& [package, s] : starting_) {
+        if (s.pid == pid) {
+          fail(std::string(package), "ended before it registered");
+          break;
+        }
+      }
+    }
+  }
+
+  void expire() {
+    const auto now = Clock::now();
+    std::vector<std::string> late;
+    for (const auto& [package, s] : starting_) {
+      if (now >= s.deadline)
+        late.push_back(package);
+    }
+    for (const std::string& package : late)
+      fail(package, "did not register in time");
+  }
+
   void drop(std::uint32_t id) {
     auto it = apps_.find(id);
     if (it == apps_.end())
@@ -329,6 +544,10 @@ class Broker {
 
   int listen_;
   UidRegistry& uids_;
+  const LaunchRecords& records_;
+  std::string socket_path_;
+  std::vector<std::uint8_t> buf_;
+  std::map<std::string, Start> starting_;
   std::uint32_t next_id_ = 1;
   std::map<std::uint32_t, App> apps_;
   std::map<std::string, std::uint32_t> names_;
@@ -407,14 +626,18 @@ std::string default_uids_path() {
 int run(int argc, const char* const* argv) {
   std::string socket_path = default_socket_path();
   std::string uids_path = default_uids_path();
+  std::string launch_dir;
   for (int i = 0; i < argc; ++i) {
     std::string v;
     if (match(argv[i], "--socket=", v)) {
       socket_path = v;
     } else if (match(argv[i], "--uids=", v)) {
       uids_path = v;
+    } else if (match(argv[i], "--launch=", v)) {
+      launch_dir = v;
     } else {
-      log::e(kTag, "usage: a4l broker [--socket=PATH] [--uids=PATH]");
+      log::e(kTag,
+             "usage: a4l broker [--socket=PATH] [--uids=PATH] [--launch=DIR]");
       return 2;
     }
   }
@@ -422,6 +645,8 @@ int run(int argc, const char* const* argv) {
     log::e(kTag, "no socket or uid file path (XDG_RUNTIME_DIR, HOME)");
     return 2;
   }
+  if (launch_dir.empty())
+    launch_dir = std::filesystem::path(uids_path).parent_path() / "launch";
   const std::string dir = socket_path.substr(0, socket_path.rfind('/'));
   if (dir.empty() || !own_directory(dir))
     return 1;
@@ -455,12 +680,22 @@ int run(int argc, const char* const* argv) {
     log::e(kTag, "{}: {}", socket_path, std::strerror(errno));
     return 1;
   }
-  log::i(kTag, "listening on {} (uids in {})", socket_path, uids_path);
-  Broker(listen_fd, uids).loop();
+  // The apps it starts end with a SIGCHLD that wakes poll, so they are
+  // collected as they end.
+  struct sigaction sa{};
+  sa.sa_handler = [](int) {};
+  sigemptyset(&sa.sa_mask);
+  ::sigaction(SIGCHLD, &sa, nullptr);
+  log::i(kTag, "listening on {} (uids in {}, launch records in {})",
+         socket_path, uids_path, launch_dir);
+  const LaunchRecords records(launch_dir);
+  Broker(listen_fd, uids, records, socket_path).loop();
   return 1;
 }
 
-bool register_app(const std::string& package) {
+bool register_app(const std::string& package,
+                  const std::string& apk,
+                  const std::vector<std::string>& run_args) {
   const char* want = std::getenv("ACL_BROKER");
   if (want == nullptr || *want == '\0')
     return false;
@@ -478,8 +713,45 @@ bool register_app(const std::string& package) {
   // The broker answers at once; a broker that does not is not waited on.
   timeval tv{5, 0};
   ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  // How to start it again: what of a4l run's arguments and environment a
+  // run in the background takes (launch.h). Without one it is not started.
+  Launch launch;
+  std::error_code ec;
+  launch.apk = std::filesystem::absolute(apk, ec).lexically_normal().string();
+  for (const std::string& a : run_args) {
+    if (launch_arg_kept(a))
+      launch.args.push_back(a);
+  }
+  for (char** e = environ; *e != nullptr; ++e) {
+    const std::string_view kv(*e);
+    const std::size_t eq = kv.find('=');
+    // One that cannot be written on a line is left out, not the record.
+    if (eq != std::string_view::npos && launch_env_kept(kv.substr(0, eq)) &&
+        kv.size() <= kMaxLaunchString &&
+        kv.find_first_of("\n\r") == std::string_view::npos)
+      launch.env.emplace_back(kv);
+  }
   Writer w;
   w.u32(Register).u32(kVersion).str(package);
+  if (ec || !valid_launch(launch)) {
+    log::w(kTag,
+           "{}: no launch record (an argument or variable it cannot "
+           "keep); the broker will not start it",
+           package);
+    launch = Launch{};
+  }
+  w.str(launch.apk).u32(static_cast<std::uint32_t>(launch.args.size()));
+  for (const std::string& a : launch.args)
+    w.str(a);
+  w.u32(static_cast<std::uint32_t>(launch.env.size()));
+  for (const std::string& e : launch.env)
+    w.str(e);
+  if (w.b.size() > kMaxDatagram) {
+    log::w(kTag, "{}: launch record too large; the broker will not start it",
+           package);
+    w = Writer();
+    w.u32(Register).u32(kVersion).str(package).str("").u32(0).u32(0);
+  }
   std::uint8_t buf[64];
   ssize_t got = -1;
   if (::send(fd, w.b.data(), w.b.size(), MSG_NOSIGNAL) ==
