@@ -510,11 +510,13 @@ bool env_is_passed(std::string_view name) {
   static constexpr std::array<std::string_view, 14> kPrefix = {
       "ACL_",     "ANDROID_", "LC_",  "VK_",    "MESA_", "LIBGL_", "EGL_",
       "GALLIUM_", "RADV_",    "ANV_", "INTEL_", "AMD_",  "__GL",   "LIBVA_"};
-  // Decided by the broker for the child, never taken from the caller.
-  static constexpr std::array<std::string_view, 7> kNever = {
+  // Decided by the broker for the child, never taken from the caller. The
+  // Binder descriptors name descriptors of the caller's, which the child does
+  // not have: it would take whatever it has under that number for one.
+  static constexpr std::array<std::string_view, 9> kNever = {
       "ACL_APK_VERIFY",    "ACL_APK_SIGNER",   "ACL_SPLIT_FD",
       "ACL_SPLIT_DISPLAY", "ACL_SPLIT_BROKER", "ACL_SPLIT_CONFINED",
-      "ACL_BWRAP"};
+      "ACL_BWRAP",         "ACL_BROKER_FD",    "ACL_BINDER_LINK_FD"};
   if (std::find(kNever.begin(), kNever.end(), name) != kNever.end())
     return false;
   if (std::find(kExact.begin(), kExact.end(), name) != kExact.end())
