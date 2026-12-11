@@ -2013,8 +2013,28 @@ const std::uint64_t g_proc_start_ns = present_now_ns();
 
 // The uid Java sees as its own: what Process.myUid() returns, and so what
 // Binder.getCallingUid() returns for a call made in the process.
-constexpr jint kAclAppUid = 10000;
 std::atomic<jint> g_java_uid{0};
+
+// The uid org.acl.internal.AclOs gives Java in place of the host user's: the
+// application uid ACL_APP_UID names (10000-19999), else 10000 for a host uid
+// below that, else the host uid. Kept to AclOs's rule, as Process.myUid()
+// comes from there and the two must agree.
+jint java_uid(uid_t real) {
+  constexpr long kFirst = 10000, kLast = 19999;
+  if (const char* e = std::getenv("ACL_APP_UID"); e != nullptr && *e != '\0') {
+    char* end = nullptr;
+    errno = 0;
+    const long v = std::strtol(e, &end, 10);
+    if (errno == 0 && *end == '\0' && v >= kFirst && v <= kLast)
+      return static_cast<jint>(v);
+  }
+  return real < kFirst ? static_cast<jint>(kFirst) : static_cast<jint>(real);
+}
+
+// The calling identity of a Binder call this thread is answering, as
+// clearCallingIdentity gives it: uid << 32 | pid. -1: none, so the caller is
+// the process itself. BinderLink sets it for a call from another process.
+thread_local std::int64_t t_calling_identity = -1;
 
 // The density (dpi) a4l reports to apps, defaulting to the compositor-derived
 // svc value (160*scale). Apps choose phone vs tablet layouts from
@@ -8913,9 +8933,9 @@ class ArtVm final : public JniVm {
     // wrong registers (tools/audit-native-abi.py checks every table for
     // this).
     // With the host layer, org.acl.internal.AclOs gives Java an application
-    // uid in place of the real one; kAclAppUid is its ACL_APP_UID.
+    // uid in place of the real one, by java_uid's rule.
     if (jclass os = env->FindClass("org/acl/internal/AclOs")) {
-      g_java_uid = kAclAppUid;
+      g_java_uid = java_uid(::getuid());
       env->DeleteLocalRef(os);
     } else {
       env->ExceptionClear();
@@ -8923,15 +8943,33 @@ class ArtVm final : public JniVm {
     }
     if (jclass c = env->FindClass("android/os/Binder")) {
       JNINativeMethod m[] = {
+          // The caller of the call this thread answers, or the process
+          // itself (see t_calling_identity). clearCallingIdentity returns
+          // the identity and makes the caller the process;
+          // restoreCallingIdentity puts one back, as on Android.
           {const_cast<char*>("getCallingUid"), const_cast<char*>("()I"),
-           reinterpret_cast<void*>(+[]() -> jint { return g_java_uid; })},
+           reinterpret_cast<void*>(+[]() -> jint {
+             const std::int64_t id = t_calling_identity;
+             return id < 0 ? g_java_uid.load()
+                           : static_cast<jint>(static_cast<std::uint64_t>(id) >>
+                                               32);
+           })},
           {const_cast<char*>("getCallingPid"), const_cast<char*>("()I"),
-           reinterpret_cast<void*>(
-               +[]() -> jint { return static_cast<jint>(::getpid()); })},
+           reinterpret_cast<void*>(+[]() -> jint {
+             const std::int64_t id = t_calling_identity;
+             return id < 0 ? static_cast<jint>(::getpid())
+                           : static_cast<jint>(id & 0xffffffff);
+           })},
           {const_cast<char*>("clearCallingIdentity"), const_cast<char*>("()J"),
-           reinterpret_cast<void*>(+[]() -> jlong { return 0; })},
+           reinterpret_cast<void*>(+[]() -> jlong {
+             const std::int64_t id = t_calling_identity;
+             t_calling_identity = -1;
+             return id;
+           })},
           {const_cast<char*>("restoreCallingIdentity"),
-           const_cast<char*>("(J)V"), reinterpret_cast<void*>(+[](jlong) {})},
+           const_cast<char*>("(J)V"), reinterpret_cast<void*>(+[](jlong id) {
+             t_calling_identity = id < 0 ? -1 : id;
+           })},
           // Binder object construction (getNativeBBinderHolder) → a non-null
           // sentinel (the NativeAllocationRegistry rejects null). A Binder with
           // no native backing: framework client stubs (e.g.
