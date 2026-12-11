@@ -65,7 +65,7 @@ public final class BinderLink {
     private static final int OBJ_RECEIVERS = 2;  // an object of the receiver's, by its id
     private static final int OBJ_FD = 3;         // the n-th descriptor sent with the message
     // Kinds from the natives.
-    private static final long N_BINDER = 0, N_FD = 1;
+    private static final int N_BINDER = 0, N_FD = 1;
 
     // Root object codes.
     static final int ROOT_LOOKUP = 1;  // string name -> binder or null
@@ -196,10 +196,9 @@ public final class BinderLink {
         final long nestedIn = answering != null && answering[0] == linkId() ? answering[1] : 0;
 
         List<Integer> fds = new ArrayList<>();
-        byte[] parcel = flatten(data, fds);
-        ByteBuffer m = message(MSG_CALL, 8 + 8 + 4 + 4 + 8 + 8 + parcel.length);
-        m.putLong(callId).putLong(target).putInt(code).putInt(flags).putLong(me)
-                .putLong(nestedIn).put(parcel);
+        byte[] msg = flatten(data, fds, CALL_HEAD);
+        ByteBuffer.wrap(msg).order(ByteOrder.LITTLE_ENDIAN).putInt(MSG_CALL).putLong(callId)
+                .putLong(target).putInt(code).putInt(flags).putLong(me).putLong(nestedIn);
 
         Waiter w = null;
         if (!oneway) {
@@ -221,7 +220,7 @@ public final class BinderLink {
             }
         }
         try {
-            if (!send(array(m), toArray(fds))) {
+            if (!send(msg, toArray(fds))) {
                 linkDied();
                 throw new android.os.DeadObjectException();
             }
@@ -312,15 +311,17 @@ public final class BinderLink {
     }
 
     /**
-     * Lets the slot go, and wakes a parked caller and the loopers to take it: whoever is first.
+     * Lets the slot go, and wakes a parked caller and one looper to take it: whoever is first.
      * Waking both means a token sent to a caller that has just finished is never the only one.
+     * One looper is enough, as any of them will do; waking all four cost about 20 us on a Pi 4
+     * each time a caller got its reply, as they woke only to wait again.
      */
     private void releaseSlot() {
         synchronized (mRecvLock) {
             mReading = false;
             Waiter w = mParked.poll();
             if (w != null) w.queue.add(SLOT);
-            mRecvLock.notifyAll();
+            mRecvLock.notify();
             if (mDead) closeSocket();  // no one reads any more
         }
     }
@@ -545,18 +546,18 @@ public final class BinderLink {
             if (oneway) return;
             // Every call gets a reply, or its caller waits for ever.
             List<Integer> fds = new ArrayList<>();
-            byte[] parcel;
+            byte[] msg;
             try {
-                parcel = status == OK ? flatten(reply, fds) : flattenEmpty();
+                msg = status == OK ? flatten(reply, fds, REPLY_HEAD) : flattenEmpty(REPLY_HEAD);
             } catch (RuntimeException e) {
                 android.util.Log.w(TAG, "reply to call " + in.code + " cannot be sent", e);
                 fds.clear();
                 status = FAILED;
-                parcel = flattenEmpty();
+                msg = flattenEmpty(REPLY_HEAD);
             }
-            ByteBuffer m = message(MSG_REPLY, 8 + 4 + parcel.length);
-            m.putLong(in.callId).putInt(status).put(parcel);
-            if (!send(array(m), toArray(fds))) linkDied();
+            ByteBuffer.wrap(msg).order(ByteOrder.LITTLE_ENDIAN).putInt(MSG_REPLY)
+                    .putLong(in.callId).putInt(status);
+            if (!send(msg, toArray(fds))) linkDied();
         } finally {
             data.recycle();
             reply.recycle();
@@ -591,34 +592,42 @@ public final class BinderLink {
         }
     }
 
-    private static byte[] flattenEmpty() {
-        return ByteBuffer.allocate(8).array();  // no bytes, no objects
+    // Message heads, before the parcel: type and the fields of MSG_CALL / MSG_REPLY.
+    private static final int CALL_HEAD = 4 + 8 + 8 + 4 + 4 + 8 + 8;
+    private static final int REPLY_HEAD = 4 + 8 + 4;
+
+    private static byte[] flattenEmpty(int head) {
+        return new byte[head + 8];  // no bytes, no objects
     }
 
-    /** A parcel for the wire: u32 size, bytes, u32 objects, {u32 offset, u32 kind, u64}. */
-    private byte[] flatten(Parcel p, List<Integer> fds) {
-        long ptr = ptr(p);
-        byte[] data = nParcelData(ptr);
-        long[] objs = nParcelObjects(ptr);
-        if (data == null || objs == null) throw new IllegalArgumentException("parcel too large");
-        int n = objs.length / 3;
-        ByteBuffer b = ByteBuffer.allocate(4 + data.length + 4 + n * 16)
-                .order(ByteOrder.LITTLE_ENDIAN);
-        b.putInt(data.length).put(data).putInt(n);
+    /**
+     * A message with {@code head} bytes for its head, then the parcel for the wire: u32 size,
+     * bytes, u32 objects, {u32 offset, u32 kind, u64} each. The native writes it in one array
+     * with the objects as it lists them; their kinds and values are turned into the link's
+     * here, in place.
+     */
+    private byte[] flatten(Parcel p, List<Integer> fds, int head) {
+        byte[] msg = nParcelFlat(ptr(p), head);
+        if (msg == null) throw new IllegalArgumentException("parcel too large");
+        ByteBuffer b = ByteBuffer.wrap(msg).order(ByteOrder.LITTLE_ENDIAN);
+        int size = b.getInt(head);
+        int at = head + 4 + size;
+        int n = b.getInt(at);
         for (int i = 0; i < n; i++) {
-            long off = objs[3 * i], kind = objs[3 * i + 1], value = objs[3 * i + 2];
-            b.putInt((int) off);
+            int e = at + 4 + i * 16;
+            int kind = b.getInt(e + 4);
+            long value = b.getLong(e + 8);
             if (kind == N_FD) {
-                b.putInt(OBJ_FD).putLong(fds.size());
+                b.putInt(e + 4, OBJ_FD).putLong(e + 8, fds.size());
                 fds.add((int) value);
             } else if (kind == N_BINDER) {
                 IBinder obj = HostBootstrap.binderForHandle(value);
                 if (obj instanceof RemoteBinder && ((RemoteBinder) obj).link == this) {
-                    b.putInt(OBJ_RECEIVERS).putLong(((RemoteBinder) obj).id);
+                    b.putInt(e + 4, OBJ_RECEIVERS).putLong(e + 8, ((RemoteBinder) obj).id);
                 } else if (obj instanceof RemoteBinder) {
                     throw new IllegalArgumentException("a binder from another link");
                 } else if (obj != null) {
-                    b.putInt(OBJ_SENDERS).putLong(export(obj));
+                    b.putInt(e + 4, OBJ_SENDERS).putLong(e + 8, export(obj));
                 } else {
                     throw new IllegalArgumentException("unknown binder handle " + value);
                 }
@@ -626,7 +635,7 @@ public final class BinderLink {
                 throw new IllegalArgumentException("parcel object of type " + value);
             }
         }
-        return b.array();
+        return msg;
     }
 
     /** Builds {@code p} from a wire parcel at {@code msg[at]}. Takes every descriptor. */
@@ -637,8 +646,8 @@ public final class BinderLink {
             ByteBuffer b = ByteBuffer.wrap(msg, at, msg.length - at).order(ByteOrder.LITTLE_ENDIAN);
             int size = b.getInt();
             if (size < 0 || size > b.remaining()) return false;
-            byte[] data = new byte[size];
-            b.get(data);
+            int dataAt = b.position();
+            b.position(dataAt + size);
             int n = b.getInt();
             if (n < 0 || n > 1024 || n * 16 != b.remaining()) return false;
             long[] objs = new long[3 * n];
@@ -666,7 +675,7 @@ public final class BinderLink {
             for (boolean u : used) if (!u) return false;  // a descriptor nothing names
             // From here every descriptor is the native's: in the Parcel, or closed.
             handedOver = true;
-            return nParcelFill(ptr(p), data, objs);
+            return nParcelFill(ptr(p), msg, dataAt, size, objs);
         } catch (RuntimeException e) {
             return false;
         } finally {
@@ -764,9 +773,8 @@ public final class BinderLink {
         for (int fd : fds) nClose(fd);
     }
 
-    static native byte[] nParcelData(long parcel);
-    static native long[] nParcelObjects(long parcel);
-    static native boolean nParcelFill(long parcel, byte[] data, long[] objects);
+    static native byte[] nParcelFlat(long parcel, int head);
+    static native boolean nParcelFill(long parcel, byte[] msg, int at, int size, long[] objects);
     static native int nSend(int sock, byte[] msg, int[] fds);
     static native byte[] nRecv(int sock, int[] fdsOut);
     static native void nClose(int fd);
