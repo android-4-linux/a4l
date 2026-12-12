@@ -93,6 +93,12 @@ public final class BinderLink {
     // startActivity to an Activity in this process, from another process of the same app
     // (AppServices.serveStartActivity): intent -> int status.
     static final int ROOT_START_ACTIVITY = 8;
+    // A ContentProvider of this process, for another process of the same app
+    // (HostBootstrap.serveProvider): string authority -> binder (its transport) or null.
+    static final int ROOT_GET_PROVIDER = 9;
+    // A broadcast another process of the same app sent (HostBootstrap.serveBroadcast):
+    // intent -> nothing.
+    static final int ROOT_BROADCAST = 10;
 
     private static final int MAX_FDS_IN = 65;
 
@@ -1011,6 +1017,14 @@ public final class BinderLink {
         }
         if (code == ROOT_STOP_SERVICE) {
             AppServices.serveStop(this, data, reply);
+            return OK;
+        }
+        if (code == ROOT_BROADCAST) {
+            HostBootstrap.serveBroadcast(this, data);
+            return OK;
+        }
+        if (code == ROOT_GET_PROVIDER) {
+            HostBootstrap.serveProvider(this, data, reply);
             return OK;
         }
         if (code == ROOT_START_ACTIVITY) {

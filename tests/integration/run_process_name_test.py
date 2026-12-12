@@ -173,7 +173,8 @@ def main() -> int:
             if want not in lines:
                 return fail(f"the main run made no \"{want.split()[1]}\" provider", out)
         for want in (f"bound: two said {PACKAGE}", f"started in {PACKAGE}",
-                     f"started stopped in {PACKAGE}", f"activity two created in {PACKAGE}"):
+                     f"started stopped in {PACKAGE}", f"activity two created in {PACKAGE}",
+                     f"provider call: two answered from {PACKAGE}"):
             if want not in lines:
                 return fail(f"the main run did not log \"{want}\" (its Services in-process)",
                             out)
@@ -314,6 +315,12 @@ def main() -> int:
                      f"PROC: started stopped in {two}", f"PROC: activity two created in {two}"):
             if not wait_for(blog2, want, 30):
                 return fail(f"split: {two} did not log \"{want[6:]}\"", read(blog2))
+        if not wait_for(mlog2, f"PROC: provider call: two answered from {two}", 30):
+            return fail(f"split: the main process's provider call was not answered from {two}",
+                        read(mlog2))
+        if not wait_for(blog2, f"PROC: ping in {two}", 30):
+            return fail(f"split: the main process's broadcast did not reach {two}",
+                        read(blog2))
         if not wait_for(blog2, "started from another process", 30):
             return fail(f"split: {two} did not try to open a window for the Activity",
                         read(blog2))
@@ -329,7 +336,7 @@ def main() -> int:
         sys.stdout.write("OK: --process named the process, and its run made only its own "
                          "provider; the main run made both; the broker started :two on a "
                          "lookup, and it listed both processes; split, the bind, the Service "
-                         "start and the Activity start went to :two\n")
+                         "start, the Activity start, the provider call and a broadcast went to :two\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

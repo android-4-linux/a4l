@@ -460,7 +460,7 @@ final class AppServices {
         sApplicationCreated.countDown();
     }
 
-    private static boolean awaitApplication() {
+    static boolean awaitApplication() {
         try {
             return sApplicationCreated.await(30, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
