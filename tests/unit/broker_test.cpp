@@ -110,6 +110,8 @@ TEST_CASE("broker: what a launch record keeps", "[broker]") {
   CHECK_FALSE(launch_arg_kept("--background"));
   CHECK_FALSE(launch_arg_kept("--main=com.example.Main"));
   CHECK_FALSE(launch_arg_kept("--service=com.example.S"));
+  CHECK_FALSE(
+      launch_arg_kept("--process=:conf"));  // the record is the main one
 
   CHECK(launch_env_kept("ACL_ART_HOME"));
   CHECK(launch_env_kept("ACL_SPLIT_APKS"));  // config splits, not --split
@@ -123,6 +125,7 @@ TEST_CASE("broker: what a launch record keeps", "[broker]") {
   CHECK_FALSE(launch_env_kept("ACL_BINDER_LINK_FD"));
   CHECK_FALSE(launch_env_kept("ACL_SPLIT_FD"));
   CHECK_FALSE(launch_env_kept("ACL_RUNTIME_REEXEC"));
+  CHECK_FALSE(launch_env_kept("ACL_PROCESS"));
   CHECK_FALSE(launch_env_kept("XDG_RUNTIME_DIR"));
   CHECK_FALSE(launch_env_kept("PATH"));
   CHECK_FALSE(launch_env_kept("WAYLAND_DISPLAY"));

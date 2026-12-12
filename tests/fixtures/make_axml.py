@@ -46,6 +46,7 @@ ATTR_NAMES = [
     ("scheme", 0x01010027),
     ("launchMode", 0x0101001D),
     ("appComponentFactory", 0x0101057A),
+    ("process", 0x01010011),
 ]
 
 
@@ -255,9 +256,15 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                 body += end_elem(pool, "intent-filter")
             body += end_elem(pool, tag)
     # <provider android:name="..." android:authorities="...">: (class name, authority).
-    for name, authority in (providers or []):
-        body += start_elem(pool, "provider", [a("name", ("str", name)),
-                                              a("authorities", ("str", authority))])
+    # (class name, authority) or (class name, authority, {...}) with "process": the
+    # android:process it runs in (":name" for one of the app's own).
+    for entry in (providers or []):
+        name, authority = entry[0], entry[1]
+        extra = entry[2] if len(entry) > 2 else {}
+        attrs = [a("name", ("str", name)), a("authorities", ("str", authority))]
+        if "process" in extra:
+            attrs.append(a("process", ("str", extra["process"])))
+        body += start_elem(pool, "provider", attrs)
         body += end_elem(pool, "provider")
     body += end_elem(pool, "application")
     body += end_elem(pool, "manifest")

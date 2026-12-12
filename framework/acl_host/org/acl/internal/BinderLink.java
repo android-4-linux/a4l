@@ -188,6 +188,15 @@ public final class BinderLink {
         android.util.Log.i(TAG, "broker connection on fd " + sock);
     }
 
+    /**
+     * The app's processes that have registered with the broker, as {name, pid} pairs, this
+     * one's among them; null with no broker, or when it does not answer.
+     */
+    static Object[] processes() {
+        Broker b = sBroker;
+        return b == null ? null : b.processes();
+    }
+
     static boolean active() {
         BinderLink l = sDirect;
         return (l != null && !l.mDead) || sBroker != null;
@@ -347,6 +356,7 @@ public final class BinderLink {
     private static final class Broker {
         // Wire, after the frame word: u32 type, fields.
         static final int PUBLISH = 3, LOOKUP = 4, LOOKED_UP = 5, CONNECT = 6;
+        static final int LIST_PROCESSES = 7, PROCESSES = 8;
         static final int LINK_NEW = 0, LINK_EXISTING = 1, NOT_FOUND = 2, SELF = 3, STARTING = 4;
         // What a STARTING answer puts on a lookup's queue; the link comes after it.
         static final BinderLink[] STARTING_MARK = new BinderLink[0];
@@ -358,6 +368,8 @@ public final class BinderLink {
         final AtomicLong nextRequest = new AtomicLong(1);
         // Answers waited for, by request; guarded by itself.
         final Map<Long, LinkedBlockingQueue<BinderLink[]>> pending = new HashMap<>();
+        // Process lists waited for, by request; guarded by pending. An empty array: none.
+        final Map<Long, LinkedBlockingQueue<Object[]>> pendingLists = new HashMap<>();
 
         Broker(int sock) {
             this.sock = sock;
@@ -417,6 +429,32 @@ public final class BinderLink {
             }
         }
 
+        /**
+         * This app's processes that have registered, as {name, pid} pairs ({String,
+         * Integer}), its own among them; null when the broker does not answer.
+         */
+        Object[] processes() {
+            long request = nextRequest.getAndIncrement();
+            LinkedBlockingQueue<Object[]> answer = new LinkedBlockingQueue<>();
+            synchronized (pending) {
+                pendingLists.put(request, answer);
+            }
+            try {
+                ByteBuffer m = message(LIST_PROCESSES, 8);
+                m.putLong(request);
+                if (!send(array(m))) return null;
+                Object[] got = answer.poll(5, TimeUnit.SECONDS);
+                return got == null || got.length == 0 ? null : got;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } finally {
+                synchronized (pending) {
+                    pendingLists.remove(request);
+                }
+            }
+        }
+
         boolean send(byte[] msg) {
             synchronized (sendLock) {
                 return sBroker == this && nSend(sock, msg, null) == 0;
@@ -445,6 +483,8 @@ public final class BinderLink {
             synchronized (pending) {
                 for (LinkedBlockingQueue<BinderLink[]> q : pending.values())
                     q.add(new BinderLink[] {null});
+                for (LinkedBlockingQueue<Object[]> q : pendingLists.values())
+                    q.add(new Object[0]);
             }
         }
 
@@ -457,6 +497,27 @@ public final class BinderLink {
                     int app = b.getInt(), uid = b.getInt(), pid = b.getInt();
                     if (b.hasRemaining() || fds.length != 1) return false;
                     adopt(fds[0], app, uid, pid);
+                    return true;
+                }
+                if (type == PROCESSES) {
+                    long request = b.getLong();
+                    int count = b.getInt();
+                    if (count < 0 || count > 1024 || fds.length != 0) return false;
+                    Object[] list = new Object[2 * count];
+                    for (int i = 0; i < count; i++) {
+                        int n = b.getInt();
+                        if (n < 0 || n > MAX_NAME || n > b.remaining()) return false;
+                        byte[] s = new byte[n];
+                        b.get(s);
+                        list[2 * i] = new String(s, java.nio.charset.StandardCharsets.UTF_8);
+                        list[2 * i + 1] = b.getInt();
+                    }
+                    if (b.hasRemaining()) return false;
+                    LinkedBlockingQueue<Object[]> q;
+                    synchronized (pending) {
+                        q = pendingLists.get(request);
+                    }
+                    if (q != null) q.add(list);
                     return true;
                 }
                 if (type == LOOKED_UP) {

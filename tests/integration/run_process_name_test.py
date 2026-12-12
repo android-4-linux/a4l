@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: original a4l test harness; tests/fixtures/process_name/Main.java. No GPL-3.0
+# sources.
+#
+# `a4l run --process=:two` runs the app as its process "<package>:two": the Application reads
+# that name from Application.getProcessName(), Process.myProcessName() and its
+# ApplicationInfo, and only the provider the manifest puts in ":two" is made. A run without
+# --process is the main process and still makes every provider, as before. Zoom starts a
+# meeting only in its ":conf" process.
+#
+# With the app broker, the main process registers; a lookup of "a4l.app:<package>:two" (what
+# bindService to a service in that process will ask) has the broker start the ":two" process
+# with --process, and that process finds both in ActivityManager.getRunningAppProcesses(),
+# which Zoom reads to find its ":conf" process. This script speaks the broker's wire as a
+# third app for the lookup.
+#
+# The runs are in the background (--background), so no compositor is needed.
+#
+# Needs: a host ART build (ACL_ART_HOME) and the AOSP toolchain. Exits 77 (skip) where either
+# is missing.
+#
+# Usage: run_process_name_test.py <a4l> <android.jar>
+
+import glob
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from run_gl_surfaceview_test import first
+from run_video_plane_test import skip
+
+PACKAGE = "com.acl.proc"
+IDLE_MS = "1500"
+# The broker's wire (src/broker/broker.h).
+BROKER_VERSION = 4
+REGISTER, REGISTERED, LOOKUP, LOOKED_UP = 1, 2, 4, 5
+LINK_NEW, STARTING = 0, 4
+
+
+def wire(*fields):
+    """A broker datagram: the frame word, then u32s and strings (bytes)."""
+    out = struct.pack("<I", 1)
+    for f in fields:
+        if isinstance(f, bytes):
+            out += struct.pack("<I", len(f)) + f
+        elif isinstance(f, tuple):  # ("q", value): a u64
+            out += struct.pack("<Q", f[1])
+        else:
+            out += struct.pack("<I", f)
+    return out
+
+
+def receive(sock, timeout):
+    """(type, body after the type, descriptors) of the next datagram, or None."""
+    sock.settimeout(timeout)
+    try:
+        msg, anc, _, _ = sock.recvmsg(4096, socket.CMSG_SPACE(4 * 4))
+    except (socket.timeout, OSError):
+        return None
+    fds = []
+    for level, kind, data in anc:
+        if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+            fds += list(struct.unpack(f"<{len(data) // 4}i", data[:len(data) // 4 * 4]))
+    if len(msg) < 8:
+        return None
+    return struct.unpack("<I", msg[4:8])[0], msg[8:], fds
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        sys.stderr.write("usage: run_process_name_test.py <a4l> <android.jar>\n")
+        return 2
+    acl, android_jar = sys.argv[1], sys.argv[2]
+    src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    home = os.environ.get("ACL_ART_HOME", "")
+    if not home or not os.path.isdir(home):
+        return skip("ACL_ART_HOME not set")
+    if not os.path.isfile(android_jar):
+        return skip("no staged android.jar")
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
+    d8 = os.path.join(home, "bin", "d8")
+    zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
+    javac = first(os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/javac"),
+                  os.path.join(root, "prebuilts/jdk/jdk17/linux-x86/bin/javac"))
+    for name, tool in (("d8", d8), ("zipalign", zipalign), ("javac", javac)):
+        if not tool or not os.access(tool, os.X_OK):
+            return skip(f"{name} not found")
+
+    def run(cmd, **kw):
+        subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
+
+    fixtures = os.path.join(src_root, "tests/fixtures")
+    work = tempfile.mkdtemp(prefix="a4l-process-name-")
+    procs, files, sockets = [], [], []
+    children = []  # runs the broker started, each in a session of its own
+    try:
+        sys.path.insert(0, fixtures)
+        from make_axml import build_axml  # noqa: E402
+        cls, appdir, dexdir = (os.path.join(work, d) for d in ("cls", "app", "dex"))
+        for d in (cls, appdir, dexdir):
+            os.makedirs(d)
+        run([javac, "--release", "8", "-cp", android_jar, "-d", cls,
+             os.path.join(fixtures, "process_name/Main.java")])
+        run([d8, "--min-api", "24", "--lib", android_jar, "--output", dexdir]
+            + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
+        run(["cp", os.path.join(dexdir, "classes.dex"), appdir])
+        with open(os.path.join(appdir, "AndroidManifest.xml"), "wb") as fh:
+            fh.write(build_axml(
+                utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
+                application=f"{PACKAGE}.Main$App",
+                providers=[(f"{PACKAGE}.Main$MainProvider", f"{PACKAGE}.main"),
+                           (f"{PACKAGE}.Main$TwoProvider", f"{PACKAGE}.two",
+                            {"process": ":two"})]))
+        unaligned = os.path.join(work, "u.apk")
+        apk = os.path.join(work, "proc.apk")
+        run(["zip", "-X", "-0", "-j", "-q", unaligned,
+             os.path.join(appdir, "AndroidManifest.xml"), os.path.join(appdir, "classes.dex")])
+        run([zipalign, "-f", "4", unaligned, apk])
+
+        def app_env(**more):
+            env = dict(os.environ, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
+                       ACL_BACKGROUND_IDLE_MS=IDLE_MS,
+                       XDG_CACHE_HOME=os.path.join(work, "cache"),
+                       XDG_DATA_HOME=os.path.join(work, "data"))
+            for name in ("ACL_PROCESS", "ACL_BROKER", "ACL_BROKER_FD", "ACL_APP_UID"):
+                env.pop(name, None)
+            env.update(more)
+            return env
+
+        def run_app(extra):
+            proc = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk,
+                                   "--verify=off", "--background"] + extra, env=app_env(),
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                  errors="replace", timeout=120)
+            return proc.returncode, proc.stdout
+
+        def own(out):
+            return [line.split("PROC: ", 1)[1].strip() for line in out.splitlines()
+                    if "PROC: " in line]
+
+        def fail(why, out):
+            sys.stderr.write(f"FAIL: {why}\nThe fixture's log:\n" + "\n".join(own(out))
+                             + f"\n{out[-6000:]}\n")
+            return 1
+
+        rc, out = run_app([])
+        if rc == 77:
+            return skip("run-apk.sh (vendored framework not built)", out[-2000:])
+        lines = own(out)
+        main_name = f"app process={PACKAGE} argv0={PACKAGE} info={PACKAGE}"
+        if main_name not in lines:
+            return fail(f"the main run did not report \"{main_name}\"", out)
+        for want in ("provider main", "provider two"):
+            if want not in lines:
+                return fail(f"the main run made no \"{want.split()[1]}\" provider", out)
+        if rc != 0:
+            return fail(f"the main run ended with {rc}", out)
+
+        rc, out = run_app(["--process=:two"])
+        lines = own(out)
+        two = f"{PACKAGE}:two"
+        two_name = f"app process={two} argv0={two} info={two}"
+        if two_name not in lines:
+            return fail(f"the :two run did not report \"{two_name}\"", out)
+        if "provider two" not in lines:
+            return fail("the :two run did not make its own provider", out)
+        if "provider main" in lines:
+            return fail("the :two run made the main process's provider", out)
+        if rc != 0:
+            return fail(f"the :two run ended with {rc}", out)
+
+        rc, out = run_app(["--process=bad name"])
+        if rc == 0:
+            return fail("--process with a space was taken", out)
+
+        # 3. With the broker.
+        sock_path = os.path.join(work, "run", "broker.sock")
+        os.mkdir(os.path.dirname(sock_path), 0o700)
+        blog = open(os.path.join(work, "broker.log"), "w+", errors="replace")
+        mlog = open(os.path.join(work, "main.log"), "w+", errors="replace")
+        files.extend((blog, mlog))
+        benv = dict(os.environ, XDG_DATA_HOME=os.path.join(work, "broker", "data"),
+                    XDG_CACHE_HOME=os.path.join(work, "broker", "cache"))
+        procs.append(subprocess.Popen(
+            [acl, "broker", "--socket=" + sock_path, "--uids=" + os.path.join(work, "uids")],
+            stdout=blog, stderr=subprocess.STDOUT, env=benv, start_new_session=True))
+
+        def read(fh):
+            fh.flush()
+            fh.seek(0)
+            return fh.read()
+
+        def wait_for(fh, text, seconds):
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline:
+                if text in read(fh):
+                    return True
+                time.sleep(0.2)
+            return False
+
+        for _ in range(100):
+            if os.path.exists(sock_path):
+                break
+            time.sleep(0.05)
+        if not os.path.exists(sock_path):
+            return fail("the broker did not start", read(blog))
+        # The main process, long enough idle to be running when ":two" starts. Its launch
+        # record keeps the idle time, so ":two" has it too.
+        procs.append(subprocess.Popen(
+            [os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off", "--background"],
+            env=app_env(ACL_BROKER=sock_path, ACL_BACKGROUND_IDLE_MS="20000"),
+            stdout=mlog, stderr=subprocess.STDOUT, start_new_session=True))
+        if not wait_for(mlog, f"registered {PACKAGE} with the broker", 90):
+            return fail("the main process did not register", read(mlog) + read(blog))
+
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        sockets.append(probe)
+        probe.connect(sock_path)
+        probe.sendall(wire(REGISTER, BROKER_VERSION, b"com.acl.probe", b"", b"", 0, 0))
+        got = receive(probe, 10)
+        if got is None or got[0] != REGISTERED:
+            return fail("the broker did not register the probe", read(blog))
+        name = f"a4l.app:{PACKAGE}:two".encode()
+        probe.sendall(wire(LOOKUP, ("q", 7), name))
+        statuses = []
+        link = None
+        deadline = time.monotonic() + 90
+        while link is None and time.monotonic() < deadline:
+            got = receive(probe, max(1, deadline - time.monotonic()))
+            if got is None:
+                break
+            kind, body, fds = got
+            if kind != LOOKED_UP or len(body) < 12:
+                for fd in fds:
+                    os.close(fd)
+                continue
+            status = struct.unpack("<I", body[8:12])[0]
+            statuses.append(status)
+            if fds:
+                link = fds[0]
+                for fd in fds[1:]:
+                    os.close(fd)
+            if status not in (STARTING,):
+                break
+        if link is not None:
+            os.close(link)
+        if statuses[:1] != [STARTING] or LINK_NEW not in statuses:
+            return fail(f"the lookup of :two was answered {statuses}, not starting and then "
+                        f"a link", read(blog))
+        out = read(blog)
+        started = re.search(rf"asked for {re.escape(PACKAGE)}:two: started it, pid (\d+)", out)
+        if started:
+            children.append(int(started.group(1)))
+        if f"process: {PACKAGE}:two" not in out:
+            return fail("the broker did not start the :two process with --process", out)
+        want = f"processes in {PACKAGE}:two=[{PACKAGE}, {PACKAGE}:two]"
+        if not wait_for(blog, want, 30):
+            return fail(f"the :two process did not report \"{want}\"", read(blog))
+        lines = own(read(blog))
+        if "provider main" in lines:
+            return fail("the :two process the broker started made the main provider",
+                        read(blog))
+
+        sys.stdout.write("OK: --process named the process, and its run made only its own "
+                         "provider; the main run made both; the broker started :two on a "
+                         "lookup, and it listed both processes\n")
+        return 0
+    except subprocess.CalledProcessError as e:
+        sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
+        return 1
+    finally:
+        for s in sockets:
+            s.close()
+        # The apps first: the broker's children (the :two run) end with their session.
+        for proc in reversed(procs):
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, 15)
+                    proc.wait(timeout=10)
+                except (OSError, subprocess.TimeoutExpired):
+                    proc.kill()
+        for pid in children:
+            # Only while it is still this test's run: the pid may have been reused.
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                    mine = work.encode() in fh.read()
+                if mine:
+                    os.killpg(pid, 15)
+            except OSError:
+                pass
+        for fh in files:
+            fh.close()
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

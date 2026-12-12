@@ -193,6 +193,10 @@ void print_usage() {
       "no\n"
       "                       Binder link for a while (the app broker starts "
       "apps so)\n"
+      "  --process=<name>     run as the app's process <name> (\":conf\" for "
+      "<package>:conf):\n"
+      "                       makes only the providers the manifest puts in "
+      "it\n"
       "\n"
       "tone options:\n"
       "  --freq=<hz>          tone frequency (default 440)\n"
@@ -213,6 +217,20 @@ bool match_opt(std::string_view arg, std::string_view key, std::string& value) {
     return true;
   }
   return false;
+}
+
+// An --process value: ":name", or a full process name; letters, digits, '.',
+// '_' and ':' (after the first ':' of a private one), at most 255 bytes.
+bool valid_process_arg(std::string_view v) {
+  if (v.empty() || v.size() > 255 || v == ":")
+    return false;
+  for (char c : v) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '.' || c == '_' || c == ':';
+    if (!ok)
+      return false;
+  }
+  return true;
 }
 
 // Android ends an app by killing its process (Runtime.halt / SIGKILL), never by
@@ -904,6 +922,9 @@ int cmd_run(const std::vector<std::string>& args) {
   // --background: no Activity and no window; the app runs for other apps'
   // bindings to its Services (#155), as the app broker starts it.
   bool background = false;
+  // --process: the app's process this run is (android:process), ":name" or a
+  // full name; empty for the main one.
+  std::string process_arg;
   std::string cal_class;
   std::string cache_dir;
   std::vector<std::string> extra_classpath;
@@ -953,6 +974,8 @@ int cmd_run(const std::vector<std::string>& args) {
       convert_dex = true;
     } else if (a == "--background") {
       background = true;
+    } else if (match_opt(a, "--process", v)) {
+      process_arg = v;
     } else if (a == "--present") {
       present = true;
     } else if (a == "--split") {
@@ -1059,6 +1082,12 @@ int cmd_run(const std::vector<std::string>& args) {
   }
   // The broker stops here: the APK is admitted, and everything it supplies
   // runs in the child.
+  if (!process_arg.empty() && !valid_process_arg(process_arg)) {
+    std::fprintf(stderr,
+                 "run: --process takes \":name\" or a process name of letters, "
+                 "digits, '.', '_' and ':'\n");
+    return kUsage;
+  }
   if (background && (split || present)) {
     std::fprintf(stderr,
                  "run: --background has no window and runs in this process: "
@@ -1163,11 +1192,30 @@ int cmd_run(const std::vector<std::string>& args) {
   // With ACL_BROKER set, the app registers with the app broker before the VM
   // starts: the broker gives the package its uid (ACL_APP_UID, which Java
   // reads at start) and the connection BinderLink uses to reach other apps.
+  // The process name the app's Java side reports (ACL_PROCESS), for a run of
+  // one of the app's other processes. Cleared otherwise, so a value inherited
+  // from elsewhere does not rename this run.
+  std::string process_name;
+  if (!process_arg.empty() && !manifest.package.empty()) {
+    process_name =
+        process_arg[0] == ':' ? manifest.package + process_arg : process_arg;
+    if (process_name == manifest.package)
+      process_name.clear();
+  }
+  if (process_name.empty()) {
+    ::unsetenv("ACL_PROCESS");
+  } else {
+    ::setenv("ACL_PROCESS", process_name.c_str(), 1);
+    acl::log::i(kTag, "process: {}", process_name);
+  }
+  // A run of another of the app's processes registers under that process's
+  // name; the broker keeps the main one's launch record only.
   if (!manifest.package.empty()) {
     std::vector<std::string> run_args = args;
     if (!g_runtime_dir.empty())
       run_args.push_back("--runtime=" + g_runtime_dir);
-    acl::broker::register_app(manifest.package, apk_path, run_args);
+    acl::broker::register_app(manifest.package, process_name, apk_path,
+                              run_args);
   }
 
   // Resolve the launch class: explicit --main wins, else the manifest launcher.

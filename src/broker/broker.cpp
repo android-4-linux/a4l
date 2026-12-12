@@ -134,6 +134,7 @@ struct App {
   std::uint32_t pid = 0;
   std::uint32_t uid = 0;  // 0 until it registers
   std::string package;
+  std::string process;  // its full process name: the package, or "<package>:x"
   std::set<std::string> names;
 };
 
@@ -251,7 +252,7 @@ class Broker {
       return false;
     if (app.uid == 0) {
       std::uint32_t version;
-      std::string package;
+      std::string package, process;
       Launch launch;
       // The version first: an a4l of another version is told apart from one
       // that breaks the protocol.
@@ -262,12 +263,20 @@ class Broker {
                kVersion);
         return false;
       }
-      if (!r.str(package, kMaxName) || !r.str(launch.apk, kMaxLaunchString) ||
+      if (!r.str(package, kMaxName) || !r.str(process, kMaxName) ||
+          !r.str(launch.apk, kMaxLaunchString) ||
           !r.strs(launch.args, kMaxLaunchArgs) ||
           !r.strs(launch.env, kMaxLaunchEnv) || r.n != 0)
         return false;
       if (!valid_package(package)) {
         log::w(kTag, "pid {}: refused (package '?')", app.pid);
+        return false;
+      }
+      std::string_view of;
+      if (process.empty()) {
+        process = package;
+      } else if (!valid_process(process, of) || of != package) {
+        log::w(kTag, "pid {}: refused (process '?' of {})", app.pid, package);
         return false;
       }
       const std::uint32_t uid = uids_.uid_for(package);
@@ -277,15 +286,41 @@ class Broker {
       }
       app.uid = uid;
       app.package = package;
-      log::i(kTag, "app {}: {} pid {} uid {}", app.id, package, app.pid, uid);
+      app.process = process;
+      log::i(kTag, "app {}: {} pid {} uid {}", app.id, process, app.pid, uid);
       // A record that does not hold is not kept; the app is registered all
-      // the same, and the last good record stays.
-      if (!launch.apk.empty() && !records_.save(package, launch))
+      // the same, and the last good record stays. Only the main process's:
+      // the others are started from it.
+      if (process == package && !launch.apk.empty() &&
+          !records_.save(package, launch))
         log::w(kTag, "app {}: no launch record kept for {}", app.id, package);
       if (!send_to(app.fd, Writer().u32(Registered).u32(uid).u32(app.id)))
         return false;
-      started(package);
+      started(process);
       return true;
+    }
+    if (type == ListProcesses) {
+      std::uint64_t request;
+      if (!r.u64(request) || r.n != 0)
+        return false;
+      Writer w;
+      w.u32(Processes).u64(request);
+      // As many as one datagram holds (256 apps with the longest names do
+      // not); they are listed oldest first.
+      std::vector<const App*> mine;
+      std::size_t size = 4 + 4 + 8 + 4;  // frame, type, request, count
+      for (const auto& [id, a] : apps_) {
+        if (a.uid == 0 || a.package != app.package)
+          continue;
+        size += 4 + a.process.size() + 4;
+        if (size > kMaxDatagram)
+          break;
+        mine.push_back(&a);
+      }
+      w.u32(static_cast<std::uint32_t>(mine.size()));
+      for (const App* a : mine)
+        w.str(a->process).u32(a->pid);
+      return send_to(app.fd, w);
     }
     if (type == Publish) {
       std::string name;
@@ -357,14 +392,14 @@ class Broker {
   }
 
   // The app a name leads to, or 0: the app that published it, or for
-  // kAppPrefix + package, an app of that package (the one registered last).
+  // kAppPrefix + process, the run of that process (the one registered last).
   std::uint32_t owner_of(const std::string& name) const {
     if (name.rfind(kAppPrefix, 0) == 0) {
-      const std::string_view package =
+      const std::string_view process =
           std::string_view(name).substr(kAppPrefix.size());
       std::uint32_t found = 0;
       for (const auto& [id, a] : apps_) {
-        if (a.uid != 0 && a.package == package)
+        if (a.uid != 0 && a.process == process)
           found = id;  // ids grow, so the last is the newest
       }
       return found;
@@ -375,9 +410,11 @@ class Broker {
 
   // ── Starting an app ──────────────────────────────────────────────────────
 
-  // A lookup of an app that is not running: start it, or wait on the start
-  // under way, if it has a launch record. Answered when it registers.
-  bool start(App& asker, std::uint64_t request, const std::string& package) {
+  // A lookup of an app's process that is not running: start it, or wait on
+  // the start under way, if its package has a launch record. Answered when it
+  // registers. A process other than the main one is started from the main
+  // one's record, with --process.
+  bool start(App& asker, std::uint64_t request, const std::string& process) {
     auto answer = [&](LookupStatus status) {
       return send_to(
           asker.fd,
@@ -385,25 +422,31 @@ class Broker {
     };
     auto not_found = [&] { return answer(kNotFound); };
     // The asker hears at once that the app starts, so it need not wait.
-    if (auto it = starting_.find(package); it != starting_.end()) {
+    std::string_view package;
+    if (!valid_process(process, package))
+      return not_found();
+    if (auto it = starting_.find(process); it != starting_.end()) {
       if (it->second.waiters.size() >= kMaxWaiters)
         return not_found();
       it->second.waiters.emplace_back(asker.id, request);
       return answer(kStarting);
     }
     Launch launch;
-    if (starting_.size() >= kMaxApps || !records_.load(package, launch))
+    if (starting_.size() >= kMaxApps ||
+        !records_.load(std::string(package), launch))
       return not_found();
+    if (process.size() > package.size())
+      launch.args.push_back("--process=" + process.substr(package.size()));
     const pid_t pid = spawn(launch);
     if (pid < 0)
       return not_found();
-    log::i(kTag, "app {} asked for {}: started it, pid {}", asker.id, package,
+    log::i(kTag, "app {} asked for {}: started it, pid {}", asker.id, process,
            pid);
     Start s;
     s.pid = pid;
     s.deadline = Clock::now() + std::chrono::milliseconds(kStartTimeoutMs);
     s.waiters.emplace_back(asker.id, request);
-    starting_.emplace(package, std::move(s));
+    starting_.emplace(process, std::move(s));
     return answer(kStarting);
   }
 
@@ -463,15 +506,15 @@ class Broker {
     return pid;
   }
 
-  // `package` registered: the lookups waiting on it are answered as any
+  // `process` registered: the lookups waiting on it are answered as any
   // lookup of it is.
-  void started(const std::string& package) {
-    auto it = starting_.find(package);
+  void started(const std::string& process) {
+    auto it = starting_.find(process);
     if (it == starting_.end())
       return;
     const auto waiters = std::move(it->second.waiters);
     starting_.erase(it);
-    const std::string name = std::string(kAppPrefix) + package;
+    const std::string name = std::string(kAppPrefix) + process;
     for (const auto& [id, request] : waiters) {
       auto a = apps_.find(id);
       if (a != apps_.end() && !lookup(a->second, request, name))
@@ -538,7 +581,7 @@ class Broker {
       p = (p->first == id || p->second == id) ? pairs_.erase(p) : std::next(p);
     }
     if (it->second.uid != 0)
-      log::i(kTag, "app {}: {} gone", id, it->second.package);
+      log::i(kTag, "app {}: {} gone", id, it->second.process);
     ::close(it->second.fd);
     apps_.erase(it);
   }
@@ -606,6 +649,19 @@ bool valid_package(std::string_view name) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
            (c >= '0' && c <= '9') || c == '.' || c == '_';
   });
+}
+
+bool valid_process(std::string_view name, std::string_view& package) {
+  if (name.size() > kMaxName)
+    return false;
+  const std::size_t colon = name.find(':');
+  package = name.substr(0, colon);
+  if (!valid_package(package))
+    return false;
+  if (colon == std::string_view::npos)
+    return true;
+  // valid_package's characters after the ':', at least one, and no second ':'.
+  return valid_package(name.substr(colon + 1));
 }
 
 std::string default_socket_path() {
@@ -695,6 +751,7 @@ int run(int argc, const char* const* argv) {
 }
 
 bool register_app(const std::string& package,
+                  const std::string& process,
                   const std::string& apk,
                   const std::vector<std::string>& run_args) {
   const char* want = std::getenv("ACL_BROKER");
@@ -702,7 +759,9 @@ bool register_app(const std::string& package,
     return false;
   const std::string path =
       std::string_view(want) == "1" ? default_socket_path() : want;
-  if (!valid_package(package)) {
+  std::string_view of;
+  if (!valid_package(package) ||
+      (!process.empty() && (!valid_process(process, of) || of != package))) {
     log::w(kTag, "package '{}' cannot register", package);
     return false;
   }
@@ -733,8 +792,12 @@ bool register_app(const std::string& package,
       launch.env.emplace_back(kv);
   }
   Writer w;
-  w.u32(Register).u32(kVersion).str(package);
-  if (ec || !valid_launch(launch)) {
+  w.u32(Register).u32(kVersion).str(package).str(process);
+  // A process other than the main one keeps no record: the broker starts it
+  // from the main one's.
+  if (!process.empty())
+    launch = Launch{};
+  else if (ec || !valid_launch(launch)) {
     log::w(kTag,
            "{}: no launch record (an argument or variable it cannot "
            "keep); the broker will not start it",
@@ -751,7 +814,8 @@ bool register_app(const std::string& package,
     log::w(kTag, "{}: launch record too large; the broker will not start it",
            package);
     w = Writer();
-    w.u32(Register).u32(kVersion).str(package).str("").u32(0).u32(0);
+    w.u32(Register).u32(kVersion).str(package).str(process).str("").u32(0).u32(
+        0);
   }
   std::uint8_t buf[64];
   ssize_t got = -1;
@@ -774,8 +838,8 @@ bool register_app(const std::string& package,
   ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none);
   ::setenv("ACL_APP_UID", std::to_string(uid).c_str(), 1);
   ::setenv("ACL_BROKER_FD", std::to_string(fd).c_str(), 1);
-  log::i(kTag, "registered {} with the broker: uid {}, app {}", package, uid,
-         id);
+  log::i(kTag, "registered {} with the broker: uid {}, app {}",
+         process.empty() ? package : process, uid, id);
   return true;
 }
 

@@ -1133,7 +1133,7 @@ public final class HostBootstrap {
             if (appInfo != null) return appInfo;
             android.content.pm.ApplicationInfo ai = new android.content.pm.ApplicationInfo();
             ai.packageName = pkg;
-            ai.processName = pkg;   // single-process; WorkManager compares against this
+            ai.processName = processName(pkg);  // WorkManager compares against this
             // The uid a caller of the app's own services has. A media browser service checks
             // a connecting package's uid against Binder.getCallingUid().
             ai.uid = android.os.Process.myUid();
@@ -4369,6 +4369,49 @@ public final class HostBootstrap {
         return d;
     }
 
+    // ── The app's processes ─────────────────────────────────────────────────────────────────
+    // An app may put components in processes of their own (android:process). a4l runs each
+    // process the app uses as an a4l run of its own; `a4l run --process=:name` is the one
+    // named, and sets ACL_PROCESS to its full name ("<package>:name").
+
+    // The process each component the manifest puts in another process runs in, by class.
+    private static final java.util.Map<String, String> sComponentProcess =
+            new java.util.HashMap<>();
+    // <application android:process>, the process of the components that name none; null for
+    // the package's name.
+    private static String sAppProcess;
+
+    // This run's process name: ACL_PROCESS, else the package's.
+    static String processName(String pkg) {
+        final String named = System.getenv("ACL_PROCESS");
+        return named != null && !named.isEmpty() ? named : pkg;
+    }
+
+    // An android:process value as a process name: ":name" is private to the app
+    // ("<package>:name"); another name is used as written. Null for none.
+    static String resolveProcess(String attr, String pkg) {
+        if (attr == null || attr.isEmpty()) return null;
+        return attr.startsWith(":") ? pkg + attr : attr;
+    }
+
+    // The process the manifest puts the component `cls` in.
+    static String processOf(String cls, String pkg) {
+        synchronized (sComponentProcess) {
+            final String p = sComponentProcess.get(cls);
+            if (p != null) return p;
+            return sAppProcess != null ? sAppProcess : pkg;
+        }
+    }
+
+    private static void recordProcess(android.content.res.XmlResourceParser xml, String ns,
+            String cls, String pkg) {
+        final String p = resolveProcess(xml.getAttributeValue(ns, "process"), pkg);
+        if (p == null) return;
+        synchronized (sComponentProcess) {
+            sComponentProcess.put(cls, p);
+        }
+    }
+
     static void installContentProviders(android.content.Context base, String pkg) {
         // {className, authorities, exported, grantUriPermissions, readPermission,
         // writePermission}. exported and grantUriPermissions decide whether FileProvider
@@ -4376,6 +4419,8 @@ public final class HostBootstrap {
         // a DocumentsProvider throws in attachInfo unless both permissions are
         // MANAGE_DOCUMENTS.
         java.util.List<String[]> providers = new java.util.ArrayList<String[]>();
+        // Providers made in every process of the app (android:multiprocess).
+        final java.util.Set<String> multiprocess = new java.util.HashSet<>();
         android.content.res.XmlResourceParser xml = null;
         try {
             xml = openBaseManifest(base.getResources().getAssets(),
@@ -4395,12 +4440,21 @@ public final class HostBootstrap {
                  ev != android.content.res.XmlResourceParser.END_DOCUMENT; ev = xml.next()) {
                 if (ev == android.content.res.XmlResourceParser.START_TAG) {
                     String tag = xml.getName();
-                    if ("provider".equals(tag)) {
+                    if ("application".equals(tag)) {
+                        final String p = resolveProcess(xml.getAttributeValue(NS, "process"), pkg);
+                        synchronized (sComponentProcess) {
+                            sAppProcess = p;
+                        }
+                    } else if ("provider".equals(tag)) {
                         String name = xml.getAttributeValue(NS, "name");
                         if (name != null) {
                             if (name.startsWith(".")) name = pkg + name;
                             else if (name.indexOf('.') < 0) name = pkg + "." + name;
                             cur = name;
+                            recordProcess(xml, NS, name, pkg);
+                            if (xml.getAttributeBooleanValue(NS, "multiprocess", false)) {
+                                multiprocess.add(name);
+                            }
                             curMeta = new android.os.Bundle();
                             // The authorities may be a string resource, which reads back
                             // as "@<id>": the provider is then reached by a name no URI has.
@@ -4431,6 +4485,7 @@ public final class HostBootstrap {
                             else if (name.indexOf('.') < 0) name = pkg + "." + name;
                             curSvc = name;
                             curSvcMeta = new android.os.Bundle();
+                            recordProcess(xml, NS, name, pkg);
                             sServiceActions.put(name, new java.util.ArrayList<String>());
                             curDecl = declare(xml, NS, name, true);
                         }
@@ -4439,11 +4494,13 @@ public final class HostBootstrap {
                         if (name != null) {
                             if (name.startsWith(".")) name = pkg + name;
                             else if (name.indexOf('.') < 0) name = pkg + "." + name;
+                            recordProcess(xml, NS, name, pkg);
                             curDecl = declare(xml, NS, name, false);
                         }
                     } else if ("activity".equals(tag) || "activity-alias".equals(tag)) {
                         final String name = normalizeClass(xml.getAttributeValue(NS, "name"), pkg);
                         if (name != null) {
+                            if ("activity".equals(tag)) recordProcess(xml, NS, name, pkg);
                             final String said = xml.getAttributeValue(NS, "exported");
                             curAct = new DeclaredActivity(xml.getAttributeValue(NS, "permission"),
                                     xml.getAttributeBooleanValue(NS, "enabled", true),
@@ -4500,8 +4557,19 @@ public final class HostBootstrap {
             if (xml != null) xml.close();
         }
         sManifestRead = true;
+        final String here = processName(pkg);
+        // A run named with --process makes the providers of its own process only, as
+        // ActivityThread does, and a multiprocess one. The app's main run still makes them
+        // all: nothing yet takes a call to another process's provider there.
+        final boolean named = !here.equals(pkg);
         for (String[] p : providers) {
             String cls = p[0], auth = p[1];
+            final String where = processOf(cls, pkg);
+            if (named && !where.equals(here) && !multiprocess.contains(cls)) {
+                System.out.println("acl HostBootstrap: ContentProvider " + cls + " runs in "
+                        + where + ", not in " + here + "; not installed here");
+                continue;
+            }
             try {
                 final android.app.AppComponentFactory f = componentFactory(base);
                 android.content.ContentProvider cp = f != null
@@ -4555,7 +4623,7 @@ public final class HostBootstrap {
         try {
             java.lang.reflect.Field argv0 = android.os.Process.class.getDeclaredField("sArgV0");
             argv0.setAccessible(true);
-            if (argv0.get(null) == null) argv0.set(null, pkg);
+            if (argv0.get(null) == null) argv0.set(null, processName(pkg));
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: process name not set: " + t);
         }
@@ -4565,10 +4633,10 @@ public final class HostBootstrap {
             Object atInst = allocateHollow(at);
             Class<?> abd = Class.forName("android.app.ActivityThread$AppBindData");
             Object abdInst = allocateHollow(abd);
-            setField(abd, abdInst, "processName", pkg);
+            setField(abd, abdInst, "processName", processName(pkg));
             android.content.pm.ApplicationInfo ai = new android.content.pm.ApplicationInfo();
             ai.packageName = pkg;
-            ai.processName = pkg;
+            ai.processName = processName(pkg);
             setField(abd, abdInst, "appInfo", ai);
             setField(at, atInst, "mBoundApplication", abdInst);
             // Unsafe.allocateInstance skips field initializers, so ActivityThread's final locks/
@@ -7688,11 +7756,51 @@ public final class HostBootstrap {
                 });
     }
 
+    // The app's processes that run: those registered with the app broker (one a4l run each),
+    // or this one alone without a broker. Android lists the calling app's own processes only.
+    // Zoom looks for its ":conf" process here before it routes a meeting to it.
+    static java.util.List<android.app.ActivityManager.RunningAppProcessInfo>
+            runningAppProcesses() {
+        final String pkg = sAppContext != null ? sAppContext.getPackageName() : null;
+        final java.util.List<android.app.ActivityManager.RunningAppProcessInfo> out =
+                new java.util.ArrayList<>();
+        if (pkg == null) return out;
+        final String self = processName(pkg);
+        final int myPid = android.os.Process.myPid();
+        final Object[] listed = BinderLink.processes();
+        boolean sawSelf = false;
+        if (listed != null) {
+            for (int i = 0; i + 1 < listed.length; i += 2) {
+                final String name = (String) listed[i];
+                final int pid = (Integer) listed[i + 1];
+                sawSelf |= name.equals(self);
+                out.add(processInfo(name, pid, pkg, name.equals(self)));
+            }
+        }
+        if (!sawSelf) out.add(0, processInfo(self, myPid, pkg, true));
+        return out;
+    }
+
+    private static android.app.ActivityManager.RunningAppProcessInfo processInfo(String name,
+            int pid, String pkg, boolean self) {
+        final android.app.ActivityManager.RunningAppProcessInfo info =
+                new android.app.ActivityManager.RunningAppProcessInfo(name, pid,
+                        new String[] {pkg});
+        info.uid = android.os.Process.myUid();
+        // This one is in front where it has an Activity; the others serve it.
+        info.importance = self && !sTask.isEmpty()
+                ? android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+                : android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE;
+        return info;
+    }
+
     private static Object makeActivityManagerHandler(Class<?> iface) {
         return java.lang.reflect.Proxy.newProxyInstance(
                 iface.getClassLoader(), new Class<?>[]{iface},
                 (p, method, a) -> {
                     switch (method.getName()) {
+                        case "getRunningAppProcesses":
+                            return runningAppProcesses();
                         case "getMemoryInfo":
                             fillMemoryInfo((android.app.ActivityManager.MemoryInfo) a[0]);
                             return null;

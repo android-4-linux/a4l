@@ -36,9 +36,10 @@ bool clean(std::string_view s) {
 bool launch_arg_kept(std::string_view arg) {
   if (arg.empty() || arg[0] != '-')
     return false;  // the APK
-  static constexpr std::array<std::string_view, 8> kDropped = {
-      "--present", "--split", "--net",  "--background",
-      "--service", "--cal",   "--main", "--convert-dex"};
+  // --process too: the record starts the app's main process.
+  static constexpr std::array<std::string_view, 9> kDropped = {
+      "--present", "--split", "--net",         "--background", "--service",
+      "--cal",     "--main",  "--convert-dex", "--process"};
   for (std::string_view d : kDropped) {
     if (arg == d || starts_with(arg, std::string(d) + "=") ||
         starts_with(arg, std::string(d) + "-"))
@@ -50,11 +51,11 @@ bool launch_arg_kept(std::string_view arg) {
 bool launch_env_kept(std::string_view name) {
   // This run's own: its uid, its broker and descriptors, its turn through
   // --runtime, and --split's, which a run in the background does not use.
-  static constexpr std::array<std::string_view, 11> kNever = {
+  static constexpr std::array<std::string_view, 12> kNever = {
       "ACL_APP_UID",        "ACL_BROKER",         "ACL_BROKER_FD",
       "ACL_BINDER_LINK_FD", "ACL_RUNTIME_REEXEC", "ACL_BWRAP",
       "ACL_SPLIT_FD",       "ACL_SPLIT_DISPLAY",  "ACL_SPLIT_BROKER",
-      "ACL_SPLIT_CONFINED", "ACL_SPLIT_SECCOMP"};
+      "ACL_SPLIT_CONFINED", "ACL_SPLIT_SECCOMP",  "ACL_PROCESS"};
   // Where the app keeps its data, so a run in the background has the data
   // the app has.
   static constexpr std::array<std::string_view, 5> kExact = {
