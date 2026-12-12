@@ -497,13 +497,21 @@ public class Main extends Activity {
 
     /**
      * Null when binding a Service of {@code idle}, which ran once and ended, starts it again and
-     * connects, and binding one of {@code nobody}, which never ran, returns false.
+     * connects, and binding one of {@code nobody}, which never ran, returns false. bindService
+     * returns while the app starts, as on Android, not once it runs.
      */
     private String startedChecks(String idle, String nobody) throws Exception {
         Conn conn = new Conn(null);
+        long t0 = System.nanoTime();
         if (!bindService(service(idle, "Open"), conn, BIND_AUTO_CREATE))
             return idle + ": bindService returned false";
-        if (!conn.connected.await(10, TimeUnit.SECONDS)) return idle + ": not connected in 10 s";
+        long bindMs = (System.nanoTime() - t0) / 1_000_000;
+        if (!conn.connected.await(30, TimeUnit.SECONDS)) return idle + ": not connected in 30 s";
+        long connectMs = (System.nanoTime() - t0) / 1_000_000;
+        Log.i("acl", "BLINK: started: bindService " + bindMs + " ms, connected " + connectMs
+                + " ms");
+        if (bindMs * 2 > connectMs)
+            return idle + ": bindService took " + bindMs + " of " + connectMs + " ms";
         Parcel d = Parcel.obtain();
         Parcel r = Parcel.obtain();
         try {
