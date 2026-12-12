@@ -167,6 +167,14 @@ final class AppServices {
         return r.component;
     }
 
+    /** Whether a Service was started and has not stopped: Android keeps its process. */
+    static synchronized boolean anyStarted() {
+        for (Record r : sRecords.values()) {
+            if (r.started && !r.failed) return true;
+        }
+        return false;
+    }
+
     static boolean stop(Context ctx, Intent intent) {
         final String name = resolve(ctx, intent);
         if (name == null) return false;
@@ -671,6 +679,7 @@ final class AppServices {
             android.util.Log.e(TAG, "services: " + r.name + ".onDestroy threw", t);
         }
         if (fg != 0) cancelNotification(s, fg);
+        HostBootstrap.serviceStopped();
     }
 
     // ── The Service's ActivityManager: stopSelf and startForeground ──────────────────────────

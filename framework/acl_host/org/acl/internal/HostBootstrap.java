@@ -4679,6 +4679,31 @@ public final class HostBootstrap {
     // LauncherActivity) can synchronously start the real Activity and finish() itself DURING its
     // onCreate — before the presenter opens — so the entry activity is already gone and its decor
     // would show a frozen splash. Presenting the live top shows the real screen.
+    // A blank window while no Activity is left and a started Service runs on.
+    private static void showNothing() {
+        if (sAppContext == null) return;
+        try {
+            final android.view.View blank = new android.view.View(sAppContext);
+            blank.setBackgroundColor(android.graphics.Color.BLACK);
+            PresentDriver.setContentView(blank);
+        } catch (Throwable t) {
+            System.out.println("acl activity-stack: could not blank the window: " + t);
+        }
+    }
+
+    // Set when the task emptied and a started Service kept the app running (main thread).
+    private static boolean sHeldByService;
+
+    // A started Service has stopped (AppServices.maybeDestroy, on the main thread). Where only
+    // started Services kept the app after its task emptied, and none is left and no Activity
+    // came back, the app is done, as the empty task's would have been. A run with no Activity
+    // (--service, --background) is not held this way and does not end here.
+    static void serviceStopped() {
+        if (!sHeldByService || !sTask.isEmpty() || AppServices.anyStarted()) return;
+        System.out.println("acl activity-stack: task empty and no started service -> exit");
+        System.exit(0);
+    }
+
     public static android.view.View currentTopDecorView() {
         return decorOf(sTask.peek());
     }
@@ -5107,6 +5132,18 @@ public final class HostBootstrap {
             }
             final ActivityRecord next = sTask.peek();
             if (next == null) {  // the root finished -> the task (and this single-app process) is done
+                if (AppServices.anyStarted()) {
+                    // Unless a started Service runs on: Android keeps its process, and the
+                    // Service may start an Activity again (Zoom's launcher finishes once a
+                    // meeting link has started ConfService, which opens the meeting screen).
+                    // The window shows nothing meanwhile: the finished Activity's views are
+                    // not left on it to take input.
+                    System.out.println("acl activity-stack: task empty (root finished); a started"
+                            + " service keeps the app running");
+                    sHeldByService = true;
+                    showNothing();
+                    return;
+                }
                 System.out.println("acl activity-stack: task empty (root finished) -> exit");
                 System.exit(0);
                 return;
