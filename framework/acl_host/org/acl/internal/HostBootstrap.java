@@ -4381,6 +4381,23 @@ public final class HostBootstrap {
     // the package's name.
     private static String sAppProcess;
 
+    // Whether the app's processes run apart (ACL_PROCESSES=split, with the app broker to find
+    // them by): a call to a component the manifest puts in another process goes to that
+    // process, which the broker starts. Otherwise the main run hosts every component, as
+    // before.
+    static boolean splitProcesses() {
+        return "split".equals(System.getenv("ACL_PROCESSES"))
+                && System.getenv("ACL_BROKER_FD") != null;
+    }
+
+    // The process `cls` runs in when that is not this one and the processes run apart, else
+    // null: the component is here.
+    static String otherProcess(String cls, String pkg) {
+        if (cls == null || pkg == null || !splitProcesses()) return null;
+        final String where = processOf(cls, pkg);
+        return where.equals(processName(pkg)) ? null : where;
+    }
+
     // This run's process name: ACL_PROCESS, else the package's.
     static String processName(String pkg) {
         final String named = System.getenv("ACL_PROCESS");
@@ -4559,9 +4576,9 @@ public final class HostBootstrap {
         sManifestRead = true;
         final String here = processName(pkg);
         // A run named with --process makes the providers of its own process only, as
-        // ActivityThread does, and a multiprocess one. The app's main run still makes them
-        // all: nothing yet takes a call to another process's provider there.
-        final boolean named = !here.equals(pkg);
+        // ActivityThread does, and a multiprocess one; so does the main run where the
+        // processes run apart. Otherwise the main run makes them all, as before.
+        final boolean named = !here.equals(pkg) || splitProcesses();
         for (String[] p : providers) {
             String cls = p[0], auth = p[1];
             final String where = processOf(cls, pkg);
@@ -6024,6 +6041,7 @@ public final class HostBootstrap {
      */
     public static void runBackground() {
         if (android.os.Looper.myLooper() == null) android.os.Looper.prepareMainLooper();
+        PresentDriver.bridgeForBackground();
         final long idleMs = backgroundIdleMs();
         Thread watch = new Thread(() -> {
             long idleSince = android.os.SystemClock.uptimeMillis();

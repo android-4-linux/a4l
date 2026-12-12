@@ -86,6 +86,10 @@ public final class BinderLink {
     static final int ROOT_UNBIND = 4;   // binder connection
     // Whether this app's manifest asks for a permission: string -> int 1 or 0.
     static final int ROOT_REQUESTS = 5;
+    // startService and stopService to a Service in this process, from another process of the
+    // same app (AppServices.serveStart, serveStop): intent -> int status.
+    static final int ROOT_START_SERVICE = 6;
+    static final int ROOT_STOP_SERVICE = 7;
 
     private static final int MAX_FDS_IN = 65;
 
@@ -195,6 +199,11 @@ public final class BinderLink {
     static Object[] processes() {
         Broker b = sBroker;
         return b == null ? null : b.processes();
+    }
+
+    /** The uid of the app on the other side, or -1 before it is known. */
+    int peerUid() {
+        return mPeerUid;
     }
 
     static boolean active() {
@@ -991,6 +1000,14 @@ public final class BinderLink {
         if (code == ROOT_BIND) return AppServices.serveBind(this, data, reply) ? OK : FAILED;
         if (code == ROOT_UNBIND) {
             AppServices.serveUnbind(data.readStrongBinder());
+            return OK;
+        }
+        if (code == ROOT_START_SERVICE) {
+            AppServices.serveStart(this, data, reply);
+            return OK;
+        }
+        if (code == ROOT_STOP_SERVICE) {
+            AppServices.serveStop(this, data, reply);
             return OK;
         }
         if (code == ROOT_REQUESTS) {

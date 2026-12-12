@@ -162,6 +162,16 @@ public final class PresentDriver {
     }
 
     /**
+     * {@code a4l run --background}: no present loop runs, but the app's native code still
+     * expects the main thread to have an NDK ALooper (Zoom's meeting process ends on a null
+     * one). Watched as the present loop would, now or when the first native library loads.
+     * Called on the main thread.
+     */
+    static void bridgeForBackground() {
+        bridgeNativeLooper();
+    }
+
+    /**
      * Called by the runtime after it loads a native library. The first one may be loaded long
      * after the present loop started (a WebView made when a screen opens), and the loop found
      * no ALooper to watch then: Chromium's main-thread tasks would never run, and a page would

@@ -14,6 +14,10 @@
 # which Zoom reads to find its ":conf" process. This script speaks the broker's wire as a
 # third app for the lookup.
 #
+# The main process binds a Service and starts another that the manifest puts in ":two". Run
+# as before, the main process hosts both. With ACL_PROCESSES=split and the broker, the calls
+# go to the ":two" process, which the broker starts, and the Services run there.
+#
 # The runs are in the background (--background), so no compositor is needed.
 #
 # Needs: a host ART build (ACL_ART_HOME) and the AOSP toolchain. Exits 77 (skip) where either
@@ -36,7 +40,7 @@ from run_gl_surfaceview_test import first
 from run_video_plane_test import skip
 
 PACKAGE = "com.acl.proc"
-IDLE_MS = "1500"
+IDLE_MS = "4000"
 # The broker's wire (src/broker/broker.h).
 BROKER_VERSION = 4
 REGISTER, REGISTERED, LOOKUP, LOOKED_UP = 1, 2, 4, 5
@@ -116,7 +120,9 @@ def main() -> int:
                 application=f"{PACKAGE}.Main$App",
                 providers=[(f"{PACKAGE}.Main$MainProvider", f"{PACKAGE}.main"),
                            (f"{PACKAGE}.Main$TwoProvider", f"{PACKAGE}.two",
-                            {"process": ":two"})]))
+                            {"process": ":two"})],
+                services=[(f"{PACKAGE}.Main$TwoService", [], {"process": ":two"}),
+                          (f"{PACKAGE}.Main$StartedService", [], {"process": ":two"})]))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "proc.apk")
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
@@ -159,6 +165,11 @@ def main() -> int:
         for want in ("provider main", "provider two"):
             if want not in lines:
                 return fail(f"the main run made no \"{want.split()[1]}\" provider", out)
+        for want in (f"bound: two said {PACKAGE}", f"started in {PACKAGE}",
+                     f"started stopped in {PACKAGE}"):
+            if want not in lines:
+                return fail(f"the main run did not log \"{want}\" (its Services in-process)",
+                            out)
         if rc != 0:
             return fail(f"the main run ended with {rc}", out)
 
@@ -267,9 +278,48 @@ def main() -> int:
             return fail("the :two process the broker started made the main provider",
                         read(blog))
 
+        # 4. The processes apart: a broker of its own, and the main process with
+        # ACL_PROCESSES=split. Its bind and start go to ":two", which the broker starts.
+        sock2 = os.path.join(work, "run2", "broker.sock")
+        os.mkdir(os.path.dirname(sock2), 0o700)
+        blog2 = open(os.path.join(work, "broker2.log"), "w+", errors="replace")
+        mlog2 = open(os.path.join(work, "main2.log"), "w+", errors="replace")
+        files.extend((blog2, mlog2))
+        benv2 = dict(os.environ, XDG_DATA_HOME=os.path.join(work, "broker2", "data"),
+                     XDG_CACHE_HOME=os.path.join(work, "broker2", "cache"))
+        procs.append(subprocess.Popen(
+            [acl, "broker", "--socket=" + sock2, "--uids=" + os.path.join(work, "uids2")],
+            stdout=blog2, stderr=subprocess.STDOUT, env=benv2, start_new_session=True))
+        for _ in range(100):
+            if os.path.exists(sock2):
+                break
+            time.sleep(0.05)
+        procs.append(subprocess.Popen(
+            [os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off", "--background"],
+            env=app_env(ACL_BROKER=sock2, ACL_BACKGROUND_IDLE_MS="20000",
+                        ACL_PROCESSES="split"),
+            stdout=mlog2, stderr=subprocess.STDOUT, start_new_session=True))
+        two = f"{PACKAGE}:two"
+        if not wait_for(mlog2, f"PROC: bound: two said {two}", 120):
+            return fail(f"split: the main process's bind was not answered from {two}",
+                        read(mlog2) + read(blog2))
+        for want in (f"PROC: service two created in {two}", f"PROC: started in {two}",
+                     f"PROC: started stopped in {two}"):
+            if not wait_for(blog2, want, 30):
+                return fail(f"split: {two} did not log \"{want[6:]}\"", read(blog2))
+        started = re.search(rf"asked for {re.escape(two)}: started it, pid (\d+)", read(blog2))
+        if started:
+            children.append(int(started.group(1)))
+        main_lines = own(read(mlog2))
+        for gone in ("provider two", f"service two created in {PACKAGE}",
+                     f"started in {PACKAGE}"):
+            if gone in main_lines:
+                return fail(f"split: the main process logged \"{gone}\"", read(mlog2))
+
         sys.stdout.write("OK: --process named the process, and its run made only its own "
                          "provider; the main run made both; the broker started :two on a "
-                         "lookup, and it listed both processes\n")
+                         "lookup, and it listed both processes; split, the bind and start went "
+                         "to :two\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
