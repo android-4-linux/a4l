@@ -270,12 +270,50 @@ public final class BinderLink {
      * The link to the running app of {@code pkg}, or null: the inherited link's, if that is
      * the package on its other side, else one the broker makes or has.
      */
-    static BinderLink linkToPackage(String pkg) {
+    static AppLink appLink(String pkg) {
         if (pkg == null) return null;
         BinderLink d = sDirect;
-        if (d != null && !d.mDead && pkg.equals(packageForUid(d.mPeerUid))) return d;
+        if (d != null && !d.mDead && pkg.equals(packageForUid(d.mPeerUid)))
+            return new AppLink(d, null, 0, null);
         Broker br = sBroker;
-        return br == null ? null : br.linkFor(Broker.APP_PREFIX + pkg);
+        return br == null ? null : br.ask(Broker.APP_PREFIX + pkg);
+    }
+
+    /**
+     * The link to another app: there at once when the app runs, or, when the app broker starts
+     * it, to be waited for with {@link #await}.
+     */
+    static final class AppLink {
+        final BinderLink link;  // null while the app starts
+        private final Broker broker;
+        private final long request;
+        private final LinkedBlockingQueue<BinderLink[]> later;
+
+        AppLink(BinderLink link, Broker broker, long request,
+                LinkedBlockingQueue<BinderLink[]> later) {
+            this.link = link;
+            this.broker = broker;
+            this.request = request;
+            this.later = later;
+        }
+
+        boolean starting() {
+            return later != null;
+        }
+
+        /** The started app's link, or null if it did not register (the broker waits 50 s). */
+        BinderLink await() {
+            if (later == null) return link;
+            try {
+                BinderLink[] got = later.poll(60, TimeUnit.SECONDS);
+                return got == null || got.length == 0 ? null : got[0];
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } finally {
+                broker.forget(request);
+            }
+        }
     }
 
     /** A call to the other side's root object. False: it did not answer. */
@@ -309,7 +347,9 @@ public final class BinderLink {
     private static final class Broker {
         // Wire, after the frame word: u32 type, fields.
         static final int PUBLISH = 3, LOOKUP = 4, LOOKED_UP = 5, CONNECT = 6;
-        static final int LINK_NEW = 0, LINK_EXISTING = 1, NOT_FOUND = 2, SELF = 3;
+        static final int LINK_NEW = 0, LINK_EXISTING = 1, NOT_FOUND = 2, SELF = 3, STARTING = 4;
+        // What a STARTING answer puts on a lookup's queue; the link comes after it.
+        static final BinderLink[] STARTING_MARK = new BinderLink[0];
         static final int MAX_NAME = 255;
         static final String APP_PREFIX = "a4l.app:";  // + package: that app (broker.h)
 
@@ -331,8 +371,17 @@ public final class BinderLink {
             send(array(m));
         }
 
-        /** The link to the app that published {@code name}, or null. */
+        /** The link to the app that published {@code name}, or null; waits for a start. */
         BinderLink linkFor(String name) {
+            AppLink a = ask(name);
+            return a == null ? null : a.await();
+        }
+
+        /**
+         * The broker's answer for {@code name}: a link, or for an app it starts, STARTING at
+         * once and the link when the app registers (AppLink.await). Null: none.
+         */
+        AppLink ask(String name) {
             byte[] n = name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
             if (n.length == 0 || n.length > MAX_NAME) return null;
             long request = nextRequest.getAndIncrement();
@@ -340,23 +389,31 @@ public final class BinderLink {
             synchronized (pending) {
                 pending.put(request, answer);
             }
+            boolean later = false;
             try {
                 ByteBuffer m = message(LOOKUP, 8 + 4 + n.length);
                 m.putLong(request).putInt(n.length).put(n);
                 if (!send(array(m))) return null;
-                // The broker answers at once, unless it starts the app asked for: then it
-                // answers when the app registers, or after 50 s (kStartTimeoutMs). One that
-                // does not answer is not waited on for long.
-                long wait = name.startsWith(APP_PREFIX) ? 60 : 10;
-                BinderLink[] got = answer.poll(wait, TimeUnit.SECONDS);
-                return got == null ? null : got[0];
+                // The broker answers at once; one that does not is not waited on for long.
+                BinderLink[] got = answer.poll(10, TimeUnit.SECONDS);
+                if (got == null) return null;
+                if (got == STARTING_MARK) {
+                    later = true;
+                    return new AppLink(null, this, request, answer);
+                }
+                return got.length == 0 || got[0] == null ? null
+                        : new AppLink(got[0], null, 0, null);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return null;
             } finally {
-                synchronized (pending) {
-                    pending.remove(request);
-                }
+                if (!later) forget(request);
+            }
+        }
+
+        void forget(long request) {
+            synchronized (pending) {
+                pending.remove(request);
             }
         }
 
@@ -408,6 +465,14 @@ public final class BinderLink {
                             pid = b.getInt();
                     if (b.hasRemaining() || fds.length != (status == LINK_NEW ? 1 : 0))
                         return false;
+                    if (status == STARTING) {
+                        LinkedBlockingQueue<BinderLink[]> q;
+                        synchronized (pending) {
+                            q = pending.get(request);
+                        }
+                        if (q != null) q.add(STARTING_MARK);
+                        return true;
+                    }
                     BinderLink link = null;
                     if (status == LINK_NEW) {
                         // Taken even when no one waits any more, so the broker's record of

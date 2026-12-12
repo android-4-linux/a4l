@@ -36,8 +36,9 @@ import java.util.concurrent.TimeUnit;
  * it checks that the Service is exported and that this app asks for the Service's permission,
  * binds it as it would for itself, and sends what onBind returned back to this app's
  * ServiceConnection. When that app ends, onServiceDisconnected is called. An app that is not
- * running is started by the app broker, in the background, if it has run before; bindService
- * waits for that, where Android returns at once. Otherwise bindService returns false.
+ * running is started by the app broker, in the background, if it has run before: bindService
+ * returns true at once, as on Android, and the bind is sent once the app runs; a refusal then
+ * is logged, as it can no longer be thrown. Otherwise bindService returns false.
  * startService of another app's Service is not done.
  *
  * One binder is kept per Service, from the first onBind, where Android keeps one per distinct
@@ -258,13 +259,12 @@ final class AppServices {
     private static final class RemoteConnection extends Binder {
         final ServiceConnection conn;
         final Executor executor;  // null: the main thread
-        final BinderLink link;
+        volatile BinderLink link;  // set as the bind is sent
         volatile boolean unbound;
 
-        RemoteConnection(ServiceConnection conn, Executor executor, BinderLink link) {
+        RemoteConnection(ServiceConnection conn, Executor executor) {
             this.conn = conn;
             this.executor = executor;
-            this.link = link;
         }
 
         @Override
@@ -323,28 +323,71 @@ final class AppServices {
 
     private static boolean bindRemote(Intent intent, String pkg, ServiceConnection conn,
             int flags, Executor executor) {
-        final BinderLink link = BinderLink.linkToPackage(pkg);
-        if (link == null) {
+        final BinderLink.AppLink app = BinderLink.appLink(pkg);
+        if (app == null) {
             android.util.Log.w(TAG, "services: " + pkg
                     + " is not running and cannot be started; cannot bind " + intent);
             return false;
         }
-        final RemoteConnection rc = new RemoteConnection(conn, executor, link);
+        final RemoteConnection rc = new RemoteConnection(conn, executor);
         synchronized (AppServices.class) {
             final RemoteConnection old = sRemote.put(conn, rc);
             if (old != null) old.unbound = true;
         }
+        if (!app.starting()) {
+            final String[] permission = new String[1];
+            final int status = sendBind(rc, app.link, intent, flags, permission);
+            if (status == BIND_OK) return true;
+            forgetRemote(conn, rc);
+            // As ActivityManager answers: a Service another app may not use is a
+            // SecurityException.
+            if (status == BIND_NOT_EXPORTED)
+                throw new SecurityException("Not allowed to bind to service " + intent);
+            if (status == BIND_DENIED)
+                throw new SecurityException("Not allowed to bind to service " + intent
+                        + " without permission " + permission[0]);
+            return false;
+        }
+        // The app broker starts the app. bindService returns at once, as on Android, and the
+        // bind is sent when the app runs. What would have been refused at once is logged:
+        // whether the app's Service exists and may be used is known only once it runs.
+        android.util.Log.i(TAG, "services: " + pkg + " is starting; binding " + intent
+                + " when it runs");
+        final Thread t = new Thread(() -> {
+            final BinderLink link = app.await();
+            final String[] permission = new String[1];
+            final int status = link == null ? BIND_NONE
+                    : sendBind(rc, link, intent, flags, permission);
+            if (status == BIND_OK) {
+                if (rc.unbound) sendUnbind(rc);  // unbindService came while it started
+                return;
+            }
+            forgetRemote(conn, rc);
+            android.util.Log.w(TAG, "services: cannot bind " + intent + ": "
+                    + (link == null ? pkg + " did not start"
+                            : status == BIND_NOT_EXPORTED ? "not exported to other apps"
+                            : status == BIND_DENIED ? "this app does not ask for " + permission[0]
+                            : "no such Service"));
+        }, "a4l-bind-" + pkg);
+        t.setDaemon(true);
+        t.start();
+        return true;
+    }
+
+    /** Sends the bind over {@code link}; the status, and the permission when denied. */
+    private static int sendBind(RemoteConnection rc, BinderLink link, Intent intent, int flags,
+            String[] permission) {
+        rc.link = link;
         android.os.Parcel d = android.os.Parcel.obtain();
         android.os.Parcel r = android.os.Parcel.obtain();
         int status = BIND_NONE;
-        String permission = null;
         try {
             intent.writeToParcel(d, 0);
             d.writeInt(flags);
             d.writeStrongBinder(rc);
             if (link.rootCall(BinderLink.ROOT_BIND, d, r)) {
                 status = r.readInt();
-                if (status == BIND_DENIED) permission = r.readString();
+                if (status == BIND_DENIED) permission[0] = r.readString();
             }
         } catch (android.os.RemoteException | RuntimeException e) {
             android.util.Log.w(TAG, "services: binding " + intent + " failed: " + e);
@@ -352,18 +395,14 @@ final class AppServices {
             d.recycle();
             r.recycle();
         }
-        if (status == BIND_OK) return true;
+        return status;
+    }
+
+    private static void forgetRemote(ServiceConnection conn, RemoteConnection rc) {
         synchronized (AppServices.class) {
             sRemote.remove(conn, rc);
         }
         rc.unbound = true;
-        // As ActivityManager answers: a Service another app may not use is a SecurityException.
-        if (status == BIND_NOT_EXPORTED)
-            throw new SecurityException("Not allowed to bind to service " + intent);
-        if (status == BIND_DENIED)
-            throw new SecurityException("Not allowed to bind to service " + intent
-                    + " without permission " + permission);
-        return false;
     }
 
     /** False when {@code conn} is not bound to another app's Service. */
@@ -374,6 +413,12 @@ final class AppServices {
         }
         if (rc == null) return false;
         rc.unbound = true;
+        // While the app starts there is no link yet: the bind, once sent, is undone then.
+        if (rc.link != null) sendUnbind(rc);
+        return true;
+    }
+
+    private static void sendUnbind(RemoteConnection rc) {
         android.os.Parcel d = android.os.Parcel.obtain();
         android.os.Parcel r = android.os.Parcel.obtain();
         try {
@@ -385,7 +430,6 @@ final class AppServices {
             d.recycle();
             r.recycle();
         }
-        return true;
     }
 
     /** A binding another app made to one of this app's Services, as this app's own. */

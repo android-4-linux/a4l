@@ -33,7 +33,7 @@ namespace acl::broker {
 // message follows), then u32 type and the fields of that type, little-endian;
 // a string is u32 length then UTF-8 bytes. This framing is BinderLink's, so
 // the Java side reads it with the link's own natives.
-inline constexpr std::uint32_t kVersion = 2;
+inline constexpr std::uint32_t kVersion = 3;
 inline constexpr std::uint32_t kFrame = 1;
 enum Msg : std::uint32_t {
   // app -> broker: u32 version, string package, then how to start the app
@@ -59,6 +59,8 @@ enum LookupStatus : std::uint32_t {
   kLinkExisting = 1,  // the two apps have a link already: use it
   kNotFound = 2,      // no app has published the name
   kSelf = 3,          // the asking app published it itself
+  kStarting = 4,      // the broker starts the app: a second LookedUp, with the
+                      // same request, answers when it registers
 };
 
 // How long the broker waits for an app it started to register before it

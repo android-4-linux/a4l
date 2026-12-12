@@ -378,17 +378,18 @@ class Broker {
   // A lookup of an app that is not running: start it, or wait on the start
   // under way, if it has a launch record. Answered when it registers.
   bool start(App& asker, std::uint64_t request, const std::string& package) {
-    auto not_found = [&] {
+    auto answer = [&](LookupStatus status) {
       return send_to(
           asker.fd,
-          Writer().u32(LookedUp).u64(request).u32(kNotFound).u32(0).u32(0).u32(
-              0));
+          Writer().u32(LookedUp).u64(request).u32(status).u32(0).u32(0).u32(0));
     };
+    auto not_found = [&] { return answer(kNotFound); };
+    // The asker hears at once that the app starts, so it need not wait.
     if (auto it = starting_.find(package); it != starting_.end()) {
       if (it->second.waiters.size() >= kMaxWaiters)
         return not_found();
       it->second.waiters.emplace_back(asker.id, request);
-      return true;
+      return answer(kStarting);
     }
     Launch launch;
     if (starting_.size() >= kMaxApps || !records_.load(package, launch))
@@ -403,7 +404,7 @@ class Broker {
     s.deadline = Clock::now() + std::chrono::milliseconds(kStartTimeoutMs);
     s.waiters.emplace_back(asker.id, request);
     starting_.emplace(package, std::move(s));
-    return true;
+    return answer(kStarting);
   }
 
   // `a4l run <apk> <args> --background`, by this broker's own a4l, in its
