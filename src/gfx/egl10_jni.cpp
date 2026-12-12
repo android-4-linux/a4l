@@ -302,8 +302,8 @@ jlong _eglCreateContext(JNIEnv* e,
   }
   const std::vector<EGLint> a = attribs_of(e, attrib_list);
   EGLContext ctx =
-      eglCreateContext(get_display(e, display), get_config(e, config),
-                       get_context(e, share_context), a.data());
+      egl_app_create_context(get_display(e, display), get_config(e, config),
+                             get_context(e, share_context), a.data());
   return reinterpret_cast<jlong>(ctx);
 }
 jlong _eglCreatePbufferSurface(JNIEnv* e,
@@ -628,6 +628,32 @@ EGLBoolean egl_app_choose_config(EGLDisplay display,
   if (num_out != nullptr)
     *num_out = num;
   return ok;
+}
+
+EGLContext egl_app_create_context(EGLDisplay display,
+                                  EGLConfig config,
+                                  EGLContext share,
+                                  const EGLint* attribs) {
+  // Only an ES context, on a config that renders ES 2 and not ES 1: there
+  // Mesa refuses an ES 1 context (EGL_BAD_CONFIG), so asking for ES 2 instead
+  // takes nothing from an app that would have had a context.
+  EGLint type = 0;
+  if (eglQueryAPI() == EGL_OPENGL_ES_API &&
+      eglGetConfigAttrib(display, config, EGL_RENDERABLE_TYPE, &type) ==
+          EGL_TRUE &&
+      (type & EGL_OPENGL_ES_BIT) == 0 && (type & EGL_OPENGL_ES2_BIT) != 0) {
+    const std::vector<int> es2 = egl_context_es1_as_es2(attribs);
+    if (!es2.empty()) {
+      static std::once_flag logged;
+      std::call_once(logged, [] {
+        log::i(kTag,
+               "eglCreateContext: an OpenGL ES 1 context asked of a config "
+               "with no ES 1; answering with an ES 2 context");
+      });
+      return eglCreateContext(display, config, share, es2.data());
+    }
+  }
+  return eglCreateContext(display, config, share, attribs);
 }
 
 EGLSurface egl_app_create_pbuffer(EGLDisplay display,

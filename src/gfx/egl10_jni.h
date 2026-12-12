@@ -105,6 +105,13 @@ EGLBoolean egl_app_choose_config(EGLDisplay display,
                                  EGLConfig* out,
                                  EGLint want,
                                  EGLint* num);
+// eglCreateContext; an ES 2 context where an ES 1 one is asked of a config
+// that renders no ES 1 (one egl_app_choose_config answered an ES 1 request
+// with), which Mesa would refuse.
+EGLContext egl_app_create_context(EGLDisplay display,
+                                  EGLConfig config,
+                                  EGLContext share,
+                                  const EGLint* attribs);
 // eglCreatePbufferSurface; an offscreen window where `config` has no pbuffer.
 EGLSurface egl_app_create_pbuffer(EGLDisplay display,
                                   EGLConfig config,

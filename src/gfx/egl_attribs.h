@@ -83,6 +83,42 @@ inline std::vector<int> egl_renderable_es1_as_es2(const int* attribs) {
   return out;
 }
 
+inline constexpr int kEglContextClientVersion = 0x3098;
+
+// A copy of the context attribute list `attribs` that asks for an OpenGL ES 2
+// context where the list asks for an ES 1 one, which is also what a list that
+// names no EGL_CONTEXT_CLIENT_VERSION asks for. The partner of
+// egl_renderable_es1_as_es2: an app that chose its config with no type named
+// was handed an ES 2 config on a Mesa with no ES 1, and goes on to ask that
+// config for an ES 1 context (GLSurfaceView with no
+// setEGLContextClientVersion; Zoom's GPU probe). A null list is the default
+// list. Empty when the list asks for another version, or is longer than a
+// context attribute list can be.
+inline std::vector<int> egl_context_es1_as_es2(const int* attribs) {
+  constexpr std::size_t kMaxPairs = 64;
+  std::vector<int> out;
+  bool named = false;
+  for (const int* p = attribs; p != nullptr && *p != kEglNone; p += 2) {
+    if (out.size() >= 2 * kMaxPairs)
+      return {};  // not an attribute list
+    int value = p[1];
+    if (p[0] == kEglContextClientVersion) {
+      if (value != 1)
+        return {};
+      value = 2;
+      named = true;
+    }
+    out.push_back(p[0]);
+    out.push_back(value);
+  }
+  if (!named) {
+    out.push_back(kEglContextClientVersion);
+    out.push_back(2);
+  }
+  out.push_back(kEglNone);
+  return out;
+}
+
 inline constexpr int kEglSampleBuffers = 0x3032;
 inline constexpr int kEglSamples = 0x3031;
 

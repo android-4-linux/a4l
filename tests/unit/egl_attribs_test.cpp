@@ -86,6 +86,37 @@ TEST_CASE("an ES 1 config request becomes an ES 2 config request",
   CHECK(egl_renderable_es1_as_es2(endless.data()).empty());
 }
 
+TEST_CASE("an ES 1 context request becomes an ES 2 context request",
+          "[gfx][egl]") {
+  using acl::gfx::egl_context_es1_as_es2;
+  using acl::gfx::kEglContextClientVersion;
+  constexpr int kPriority = 0x3100;
+  constexpr int kHigh = 0x3101;
+  // No version named is ES 1 by default: the version is added.
+  CHECK(egl_context_es1_as_es2(nullptr) ==
+        std::vector<int>{kEglContextClientVersion, 2, kEglNone});
+  const int none[] = {kEglNone};
+  CHECK(egl_context_es1_as_es2(none) ==
+        std::vector<int>{kEglContextClientVersion, 2, kEglNone});
+  const int other[] = {kPriority, kHigh, kEglNone};
+  CHECK(egl_context_es1_as_es2(other) ==
+        std::vector<int>{kPriority, kHigh, kEglContextClientVersion, 2,
+                         kEglNone});
+  // ES 1 named: the version alone changes.
+  const int es1[] = {kEglContextClientVersion, 1, kPriority, kHigh, kEglNone};
+  CHECK(egl_context_es1_as_es2(es1) ==
+        std::vector<int>{kEglContextClientVersion, 2, kPriority, kHigh,
+                         kEglNone});
+  // Another version is left as asked.
+  const int es2[] = {kEglContextClientVersion, 2, kEglNone};
+  CHECK(egl_context_es1_as_es2(es2).empty());
+  const int es3[] = {kEglContextClientVersion, 3, kEglNone};
+  CHECK(egl_context_es1_as_es2(es3).empty());
+  // Not a list: no terminator within a list's length.
+  const std::vector<int> endless(400, kPriority);
+  CHECK(egl_context_es1_as_es2(endless.data()).empty());
+}
+
 TEST_CASE("a multisample request is lowered to what the GPU has",
           "[gfx][egl]") {
   using acl::gfx::egl_samples_asked;

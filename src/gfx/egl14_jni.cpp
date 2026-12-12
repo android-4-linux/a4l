@@ -302,7 +302,7 @@ jobject JNICALL EGL14_eglCreateContext(JNIEnv* e,
                                        jint ao) {
   EGLint* a =
       attribs != nullptr ? e->GetIntArrayElements(attribs, nullptr) : nullptr;
-  EGLContext ctx = eglCreateContext(
+  EGLContext ctx = egl_app_create_context(
       from_handle(e, g_dpy_get, dpy),
       static_cast<EGLConfig>(from_handle(e, g_cfg_get, cfg)),
       static_cast<EGLContext>(from_handle(e, g_ctx_get, share)),
