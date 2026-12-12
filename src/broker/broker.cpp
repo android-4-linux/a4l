@@ -549,6 +549,12 @@ class Broker {
     int status;
     pid_t pid;
     while ((pid = ::waitpid(-1, &status, WNOHANG)) > 0) {
+      // Every child is a run the broker started; how it ended is the one
+      // record of an app that left without a word.
+      if (WIFSIGNALED(status))
+        log::i(kTag, "run pid {} ended by signal {}", pid, WTERMSIG(status));
+      else if (WIFEXITED(status))
+        log::i(kTag, "run pid {} exited with {}", pid, WEXITSTATUS(status));
       for (const auto& [package, s] : starting_) {
         if (s.pid == pid) {
           fail(std::string(package), "ended before it registered");

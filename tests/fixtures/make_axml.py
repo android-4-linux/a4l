@@ -247,6 +247,8 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                 attrs.append(a("enabled", ("bool", extra["enabled"])))
             if "exported" in extra:
                 attrs.append(a("exported", ("bool", extra["exported"])))
+            if "process" in extra:
+                attrs.append(a("process", ("str", extra["process"])))
             body += start_elem(pool, tag, attrs)
             if actions:
                 body += start_elem(pool, "intent-filter", [])

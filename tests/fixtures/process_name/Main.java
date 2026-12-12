@@ -8,16 +8,30 @@
 // Application.getProcessName() whether it is its ":conf" process, and looks for that process
 // among the running ones, before it starts a meeting there.
 //
+// The main process also binds TwoService and starts StartedService, both of which the
+// manifest puts in ":two", and logs which process answered. With the processes running apart
+// (ACL_PROCESSES=split and the app broker) that is ":two"; otherwise the main process hosts
+// them, as a4l did.
+//
 // Logs "PROC:" lines.
 package com.acl.proc;
 
 import android.app.Activity;
 import android.app.Application;
+import android.app.Service;
+import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.Intent;
+import android.content.ServiceConnection;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Parcel;
 import android.util.Log;
 
 public class Main extends Activity {
@@ -42,6 +56,35 @@ public class Main extends Activity {
                             logProcesses();
                         }
                     }, 2000);
+            if (getPackageName().equals(Application.getProcessName())) useTwo();
+        }
+
+        // Binds TwoService and asks it which process it is in; starts StartedService, and
+        // stops it 1.5 s later.
+        void useTwo() {
+            bindService(new Intent(this, TwoService.class), new ServiceConnection() {
+                @Override public void onServiceConnected(ComponentName n, IBinder b) {
+                    Parcel d = Parcel.obtain();
+                    Parcel r = Parcel.obtain();
+                    try {
+                        b.transact(IBinder.FIRST_CALL_TRANSACTION, d, r, 0);
+                        log("bound: two said " + r.readString());
+                    } catch (Exception e) {
+                        log("bound: the call failed: " + e);
+                    } finally {
+                        d.recycle();
+                        r.recycle();
+                    }
+                }
+
+                @Override public void onServiceDisconnected(ComponentName n) {}
+            }, BIND_AUTO_CREATE);
+            startService(new Intent(this, StartedService.class));
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override public void run() {
+                    stopService(new Intent(App.this, StartedService.class));
+                }
+            }, 1500);
         }
 
         void logProcesses() {
@@ -55,6 +98,40 @@ public class Main extends Activity {
                 }
             }
             log("processes in " + Application.getProcessName() + "=" + names);
+        }
+    }
+
+    public static class TwoService extends Service {
+        @Override public void onCreate() {
+            super.onCreate();
+            log("service two created in " + Application.getProcessName());
+        }
+
+        @Override public IBinder onBind(Intent i) {
+            return new Binder() {
+                @Override protected boolean onTransact(int code, Parcel data, Parcel reply,
+                        int flags) {
+                    if (code != FIRST_CALL_TRANSACTION) return false;
+                    reply.writeString(Application.getProcessName());
+                    return true;
+                }
+            };
+        }
+    }
+
+    public static class StartedService extends Service {
+        @Override public int onStartCommand(Intent i, int flags, int id) {
+            log("started in " + Application.getProcessName());
+            return START_NOT_STICKY;
+        }
+
+        @Override public IBinder onBind(Intent i) {
+            return null;
+        }
+
+        @Override public void onDestroy() {
+            log("started stopped in " + Application.getProcessName());
+            super.onDestroy();
         }
     }
 

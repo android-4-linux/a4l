@@ -149,6 +149,8 @@ final class AppServices {
     static ComponentName start(final Context ctx, final Intent intent) {
         final String name = resolve(ctx, intent);
         if (name == null) return null;
+        final String proc = HostBootstrap.otherProcess(name, appPackage(ctx));
+        if (proc != null) return startRemote(ctx, intent, name, proc, true);
         final Record r;
         final int startId;
         synchronized (AppServices.class) {
@@ -178,6 +180,8 @@ final class AppServices {
     static boolean stop(Context ctx, Intent intent) {
         final String name = resolve(ctx, intent);
         if (name == null) return false;
+        final String proc = HostBootstrap.otherProcess(name, appPackage(ctx));
+        if (proc != null) return startRemote(ctx, intent, name, proc, false) != null;
         final Record r;
         synchronized (AppServices.class) {
             r = sRecords.get(name);
@@ -196,6 +200,10 @@ final class AppServices {
             return bindRemote(intent, other, conn, flags, executor);
         final String name = resolve(ctx, intent);
         if (name == null) return false;
+        // A Service of this app in another of its processes: bound there, as another app's is.
+        final String proc = HostBootstrap.otherProcess(name, appPackage(ctx));
+        if (proc != null)
+            return bindRemote(explicit(ctx, intent, name), proc, conn, flags, executor);
         final Record r;
         final Connection c = new Connection(intent, conn, executor,
                 (flags & Context.BIND_AUTO_CREATE) != 0);
@@ -244,6 +252,92 @@ final class AppServices {
             }
             maybeDestroy(r);
         });
+    }
+
+    // ── This app's Services in its other processes ───────────────────────────────────────────
+
+    // ROOT_START_SERVICE's and ROOT_STOP_SERVICE's answer.
+    private static final int START_OK = 0, START_NONE = 1, START_DENIED = 2;
+
+    /** {@code intent} naming the Service {@code name} of this app. */
+    private static Intent explicit(Context ctx, Intent intent, String name) {
+        return new Intent(intent).setComponent(new ComponentName(appPackage(ctx), name));
+    }
+
+    /**
+     * startService ({@code start}) or stopService to {@code name}, which runs in the app's
+     * process {@code proc}: sent there over a link, the process started by the broker when it
+     * is not running. Answers as Android does, at once: the component for a start, and for a
+     * stop, the component when it is sent.
+     */
+    private static ComponentName startRemote(Context ctx, Intent intent, String name,
+            String proc, boolean start) {
+        final Intent sent = explicit(ctx, intent, name);
+        final BinderLink.AppLink app = BinderLink.appLink(proc);
+        if (app == null) {
+            android.util.Log.w(TAG, "services: " + name + " runs in " + proc
+                    + ", which cannot be reached");
+            return null;
+        }
+        final String what = start ? "starting" : "stopping";
+        final Thread t = new Thread(() -> {
+            final BinderLink link = app.starting() ? app.await() : app.link;
+            if (link == null) {
+                android.util.Log.w(TAG, "services: " + proc + " did not start; not " + what
+                        + " " + name);
+                return;
+            }
+            android.os.Parcel d = android.os.Parcel.obtain();
+            android.os.Parcel r = android.os.Parcel.obtain();
+            try {
+                sent.writeToParcel(d, 0);
+                final boolean ok = link.rootCall(start ? BinderLink.ROOT_START_SERVICE
+                        : BinderLink.ROOT_STOP_SERVICE, d, r) && r.readInt() == START_OK;
+                if (!ok) android.util.Log.w(TAG, "services: " + proc + " did not take " + what
+                        + " " + name);
+            } catch (android.os.RemoteException | RuntimeException e) {
+                android.util.Log.w(TAG, "services: " + what + " " + name + " in " + proc
+                        + " failed: " + e);
+            } finally {
+                d.recycle();
+                r.recycle();
+            }
+        }, "a4l-start-" + proc);
+        t.setDaemon(true);
+        t.start();
+        android.util.Log.i(TAG, "services: " + what + " " + name + " in " + proc);
+        return sent.getComponent();
+    }
+
+    /** ROOT_START_SERVICE: startService from another process of this app. */
+    static void serveStart(BinderLink link, android.os.Parcel data, android.os.Parcel reply) {
+        serveStartStop(link, data, reply, true);
+    }
+
+    /** ROOT_STOP_SERVICE: stopService from another process of this app. */
+    static void serveStop(BinderLink link, android.os.Parcel data, android.os.Parcel reply) {
+        serveStartStop(link, data, reply, false);
+    }
+
+    private static void serveStartStop(BinderLink link, android.os.Parcel data,
+            android.os.Parcel reply, boolean start) {
+        final Intent intent = Intent.CREATOR.createFromParcel(data);
+        // Another app starts a Service by bindService only; these are the app's own.
+        if (link.peerUid() != android.os.Process.myUid()) {
+            android.util.Log.w(TAG, "services: uid " + link.peerUid() + " may not "
+                    + (start ? "start " : "stop ") + intent);
+            reply.writeInt(START_DENIED);
+            return;
+        }
+        final Context ctx = awaitApplication() ? HostBootstrap.sAppContext : null;
+        final String name = ctx == null ? null : resolve(ctx, intent);
+        // Only a Service of this process: one sent on would go round between processes.
+        if (name == null || HostBootstrap.otherProcess(name, appPackage(ctx)) != null) {
+            reply.writeInt(START_NONE);
+            return;
+        }
+        final boolean ok = start ? start(ctx, intent) != null : stop(ctx, intent);
+        reply.writeInt(ok ? START_OK : START_NONE);
     }
 
     // ── Another app's Services, over a Binder link ───────────────────────────────────────────
@@ -497,13 +591,20 @@ final class AppServices {
             return true;
         }
         final HostBootstrap.Declared d = HostBootstrap.sDeclared.get(name);
-        if (d == null || !d.enabled || !d.exportedToOthers()) {
+        // Another process of this app has its uid, and may bind what is not exported.
+        final boolean sameApp = link.peerUid() == android.os.Process.myUid();
+        // Only a Service of this process: one sent on would go round between processes.
+        if (HostBootstrap.otherProcess(name, appPackage(ctx)) != null) {
+            reply.writeInt(BIND_NONE);
+            return true;
+        }
+        if (d == null || !d.enabled || (!sameApp && !d.exportedToOthers())) {
             android.util.Log.w(TAG, "services: " + name + " is not exported; uid "
                     + Binder.getCallingUid() + " may not bind it");
             reply.writeInt(BIND_NOT_EXPORTED);
             return true;
         }
-        if (d.permission != null && !requests(link, d.permission)) {
+        if (!sameApp && d.permission != null && !requests(link, d.permission)) {
             android.util.Log.w(TAG, "services: uid " + Binder.getCallingUid() + " does not ask for "
                     + d.permission + "; it may not bind " + name);
             reply.writeInt(BIND_DENIED);
