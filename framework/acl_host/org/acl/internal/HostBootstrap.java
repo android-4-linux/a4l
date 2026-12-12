@@ -7794,10 +7794,20 @@ public final class HostBootstrap {
     private static Object noop(Class<?> iface) {
         return java.lang.reflect.Proxy.newProxyInstance(
                 iface.getClassLoader(), new Class<?>[]{iface},
-                (p, method, a) -> "getWindowId".equals(method.getName())
-                        ? newWindowId(method.getReturnType())
-                        : defaultValue(method.getReturnType()));
+                (p, method, a) -> {
+                    if ("getWindowId".equals(method.getName()))
+                        return newWindowId(method.getReturnType());
+                    if (BinderLink.TRACE
+                            && sTraced.add(iface.getName() + "." + method.getName()))
+                        android.util.Log.i("acl.binder", "no-op service: " + iface.getName()
+                                + "." + method.getName());
+                    return defaultValue(method.getReturnType());
+                });
     }
+
+    // What ACL_BINDER_TRACE has logged, so each is logged once.
+    private static final java.util.Set<String> sTraced =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     // IWindowSession.getWindowId: an IWindowId with a binder of its own. View.getWindowId asks
     // once per window and keeps the answer, so one made per call is one per window, and two
@@ -8995,7 +9005,11 @@ public final class HostBootstrap {
                         String ifaceName = svc.get(name);
                         if (ifaceName == null) {
                             // Not one of a4l's: the other process may have published it.
-                            return BinderLink.active() ? BinderLink.lookup(name) : null;
+                            android.os.IBinder got =
+                                    BinderLink.active() ? BinderLink.lookup(name) : null;
+                            if (got == null && BinderLink.TRACE && sTraced.add("service " + name))
+                                android.util.Log.i("acl.binder", "service " + name + ": none");
+                            return got;
                         }
                         Class<?> iface = Class.forName(ifaceName);
                         final Object localIface = "notification".equals(name)

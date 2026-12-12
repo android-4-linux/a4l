@@ -102,6 +102,22 @@ public final class BinderLink {
 
     private static final int MAX_FDS_IN = 65;
 
+    // ACL_BINDER_TRACE=1: each call a link brings in is logged, by the interface it is for
+    // and its code, to see what an app's processes ask of each other.
+    static final boolean TRACE = "1".equals(System.getenv("ACL_BINDER_TRACE"));
+
+    private void trace(IBinder target, int code, boolean oneway) {
+        String what;
+        try {
+            what = target.getInterfaceDescriptor();
+        } catch (android.os.RemoteException | RuntimeException e) {
+            what = null;
+        }
+        android.util.Log.i(TAG, "call in from uid " + mPeerUid + ": "
+                + (what == null || what.isEmpty() ? target.getClass().getName() : what)
+                + " code " + code + (oneway ? " (oneway)" : ""));
+    }
+
     // The link on an inherited socket (ACL_BINDER_LINK_FD), and the links the app broker made,
     // by the other app's id there (ACL_BROKER_FD). Links are taken out of sByApp as they die.
     private static volatile BinderLink sDirect;
@@ -956,6 +972,7 @@ public final class BinderLink {
                 status = OK;
             } else {
                 try {
+                    if (TRACE) trace(target, in.code, oneway);
                     if (!target.transact(in.code, data, reply, in.flags))
                         status = UNKNOWN_TRANSACTION;
                 } catch (RuntimeException | android.os.RemoteException e) {

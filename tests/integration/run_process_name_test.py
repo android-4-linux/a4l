@@ -305,7 +305,7 @@ def main() -> int:
         procs.append(subprocess.Popen(
             [os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off", "--background"],
             env=app_env(ACL_BROKER=sock2, ACL_BACKGROUND_IDLE_MS="20000",
-                        ACL_PROCESSES="split"),
+                        ACL_PROCESSES="split", ACL_BINDER_TRACE="1"),
             stdout=mlog2, stderr=subprocess.STDOUT, start_new_session=True))
         two = f"{PACKAGE}:two"
         if not wait_for(mlog2, f"PROC: bound: two said {two}", 120):
@@ -324,6 +324,11 @@ def main() -> int:
         if not wait_for(blog2, "started from another process", 30):
             return fail(f"split: {two} did not try to open a window for the Activity",
                         read(blog2))
+        # ACL_BINDER_TRACE, which the launch record passes on to :two, logs the calls in.
+        if not re.search(r"call in from uid \d+: \S+ code \d+", read(blog2)):
+            return fail(f"split: {two} did not trace the calls it took", read(blog2))
+        if "call in from uid" in read(blog):
+            return fail("a run without ACL_BINDER_TRACE traced its calls", read(blog))
         started = re.search(rf"asked for {re.escape(two)}: started it, pid (\d+)", read(blog2))
         if started:
             children.append(int(started.group(1)))
@@ -336,7 +341,8 @@ def main() -> int:
         sys.stdout.write("OK: --process named the process, and its run made only its own "
                          "provider; the main run made both; the broker started :two on a "
                          "lookup, and it listed both processes; split, the bind, the Service "
-                         "start, the Activity start, the provider call and a broadcast went to :two\n")
+                         "start, the Activity start, the provider call and a broadcast went to :two, "
+                         "and ACL_BINDER_TRACE logged the calls it took\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
