@@ -33,13 +33,15 @@ namespace acl::broker {
 // message follows), then u32 type and the fields of that type, little-endian;
 // a string is u32 length then UTF-8 bytes. This framing is BinderLink's, so
 // the Java side reads it with the link's own natives.
-inline constexpr std::uint32_t kVersion = 3;
+inline constexpr std::uint32_t kVersion = 4;
 inline constexpr std::uint32_t kFrame = 1;
 enum Msg : std::uint32_t {
-  // app -> broker: u32 version, string package, then how to start the app
-  // again (launch.h): string apk (empty: not to be started), u32 count and
-  // that many strings of options, u32 count and that many NAME=value
-  // strings. Answered by Registered.
+  // app -> broker: u32 version, string package, string process (empty: the
+  // package's main process; else "<package>:<name>", one of its others), then
+  // how to start the app again (launch.h): string apk (empty: not to be
+  // started), u32 count and that many strings of options, u32 count and that
+  // many NAME=value strings. Answered by Registered. Only a main process's
+  // record is kept; another process is started from it with --process.
   Register = 1,
   // broker -> app: u32 uid, u32 app id.
   Registered = 2,
@@ -53,6 +55,12 @@ enum Msg : std::uint32_t {
   // broker -> app: u32 app id, u32 uid, u32 pid, and the app's end of a new
   // link that another app asked for. Sent before that app's LookedUp.
   Connect = 6,
+  // app -> broker: u64 request. Answered by Processes.
+  ListProcesses = 7,
+  // broker -> app: u64 request, u32 count, and that many of: string process,
+  // u32 pid. The asking app's package's processes that have registered, its
+  // own among them (ActivityManager.getRunningAppProcesses).
+  Processes = 8,
 };
 enum LookupStatus : std::uint32_t {
   kLinkNew = 0,       // a link to the app that published the name comes with
@@ -72,7 +80,9 @@ inline constexpr std::size_t kMaxName = 255;
 // a published service: Lookup finds the app by it (bindService to another
 // app's service starts there), and Publish of one is refused. When the app
 // is not running and has registered before, the broker starts it in the
-// background (`a4l run --background`) and answers once it registers.
+// background (`a4l run --background`) and answers once it registers. The
+// prefix and "<package>:<name>" is that one of the package's processes,
+// started with --process=:<name>.
 inline constexpr std::string_view kAppPrefix = "a4l.app:";
 inline constexpr std::uint32_t kFirstUid = 10001;
 inline constexpr std::uint32_t kLastUid = 19999;
@@ -80,6 +90,10 @@ inline constexpr std::uint32_t kLastUid = 19999;
 // Whether `name` can be a package name the broker keeps: letters, digits,
 // '.' and '_', not empty, at most kMaxName bytes.
 bool valid_package(std::string_view name);
+// Whether `name` is a process of a package the broker keeps: a valid package,
+// or one with ':' and a name of letters, digits, '.' and '_' after it; at
+// most kMaxName bytes. Sets `package` to the package part.
+bool valid_process(std::string_view name, std::string_view& package);
 
 // $XDG_RUNTIME_DIR/a4l/broker.sock, or empty if XDG_RUNTIME_DIR is not set.
 std::string default_socket_path();
@@ -98,7 +112,9 @@ int run(int argc, const char* const* argv);
 // process's environment tell the broker how to start the app again
 // (launch.h). Returns false, and changes nothing, when there is no broker to
 // register with; the app then runs on its own, as without one.
+// `process` is the full process name of a run with --process, else empty.
 bool register_app(const std::string& package,
+                  const std::string& process,
                   const std::string& apk,
                   const std::vector<std::string>& run_args);
 

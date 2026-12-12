@@ -500,6 +500,17 @@ if py3.found() and have_gl and have_ffmpeg
     # A screen started with NEW_TASK | CLEAR_TASK that starts the home screen from its own
     # onCreate and finishes: the earlier screens go, the home screen stays. Needs what
     # link-hop needs; SKIPs otherwise, which includes CI.
+    # `a4l run --process=:two` reports the app's process name as "<package>:two" and
+    # makes only the provider the manifest puts there; the main run makes both. In the
+    # background, so no compositor. Needs a host ART build; SKIPs otherwise.
+    test(
+      'process-name',
+      py3,
+      args : [files('run_process_name_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     test(
       'clear-task-hop',
       py3,
