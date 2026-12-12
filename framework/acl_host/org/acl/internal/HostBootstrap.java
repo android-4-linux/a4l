@@ -975,6 +975,27 @@ public final class HostBootstrap {
     // android.os.VibratorManager for getSystemService("vibrator_manager"), made on first use.
     private static NoVibratorManager sVibratorManager;
 
+    /**
+     * A context under an attribution tag (Context.createAttributionContext): the app context,
+     * which it hands every call, reporting the tag. a4l keeps no per-tag app-op records.
+     */
+    static final class Tagged extends ContextWrapper {
+        private final String tag;
+
+        Tagged(android.content.Context base, String tag) {
+            super(base);
+            this.tag = tag;
+        }
+
+        @Override public String getAttributionTag() {
+            return tag;
+        }
+
+        @Override public android.content.Context createAttributionContext(String t) {
+            return new Tagged(getBaseContext(), t);
+        }
+    }
+
     static final class AppContext extends ContextWrapper {
         private static AclSensorManager sSensorManager;  // one per app (native events dispatch to it)
         private final Resources res;
@@ -1288,6 +1309,120 @@ public final class HostBootstrap {
         @Override public int checkCallingUriPermission(android.net.Uri uri, int modeFlags) {
             return android.content.pm.PackageManager.PERMISSION_GRANTED;
         }
+        // The rest of what ContextWrapper hands to its base, which this context has none of:
+        // each would be a NullPointerException. Play services' Application calls
+        // createAttributionContext first thing in attachBaseContext.
+        @Override public android.content.Context createAttributionContext(String tag) {
+            return new Tagged(this, tag);
+        }
+        @Override public android.content.Context createContext(android.content.ContextParams p) {
+            return new Tagged(this, p == null ? null : p.getAttributionTag());
+        }
+        @Override public android.content.ContextParams getParams() { return null; }
+        // One user: a context for another user, or for a package as another user, is the same.
+        @Override public android.content.Context createContextAsUser(android.os.UserHandle user,
+                int flags) {
+            return this;
+        }
+        @Override public android.content.Context createPackageContextAsUser(String packageName,
+                int flags, android.os.UserHandle user)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return createPackageContext(packageName, flags);
+        }
+        // One storage root, as for device-protected storage above.
+        @Override public android.content.Context createCredentialProtectedStorageContext() {
+            return this;
+        }
+        @Override public boolean isCredentialProtectedStorage() { return false; }
+        // An Application's context is not a UI context on Android either.
+        @Override public boolean isUiContext() { return false; }
+        @Override public boolean isConfigurationContext() { return false; }
+        @Override public android.os.Handler getMainThreadHandler() {
+            return new android.os.Handler(android.os.Looper.getMainLooper());
+        }
+        @Override public int getThemeResId() { return 0; }
+        @Override public java.io.File getCrateDir(String crateId) {
+            if (crateId == null || crateId.isEmpty() || crateId.contains("/")
+                    || crateId.equals(".") || crateId.equals(".."))
+                throw new IllegalArgumentException("bad crate id " + crateId);
+            return ensure(new java.io.File(getDataDir(), "crates/" + crateId));
+        }
+        @Override public void startActivities(android.content.Intent[] intents) {
+            startActivities(intents, null);
+        }
+        @Override public void startActivities(android.content.Intent[] intents,
+                android.os.Bundle options) {
+            for (android.content.Intent i : intents) startActivity(i, options);
+        }
+        @Override public void startActivityAsUser(android.content.Intent intent,
+                android.os.UserHandle user) {
+            startActivity(intent, null);
+        }
+        @Override public void startIntentSender(android.content.IntentSender sender,
+                android.content.Intent fillIn, int flagsMask, int flagsValues, int extraFlags)
+                throws android.content.IntentSender.SendIntentException {
+            startIntentSender(sender, fillIn, flagsMask, flagsValues, extraFlags, null);
+        }
+        @Override public void startIntentSender(android.content.IntentSender sender,
+                android.content.Intent fillIn, int flagsMask, int flagsValues, int extraFlags,
+                android.os.Bundle options) throws android.content.IntentSender.SendIntentException {
+            sender.sendIntent(this, 0, fillIn, null, null);
+        }
+        @Override public android.content.ComponentName startServiceAsUser(
+                android.content.Intent service, android.os.UserHandle user) {
+            return startService(service);
+        }
+        @Override public android.content.ComponentName startForegroundServiceAsUser(
+                android.content.Intent service, android.os.UserHandle user) {
+            return startForegroundService(service);
+        }
+        @Override public boolean stopServiceAsUser(android.content.Intent service,
+                android.os.UserHandle user) {
+            return stopService(service);
+        }
+        @Override public android.content.Intent registerReceiverForAllUsers(
+                android.content.BroadcastReceiver r, android.content.IntentFilter f,
+                String permission, android.os.Handler h) {
+            return registerReceiver(r, f, permission, h);
+        }
+        @Override public android.content.Intent registerReceiverAsUser(
+                android.content.BroadcastReceiver r, android.os.UserHandle user,
+                android.content.IntentFilter f, String permission, android.os.Handler h) {
+            return registerReceiver(r, f, permission, h);
+        }
+        // As checkUriPermission above: every URI is granted, so none is refused.
+        @Override public int[] checkUriPermissions(java.util.List<android.net.Uri> uris, int pid,
+                int uid, int modeFlags) {
+            return granted(uris);
+        }
+        @Override public int[] checkCallingUriPermissions(java.util.List<android.net.Uri> uris,
+                int modeFlags) {
+            return granted(uris);
+        }
+        @Override public int[] checkCallingOrSelfUriPermissions(
+                java.util.List<android.net.Uri> uris, int modeFlags) {
+            return granted(uris);
+        }
+        private static int[] granted(java.util.List<android.net.Uri> uris) {
+            int[] r = new int[uris.size()];
+            java.util.Arrays.fill(r, android.content.pm.PackageManager.PERMISSION_GRANTED);
+            return r;
+        }
+        @Override public void enforceUriPermission(android.net.Uri uri, int pid, int uid,
+                int modeFlags, String message) {}
+        @Override public void enforceCallingUriPermission(android.net.Uri uri, int modeFlags,
+                String message) {}
+        @Override public void enforceCallingOrSelfUriPermission(android.net.Uri uri,
+                int modeFlags, String message) {}
+        @Override public void revokeSelfPermissionsOnKill(java.util.Collection<String> p) {}
+        // No wallpaper: a4l draws none behind the app.
+        @Override public android.graphics.drawable.Drawable getWallpaper() { return null; }
+        @Override public android.graphics.drawable.Drawable peekWallpaper() { return null; }
+        @Override public int getWallpaperDesiredMinimumWidth() { return 0; }
+        @Override public int getWallpaperDesiredMinimumHeight() { return 0; }
+        @Override public void setWallpaper(android.graphics.Bitmap bitmap) {}
+        @Override public void setWallpaper(java.io.InputStream data) {}
+        @Override public void clearWallpaper() {}
         // Context.startActivity (as opposed to Activity.startActivity) does NOT route through
         // Instrumentation, so the NoopInstrumentation suppression/routing never sees it — and the
         // default ContextWrapper.startActivity would NPE on AppContext's null base (ACRA sends its

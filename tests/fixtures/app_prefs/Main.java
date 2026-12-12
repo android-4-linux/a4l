@@ -14,6 +14,10 @@
 //   browser    a web link resolves with the filter of a full browser (AppAuth's check)
 //   browserpkg the package of that browser is found, with a signature (AppAuth drops a
 //              browser whose package lookup fails)
+//   appcontext the Application's context answers what a ContextWrapper hands to its base:
+//              createAttributionContext and createContext (Play services' Application calls
+//              the first in attachBaseContext), isUiContext, getParams, the bulk URI
+//              permission checks and startActivities
 package com.acl.prefs;
 
 import android.app.Activity;
@@ -100,5 +104,30 @@ public class Main extends Activity {
             }
         }
         report("browserpkg", pkgFailure);
+        report("appcontext", appContextFailure(getApplicationContext()));
+    }
+
+    private static String appContextFailure(Context app) {
+        try {
+            final Context tagged = app.createAttributionContext("probe");
+            if (tagged == null) return "createAttributionContext returned null";
+            if (!"probe".equals(tagged.getAttributionTag()))
+                return "attribution tag " + tagged.getAttributionTag();
+            if (tagged.getPackageName() == null) return "tagged context has no package";
+            final Context made = app.createContext(
+                    new android.content.ContextParams.Builder().setAttributionTag("p2").build());
+            if (made == null) return "createContext returned null";
+            if (app.isUiContext()) return "the Application's context is a UI context";
+            app.getParams();  // null on Android for an Application's context
+            final Uri uri = Uri.parse("content://com.acl.prefs.none/x");
+            final int[] granted = app.checkCallingOrSelfUriPermissions(
+                    java.util.Collections.singletonList(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (granted == null || granted.length != 1) return "checkCallingOrSelfUriPermissions";
+            app.enforceCallingOrSelfUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION, "probe");
+            app.startActivities(new Intent[0]);
+            return null;
+        } catch (RuntimeException e) {
+            return String.valueOf(e);
+        }
     }
 }
