@@ -11,7 +11,7 @@
 // The main process also binds TwoService and starts StartedService, both of which the
 // manifest puts in ":two", and logs which process answered. With the processes running apart
 // (ACL_PROCESSES=split and the app broker) that is ":two"; otherwise the main process hosts
-// them, as a4l did.
+// them, as a4l did. It starts TwoActivity, also of ":two", the same way.
 //
 // Logs "PROC:" lines.
 package com.acl.proc;
@@ -80,6 +80,8 @@ public class Main extends Activity {
                 @Override public void onServiceDisconnected(ComponentName n) {}
             }, BIND_AUTO_CREATE);
             startService(new Intent(this, StartedService.class));
+            startActivity(new Intent(this, TwoActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override public void run() {
                     stopService(new Intent(App.this, StartedService.class));
@@ -116,6 +118,13 @@ public class Main extends Activity {
                     return true;
                 }
             };
+        }
+    }
+
+    public static class TwoActivity extends Activity {
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            log("activity two created in " + Application.getProcessName());
         }
     }
 

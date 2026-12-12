@@ -171,6 +171,35 @@ public final class PresentDriver {
         bridgeNativeLooper();
     }
 
+    // Whether a window is open (run or runGl has opened one).
+    private static volatile boolean sPresenting;
+
+    static boolean presenting() {
+        return sPresenting || sSession != 0L;
+    }
+
+    /**
+     * {@code a4l run --background}, asked by another process of the app to start one of its
+     * Activities: opens the window the run did not have, showing the task's top, at the
+     * display's size. Called on the main thread from a message; the present loop runs
+     * inside it, and the app ends with the window (quitLooper: the main Looper cannot quit).
+     * When no window opens, the run goes on in the background for its other callers, the
+     * Activity unseen.
+     */
+    static void presentFromBackground(String pkg) {
+        final View decor = HostBootstrap.currentTopDecorView();
+        if (decor == null || sPresenting) return;
+        sPresenting = true;
+        final android.util.DisplayMetrics dm = decor.getResources().getDisplayMetrics();
+        android.util.Log.i("acl.present", "opening a window for " + pkg + " ("
+                + dm.widthPixels + "x" + dm.heightPixels + "), started from another process");
+        run(decor, dm.widthPixels, dm.heightPixels, pkg, pkg);
+        // Back here only when no window opened.
+        sPresenting = false;
+        android.util.Log.w("acl.present", "no window for " + pkg
+                + "; it runs on in the background, the Activity unseen");
+    }
+
     /**
      * Called by the runtime after it loads a native library. The first one may be loaded long
      * after the present loop started (a WebView made when a screen opens), and the loop found

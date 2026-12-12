@@ -16,7 +16,9 @@
 #
 # The main process binds a Service and starts another that the manifest puts in ":two". Run
 # as before, the main process hosts both. With ACL_PROCESSES=split and the broker, the calls
-# go to the ":two" process, which the broker starts, and the Services run there.
+# go to the ":two" process, which the broker starts, and the Services run there; so does
+# an Activity of ":two" the main process starts. With no compositor, ":two" cannot open a
+# window for it, and ends.
 #
 # The runs are in the background (--background), so no compositor is needed.
 #
@@ -122,15 +124,20 @@ def main() -> int:
                            (f"{PACKAGE}.Main$TwoProvider", f"{PACKAGE}.two",
                             {"process": ":two"})],
                 services=[(f"{PACKAGE}.Main$TwoService", [], {"process": ":two"}),
-                          (f"{PACKAGE}.Main$StartedService", [], {"process": ":two"})]))
+                          (f"{PACKAGE}.Main$StartedService", [], {"process": ":two"})],
+                activities=[(f"{PACKAGE}.Main$TwoActivity", None, {"process": ":two"})]))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "proc.apk")
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
              os.path.join(appdir, "AndroidManifest.xml"), os.path.join(appdir, "classes.dex")])
         run([zipalign, "-f", "4", unaligned, apk])
 
+        # No compositor: the runs are in the background, and ":two", asked to start an
+        # Activity, must not open a window on the desktop the tests run from.
+        no_display = {"WAYLAND_DISPLAY": "a4l-process-test-none"}
+
         def app_env(**more):
-            env = dict(os.environ, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
+            env = dict(os.environ, ACL_RUN_TIMEOUT="60", ACL_BIN=acl, **no_display,
                        ACL_BACKGROUND_IDLE_MS=IDLE_MS,
                        XDG_CACHE_HOME=os.path.join(work, "cache"),
                        XDG_DATA_HOME=os.path.join(work, "data"))
@@ -166,7 +173,7 @@ def main() -> int:
             if want not in lines:
                 return fail(f"the main run made no \"{want.split()[1]}\" provider", out)
         for want in (f"bound: two said {PACKAGE}", f"started in {PACKAGE}",
-                     f"started stopped in {PACKAGE}"):
+                     f"started stopped in {PACKAGE}", f"activity two created in {PACKAGE}"):
             if want not in lines:
                 return fail(f"the main run did not log \"{want}\" (its Services in-process)",
                             out)
@@ -196,7 +203,7 @@ def main() -> int:
         blog = open(os.path.join(work, "broker.log"), "w+", errors="replace")
         mlog = open(os.path.join(work, "main.log"), "w+", errors="replace")
         files.extend((blog, mlog))
-        benv = dict(os.environ, XDG_DATA_HOME=os.path.join(work, "broker", "data"),
+        benv = dict(os.environ, **no_display, XDG_DATA_HOME=os.path.join(work, "broker", "data"),
                     XDG_CACHE_HOME=os.path.join(work, "broker", "cache"))
         procs.append(subprocess.Popen(
             [acl, "broker", "--socket=" + sock_path, "--uids=" + os.path.join(work, "uids")],
@@ -285,7 +292,7 @@ def main() -> int:
         blog2 = open(os.path.join(work, "broker2.log"), "w+", errors="replace")
         mlog2 = open(os.path.join(work, "main2.log"), "w+", errors="replace")
         files.extend((blog2, mlog2))
-        benv2 = dict(os.environ, XDG_DATA_HOME=os.path.join(work, "broker2", "data"),
+        benv2 = dict(os.environ, **no_display, XDG_DATA_HOME=os.path.join(work, "broker2", "data"),
                      XDG_CACHE_HOME=os.path.join(work, "broker2", "cache"))
         procs.append(subprocess.Popen(
             [acl, "broker", "--socket=" + sock2, "--uids=" + os.path.join(work, "uids2")],
@@ -304,22 +311,25 @@ def main() -> int:
             return fail(f"split: the main process's bind was not answered from {two}",
                         read(mlog2) + read(blog2))
         for want in (f"PROC: service two created in {two}", f"PROC: started in {two}",
-                     f"PROC: started stopped in {two}"):
+                     f"PROC: started stopped in {two}", f"PROC: activity two created in {two}"):
             if not wait_for(blog2, want, 30):
                 return fail(f"split: {two} did not log \"{want[6:]}\"", read(blog2))
+        if not wait_for(blog2, "started from another process", 30):
+            return fail(f"split: {two} did not try to open a window for the Activity",
+                        read(blog2))
         started = re.search(rf"asked for {re.escape(two)}: started it, pid (\d+)", read(blog2))
         if started:
             children.append(int(started.group(1)))
         main_lines = own(read(mlog2))
         for gone in ("provider two", f"service two created in {PACKAGE}",
-                     f"started in {PACKAGE}"):
+                     f"started in {PACKAGE}", f"activity two created in {PACKAGE}"):
             if gone in main_lines:
                 return fail(f"split: the main process logged \"{gone}\"", read(mlog2))
 
         sys.stdout.write("OK: --process named the process, and its run made only its own "
                          "provider; the main run made both; the broker started :two on a "
-                         "lookup, and it listed both processes; split, the bind and start went "
-                         "to :two\n")
+                         "lookup, and it listed both processes; split, the bind, the Service "
+                         "start and the Activity start went to :two\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

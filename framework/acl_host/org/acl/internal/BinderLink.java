@@ -90,6 +90,9 @@ public final class BinderLink {
     // same app (AppServices.serveStart, serveStop): intent -> int status.
     static final int ROOT_START_SERVICE = 6;
     static final int ROOT_STOP_SERVICE = 7;
+    // startActivity to an Activity in this process, from another process of the same app
+    // (AppServices.serveStartActivity): intent -> int status.
+    static final int ROOT_START_ACTIVITY = 8;
 
     private static final int MAX_FDS_IN = 65;
 
@@ -1008,6 +1011,10 @@ public final class BinderLink {
         }
         if (code == ROOT_STOP_SERVICE) {
             AppServices.serveStop(this, data, reply);
+            return OK;
+        }
+        if (code == ROOT_START_ACTIVITY) {
+            AppServices.serveStartActivity(this, data, reply);
             return OK;
         }
         if (code == ROOT_REQUESTS) {
