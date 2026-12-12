@@ -5669,6 +5669,20 @@ class JniVm : public Vm {
       return Error::of(Status::NotApplicable,
                        "no host layer (HostBootstrap.runBackground)");
     }
+    // A process of an app whose processes run apart may be asked to show an
+    // Activity (PresentDriver.presentFromBackground). Its Display is seeded
+    // from the compositor's wl_output as an Activity run's is, before the
+    // Application is made, so the app's metrics are the screen's.
+    if (const char* split = std::getenv("ACL_PROCESSES");
+        split != nullptr && std::string_view(split) == "split") {
+      int dw = 0, dh = 0, dscale = 120;
+      if (wm::query_display(dw, dh, dscale)) {
+        svc::window().set_display(dw, dh, dscale);
+        wm::set_display_scale(svc::window().scale_120());
+        log::i(kTag, "display from wl_output: {}x{} scale {:.2f} ({} dpi)", dw,
+               dh, dscale / 120.0, svc::window().density_dpi());
+      }
+    }
     // The Application first, as for an Activity; then the main Looper,
     // which runs until the app has no link (HostBootstrap.runBackground).
     ensure_application();

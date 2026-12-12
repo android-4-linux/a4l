@@ -4779,6 +4779,60 @@ public final class HostBootstrap {
     // Set when the task emptied and a started Service kept the app running (main thread).
     private static boolean sHeldByService;
 
+    // Whether this process has started an Activity in another of the app's processes.
+    private static volatile boolean sStartedElsewhere;
+
+    // Whether this run is a --background one (HostBootstrap.runBackground).
+    private static volatile boolean sBackground;
+
+    /**
+     * Keeps the app running, its task empty, while another of its processes runs one of the
+     * Activities this one started there, as Android keeps a process the app has not ended.
+     * The app ends once no other process of it is left. Main thread.
+     */
+    private static void holdForOtherProcesses() {
+        showNothing();
+        final String self = processName(sAppContext.getPackageName());
+        final Thread watch = new Thread(() -> {
+            for (;;) {
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                final Object[] listed = BinderLink.processes();
+                boolean others = false;
+                for (int i = 0; listed != null && i + 1 < listed.length; i += 2)
+                    others |= !self.equals(listed[i]);
+                if (!others) {
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                        if (!sTask.isEmpty() || AppServices.anyStarted()) return;
+                        System.out.println("acl activity-stack: task empty and no other"
+                                + " process of the app -> exit");
+                        System.exit(0);
+                    });
+                    return;
+                }
+            }
+        }, "a4l-hold");
+        watch.setDaemon(true);
+        watch.start();
+    }
+
+    /**
+     * An Activity another process of the app started here (AppServices.serveStartActivity),
+     * on the main thread. A run in the background has no window: it opens one, which shows
+     * the task's top from then on.
+     */
+    static void startRoutedActivity(android.content.Intent intent) {
+        if (!launchInternalActivity(intent)) {
+            android.util.Log.w("acl", "startRoutedActivity: " + intent + " was not launched");
+            return;
+        }
+        if (sBackground && !PresentDriver.presenting())
+            PresentDriver.presentFromBackground(sAppContext.getPackageName());
+    }
+
     // A started Service has stopped (AppServices.maybeDestroy, on the main thread). Where only
     // started Services kept the app after its task emptied, and none is left and no Activity
     // came back, the app is done, as the empty task's would have been. A run with no Activity
@@ -5227,6 +5281,12 @@ public final class HostBootstrap {
                             + " service keeps the app running");
                     sHeldByService = true;
                     showNothing();
+                    return;
+                }
+                if (sStartedElsewhere && splitProcesses()) {
+                    System.out.println("acl activity-stack: task empty (root finished); the"
+                            + " app's other processes keep it running");
+                    holdForOtherProcesses();
                     return;
                 }
                 System.out.println("acl activity-stack: task empty (root finished) -> exit");
@@ -5772,6 +5832,20 @@ public final class HostBootstrap {
     static boolean launchInternalActivity(android.content.Intent intent) {
         android.content.ComponentName cmp = intent != null ? intent.getComponent() : null;
         if (cmp == null || sAppContext == null) return false;
+        // An Activity the manifest puts in another process, with the processes apart: it is
+        // started there. A result it sets does not come back yet.
+        final String elsewhere = otherProcess(cmp.getClassName(), sAppContext.getPackageName());
+        if (elsewhere != null) {
+            if (sPendingRequestCode >= 0)
+                android.util.Log.w("acl", "launchInternalActivity: " + cmp.getClassName()
+                        + " runs in " + elsewhere + "; its result is not returned");
+            sPendingCallerToken = null;
+            sPendingRequestCode = -1;
+            final boolean sent = AppServices.startActivityIn(sAppContext, intent,
+                    cmp.getClassName(), elsewhere);
+            if (sent) sStartedElsewhere = true;
+            return sent;
+        }
         final String targetCls = cmp.getClassName();
         final int flags = intent.getFlags();
         // The manifest's launchMode decides as the Intent's flags do. A singleTop Activity
@@ -6041,6 +6115,7 @@ public final class HostBootstrap {
      */
     public static void runBackground() {
         if (android.os.Looper.myLooper() == null) android.os.Looper.prepareMainLooper();
+        sBackground = true;
         PresentDriver.bridgeForBackground();
         final long idleMs = backgroundIdleMs();
         Thread watch = new Thread(() -> {
@@ -6052,7 +6127,8 @@ public final class HostBootstrap {
                     return;
                 }
                 long now = android.os.SystemClock.uptimeMillis();
-                if (BinderLink.linkCount() > 0) {
+                // A window open for an Activity keeps it as a link does.
+                if (BinderLink.linkCount() > 0 || PresentDriver.presenting()) {
                     idleSince = now;
                 } else if (now - idleSince >= idleMs) {
                     android.util.Log.i("acl.background",

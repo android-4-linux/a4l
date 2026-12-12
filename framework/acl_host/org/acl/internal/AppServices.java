@@ -273,13 +273,34 @@ final class AppServices {
     private static ComponentName startRemote(Context ctx, Intent intent, String name,
             String proc, boolean start) {
         final Intent sent = explicit(ctx, intent, name);
+        return sendTo(proc, sent, start ? BinderLink.ROOT_START_SERVICE
+                : BinderLink.ROOT_STOP_SERVICE, start ? "starting" : "stopping")
+                ? sent.getComponent() : null;
+    }
+
+    /**
+     * startActivity to {@code name}, an Activity of this app that runs in its process
+     * {@code proc}: sent there, the process started by the broker when it is not running.
+     * False when the process cannot be reached.
+     */
+    static boolean startActivityIn(Context ctx, Intent intent, String name, String proc) {
+        return sendTo(proc, explicit(ctx, intent, name), BinderLink.ROOT_START_ACTIVITY,
+                "starting the Activity");
+    }
+
+    /**
+     * Sends {@code sent} to the app's process {@code proc} with the root call {@code code},
+     * off this thread, as Android answers a start at once. False when the process cannot be
+     * reached at all.
+     */
+    private static boolean sendTo(String proc, Intent sent, int code, String what) {
+        final String name = sent.getComponent().getClassName();
         final BinderLink.AppLink app = BinderLink.appLink(proc);
         if (app == null) {
             android.util.Log.w(TAG, "services: " + name + " runs in " + proc
                     + ", which cannot be reached");
-            return null;
+            return false;
         }
-        final String what = start ? "starting" : "stopping";
         final Thread t = new Thread(() -> {
             final BinderLink link = app.starting() ? app.await() : app.link;
             if (link == null) {
@@ -291,8 +312,7 @@ final class AppServices {
             android.os.Parcel r = android.os.Parcel.obtain();
             try {
                 sent.writeToParcel(d, 0);
-                final boolean ok = link.rootCall(start ? BinderLink.ROOT_START_SERVICE
-                        : BinderLink.ROOT_STOP_SERVICE, d, r) && r.readInt() == START_OK;
+                final boolean ok = link.rootCall(code, d, r) && r.readInt() == START_OK;
                 if (!ok) android.util.Log.w(TAG, "services: " + proc + " did not take " + what
                         + " " + name);
             } catch (android.os.RemoteException | RuntimeException e) {
@@ -306,7 +326,35 @@ final class AppServices {
         t.setDaemon(true);
         t.start();
         android.util.Log.i(TAG, "services: " + what + " " + name + " in " + proc);
-        return sent.getComponent();
+        return true;
+    }
+
+    /**
+     * ROOT_START_ACTIVITY: startActivity from another process of this app, for an Activity
+     * of this one. Launched on the main thread; a run in the background opens a window for it.
+     */
+    static void serveStartActivity(BinderLink link, android.os.Parcel data,
+            android.os.Parcel reply) {
+        final Intent intent = Intent.CREATOR.createFromParcel(data);
+        if (link.peerUid() != android.os.Process.myUid()) {
+            android.util.Log.w(TAG, "services: uid " + link.peerUid() + " may not start "
+                    + intent);
+            reply.writeInt(START_DENIED);
+            return;
+        }
+        final Context ctx = awaitApplication() ? HostBootstrap.sAppContext : null;
+        // The extras are read with the app's classes, which hold its Parcelables.
+        if (ctx != null) intent.setExtrasClassLoader(ctx.getClassLoader());
+        final ComponentName cmp = intent.getComponent();
+        // Only an Activity of this process: one sent on would go round between processes.
+        if (ctx == null || cmp == null || !appPackage(ctx).equals(cmp.getPackageName())
+                || HostBootstrap.otherProcess(cmp.getClassName(), appPackage(ctx)) != null) {
+            reply.writeInt(START_NONE);
+            return;
+        }
+        new android.os.Handler(android.os.Looper.getMainLooper())
+                .post(() -> HostBootstrap.startRoutedActivity(intent));
+        reply.writeInt(START_OK);
     }
 
     /** ROOT_START_SERVICE: startService from another process of this app. */
@@ -330,6 +378,7 @@ final class AppServices {
             return;
         }
         final Context ctx = awaitApplication() ? HostBootstrap.sAppContext : null;
+        if (ctx != null) intent.setExtrasClassLoader(ctx.getClassLoader());
         final String name = ctx == null ? null : resolve(ctx, intent);
         // Only a Service of this process: one sent on would go round between processes.
         if (name == null || HostBootstrap.otherProcess(name, appPackage(ctx)) != null) {
@@ -585,6 +634,8 @@ final class AppServices {
             return true;
         }
         final Context ctx = HostBootstrap.sAppContext;
+        // The extras are read with the app's classes, which hold its Parcelables.
+        if (ctx != null) intent.setExtrasClassLoader(ctx.getClassLoader());
         final String name = ctx == null ? null : resolve(ctx, intent);
         if (name == null) {
             reply.writeInt(BIND_NONE);
