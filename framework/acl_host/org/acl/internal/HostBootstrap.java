@@ -5200,6 +5200,8 @@ public final class HostBootstrap {
         }
         // The launch Intent — getIntent() is read in onCreate (a null mIntent NPEs). Give it the
         // launcher component so getIntent().getComponent() also resolves (not just getComponentName()).
+        // ACL_INTENT_VIEW_URI makes it an ACTION_VIEW at any URI (a link); it wins over
+        // ACL_INTENT_VIEW_FILE.
         // ACL_INTENT_VIEW_FILE overrides ACTION_MAIN with an ACTION_VIEW at a file:// URI, so an
         // activity whose real content (e.g. a reader's book WebView) is reachable only via a VIEW
         // intent can be driven straight there without the library/import UI. The app's manifest
@@ -5209,7 +5211,18 @@ public final class HostBootstrap {
         try {
             android.content.Intent launch;
             String viewFile = System.getenv("ACL_INTENT_VIEW_FILE");
-            if (viewFile != null && !viewFile.isEmpty()) {
+            String viewUri = System.getenv("ACL_INTENT_VIEW_URI");
+            if (viewUri != null && !viewUri.isEmpty()) {
+                // A link, as a browser hands one to the app that claims it (a meeting link to
+                // the activity its BROWSABLE filter names; pick that activity with --main).
+                // Logged by scheme and host only: the rest of a link can carry an id or a key.
+                android.net.Uri data = android.net.Uri.parse(viewUri);
+                launch = new android.content.Intent(android.content.Intent.ACTION_VIEW, data)
+                        .addCategory(android.content.Intent.CATEGORY_DEFAULT)
+                        .addCategory(android.content.Intent.CATEGORY_BROWSABLE);
+                System.err.println("acl HostBootstrap: ACTION_VIEW intent -> " + data.getScheme()
+                        + "://" + data.getHost() + "/...");
+            } else if (viewFile != null && !viewFile.isEmpty()) {
                 android.net.Uri data = android.net.Uri.fromFile(new java.io.File(viewFile));
                 String type = System.getenv("ACL_INTENT_VIEW_TYPE");
                 if (type == null || type.isEmpty()) type = guessViewMime(viewFile);
