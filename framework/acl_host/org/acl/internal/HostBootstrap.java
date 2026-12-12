@@ -1051,8 +1051,11 @@ public final class HostBootstrap {
         @Override public String getOpPackageName() { return pkg; }  // ContentResolver.<init> reads it
         @Override public int getUserId() { return 0; }              // single-user (system user)
         @Override public String getAttributionTag() { return null; }
+        // The app's uid: a provider in another of its processes checks it against the
+        // link's calling uid (AttributionSource.enforceCallingUid), which is the app's.
         @Override public android.content.AttributionSource getAttributionSource() {
-            return new android.content.AttributionSource.Builder(0).setPackageName(pkg).build();
+            return new android.content.AttributionSource.Builder(android.os.Process.myUid())
+                    .setPackageName(pkg).build();
         }
         // Return the Application (not the base) per Android semantics: framework code keys off
         // it — e.g. WorkManager's on-demand init does getApplicationContext() instanceof
@@ -2287,7 +2290,10 @@ public final class HostBootstrap {
         // state once (sticky semantics). General broadcasts remain an svc/ concern.
         // Registered {receiver, filter} pairs — a minimal broadcast bus for the events a4l
         // actually sources (battery, bluetooth). deliverBroadcast fans an Intent to matches.
-        private final java.util.List<Object[]> receivers = new java.util.ArrayList<>();
+        // One list for the process, as Android has one bus: a receiver registered through
+        // one context (an Activity's, the Application's) gets what is sent through another,
+        // and what another process of the app sends (HostBootstrap.serveBroadcast).
+        private static final java.util.List<Object[]> receivers = new java.util.ArrayList<>();
 
         private android.content.Intent stickyFor(android.content.BroadcastReceiver r,
                                                  android.content.IntentFilter f) {
@@ -2421,45 +2427,51 @@ public final class HostBootstrap {
                 }
             }
         }
-        @Override public void sendBroadcast(android.content.Intent i) { deliverBroadcast(i); }
-        @Override public void sendBroadcast(android.content.Intent i, String perm) { deliverBroadcast(i); }
+        // A broadcast the app sends: to its receivers here, and, with the app's processes
+        // apart, to those of its other running processes (forwardBroadcast).
+        private void send(android.content.Intent i) {
+            deliverBroadcast(i);
+            HostBootstrap.forwardBroadcast(i);
+        }
+        @Override public void sendBroadcast(android.content.Intent i) { send(i); }
+        @Override public void sendBroadcast(android.content.Intent i, String perm) { send(i); }
         // Every other way to send one. ContextWrapper hands each to its base, and this
         // context has none: Google's Meet add-on SDK sends an ordered broadcast when it is
         // started, and that was a NullPointerException on the main thread of Spotify 9. The
         // receivers are the app's own, so the permission, the app op, the options and the
         // user a broadcast names are not looked at. Nothing is kept of a sticky one.
         @Override public void sendBroadcast(android.content.Intent i, String perm,
-                android.os.Bundle options) { deliverBroadcast(i); }
+                android.os.Bundle options) { send(i); }
         @Override public void sendBroadcast(android.content.Intent i, String perm, int appOp) {
-            deliverBroadcast(i);
+            send(i);
         }
         @Override public void sendBroadcastMultiplePermissions(android.content.Intent i,
-                String[] perms) { deliverBroadcast(i); }
+                String[] perms) { send(i); }
         @Override public void sendBroadcastMultiplePermissions(android.content.Intent i,
                 String[] perms, String[] excludedPerms, String[] excludedPackages) {
-            deliverBroadcast(i);
+            send(i);
         }
         @Override public void sendBroadcastMultiplePermissions(android.content.Intent i,
-                String[] perms, android.os.Bundle options) { deliverBroadcast(i); }
+                String[] perms, android.os.Bundle options) { send(i); }
         @Override public void sendBroadcastAsUserMultiplePermissions(android.content.Intent i,
-                android.os.UserHandle user, String[] perms) { deliverBroadcast(i); }
+                android.os.UserHandle user, String[] perms) { send(i); }
         @Override public void sendBroadcastAsUser(android.content.Intent i,
-                android.os.UserHandle user) { deliverBroadcast(i); }
+                android.os.UserHandle user) { send(i); }
         @Override public void sendBroadcastAsUser(android.content.Intent i,
-                android.os.UserHandle user, String perm) { deliverBroadcast(i); }
+                android.os.UserHandle user, String perm) { send(i); }
         @Override public void sendBroadcastAsUser(android.content.Intent i,
                 android.os.UserHandle user, String perm, android.os.Bundle options) {
-            deliverBroadcast(i);
+            send(i);
         }
         @Override public void sendBroadcastAsUser(android.content.Intent i,
-                android.os.UserHandle user, String perm, int appOp) { deliverBroadcast(i); }
-        @Override public void sendStickyBroadcast(android.content.Intent i) { deliverBroadcast(i); }
+                android.os.UserHandle user, String perm, int appOp) { send(i); }
+        @Override public void sendStickyBroadcast(android.content.Intent i) { send(i); }
         @Override public void sendStickyBroadcast(android.content.Intent i,
-                android.os.Bundle options) { deliverBroadcast(i); }
+                android.os.Bundle options) { send(i); }
         @Override public void sendStickyBroadcastAsUser(android.content.Intent i,
-                android.os.UserHandle user) { deliverBroadcast(i); }
+                android.os.UserHandle user) { send(i); }
         @Override public void sendStickyBroadcastAsUser(android.content.Intent i,
-                android.os.UserHandle user, android.os.Bundle options) { deliverBroadcast(i); }
+                android.os.UserHandle user, android.os.Bundle options) { send(i); }
         @Override public void removeStickyBroadcast(android.content.Intent i) {}
         @Override public void removeStickyBroadcastAsUser(android.content.Intent i,
                 android.os.UserHandle user) {}
@@ -2932,6 +2944,147 @@ public final class HostBootstrap {
     // the no-op stub. Populated by installContentProviders after a successful attachInfo/onCreate.
     static final java.util.Map<String, android.content.ContentProvider> sProviderByAuthority =
             new java.util.HashMap<String, android.content.ContentProvider>();
+
+    // Authorities whose provider runs in another of the app's processes, with the processes
+    // apart: authority -> process. The resolver reaches them there (remoteProvider).
+    static final java.util.Map<String, String> sProviderElsewhere =
+            new java.util.concurrent.ConcurrentHashMap<String, String>();
+
+    // The providers of other processes this one has reached: authority -> the provider's
+    // transport, over a Binder link.
+    private static final java.util.Map<String, android.content.IContentProvider> sRemoteProviders =
+            new java.util.concurrent.ConcurrentHashMap<String, android.content.IContentProvider>();
+
+    /**
+     * The provider of {@code authority}, which runs in the app's process {@code where}: its
+     * transport, from that process, which the broker starts when it is not running, as
+     * Android starts a provider's process for acquireProvider. Null when it cannot be had.
+     * Blocks while the process starts.
+     */
+    static android.content.IContentProvider remoteProvider(String authority, String where) {
+        final android.content.IContentProvider had = sRemoteProviders.get(authority);
+        if (had != null && had.asBinder().isBinderAlive()) return had;
+        final BinderLink.AppLink app = BinderLink.appLink(where);
+        final BinderLink link = app == null ? null : app.starting() ? app.await() : app.link;
+        if (link == null) {
+            android.util.Log.w("acl", "provider " + authority + ": " + where
+                    + " cannot be reached");
+            return null;
+        }
+        final android.os.Parcel d = android.os.Parcel.obtain();
+        final android.os.Parcel r = android.os.Parcel.obtain();
+        try {
+            d.writeString(authority);
+            if (!link.rootCall(BinderLink.ROOT_GET_PROVIDER, d, r)) return null;
+            final android.os.IBinder b = r.readStrongBinder();
+            if (b == null) {
+                android.util.Log.w("acl", "provider " + authority + ": " + where
+                        + " has none");
+                return null;
+            }
+            final android.content.IContentProvider p =
+                    android.content.ContentProviderNative.asInterface(b);
+            sRemoteProviders.put(authority, p);
+            android.util.Log.i("acl", "provider " + authority + ": reached in " + where);
+            return p;
+        } catch (android.os.RemoteException | RuntimeException e) {
+            android.util.Log.w("acl", "provider " + authority + " in " + where + ": " + e);
+            return null;
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
+    }
+
+    /**
+     * A broadcast the app sent, to its other running processes when they run apart, as
+     * Android delivers an app's broadcast to the receivers of each of its processes. Only
+     * one meant for this app or for any. Off the sender's thread; a process that is not
+     * running is not started for it.
+     */
+    static void forwardBroadcast(final android.content.Intent intent) {
+        if (intent == null || intent.getAction() == null || sAppContext == null
+                || !splitProcesses()) return;
+        final String pkg = sAppContext.getPackageName();
+        final String target = intent.getPackage() != null ? intent.getPackage()
+                : intent.getComponent() != null ? intent.getComponent().getPackageName() : null;
+        if (target != null && !target.equals(pkg)) return;
+        final android.content.Intent sent = new android.content.Intent(intent);
+        final String self = processName(pkg);
+        final Thread t = new Thread(() -> {
+            final Object[] listed = recentProcesses();
+            for (int i = 0; listed != null && i + 1 < listed.length; i += 2) {
+                final String name = (String) listed[i];
+                if (self.equals(name)) continue;
+                final BinderLink.AppLink app = BinderLink.appLink(name);
+                // Listed a moment ago; one that has just ended is not waited for.
+                if (app == null || app.starting() || app.link == null) continue;
+                final android.os.Parcel d = android.os.Parcel.obtain();
+                final android.os.Parcel r = android.os.Parcel.obtain();
+                try {
+                    sent.writeToParcel(d, 0);
+                    app.link.rootCall(BinderLink.ROOT_BROADCAST, d, r);
+                } catch (android.os.RemoteException | RuntimeException e) {
+                    android.util.Log.w("acl.broadcast", sent.getAction() + " to " + name
+                            + ": " + e);
+                } finally {
+                    d.recycle();
+                    r.recycle();
+                }
+            }
+        }, "a4l-broadcast");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    // The app's processes as the broker last listed them, and when: an app that sends many
+    // broadcasts asks the broker once a second at most.
+    private static Object[] sProcesses;
+    private static long sProcessesAt;
+
+    private static synchronized Object[] recentProcesses() {
+        final long now = android.os.SystemClock.uptimeMillis();
+        if (sProcesses == null || now - sProcessesAt > 1000) {
+            sProcesses = BinderLink.processes();
+            sProcessesAt = now;
+        }
+        return sProcesses;
+    }
+
+    /** ROOT_BROADCAST: a broadcast another process of the app sent, for the receivers here. */
+    static void serveBroadcast(BinderLink link, android.os.Parcel data) {
+        final android.content.Intent intent =
+                android.content.Intent.CREATOR.createFromParcel(data);
+        if (link.peerUid() != android.os.Process.myUid() || sAppContext == null) return;
+        intent.setExtrasClassLoader(sAppContext.getClassLoader());
+        android.util.Log.i("acl.broadcast", "from another process: " + intent.getAction());
+        deliverBroadcast(intent);
+    }
+
+    /**
+     * ROOT_GET_PROVIDER: a provider of this process, for another process of the app. Its
+     * transport, or null: for another app's uid, which does not reach providers this way, or
+     * for an authority this process does not have.
+     */
+    static void serveProvider(BinderLink link, android.os.Parcel data,
+            android.os.Parcel reply) {
+        final String authority = data.readString();
+        android.content.ContentProvider cp = null;
+        if (link.peerUid() == android.os.Process.myUid() && authority != null
+                && AppServices.awaitApplication()) {
+            // Installed before the Application was made, which awaitApplication waited for.
+            cp = sProviderByAuthority.get(authority);
+        }
+        android.os.IBinder b = null;
+        if (cp != null) {
+            try {
+                b = cp.getIContentProvider().asBinder();
+            } catch (RuntimeException e) {
+                android.util.Log.w("acl", "provider " + authority + ": " + e);
+            }
+        }
+        reply.writeStrongBinder(b);
+    }
 
     // full activity class -> full parentActivityName, parsed once from AndroidManifest.xml. Backs
     // PackageManager.getActivityInfo(...).parentActivityName so onSupportNavigateUp / the Up arrow work.
@@ -4046,9 +4199,20 @@ public final class HostBootstrap {
             if (cp != null) {
                 try { return cp.getIContentProvider(); } catch (Throwable ignore) {}
             }
+            final String where = authority == null ? null : sProviderElsewhere.get(authority);
+            if (where != null) {
+                final android.content.IContentProvider remote = remoteProvider(authority, where);
+                if (remote != null) return remote;
+            }
             if ("settings".equals(authority)) return settingsProvider();
+            if (authority != null && sStubbed.add(authority))
+                android.util.Log.i("acl", "provider " + authority
+                        + ": none here; answered by the empty stub");
             return stubProvider();
         }
+        // Authorities the stub has answered, each logged once.
+        private static final java.util.Set<String> sStubbed =
+                java.util.concurrent.ConcurrentHashMap.newKeySet();
         // The settings provider, answering four keys. Settings.Secure.ANDROID_ID: Android always
         // has a value there and apps hash it unchecked (Firebase Performance does).
         // Settings.Secure.LOCATION_MODE: on (LOCATION_MODE_ON) when the host has a location
@@ -4585,6 +4749,11 @@ public final class HostBootstrap {
             if (named && !where.equals(here) && !multiprocess.contains(cls)) {
                 System.out.println("acl HostBootstrap: ContentProvider " + cls + " runs in "
                         + where + ", not in " + here + "; not installed here");
+                if (auth != null && splitProcesses()) {
+                    for (String a : auth.split(";")) {
+                        if (!a.isEmpty()) sProviderElsewhere.put(a, where);
+                    }
+                }
                 continue;
             }
             try {

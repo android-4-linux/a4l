@@ -65,6 +65,12 @@ bool launch_env_kept(std::string_view name) {
     return false;
   if (std::find(kNever.begin(), kNever.end(), name) != kNever.end())
     return false;
+  // A run's own one-shot work, done again by every run the record starts:
+  // the test hooks (timed taps and keys), the link it was launched with, and
+  // the frame dump.
+  if (starts_with(name, "ACL_TEST_") || name == "ACL_INTENT_VIEW_URI" ||
+      name == "ACL_GPU_DUMP")
+    return false;
   return starts_with(name, "ACL_") || starts_with(name, "ANDROID_") ||
          starts_with(name, "LC_") ||
          std::find(kExact.begin(), kExact.end(), name) != kExact.end();

@@ -11,7 +11,9 @@
 // The main process also binds TwoService and starts StartedService, both of which the
 // manifest puts in ":two", and logs which process answered. With the processes running apart
 // (ACL_PROCESSES=split and the app broker) that is ":two"; otherwise the main process hosts
-// them, as a4l did. It starts TwoActivity, also of ":two", the same way.
+// them, as a4l did. It starts TwoActivity, also of ":two", the same way, and calls
+// TwoProvider, which the manifest puts in ":two" too. Its broadcast reaches ":two"'s
+// receiver.
 //
 // Logs "PROC:" lines.
 package com.acl.proc;
@@ -56,7 +58,16 @@ public class Main extends Activity {
                             logProcesses();
                         }
                     }, 2000);
-            if (getPackageName().equals(Application.getProcessName())) useTwo();
+            if (getPackageName().equals(Application.getProcessName())) {
+                useTwo();
+            } else {
+                // A broadcast the main process sends reaches this one's receivers too.
+                registerReceiver(new android.content.BroadcastReceiver() {
+                    @Override public void onReceive(android.content.Context c, Intent i) {
+                        log("ping in " + Application.getProcessName());
+                    }
+                }, new android.content.IntentFilter(getPackageName() + ".PING"));
+            }
         }
 
         // Binds TwoService and asks it which process it is in; starts StartedService, and
@@ -82,6 +93,27 @@ public class Main extends Activity {
             startService(new Intent(this, StartedService.class));
             startActivity(new Intent(this, TwoActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            // A broadcast for the app's receivers, once ":two" has had time to start.
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override public void run() {
+                    sendBroadcast(new Intent(getPackageName() + ".PING")
+                            .setPackage(getPackageName()));
+                }
+            }, 3000);
+            // TwoProvider's call, off the main thread: reaching another process waits for it.
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        Bundle b = getContentResolver().call(
+                                Uri.parse("content://" + getPackageName() + ".two"), "where",
+                                null, null);
+                        log("provider call: two answered from "
+                                + (b == null ? "nowhere" : b.getString("process")));
+                    } catch (RuntimeException e) {
+                        log("provider call: failed: " + e);
+                    }
+                }
+            }).start();
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override public void run() {
                     stopService(new Intent(App.this, StartedService.class));
@@ -170,6 +202,14 @@ public class Main extends Activity {
 
         @Override public int update(Uri u, ContentValues v, String s, String[] a) {
             return 0;
+        }
+
+        // "where": the process the provider runs in.
+        @Override public Bundle call(String method, String arg, Bundle extras) {
+            if (!"where".equals(method)) return null;
+            Bundle b = new Bundle();
+            b.putString("process", Application.getProcessName());
+            return b;
         }
     }
 

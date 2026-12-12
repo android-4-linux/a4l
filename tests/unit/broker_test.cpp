@@ -126,6 +126,10 @@ TEST_CASE("broker: what a launch record keeps", "[broker]") {
   CHECK_FALSE(launch_env_kept("ACL_SPLIT_FD"));
   CHECK_FALSE(launch_env_kept("ACL_RUNTIME_REEXEC"));
   CHECK_FALSE(launch_env_kept("ACL_PROCESS"));
+  CHECK_FALSE(launch_env_kept("ACL_TEST_TAP"));
+  CHECK_FALSE(launch_env_kept("ACL_TEST_MS"));
+  CHECK_FALSE(launch_env_kept("ACL_INTENT_VIEW_URI"));
+  CHECK_FALSE(launch_env_kept("ACL_GPU_DUMP"));
   CHECK_FALSE(launch_env_kept("XDG_RUNTIME_DIR"));
   CHECK_FALSE(launch_env_kept("PATH"));
   CHECK_FALSE(launch_env_kept("WAYLAND_DISPLAY"));

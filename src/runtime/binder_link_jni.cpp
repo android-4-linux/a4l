@@ -94,6 +94,12 @@ struct ParcelApi {
 };
 
 ParcelApi g_parcel;
+
+// Parcel::enforceInterface(const char16_t*, size_t, IPCThreadState*): checks
+// the request header and the interface name, and sets the calling thread's
+// StrictMode policy from the header in libbinder.
+using EnforceFn = bool (*)(const void*, const char16_t*, std::size_t, void*);
+EnforceFn g_enforce = nullptr;
 jclass g_boot = nullptr;
 jmethodID g_handle = nullptr;
 jmethodID g_object = nullptr;
@@ -116,6 +122,32 @@ void load_parcel_api() {
   bind(g_parcel.ipc_data_size, "_ZNK7android6Parcel11ipcDataSizeEv");
   bind(g_parcel.ipc_objects, "_ZNK7android6Parcel10ipcObjectsEv");
   bind(g_parcel.ipc_objects_count, "_ZNK7android6Parcel15ipcObjectsCountEv");
+  bind(g_enforce,
+       "_ZNK7android6Parcel16enforceInterfaceEPKDsmPNS_14IPCThreadStateE");
+}
+
+// Parcel.nativeEnforceInterface. The host's own then tells Java StrictMode of
+// the caller's policy when it differs from the thread's, through a callback
+// that only register_android_os_Binder resolves, which a4l does not call: a
+// transaction from another a4l process aborted the runtime on its null method.
+// libbinder's check is kept; the StrictMode policy stays in libbinder.
+void enforce_interface(JNIEnv* env, jclass, jlong parcel, jstring name) {
+  if (parcel == 0 || name == nullptr)
+    return;
+  const jsize len = env->GetStringLength(name);
+  const jchar* chars = env->GetStringCritical(name, nullptr);
+  if (chars == nullptr)
+    return;  // OutOfMemoryError pending
+  const bool ok = g_enforce(reinterpret_cast<const void*>(parcel),
+                            reinterpret_cast<const char16_t*>(chars),
+                            static_cast<std::size_t>(len), nullptr);
+  env->ReleaseStringCritical(name, chars);
+  if (!ok) {
+    if (jclass se = env->FindClass("java/lang/SecurityException")) {
+      env->ThrowNew(se, "Binder invocation to an incorrect interface");
+      env->DeleteLocalRef(se);
+    }
+  }
 }
 
 flat_binder_object binder_object(std::uint64_t handle) {
@@ -546,6 +578,17 @@ void register_parcel_natives(JNIEnv* env) {
   if (env->RegisterNatives(parcel, m, 2) != JNI_OK) {
     clear(env);
     log::w(kTag, "Parcel binder natives not registered");
+  }
+  if (g_enforce != nullptr) {
+    const JNINativeMethod e[] = {
+        {const_cast<char*>("nativeEnforceInterface"),
+         const_cast<char*>("(JLjava/lang/String;)V"),
+         reinterpret_cast<void*>(&enforce_interface)},
+    };
+    if (env->RegisterNatives(parcel, e, 1) != JNI_OK) {
+      clear(env);
+      log::w(kTag, "Parcel.nativeEnforceInterface not replaced");
+    }
   }
   env->DeleteLocalRef(parcel);
 }
