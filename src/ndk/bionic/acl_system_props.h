@@ -16,10 +16,33 @@ struct acl_system_prop {
   const char* value;
 };
 
+// The ABIs are the host's, in the order a4l picks an APK's native libraries
+// (Apk::host_abi_candidates). An app reads them to choose its code: Zoom on an
+// arm64 host that reported x86_64 warned that it would soon need an ARM device.
+#if defined(__aarch64__)
+#define ACL_PROP_ABILIST "arm64-v8a,armeabi-v7a,armeabi"
+#define ACL_PROP_ABILIST64 "arm64-v8a"
+#define ACL_PROP_ABILIST32 "armeabi-v7a,armeabi"
+#elif defined(__x86_64__)
+#define ACL_PROP_ABILIST "x86_64,x86"
+#define ACL_PROP_ABILIST64 "x86_64"
+#define ACL_PROP_ABILIST32 "x86"
+#elif defined(__i386__)
+#define ACL_PROP_ABILIST "x86"
+#define ACL_PROP_ABILIST64 ""
+#define ACL_PROP_ABILIST32 "x86"
+#elif defined(__arm__)
+#define ACL_PROP_ABILIST "armeabi-v7a,armeabi"
+#define ACL_PROP_ABILIST64 ""
+#define ACL_PROP_ABILIST32 "armeabi-v7a,armeabi"
+#else
+#error "acl_system_props.h: no ABI list for this architecture"
+#endif
+
 static const struct acl_system_prop kAclSystemProps[] = {
-    {"ro.product.cpu.abilist", "x86_64,x86"},
-    {"ro.product.cpu.abilist64", "x86_64"},
-    {"ro.product.cpu.abilist32", "x86"},
+    {"ro.product.cpu.abilist", ACL_PROP_ABILIST},
+    {"ro.product.cpu.abilist64", ACL_PROP_ABILIST64},
+    {"ro.product.cpu.abilist32", ACL_PROP_ABILIST32},
     {"ro.build.version.sdk", "33"},
     {"ro.build.version.release", "13"},
     {"ro.build.version.codename", "REL"},
