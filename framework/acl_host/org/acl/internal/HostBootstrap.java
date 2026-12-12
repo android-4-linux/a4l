@@ -5764,8 +5764,12 @@ public final class HostBootstrap {
             // translucent: then it stays on screen under it, paused.
             syncShown();
             finishCleared(gone, clear);
-            android.util.Log.i("acl", "launchInternalActivity: " + targetCls + (shown ? " presented" : " launched (no present)"));
-            return shown;
+            // Not shown yet, before the app's first frame: it is the top of the task, and the
+            // present loop shows the top when it starts. Launched all the same; false here made
+            // a splash screen's relaunch of itself (Zoom's) read as a launch that was refused.
+            android.util.Log.i("acl", "launchInternalActivity: " + targetCls
+                    + (shown ? " presented" : " launched; shown when the window opens"));
+            return true;
         } catch (Throwable t) {
             // The launch failed. If the new activity was already pushed (attach happens before onCreate),
             // pop it and resume the previous top so the stack + presented screen stay consistent.
