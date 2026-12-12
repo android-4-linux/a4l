@@ -26,7 +26,7 @@ from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
 SAMPLES = ("moved", "shared", "written", "deleted", "separator", "browser",
-           "browserpkg")
+           "browserpkg", "appcontext")
 PKG = "com.acl.prefs"
 STORE = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
