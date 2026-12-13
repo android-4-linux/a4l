@@ -2076,6 +2076,11 @@ public final class HostBootstrap {
                                         || mn.equals("isUserRunning") || mn.equals("isUserRunningOrStopping"))
                                         && m.getReturnType() == boolean.class)
                                     return Boolean.TRUE;
+                                // One user, its own only profile. A null array is an NPE in
+                                // UserManager.getUserProfiles (Play services calls it).
+                                if (mn.startsWith("getProfileIds") && m.getReturnType() == int[].class
+                                        && a != null && a.length > 0 && a[0] instanceof Integer)
+                                    return new int[]{(Integer) a[0]};
                                 return defaultValue(m.getReturnType());
                             });
                     java.lang.reflect.Constructor<?> c = android.os.UserManager.class
@@ -2427,10 +2432,12 @@ public final class HostBootstrap {
                 }
             }
         }
-        // A broadcast the app sends: to its receivers here, and, with the app's processes
-        // apart, to those of its other running processes (forwardBroadcast).
+        // A broadcast the app sends: to its receivers here, those it registered and those its
+        // manifest declares, and, with the app's processes apart, to those of its other
+        // running processes (forwardBroadcast).
         private void send(android.content.Intent i) {
             deliverBroadcast(i);
+            ManifestReceivers.deliver(i);
             HostBootstrap.forwardBroadcast(i);
         }
         @Override public void sendBroadcast(android.content.Intent i) { send(i); }
@@ -3059,6 +3066,7 @@ public final class HostBootstrap {
         intent.setExtrasClassLoader(sAppContext.getClassLoader());
         android.util.Log.i("acl.broadcast", "from another process: " + intent.getAction());
         deliverBroadcast(intent);
+        ManifestReceivers.deliver(intent);
     }
 
     /**
@@ -3272,7 +3280,7 @@ public final class HostBootstrap {
     }
 
     private static java.util.Map<String, String> sParentActivity;
-    private static String normalizeClass(String name, String pkg) {
+    static String normalizeClass(String name, String pkg) {
         if (name == null) return null;
         if (name.startsWith(".")) return pkg + name;
         return name.indexOf('.') < 0 ? pkg + "." + name : name;
@@ -6011,7 +6019,7 @@ public final class HostBootstrap {
     }
 
     // A manifest attribute that is a string or a string resource (android:scheme="@string/…").
-    private static String manifestString(android.content.res.XmlResourceParser xml,
+    static String manifestString(android.content.res.XmlResourceParser xml,
             android.content.res.Resources res, String ns, String name) {
         final int id = xml.getAttributeResourceValue(ns, name, 0);
         if (id == 0) return xml.getAttributeValue(ns, name);
