@@ -671,12 +671,14 @@ public final class HostBootstrap {
      */
     public static android.content.Context newAppContext(String apkPath, String frameworkResPath,
                                                         String packageName) {
+        sFrameworkResPath = frameworkResPath;
         AppContext c = new AppContext(appResources(apkPath, frameworkResPath), packageName, apkPath);
         sAppContext = c;  // the current app context, for acl-sourced broadcasts (battery/bluetooth)
         return c;
     }
 
     static AppContext sAppContext;  // NotifyBridge loads a notification's icon with it
+    static volatile String sFrameworkResPath;  // framework-res.apk, the platform's manifest
 
     /** Deliver an acl-sourced Intent to the app context's registered receivers (main thread). */
     public static void deliverBroadcast(android.content.Intent intent) {
@@ -1162,6 +1164,11 @@ public final class HostBootstrap {
                 ai.splitNames = names;
             }
             ai.dataDir = ensure(dataRoot()).getAbsolutePath();
+            // One data directory serves as both storages (createDeviceProtectedStorageContext
+            // is this context). Play services fixes the modes under the device-protected one
+            // after a boot and reads the field unguarded.
+            ai.deviceProtectedDataDir = ai.dataDir;
+            ai.credentialProtectedDataDir = ai.dataDir;
             ai.nativeLibraryDir = new java.io.File(cacheRoot(), "lib").getAbsolutePath();
             // FLAG_EXTRACT_NATIVE_LIBS: the app's libraries are files in nativeLibraryDir, not
             // pages of the APK. A loader that finds the flag clear takes them to be loadable
@@ -1602,14 +1609,35 @@ public final class HostBootstrap {
                 }
             }
             if ("alarm".equals(name)) {
-                // AlarmManager(IAlarmManager, Context); a no-op IAlarmManager is enough (set/cancel
-                // no-op — no alarm host). EventFahrplan's AlarmServices grabs it in Fragment.onAttach.
+                // AlarmManager(IAlarmManager, Context), over the app's own alarms (AppAlarms),
+                // which go off while it runs. An app may schedule exact alarms.
                 try {
                     Class<?> iam = Class.forName("android.app.IAlarmManager");
+                    Object svc = java.lang.reflect.Proxy.newProxyInstance(iam.getClassLoader(),
+                            new Class<?>[]{iam}, (p, m, a) -> {
+                                switch (m.getName()) {
+                                    case "set":  // (pkg, type, triggerAt, window, interval,
+                                                 //  flags, operation, listener, tag, ...)
+                                        AppAlarms.set((Integer) a[1], (Long) a[2], (Long) a[4],
+                                                (android.app.PendingIntent) a[6], a[7],
+                                                (String) a[8]);
+                                        return null;
+                                    case "remove":  // (operation, listener)
+                                        AppAlarms.remove((android.app.PendingIntent) a[0], a[1]);
+                                        return null;
+                                    case "canScheduleExactAlarms":
+                                    case "hasScheduleExactAlarm":
+                                        return Boolean.TRUE;
+                                    case "currentNetworkTimeMillis":
+                                        return System.currentTimeMillis();
+                                    default:
+                                        return defaultValue(m.getReturnType());
+                                }
+                            });
                     java.lang.reflect.Constructor<?> c = android.app.AlarmManager.class
                             .getDeclaredConstructor(iam, android.content.Context.class);
                     c.setAccessible(true);
-                    return c.newInstance(noop(iam), this);
+                    return c.newInstance(svc, this);
                 } catch (Throwable t) {
                     return null;
                 }
@@ -3516,6 +3544,14 @@ public final class HostBootstrap {
     }
 
     static final class AppPackageManager extends StubPackageManager {
+        // A permission as the platform or the app declares it, as Android answers; null was
+        // a NullPointerException in Play services, which reads its protection level.
+        @Override public android.content.pm.PermissionInfo getPermissionInfo(String name,
+                int flags) throws NameNotFoundException {
+            final android.content.pm.PermissionInfo pi = Permissions.info(name);
+            if (pi == null) throw new NameNotFoundException(name);
+            return pi;
+        }
         private final String pkg;
         AppPackageManager(String pkg) { this.pkg = pkg; }
         // The one package is this app; the store is not asked about a name the app made up.
@@ -4617,6 +4653,7 @@ public final class HostBootstrap {
             }
         } catch (Throwable ignored) {}
         AppServices.applicationCreated();
+        ManifestReceivers.bootCompletedOnce();
         return app;  // never null → Activity.getApplication() works even if app init failed
     }
 
@@ -8799,6 +8836,10 @@ public final class HostBootstrap {
                     switch (method.getName()) {
                         case "getDisplayInfo": return buildDisplayInfo();
                         case "getDisplayIds": return new int[]{0};
+                        // The display's size apart from its rotation. Play services reads it
+                        // unguarded as it registers with its configuration service.
+                        case "getStableDisplaySize":
+                            return new android.graphics.Point(DISPLAY_W, DISPLAY_H);
                         // Never null on Android. No Wi-Fi display here: the default status is
                         // "feature unavailable". android.media.MediaRouter reads it unguarded.
                         case "getWifiDisplayStatus":

@@ -44,10 +44,20 @@ SERVICES = [
 ]
 RECEIVERS = [
     (f"{PACKAGE}.Main$TickReceiver", [f"{PACKAGE}.TICK"]),
+    (f"{PACKAGE}.Main$BootReceiver", ["android.intent.action.LOCKED_BOOT_COMPLETED",
+                                       "android.intent.action.BOOT_COMPLETED"]),
 ]
 
 CHECKS = [
     "SERVICE: launch order acsCrR",
+    "SERVICE: per intent binds=2 a!=b=true a==a2=true",
+    "SERVICE: per intent unbinds after one=0 all=2 x:a,x:b destroyed=1",
+    "SERVICE: manifest receiver got TICK,-",
+    "SERVICE: alarms got ",
+    "SERVICE: permission info android camera=1 internet=0 unknown throws=true",
+    "SERVICE: stable display size set",
+    "SERVICE: boot broadcasts LOCKED_BOOT_COMPLETED,BOOT_COMPLETED",
+    "SERVICE: device protected dir same=true",
     "SERVICE: application attached=true",
     "SERVICE: system resources sized=true",
     "SERVICE: bitmap pixel set=true",
@@ -242,6 +252,7 @@ def main():
         with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
                                 services=SERVICES, receivers=RECEIVERS,
+                                permissions=["android.permission.RECEIVE_BOOT_COMPLETED"],
                                 activities=[(f"{PACKAGE}.Main$Cover", None),
                                             (f"{PACKAGE}.Main$Asked", None),
                                             (f"{PACKAGE}.Main$Answered", None),

@@ -194,6 +194,45 @@ final class ManifestReceivers {
         return names.size();
     }
 
+    /**
+     * As Android tells each app once it has booted: the first time the app runs in a boot of
+     * the host, LOCKED_BOOT_COMPLETED and then BOOT_COMPLETED go to it, if it asks for
+     * RECEIVE_BOOT_COMPLETED. The host's boot is told apart by the kernel's boot id, kept in
+     * the app's data directory. Sent by the app's main process only, to the app itself (named
+     * as its package, as these two reach manifest receivers on Android).
+     */
+    static void bootCompletedOnce() {
+        final Context c = HostBootstrap.sAppContext;
+        if (c == null) return;
+        final String pkg = c.getPackageName();
+        if (!pkg.equals(HostBootstrap.processName(pkg))) return;
+        boolean asks = false;
+        for (String p : HostBootstrap.AppPackageManager.requestedPermissions())
+            asks |= android.Manifest.permission.RECEIVE_BOOT_COMPLETED.equals(p);
+        if (!asks) return;
+        final String boot;
+        try {
+            boot = new String(java.nio.file.Files.readAllBytes(
+                    java.nio.file.Paths.get("/proc/sys/kernel/random/boot_id"))).trim();
+        } catch (java.io.IOException | RuntimeException e) {
+            return;  // no boot id: not told, rather than told on every run
+        }
+        final java.io.File mark = new java.io.File(c.getDataDir(), ".a4l-boot-id");
+        try {
+            if (mark.isFile() && boot.equals(new String(
+                    java.nio.file.Files.readAllBytes(mark.toPath())).trim())) {
+                return;
+            }
+            java.nio.file.Files.write(mark.toPath(), boot.getBytes());
+        } catch (java.io.IOException | RuntimeException e) {
+            android.util.Log.w(TAG, "boot not recorded (" + e + "); not telling the app of it");
+            return;
+        }
+        android.util.Log.i(TAG, "first run in this boot: sending the boot broadcasts");
+        c.sendBroadcast(new Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED).setPackage(pkg));
+        c.sendBroadcast(new Intent(Intent.ACTION_BOOT_COMPLETED).setPackage(pkg));
+    }
+
     private static void receive(String name, Intent intent) {
         final Context base = HostBootstrap.sAppContext;
         if (base == null) return;
