@@ -3689,7 +3689,86 @@ public final class HostBootstrap {
             if (WEB_LINK_PACKAGE.equals(p)) return webLinkPackageInfo(flags);
             // The vendored WebView package (chromium queries it during provider init).
             if (sWebViewPackageInfo != null && "com.android.webview".equals(p)) return sWebViewPackageInfo;
+            final Other other = otherPackage(p);
+            if (other != null) return otherPackageInfo(p, other, flags);
             throw new android.content.pm.PackageManager.NameNotFoundException(p);
+        }
+
+        // Other apps, as the broker knows them (BinderLink.findPackage): a package is
+        // installed once it has registered with the broker. Found ones are kept for the run;
+        // one not found is asked for again, since it may register later.
+        static final class Other {
+            final BinderLink.Package p;
+            final android.content.pm.SigningDetails signing;  // null: none could be read
+            Other(BinderLink.Package p, android.content.pm.SigningDetails signing) {
+                this.p = p;
+                this.signing = signing;
+            }
+        }
+        private static final java.util.Map<String, Other> sOthers = new java.util.HashMap<>();
+        // Packages found missing, each logged once; guarded by sOthers.
+        private static final java.util.Set<String> sOthersMissing = new java.util.HashSet<>();
+        private Other otherPackage(String p) {
+            if (p == null || p.equals(pkg)) return null;
+            synchronized (sOthers) {
+                final Other known = sOthers.get(p);
+                if (known != null) return known;
+            }
+            final BinderLink.Package found = BinderLink.findPackage(p);
+            if (found == null) {
+                synchronized (sOthers) {
+                    if (sOthersMissing.add(p) && sOthersMissing.size() <= 256)
+                        android.util.Log.i("acl", "package " + p + ": not installed");
+                }
+                return null;
+            }
+            final android.content.pm.SigningDetails d;
+            try {
+                d = readSigning("/proc/self/fd/" + found.apkFd, p);
+            } finally {
+                found.closeApk();
+            }
+            final Other other = new Other(found, d);
+            synchronized (sOthers) {
+                final Other raced = sOthers.putIfAbsent(p, other);
+                if (raced != null) return raced;
+            }
+            android.util.Log.i("acl", "package " + p + ": installed, uid " + found.uid
+                    + ", version " + found.versionCode + ", "
+                    + (d != null ? d.getSignatures().length + " signer(s)"
+                            + (d.getPastSigningCertificates() != null ? ", rotated" : "")
+                            : "no signers"));
+            return other;
+        }
+        private static android.content.pm.ApplicationInfo otherApplicationInfo(String p,
+                Other o) {
+            final BinderLink.Package other = o.p;
+            final android.content.pm.ApplicationInfo ai = new android.content.pm.ApplicationInfo();
+            ai.packageName = p;
+            ai.processName = p;
+            ai.uid = other.uid;
+            ai.enabled = true;
+            ai.flags = android.content.pm.ApplicationInfo.FLAG_INSTALLED
+                    | android.content.pm.ApplicationInfo.FLAG_HAS_CODE;
+            // Play services and the Play Store come with the system on every device that has
+            // them, and are updated from the Store. Google's client library trusts all of
+            // Google's signing keys only for a system copy of either (and only the first key
+            // otherwise), so they are described as updated system apps.
+            if ("com.google.android.gms".equals(p) || "com.android.vending".equals(p))
+                ai.flags |= android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                        | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
+            ai.minSdkVersion = other.minSdk;
+            ai.targetSdkVersion = other.targetSdk;
+            return ai;
+        }
+        private static android.content.pm.PackageInfo otherPackageInfo(String p, Other o,
+                int flags) {
+            final android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
+            pi.packageName = p;
+            pi.versionName = o.p.versionName.isEmpty() ? null : o.p.versionName;
+            pi.setLongVersionCode(o.p.versionCode);
+            pi.applicationInfo = otherApplicationInfo(p, o);
+            return signed(pi, flags, o.signing);
         }
         // StubPackageManager returns null, and callers do getApplicationLabel(...).toString(): Urban
         // Airship's UAirship.getAppName() does exactly that on its takeOff worker. The NPE kills that
@@ -3733,6 +3812,28 @@ public final class HostBootstrap {
         // reader no longer finds it. Null where the APK has none that can be read.
         private static android.content.pm.SigningDetails sSigning;
         private static boolean sSigningRead;
+        // An APK's signers as PackageManagerService reads them, with a rotated key's past
+        // signers; null when it has none that can be read. `what` names it in the log.
+        private static android.content.pm.SigningDetails readSigning(String apk, String what) {
+            try {
+                final android.content.pm.parsing.result.ParseResult<
+                        android.content.pm.SigningDetails> r =
+                        android.util.apk.ApkSignatureVerifier.unsafeGetCertsWithoutVerification(
+                                android.content.pm.parsing.result.ParseTypeImpl
+                                        .forParsingWithoutPlatformCompat().reset(),
+                                apk,
+                                android.content.pm.SigningDetails.SignatureSchemeVersion.JAR);
+                if (r.isSuccess() && r.getResult() != null
+                        && r.getResult().getSignatures() != null
+                        && r.getResult().getSignatures().length > 0) {
+                    return r.getResult();
+                }
+            } catch (Throwable t) {
+                android.util.Log.w("acl", "signing certificates of " + what + ": " + t);
+            }
+            return null;
+        }
+
         private static synchronized android.content.pm.SigningDetails signing() {
             if (sSigningRead) return sSigning;
             sSigningRead = true;
@@ -3741,23 +3842,8 @@ public final class HostBootstrap {
             final String[] from = {named, c != null ? c.getPackageCodePath() : null};
             for (String apk : from) {
                 if (apk == null || apk.isEmpty() || !new java.io.File(apk).isFile()) continue;
-                try {
-                    final android.content.pm.parsing.result.ParseResult<
-                            android.content.pm.SigningDetails> r =
-                            android.util.apk.ApkSignatureVerifier.unsafeGetCertsWithoutVerification(
-                                    android.content.pm.parsing.result.ParseTypeImpl
-                                            .forParsingWithoutPlatformCompat().reset(),
-                                    apk,
-                                    android.content.pm.SigningDetails.SignatureSchemeVersion.JAR);
-                    if (r.isSuccess() && r.getResult() != null
-                            && r.getResult().getSignatures() != null
-                            && r.getResult().getSignatures().length > 0) {
-                        sSigning = r.getResult();
-                        return sSigning;
-                    }
-                } catch (Throwable t) {
-                    android.util.Log.w("acl", "signing certificates of " + apk + ": " + t);
-                }
+                sSigning = readSigning(apk, apk);
+                if (sSigning != null) return sSigning;
             }
             android.util.Log.i("acl", "the app's APK has no signing certificates that can be read");
             return null;
@@ -3772,7 +3858,13 @@ public final class HostBootstrap {
             final boolean all =
                     (flags & android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES) != 0;
             if (!old && !all) return pi;
-            final android.content.pm.SigningDetails d = signing();
+            return signed(pi, flags, signing());
+        }
+        private static android.content.pm.PackageInfo signed(android.content.pm.PackageInfo pi,
+                int flags, android.content.pm.SigningDetails d) {
+            final boolean old = (flags & android.content.pm.PackageManager.GET_SIGNATURES) != 0;
+            final boolean all =
+                    (flags & android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES) != 0;
             if (d == null) return pi;
             if (old) {
                 final android.content.pm.Signature[] past = d.getPastSigningCertificates();
@@ -3788,10 +3880,11 @@ public final class HostBootstrap {
         // Only the app's own package has certificates here; no other package is installed.
         @Override public boolean hasSigningCertificate(String packageName, byte[] certificate,
                 int type) {
-            if (packageName == null || !packageName.equals(pkg) || certificate == null) {
-                return false;
-            }
-            final android.content.pm.SigningDetails d = signing();
+            if (packageName == null || certificate == null) return false;
+            final Other other = packageName.equals(pkg) ? null : otherPackage(packageName);
+            if (!packageName.equals(pkg) && other == null) return false;
+            final android.content.pm.SigningDetails d =
+                    other != null ? other.signing : signing();
             if (d == null) return false;
             switch (type) {
                 case android.content.pm.PackageManager.CERT_INPUT_RAW_X509:
@@ -4104,6 +4197,8 @@ public final class HostBootstrap {
             // selects via EnableImpeller=false. Firebase/WorkManager read their config the same way.
             if (sWebViewPackageInfo != null && "com.android.webview".equals(p))
                 return sWebViewPackageInfo.applicationInfo;
+            final Other other = otherPackage(p);
+            if (other != null) return otherApplicationInfo(p, other);
             AppContext c = sAppContext;
             if (c != null && (p == null || p.equals(pkg))) {
                 try {

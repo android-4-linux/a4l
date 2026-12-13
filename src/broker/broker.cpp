@@ -27,6 +27,8 @@
 #include "broker/launch.h"
 #include "broker/uid_registry.h"
 #include "log/log.h"
+#include "pkg/apk.h"
+#include "pkg/manifest.h"
 
 namespace acl::broker {
 namespace {
@@ -140,6 +142,20 @@ struct App {
 
 // An app the broker started, not registered yet, and the lookups that wait
 // on it: (asking app's id, request).
+// What another app is told of a package (FindPackage), read from its recorded
+// APK, and which file that was: read again only when the file changes.
+struct PackageFacts {
+  dev_t dev = 0;
+  ino_t ino = 0;
+  off_t size = 0;
+  std::int64_t mtime_ns = 0;
+  bool is_package = false;  // the APK's manifest names the package asked for
+  std::uint32_t version_code = 0;
+  std::string version_name;
+  std::uint32_t min_sdk = 0;
+  std::uint32_t target_sdk = 0;
+};
+
 struct Start {
   pid_t pid = -1;
   Clock::time_point deadline;
@@ -347,7 +363,96 @@ class Broker {
         return false;
       return lookup(app, request, name);
     }
+    if (type == FindPackage) {
+      std::uint64_t request;
+      std::string package;
+      if (!r.u64(request) || !r.str(package, kMaxName) || r.n != 0)
+        return false;
+      return find_package(app, request, package);
+    }
     return false;
+  }
+
+  // ── Packages ─────────────────────────────────────────────────────────────
+
+  // Answers FindPackage: the facts of a package that has registered, read
+  // from the APK its launch record names, while that APK still is it, and
+  // that APK.
+  bool find_package(const App& app,
+                    std::uint64_t request,
+                    const std::string& package) {
+    Writer w;
+    w.u32(Package).u64(request);
+    const std::uint32_t uid = valid_package(package) ? uids_.find(package) : 0;
+    std::string apk;
+    const PackageFacts* f = uid != 0 ? facts_for(package, apk) : nullptr;
+    const int fd = f != nullptr && f->is_package
+                       ? ::open(apk.c_str(), O_RDONLY | O_CLOEXEC | O_NOCTTY)
+                       : -1;
+    struct stat st{};
+    // The file the facts were read from, not one put in its place since.
+    if (fd < 0 || ::fstat(fd, &st) != 0 || st.st_dev != f->dev ||
+        st.st_ino != f->ino) {
+      if (fd >= 0)
+        ::close(fd);
+      return send_to(app.fd, w.u32(kNotFound));
+    }
+    w.u32(kFound).u32(uid).u32(f->version_code).str(f->version_name);
+    w.u32(f->min_sdk).u32(f->target_sdk);
+    const bool ok = send_to(app.fd, w, fd);
+    ::close(fd);
+    return ok;
+  }
+
+  // The facts of `package`'s recorded APK, read once per version of the
+  // file; nullptr when it has no record or the APK cannot be read. `apk` is
+  // set to its path.
+  const PackageFacts* facts_for(const std::string& package, std::string& apk) {
+    Launch launch;
+    if (!records_.load(package, launch) || launch.apk.empty())
+      return nullptr;
+    apk = launch.apk;
+    struct stat st{};
+    if (::stat(launch.apk.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+      return nullptr;
+    const std::int64_t mtime_ns =
+        static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1'000'000'000 +
+        st.st_mtim.tv_nsec;
+    auto it = facts_.find(package);
+    if (it != facts_.end() && it->second.dev == st.st_dev &&
+        it->second.ino == st.st_ino && it->second.size == st.st_size &&
+        it->second.mtime_ns == mtime_ns)
+      return &it->second;
+    if (it != facts_.end())
+      facts_.erase(it);
+    if (facts_.size() >= kMaxApps)
+      facts_.erase(facts_.begin());
+    PackageFacts f;
+    f.dev = st.st_dev;
+    f.ino = st.st_ino;
+    f.size = st.st_size;
+    f.mtime_ns = mtime_ns;
+    pkg::ZipError zerr{};
+    std::optional<pkg::Apk> zip = pkg::Apk::open(launch.apk, zerr);
+    if (!zip) {
+      log::w(kTag, "{}: its recorded APK cannot be opened", package);
+      return nullptr;
+    }
+    const auto bytes = zip->read("AndroidManifest.xml", zerr);
+    pkg::Manifest m;
+    if (!bytes || !pkg::parse_manifest(*bytes, m).is_ok()) {
+      log::w(kTag, "{}: its recorded APK has no manifest that parses", package);
+      return nullptr;
+    }
+    f.is_package = m.package == package;
+    if (!f.is_package)
+      log::w(kTag, "{}: its recorded APK is now another package", package);
+    f.version_code = m.version_code.value_or(0);
+    f.version_name = m.version_name;
+    f.min_sdk = static_cast<std::uint32_t>(std::max(0, m.min_sdk.value_or(0)));
+    f.target_sdk =
+        static_cast<std::uint32_t>(std::max(0, m.target_sdk.value_or(0)));
+    return &facts_.emplace(package, std::move(f)).first->second;
   }
 
   bool lookup(App& app, std::uint64_t request, const std::string& name) {
@@ -598,6 +703,7 @@ class Broker {
   std::string socket_path_;
   std::vector<std::uint8_t> buf_;
   std::map<std::string, Start> starting_;
+  std::map<std::string, PackageFacts> facts_;
   std::uint32_t next_id_ = 1;
   std::map<std::uint32_t, App> apps_;
   std::map<std::string, std::uint32_t> names_;

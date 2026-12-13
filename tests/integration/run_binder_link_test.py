@@ -13,10 +13,12 @@
 #              each package its uid and makes the link when the client looks the service up.
 #              The two are separate packages here, as they must be to have separate uids.
 #              A third package runs first, in the background, and ends: the client binds
-#              one of its Services, and the broker starts it again for that (#155).
+#              one of its Services, and the broker starts it again for that (#155). The
+#              server's APK is signed (scheme v2, a key made for the run), and the client
+#              reads the server's and the third app's PackageInfo through the broker.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node and a Wayland
-# compositor. Exits 77 (skip) where any is missing.
+# compositor; with --broker, openssl too. Exits 77 (skip) where any is missing.
 #
 # Usage: run_binder_link_test.py <a4l> <android.jar> [--broker]
 import glob
@@ -38,7 +40,7 @@ CHECKS = ("lookup", "descriptor", "echo", "nested", "identity", "fd", "back", "o
 APP_UID = {"server": "10001", "client": "10002"}
 # Only where the two are separate packages: the client binds the server app's Services, and
 # those of a third app, which the broker starts.
-BROKER_CHECKS = ("bind", "unbound", "started")
+BROKER_CHECKS = ("bind", "unbound", "started", "package")
 # How long the third app runs with no link before it ends (ACL_BACKGROUND_IDLE_MS).
 IDLE_MS = "2000"
 PKG = "com.acl.blink"
@@ -81,6 +83,9 @@ def main() -> int:
     fixtures = os.path.join(src_root, "tests/fixtures")
     sys.path.insert(0, fixtures)
     from make_axml import build_axml  # noqa: E402
+    import make_signed_apks as signer  # noqa: E402
+    if use_broker and not shutil.which("openssl"):
+        return skip("openssl not found")
 
     work = tempfile.mkdtemp(prefix="a4l-blink-")
     weston = None
@@ -106,6 +111,17 @@ def main() -> int:
             run(["zip", "-X", "-0", "-q", unaligned, "AndroidManifest.xml", "classes.dex"],
                 cwd=app)
             run([zipalign, "-f", "4", unaligned, apks[role]])
+        server_cert = ""
+        if use_broker:
+            # The server's APK signed with scheme v2, ECDSA with SHA-256, a key of this run's.
+            key = signer.Key(work, "ec", ["-algorithm", "EC", "-pkeyopt",
+                                          "ec_paramgen_curve:P-256"])
+            with open(apks["server"], "rb") as fh:
+                z = fh.read()
+            with open(apks["server"], "wb") as fh:
+                fh.write(signer.with_block(
+                    z, [(signer.V2, signer.block_value(signer.signer(z, key, [0x0201])))]))
+            server_cert = key.cert_sha256
 
         broker_sock = os.path.join(work, "run", "broker.sock")
         uids_file = os.path.join(work, "uids")
@@ -140,6 +156,7 @@ def main() -> int:
             env.pop("ACL_APP_UID", None)
             env.update(WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", A4L_BINDER_ROLE=role,
+                       A4L_BINDER_SERVER_CERT=server_cert,
                        XDG_CACHE_HOME=os.path.join(work, role, "cache"),
                        XDG_DATA_HOME=os.path.join(work, role, "data"))
             return env
@@ -251,7 +268,8 @@ def main() -> int:
                          "exception, oneway order, 300 KiB, death"
                          + ("; bindService to the other app's Services, refused where Android "
                             "refuses it, and disconnected when that app ends; to an app not "
-                            "running, which the broker starts and which ends when unused"
+                            "running, which the broker starts and which ends when unused; the "
+                            "other apps' PackageInfo, with the server's uid and certificate"
                             if use_broker else "")
                          + (f"; round trip median {rtt.group(1)} us, p99 {rtt.group(2)} us"
                             if rtt else "") + "\n")

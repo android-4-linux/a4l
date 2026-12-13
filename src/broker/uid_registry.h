@@ -27,6 +27,12 @@ class UidRegistry {
   // seen before. 0 when the range is used up or the file cannot be written.
   std::uint32_t uid_for(const std::string& package);
 
+  // The package's uid, or 0 for one not seen before; gives none out.
+  std::uint32_t find(const std::string& package) const {
+    const auto it = uids_.find(package);
+    return it == uids_.end() ? 0 : it->second;
+  }
+
   std::size_t size() const { return uids_.size(); }
 
  private:
