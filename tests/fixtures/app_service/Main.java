@@ -1076,6 +1076,8 @@ public class Main extends Activity {
             case 42: locationRequests(); break;
             case 43: bindPerIntent(); break;
             case 44: manifestReceiver(); break;
+            case 45: alarms(); break;
+            case 46: permissionInfo(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -2648,6 +2650,107 @@ public class Main extends Activity {
         });
     }
 
+    // 45. Alarms go off: one with a PendingIntent to TickReceiver (ALARM), one with a listener,
+    // and one every 150 ms (REPEAT) until it is cancelled; one cancelled before it is due
+    // (CANCELLED) does not.
+    boolean listenerAlarm;
+
+    void alarms() {
+        final android.app.AlarmManager am =
+                (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+        final ComponentName tick = new ComponentName(this, TickReceiver.class);
+        final android.app.PendingIntent once = android.app.PendingIntent.getBroadcast(this, 0,
+                new Intent("com.acl.svc.ALARM").setComponent(tick),
+                android.app.PendingIntent.FLAG_IMMUTABLE);
+        final android.app.PendingIntent cancelled = android.app.PendingIntent.getBroadcast(this,
+                1, new Intent("com.acl.svc.CANCELLED").setComponent(tick),
+                android.app.PendingIntent.FLAG_IMMUTABLE);
+        final android.app.PendingIntent repeat = android.app.PendingIntent.getBroadcast(this, 2,
+                new Intent("com.acl.svc.REPEAT").setComponent(tick),
+                android.app.PendingIntent.FLAG_IMMUTABLE);
+        TickReceiver.got.setLength(0);
+        final long now = android.os.SystemClock.elapsedRealtime();
+        expect(am.canScheduleExactAlarms(), "exact alarms allowed");
+        am.setExact(android.app.AlarmManager.ELAPSED_REALTIME, now + 300, once);
+        am.setExact(android.app.AlarmManager.ELAPSED_REALTIME, now + 300, cancelled);
+        am.set(android.app.AlarmManager.ELAPSED_REALTIME, now + 300, "a4l-test",
+                () -> listenerAlarm = true, null);
+        am.setRepeating(android.app.AlarmManager.ELAPSED_REALTIME, now + 100, 150, repeat);
+        am.cancel(cancelled);
+        main.postDelayed(new Runnable() {
+            @Override public void run() {
+                am.cancel(repeat);
+                later(new Runnable() {
+                    @Override public void run() {
+                        final String got = TickReceiver.got.toString();
+                        int repeats = 0;
+                        for (String g : got.split(",")) if (g.equals("REPEAT")) repeats++;
+                        log("alarms got " + got + " listener=" + listenerAlarm);
+                        expect(got.contains("ALARM") && !got.contains("CANCELLED")
+                                && repeats >= 3 && listenerAlarm, "alarms");
+                        next();
+                    }
+                });
+            }
+        }, 1000);
+    }
+
+    // 46. getPermissionInfo answers from the platform's declarations: CAMERA is dangerous,
+    // INTERNET normal, both the "android" package's; a name nothing declares throws.
+    void permissionInfo() {
+        final android.content.pm.PackageManager pm = getPackageManager();
+        String got;
+        try {
+            final android.content.pm.PermissionInfo camera =
+                    pm.getPermissionInfo(android.Manifest.permission.CAMERA, 0);
+            final android.content.pm.PermissionInfo internet =
+                    pm.getPermissionInfo(android.Manifest.permission.INTERNET, 0);
+            got = camera.packageName + " camera=" + camera.getProtection() + " internet="
+                    + internet.getProtection();
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            got = "not found " + e.getMessage();
+        }
+        boolean unknownThrows = false;
+        try {
+            pm.getPermissionInfo("com.acl.svc.NOT_DECLARED", 0);
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            unknownThrows = true;
+        }
+        log("permission info " + got + " unknown throws=" + unknownThrows);
+        log("boot broadcasts " + BootReceiver.got);
+        // ApplicationInfo.deviceProtectedDataDir (hidden): the data directory, as
+        // createDeviceProtectedStorageContext().getDataDir() is.
+        Object dpDir;
+        try {
+            dpDir = android.content.pm.ApplicationInfo.class.getField("deviceProtectedDataDir")
+                    .get(getApplicationInfo());
+        } catch (ReflectiveOperationException e) {
+            dpDir = e;
+        }
+        final String deDir = createDeviceProtectedStorageContext().getDataDir().getPath();
+        log("device protected dir same=" + deDir.equals(dpDir));
+        expect(deDir.equals(dpDir), "device protected dir");
+        expect("LOCKED_BOOT_COMPLETED,BOOT_COMPLETED".equals(BootReceiver.got.toString()),
+                "boot broadcasts");
+        // DisplayManager.getStableDisplaySize (hidden): a size, never null.
+        Object stable = null;
+        try {
+            stable = android.hardware.display.DisplayManager.class
+                    .getMethod("getStableDisplaySize")
+                    .invoke(getSystemService(DISPLAY_SERVICE));
+        } catch (ReflectiveOperationException e) {
+            stable = e;
+        }
+        log("stable display size " + (stable instanceof android.graphics.Point
+                && ((android.graphics.Point) stable).x > 0 ? "set" : String.valueOf(stable)));
+        expect(stable instanceof android.graphics.Point
+                && ((android.graphics.Point) stable).x > 0, "stable display size");
+        expect(("android camera=" + android.content.pm.PermissionInfo.PROTECTION_DANGEROUS
+                + " internet=" + android.content.pm.PermissionInfo.PROTECTION_NORMAL)
+                .equals(got) && unknownThrows, "permission info");
+        next();
+    }
+
     // 5. A binding without BIND_AUTO_CREATE connects once the Service is started.
     boolean lateConnected;
     final ServiceConnection lateConn = new ServiceConnection() {
@@ -3048,6 +3151,17 @@ public class Main extends Activity {
             if (got.length() > 0) got.append(',');
             got.append(c == null ? "no-context" : i.getAction() == null ? "-" : i.getAction()
                     .substring(i.getAction().lastIndexOf('.') + 1));
+        }
+    }
+
+    // Case 46: the boot broadcasts, which a4l sends once the first time the app runs in a
+    // boot of the host (the test's data directory is new, so this run is the first).
+    public static class BootReceiver extends android.content.BroadcastReceiver {
+        static final StringBuilder got = new StringBuilder();
+
+        @Override public void onReceive(Context c, Intent i) {
+            if (got.length() > 0) got.append(',');
+            got.append(i.getAction().substring(i.getAction().lastIndexOf('.') + 1));
         }
     }
 
