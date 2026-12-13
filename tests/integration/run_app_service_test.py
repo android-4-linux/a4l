@@ -132,6 +132,7 @@ CHECKS = [
     "SERVICE: own activities .Main$Asked exported=false app=true query=1"
     " scheme=.Main$Linked/true undeclared=0 other=0",
     "SERVICE: settings android_id=16 stable=true",
+    "SERVICE: settings provisioned=1 setup complete=1",
     "SERVICE: settings location_mode=3 enabled=true",
     "SERVICE: settings screen_brightness in range=true mode=0",
     "SERVICE: settings observers 1 1 0 1",
