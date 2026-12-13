@@ -26,6 +26,11 @@
 //              one whose permission the client does not ask for, throw SecurityException;
 //              one guarded by a permission the client asks for connects; one the server
 //              does not have returns false
+//   start      (two packages only) startService to the server app's Services: an exported
+//              one starts with the intent sent and returns its component; one not exported,
+//              and one whose permission the client does not ask for, throw
+//              SecurityException; one the server does not have returns null; stopService of
+//              the started one returns true
 //   death      the server ends: the death recipient runs, and a call then throws
 //              DeadObjectException
 //   unbound    (two packages only) the server ending calls onServiceDisconnected on a binding
@@ -101,13 +106,26 @@ public class Main extends Activity {
 
     // Services for the bind check. The manifest (the harness's) exports Open, Guarded and
     // Locked, not Closed; Guarded needs a permission the client asks for, Locked one it does not.
+    // Open also records the "n" of the last intent it was started with, which code 2 returns.
     public static class Open extends Service {
+        static volatile int lastStart;
+
+        @Override
+        public int onStartCommand(Intent intent, int flags, int startId) {
+            if (intent != null) lastStart = intent.getIntExtra("n", -1);
+            return START_NOT_STICKY;
+        }
+
         @Override
         public IBinder onBind(Intent intent) {
             return new Binder() {
                 @Override
                 protected boolean onTransact(int c, Parcel d, Parcel r, int f)
                         throws RemoteException {
+                    if (c == 2) {
+                        r.writeInt(lastStart);
+                        return true;
+                    }
                     if (c != 1) return super.onTransact(c, d, r, f);
                     r.writeInt(d.readInt() * 3);
                     r.writeInt(Binder.getCallingUid());
@@ -406,6 +424,7 @@ public class Main extends Activity {
                 : null;
         final CountDownLatch disconnected = new CountDownLatch(1);
         if (serverPkg != null) report("bind", bindChecks(serverPkg, disconnected));
+        if (serverPkg != null) report("start", startChecks(serverPkg));
         if (serverPkg != null) report("package", packageChecks(serverPkg, serverUid));
         // started: an app that is not running, which the broker starts to bind it
         if (serverPkg != null) {
@@ -498,6 +517,48 @@ public class Main extends Activity {
             return "Missing: bindService returned true";
         unbindService(open);
         return null;  // guarded stays bound, for the unbound check
+    }
+
+    /**
+     * Null when startService and stopService of the server app's Services do what Android
+     * does: Open starts with the intent sent and its component is returned, Closed and Locked
+     * throw SecurityException, Missing returns null, and stopService of Open returns true.
+     */
+    private String startChecks(String pkg) throws Exception {
+        final ComponentName cn = startService(service(pkg, "Open").putExtra("n", 42));
+        if (cn == null || !cn.equals(service(pkg, "Open").getComponent()))
+            return "Open: startService returned " + cn;
+        Conn open = new Conn(null);
+        if (!bindService(service(pkg, "Open"), open, BIND_AUTO_CREATE))
+            return "Open: bindService returned false";
+        if (!open.connected.await(10, TimeUnit.SECONDS)) return "Open: not connected in 10 s";
+        int last = -1;
+        for (int i = 0; i < 100 && last != 42; i++) {
+            Parcel d = Parcel.obtain();
+            Parcel r = Parcel.obtain();
+            try {
+                open.service.transact(2, d, r, 0);
+                last = r.readInt();
+            } finally {
+                d.recycle();
+                r.recycle();
+            }
+            if (last != 42) Thread.sleep(100);
+        }
+        unbindService(open);
+        if (last != 42) return "Open: onStartCommand saw n=" + last;
+        for (String cls : new String[] {"Closed", "Locked"}) {
+            try {
+                startService(service(pkg, cls));
+                return cls + ": no SecurityException";
+            } catch (SecurityException expected) {
+                // as Android refuses it
+            }
+        }
+        if (startService(service(pkg, "Missing")) != null)
+            return "Missing: startService returned a component";
+        if (!stopService(service(pkg, "Open"))) return "Open: stopService returned false";
+        return null;
     }
 
     /**
