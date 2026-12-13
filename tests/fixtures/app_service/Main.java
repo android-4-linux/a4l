@@ -1075,6 +1075,7 @@ public class Main extends Activity {
             case 41: resourcesForApplication(); break;
             case 42: locationRequests(); break;
             case 43: bindPerIntent(); break;
+            case 44: manifestReceiver(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -2624,6 +2625,29 @@ public class Main extends Activity {
         });
     }
 
+    // 44. A receiver the manifest declares (TickReceiver, for com.acl.svc.TICK) gets a
+    // broadcast sent to this package and one sent to it by name, not one that names no
+    // package (this app targets an SDK past 26) nor one whose action it does not take. And
+    // the one user is its own only profile.
+    void manifestReceiver() {
+        sendBroadcast(new Intent("com.acl.svc.TICK").setPackage(getPackageName()));
+        sendBroadcast(new Intent("com.acl.svc.TICK"));
+        sendBroadcast(new Intent("com.acl.svc.TOCK").setPackage(getPackageName()));
+        sendBroadcast(new Intent().setComponent(new ComponentName(this, TickReceiver.class)));
+        final java.util.List<android.os.UserHandle> profiles =
+                ((android.os.UserManager) getSystemService(USER_SERVICE)).getUserProfiles();
+        later(new Runnable() {
+            @Override public void run() {
+                log("manifest receiver got " + TickReceiver.got + " profiles=" + profiles);
+                expect("TICK,-".equals(TickReceiver.got.toString()), "manifest receiver");
+                expect(profiles.size() == 1
+                        && profiles.get(0).equals(android.os.Process.myUserHandle()),
+                        "user profiles");
+                next();
+            }
+        });
+    }
+
     // 5. A binding without BIND_AUTO_CREATE connects once the Service is started.
     boolean lateConnected;
     final ServiceConnection lateConn = new ServiceConnection() {
@@ -3016,8 +3040,15 @@ public class Main extends Activity {
         @Override public IBinder onBind(Intent i) { return null; }
     }
 
+    // Case 44: the actions it was sent, in order; "-" for none.
     public static class TickReceiver extends android.content.BroadcastReceiver {
-        @Override public void onReceive(Context c, Intent i) {}
+        static final StringBuilder got = new StringBuilder();
+
+        @Override public void onReceive(Context c, Intent i) {
+            if (got.length() > 0) got.append(',');
+            got.append(c == null ? "no-context" : i.getAction() == null ? "-" : i.getAction()
+                    .substring(i.getAction().lastIndexOf('.') + 1));
+        }
     }
 
     // Case 43: a binder of its own for each onBind, and what it was asked and told.
