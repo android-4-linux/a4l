@@ -40,7 +40,7 @@ CHECKS = ("lookup", "descriptor", "echo", "nested", "identity", "fd", "back", "o
 APP_UID = {"server": "10001", "client": "10002"}
 # Only where the two are separate packages: the client binds the server app's Services, and
 # those of a third app, which the broker starts.
-BROKER_CHECKS = ("bind", "unbound", "started", "package")
+BROKER_CHECKS = ("bind", "start", "unbound", "started", "package")
 # How long the third app runs with no link before it ends (ACL_BACKGROUND_IDLE_MS).
 IDLE_MS = "2000"
 PKG = "com.acl.blink"

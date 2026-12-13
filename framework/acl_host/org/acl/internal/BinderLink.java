@@ -87,7 +87,8 @@ public final class BinderLink {
     // Whether this app's manifest asks for a permission: string -> int 1 or 0.
     static final int ROOT_REQUESTS = 5;
     // startService and stopService to a Service in this process, from another process of the
-    // same app (AppServices.serveStart, serveStop): intent -> int status.
+    // same app or from another app (AppServices.serveStart, serveStop): intent -> int status,
+    // then the component (started) or the permission not asked for.
     static final int ROOT_START_SERVICE = 6;
     static final int ROOT_STOP_SERVICE = 7;
     // startActivity to an Activity in this process, from another process of the same app

@@ -39,7 +39,7 @@ import java.util.concurrent.TimeUnit;
  * running is started by the app broker, in the background, if it has run before: bindService
  * returns true at once, as on Android, and the bind is sent once the app runs; a refusal then
  * is logged, as it can no longer be thrown. Otherwise bindService returns false.
- * startService of another app's Service is not done.
+ * startService and stopService of another app's Service go the same way, with the same checks.
  *
  * One binder is kept per Service, from the first onBind, where Android keeps one per distinct
  * intent.
@@ -147,6 +147,9 @@ final class AppServices {
     // ── Context entry points ─────────────────────────────────────────────────────────────────
 
     static ComponentName start(final Context ctx, final Intent intent) {
+        final String other = targetPackage(intent);
+        if (other != null && !other.equals(appPackage(ctx)))
+            return startOtherApp(intent, other, true);
         final String name = resolve(ctx, intent);
         if (name == null) return null;
         final String proc = HostBootstrap.otherProcess(name, appPackage(ctx));
@@ -178,6 +181,9 @@ final class AppServices {
     }
 
     static boolean stop(Context ctx, Intent intent) {
+        final String other = targetPackage(intent);
+        if (other != null && !other.equals(appPackage(ctx)))
+            return startOtherApp(intent, other, false) != null;
         final String name = resolve(ctx, intent);
         if (name == null) return false;
         final String proc = HostBootstrap.otherProcess(name, appPackage(ctx));
@@ -256,8 +262,10 @@ final class AppServices {
 
     // ── This app's Services in its other processes ───────────────────────────────────────────
 
-    // ROOT_START_SERVICE's and ROOT_STOP_SERVICE's answer.
-    private static final int START_OK = 0, START_NONE = 1, START_DENIED = 2;
+    // ROOT_START_SERVICE's and ROOT_STOP_SERVICE's answer. START_OK is followed by the
+    // Service's component, START_NOT_ASKED by the permission the caller does not ask for.
+    private static final int START_OK = 0, START_NONE = 1, START_DENIED = 2,
+            START_NOT_EXPORTED = 3, START_NOT_ASKED = 4;
 
     /** {@code intent} naming the Service {@code name} of this app. */
     private static Intent explicit(Context ctx, Intent intent, String name) {
@@ -367,16 +375,14 @@ final class AppServices {
         serveStartStop(link, data, reply, false);
     }
 
+    /**
+     * startService or stopService from another process of this app, or from another app,
+     * which may use only a Service exported to it whose permission, if it has one, it asks
+     * for, as ActivityManager checks.
+     */
     private static void serveStartStop(BinderLink link, android.os.Parcel data,
             android.os.Parcel reply, boolean start) {
         final Intent intent = Intent.CREATOR.createFromParcel(data);
-        // Another app starts a Service by bindService only; these are the app's own.
-        if (link.peerUid() != android.os.Process.myUid()) {
-            android.util.Log.w(TAG, "services: uid " + link.peerUid() + " may not "
-                    + (start ? "start " : "stop ") + intent);
-            reply.writeInt(START_DENIED);
-            return;
-        }
         final Context ctx = awaitApplication() ? HostBootstrap.sAppContext : null;
         if (ctx != null) intent.setExtrasClassLoader(ctx.getClassLoader());
         final String name = ctx == null ? null : resolve(ctx, intent);
@@ -385,8 +391,105 @@ final class AppServices {
             reply.writeInt(START_NONE);
             return;
         }
-        final boolean ok = start ? start(ctx, intent) != null : stop(ctx, intent);
+        // Another process of this app has its uid, and may use what is not exported.
+        if (link.peerUid() != android.os.Process.myUid()) {
+            final HostBootstrap.Declared d = HostBootstrap.sDeclared.get(name);
+            if (d == null || !d.enabled || !d.exportedToOthers()) {
+                android.util.Log.w(TAG, "services: " + name + " is not exported; uid "
+                        + link.peerUid() + " may not " + (start ? "start" : "stop") + " it");
+                reply.writeInt(START_NOT_EXPORTED);
+                return;
+            }
+            if (d.permission != null && !requests(link, d.permission)) {
+                android.util.Log.w(TAG, "services: uid " + link.peerUid() + " does not ask for "
+                        + d.permission + "; it may not " + (start ? "start " : "stop ") + name);
+                reply.writeInt(START_NOT_ASKED);
+                reply.writeString(d.permission);
+                return;
+            }
+        }
+        final Intent named = explicit(ctx, intent, name);
+        final boolean ok = start ? start(ctx, named) != null : stop(ctx, named);
         reply.writeInt(ok ? START_OK : START_NONE);
+        if (ok) reply.writeString(named.getComponent().flattenToString());
+    }
+
+    /**
+     * startService ({@code start}) or stopService of another app's Service, sent to that app
+     * over a link. With the app running, answers as ActivityManager does: the Service's
+     * component, null when the app has no such Service, and SecurityException when this app
+     * may not use it. An app that is not running is started by the broker and the intent sent
+     * once it runs; the answer is then given at once, the intent's component, or the package
+     * with no class where the intent names none, as the Service is known only once the app
+     * runs, and a refusal is logged.
+     */
+    private static ComponentName startOtherApp(Intent intent, String pkg, boolean start) {
+        final String what = start ? "start" : "stop";
+        final BinderLink.AppLink app = BinderLink.appLink(pkg);
+        if (app == null) {
+            android.util.Log.w(TAG, "services: " + pkg + " is not running and cannot be started;"
+                    + " cannot " + what + " " + intent);
+            return null;
+        }
+        final Intent sent = new Intent(intent);
+        if (!app.starting()) {
+            final String[] answer = new String[1];
+            final int status = sendStart(app.link, sent, start, answer);
+            if (status == START_OK) {
+                final ComponentName cn = ComponentName.unflattenFromString(
+                        String.valueOf(answer[0]));
+                return cn != null ? cn : new ComponentName(pkg, "");
+            }
+            if (status == START_NOT_EXPORTED)
+                throw new SecurityException("Not allowed to " + what + " service " + intent
+                        + ": not exported");
+            if (status == START_NOT_ASKED)
+                throw new SecurityException("Not allowed to " + what + " service " + intent
+                        + " without permission " + answer[0]);
+            return null;
+        }
+        android.util.Log.i(TAG, "services: " + pkg + " is starting; " + what + " " + intent
+                + " when it runs");
+        final Thread t = new Thread(() -> {
+            final BinderLink link = app.await();
+            final String[] answer = new String[1];
+            final int status = link == null ? START_NONE : sendStart(link, sent, start, answer);
+            if (status == START_OK) return;
+            android.util.Log.w(TAG, "services: cannot " + what + " " + sent + ": "
+                    + (link == null ? pkg + " did not start"
+                            : status == START_NOT_EXPORTED ? "not exported to other apps"
+                            : status == START_NOT_ASKED ? "this app does not ask for " + answer[0]
+                            : "no such Service"));
+        }, "a4l-start-" + pkg);
+        t.setDaemon(true);
+        t.start();
+        return intent.getComponent() != null ? intent.getComponent() : new ComponentName(pkg, "");
+    }
+
+    /**
+     * Sends a start or stop over {@code link}: the status, with the component when it is
+     * START_OK and the permission when it is START_NOT_ASKED in {@code answer}.
+     */
+    private static int sendStart(BinderLink link, Intent intent, boolean start,
+            String[] answer) {
+        android.os.Parcel d = android.os.Parcel.obtain();
+        android.os.Parcel r = android.os.Parcel.obtain();
+        int status = START_NONE;
+        try {
+            intent.writeToParcel(d, 0);
+            if (link.rootCall(start ? BinderLink.ROOT_START_SERVICE
+                    : BinderLink.ROOT_STOP_SERVICE, d, r)) {
+                status = r.readInt();
+                if (status == START_OK || status == START_NOT_ASKED) answer[0] = r.readString();
+            }
+        } catch (android.os.RemoteException | RuntimeException e) {
+            android.util.Log.w(TAG, "services: " + (start ? "starting " : "stopping ") + intent
+                    + " failed: " + e);
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
+        return status;
     }
 
     // ── Another app's Services, over a Binder link ───────────────────────────────────────────
