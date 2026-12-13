@@ -12,7 +12,8 @@
 # bindService to a service in that process will ask) has the broker start the ":two" process
 # with --process, and that process finds both in ActivityManager.getRunningAppProcesses(),
 # which Zoom reads to find its ":conf" process. This script speaks the broker's wire as a
-# third app for the lookup.
+# third app for the lookup, and for FindPackage: the main process's package is found, with
+# its APK, and one that never registered is not.
 #
 # The main process binds a Service and starts another that the manifest puts in ":two". Run
 # as before, the main process hosts both. With ACL_PROCESSES=split and the broker, the calls
@@ -44,9 +45,10 @@ from run_video_plane_test import skip
 PACKAGE = "com.acl.proc"
 IDLE_MS = "4000"
 # The broker's wire (src/broker/broker.h).
-BROKER_VERSION = 4
+BROKER_VERSION = 5
 REGISTER, REGISTERED, LOOKUP, LOOKED_UP = 1, 2, 4, 5
-LINK_NEW, STARTING = 0, 4
+FIND_PACKAGE, PACKAGE_FOUND = 9, 10
+LINK_NEW, STARTING, NOT_FOUND = 0, 4, 2
 
 
 def wire(*fields):
@@ -245,6 +247,24 @@ def main() -> int:
         got = receive(probe, 10)
         if got is None or got[0] != REGISTERED:
             return fail("the broker did not register the probe", read(blog))
+        # The main process's package, as another app asks for it: its uid and facts, and its
+        # APK, opened for reading; a package that never registered, none of those.
+        for pkg, want in ((PACKAGE, "found"), ("com.acl.nobody", "not found")):
+            probe.sendall(wire(FIND_PACKAGE, ("q", 3), pkg.encode()))
+            got = receive(probe, 10)
+            fds = got[2] if got else []
+            ok = False
+            if got is not None and got[0] == PACKAGE_FOUND and len(got[1]) >= 12:
+                status = struct.unpack("<I", got[1][8:12])[0]
+                if want == "found" and status == 0 and len(fds) == 1:
+                    os.lseek(fds[0], 0, os.SEEK_SET)
+                    ok = os.read(fds[0], 2) == b"PK" and len(got[1]) > 16
+                elif want == "not found" and status == NOT_FOUND and not fds:
+                    ok = len(got[1]) == 12
+            for fd in fds:
+                os.close(fd)
+            if not ok:
+                return fail(f"FindPackage {pkg}: not answered as {want}", read(blog))
         name = f"a4l.app:{PACKAGE}:two".encode()
         probe.sendall(wire(LOOKUP, ("q", 7), name))
         statuses = []

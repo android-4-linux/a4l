@@ -33,7 +33,7 @@ namespace acl::broker {
 // message follows), then u32 type and the fields of that type, little-endian;
 // a string is u32 length then UTF-8 bytes. This framing is BinderLink's, so
 // the Java side reads it with the link's own natives.
-inline constexpr std::uint32_t kVersion = 4;
+inline constexpr std::uint32_t kVersion = 5;
 inline constexpr std::uint32_t kFrame = 1;
 enum Msg : std::uint32_t {
   // app -> broker: u32 version, string package, string process (empty: the
@@ -61,7 +61,18 @@ enum Msg : std::uint32_t {
   // u32 pid. The asking app's package's processes that have registered, its
   // own among them (ActivityManager.getRunningAppProcesses).
   Processes = 8,
+  // app -> broker: u64 request, string package. Answered by Package.
+  FindPackage = 9,
+  // broker -> app: u64 request, u32 status (kFound or kNotFound); when found,
+  // u32 uid, u32 version code, string version name, u32 min SDK, u32 target
+  // SDK (0: the manifest states none), and the package's APK, opened
+  // read-only, as SCM_RIGHTS: the app reads its signing certificates there,
+  // as for its own. Another app's PackageManager.getPackageInfo: a package is
+  // installed when it has registered and its recorded APK still is that
+  // package. As on Android, any app may read another's APK.
+  Package = 10,
 };
+inline constexpr std::uint32_t kFound = 0;
 enum LookupStatus : std::uint32_t {
   kLinkNew = 0,       // a link to the app that published the name comes with
   kLinkExisting = 1,  // the two apps have a link already: use it

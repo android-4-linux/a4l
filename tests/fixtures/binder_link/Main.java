@@ -30,6 +30,10 @@
 //              DeadObjectException
 //   unbound    (two packages only) the server ending calls onServiceDisconnected on a binding
 //              to its Service
+//   package    (two packages only) the server app is installed for the client: its
+//              PackageInfo has the server's uid and the certificate the harness signed it
+//              with (A4L_BINDER_SERVER_CERT, SHA-256), which hasSigningCertificate takes too;
+//              the third app, unsigned, has none; a package that never ran is not installed
 // It also logs "BLINK: rtt median <us> p99 <us>" for 2000 calls of 64 bytes.
 package com.acl.blink;
 
@@ -402,6 +406,7 @@ public class Main extends Activity {
                 : null;
         final CountDownLatch disconnected = new CountDownLatch(1);
         if (serverPkg != null) report("bind", bindChecks(serverPkg, disconnected));
+        if (serverPkg != null) report("package", packageChecks(serverPkg, serverUid));
         // started: an app that is not running, which the broker starts to bind it
         if (serverPkg != null) {
             String base = serverPkg.substring(0, serverPkg.length() - 7);
@@ -500,6 +505,40 @@ public class Main extends Activity {
      * connects, and binding one of {@code nobody}, which never ran, returns false. bindService
      * returns while the app starts, as on Android, not once it runs.
      */
+    private String packageChecks(String pkg, int serverUid) throws Exception {
+        PackageManager pm = getPackageManager();
+        String base = pkg.substring(0, pkg.length() - 7);
+        android.content.pm.PackageInfo pi = pm.getPackageInfo(pkg,
+                PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES);
+        if (pi.applicationInfo == null || pi.applicationInfo.uid != serverUid)
+            return "uid " + (pi.applicationInfo == null ? "none" : pi.applicationInfo.uid)
+                    + ", the server's is " + serverUid;
+        if (pm.getApplicationInfo(pkg, 0).uid != serverUid)
+            return "getApplicationInfo has another uid";
+        if (pi.signatures == null || pi.signatures.length != 1)
+            return "signatures " + (pi.signatures == null ? "null" : pi.signatures.length);
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(pi.signatures[0].toByteArray());
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest) hex.append(String.format("%02x", b & 0xff));
+        if (!hex.toString().equals(System.getenv("A4L_BINDER_SERVER_CERT")))
+            return "certificate " + hex;
+        if (pi.signingInfo == null || pi.signingInfo.getApkContentsSigners().length != 1)
+            return "no signingInfo";
+        if (!pm.hasSigningCertificate(pkg, digest, PackageManager.CERT_INPUT_SHA256))
+            return "hasSigningCertificate says no";
+        android.content.pm.PackageInfo idle =
+                pm.getPackageInfo(base + ".idle", PackageManager.GET_SIGNATURES);
+        if (idle.signatures != null && idle.signatures.length > 0)
+            return "the unsigned app has signatures";
+        try {
+            pm.getPackageInfo(base + ".nobody", 0);
+            return "a package that never ran is installed";
+        } catch (PackageManager.NameNotFoundException expected) {
+            return null;
+        }
+    }
+
     private String startedChecks(String idle, String nobody) throws Exception {
         Conn conn = new Conn(null);
         long t0 = System.nanoTime();

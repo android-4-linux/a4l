@@ -226,6 +226,41 @@ public final class BinderLink {
         return b == null ? null : b.processes();
     }
 
+    /** Another package, as the broker knows it from the APK it last registered with. */
+    static final class Package {
+        final int uid;
+        final long versionCode;
+        final String versionName;
+        final int minSdk, targetSdk;  // 0: the manifest states none
+        // The package's APK, opened read-only, for the one who asked to read and close
+        // (closeApk); -1 once closed.
+        int apkFd;
+
+        Package(int uid, long versionCode, String versionName, int minSdk, int targetSdk,
+                int apkFd) {
+            this.uid = uid;
+            this.versionCode = versionCode;
+            this.versionName = versionName;
+            this.minSdk = minSdk;
+            this.targetSdk = targetSdk;
+            this.apkFd = apkFd;
+        }
+
+        void closeApk() {
+            if (apkFd >= 0) nClose(apkFd);
+            apkFd = -1;
+        }
+    }
+
+    /**
+     * {@code pkg} as the broker knows it: null with no broker, for a package that has not
+     * registered, or when the broker does not answer. The caller closes its APK (closeApk).
+     */
+    static Package findPackage(String pkg) {
+        Broker b = sBroker;
+        return b == null || pkg == null ? null : b.findPackage(pkg);
+    }
+
     /** The uid of the app on the other side, or -1 before it is known. */
     int peerUid() {
         return mPeerUid;
@@ -391,6 +426,10 @@ public final class BinderLink {
         // Wire, after the frame word: u32 type, fields.
         static final int PUBLISH = 3, LOOKUP = 4, LOOKED_UP = 5, CONNECT = 6;
         static final int LIST_PROCESSES = 7, PROCESSES = 8;
+        static final int FIND_PACKAGE = 9, PACKAGE = 10, FOUND = 0;
+        static final int MAX_VERSION_NAME = 1024;
+        // What a PACKAGE answer of "not found" puts on its queue.
+        static final Package NO_PACKAGE = new Package(0, 0, "", 0, 0, -1);
         static final int LINK_NEW = 0, LINK_EXISTING = 1, NOT_FOUND = 2, SELF = 3, STARTING = 4;
         // What a STARTING answer puts on a lookup's queue; the link comes after it.
         static final BinderLink[] STARTING_MARK = new BinderLink[0];
@@ -404,6 +443,8 @@ public final class BinderLink {
         final Map<Long, LinkedBlockingQueue<BinderLink[]>> pending = new HashMap<>();
         // Process lists waited for, by request; guarded by pending. An empty array: none.
         final Map<Long, LinkedBlockingQueue<Object[]>> pendingLists = new HashMap<>();
+        // Package answers waited for, by request; guarded by pending.
+        final Map<Long, LinkedBlockingQueue<Package>> pendingPackages = new HashMap<>();
 
         Broker(int sock) {
             this.sock = sock;
@@ -489,6 +530,33 @@ public final class BinderLink {
             }
         }
 
+        /** The broker's answer for {@code pkg}; null: not found, or no answer. */
+        Package findPackage(String pkg) {
+            byte[] n = pkg.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (n.length == 0 || n.length > MAX_NAME) return null;
+            long request = nextRequest.getAndIncrement();
+            LinkedBlockingQueue<Package> answer = new LinkedBlockingQueue<>();
+            synchronized (pending) {
+                pendingPackages.put(request, answer);
+            }
+            try {
+                ByteBuffer m = message(FIND_PACKAGE, 8 + 4 + n.length);
+                m.putLong(request).putInt(n.length).put(n);
+                if (!send(array(m))) return null;
+                Package got = answer.poll(10, TimeUnit.SECONDS);
+                return got == null || got == NO_PACKAGE ? null : got;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } finally {
+                synchronized (pending) {
+                    pendingPackages.remove(request);
+                }
+                // An answer that came after the wait ended: its APK is closed here.
+                for (Package late; (late = answer.poll()) != null; ) late.closeApk();
+            }
+        }
+
         boolean send(byte[] msg) {
             synchronized (sendLock) {
                 return sBroker == this && nSend(sock, msg, null) == 0;
@@ -519,6 +587,8 @@ public final class BinderLink {
                     q.add(new BinderLink[] {null});
                 for (LinkedBlockingQueue<Object[]> q : pendingLists.values())
                     q.add(new Object[0]);
+                for (LinkedBlockingQueue<Package> q : pendingPackages.values())
+                    q.add(NO_PACKAGE);
             }
         }
 
@@ -552,6 +622,32 @@ public final class BinderLink {
                         q = pendingLists.get(request);
                     }
                     if (q != null) q.add(list);
+                    return true;
+                }
+                if (type == PACKAGE) {
+                    long request = b.getLong();
+                    int status = b.getInt();
+                    Package p = NO_PACKAGE;
+                    if (status == FOUND) {
+                        if (fds.length != 1) return false;
+                        int uid = b.getInt();
+                        long code = b.getInt() & 0xffffffffL;
+                        byte[] name = bytes(b, MAX_VERSION_NAME);
+                        int minSdk = b.getInt(), targetSdk = b.getInt();
+                        if (name == null || b.hasRemaining()) return false;
+                        p = new Package(uid, code,
+                                new String(name, java.nio.charset.StandardCharsets.UTF_8),
+                                minSdk, targetSdk, fds[0]);
+                    } else if (status != NOT_FOUND || fds.length != 0 || b.hasRemaining()) {
+                        return false;
+                    }
+                    LinkedBlockingQueue<Package> q;
+                    synchronized (pending) {
+                        q = pendingPackages.get(request);
+                        // Put while the asker's entry is there, so its finally sees it.
+                        if (q != null) q.add(p);
+                    }
+                    if (q == null) p.closeApk();
                     return true;
                 }
                 if (type == LOOKED_UP) {
@@ -589,6 +685,15 @@ public final class BinderLink {
                 return false;
             }
             return false;
+        }
+
+        /** A u32 length and that many bytes, at most {@code max}; null past either bound. */
+        static byte[] bytes(ByteBuffer b, int max) {
+            int n = b.getInt();
+            if (n < 0 || n > max || n > b.remaining()) return null;
+            byte[] out = new byte[n];
+            b.get(out);
+            return out;
         }
 
         /** A link the broker made with another app: started and kept by that app's id. */
