@@ -41,8 +41,11 @@ import java.util.concurrent.TimeUnit;
  * is logged, as it can no longer be thrown. Otherwise bindService returns false.
  * startService and stopService of another app's Service go the same way, with the same checks.
  *
- * One binder is kept per Service, from the first onBind, where Android keeps one per distinct
- * intent.
+ * As on Android, onBind runs once for each distinct intent a Service is bound with (equal as
+ * Intent.filterEquals has it: action, data, type, class, package and categories; extras do
+ * not count), and every binding with an equal intent gets what that onBind returned. Play
+ * services binds one Service with many intents that differ only in their data, one per API,
+ * and gives each its own broker. onUnbind runs for an intent once its last binding goes.
  */
 final class AppServices {
     private AppServices() {}
@@ -74,11 +77,8 @@ final class AppServices {
         boolean failed;
         boolean started;
         int lastStartId;
-        boolean bound;      // onBind has run
-        Intent bindIntent;  // the intent onBind was given
-        IBinder binder;     // what onBind returned
-        boolean unbound;    // onUnbind has run since the last bind
-        boolean rebind;     // what onUnbind returned
+        // One per distinct intent the Service is bound with.
+        final Map<Intent.FilterComparison, Binding> bindings = new HashMap<>();
         int foregroundId;   // the notification startForeground posted, 0 for none
         final Map<ServiceConnection, Connection> conns = new LinkedHashMap<>();
 
@@ -86,6 +86,23 @@ final class AppServices {
             this.name = name;
             this.component = new ComponentName(pkg, name);
         }
+    }
+
+    /** A Service's binding for one intent. Fields are guarded by AppServices.class. */
+    private static final class Binding {
+        final Intent intent;  // the intent onBind was given
+        boolean bound;        // onBind has run
+        IBinder binder;       // what onBind returned
+        boolean unbound;      // onUnbind has run since the last bind
+        boolean rebind;       // what onUnbind returned
+
+        Binding(Intent intent) {
+            this.intent = intent;
+        }
+    }
+
+    private static Intent.FilterComparison key(Intent intent) {
+        return new Intent.FilterComparison(intent);
     }
 
     private static final Map<String, Record> sRecords = new HashMap<>();
@@ -224,9 +241,11 @@ final class AppServices {
     static void unbind(ServiceConnection conn) {
         if (unbindRemote(conn)) return;
         Record found = null;
+        Connection gone = null;
         synchronized (AppServices.class) {
             for (Record r : sRecords.values()) {
-                if (r.conns.remove(conn) != null) {
+                gone = r.conns.remove(conn);
+                if (gone != null) {
                     found = r;
                     break;
                 }
@@ -237,23 +256,28 @@ final class AppServices {
             return;
         }
         final Record r = found;
+        final Intent.FilterComparison k = key(gone.intent);
         main().post(() -> {
             boolean callUnbind;
-            Intent last;
+            final Binding bd;
             synchronized (AppServices.class) {
-                callUnbind = r.service != null && r.bound && !r.unbound && r.conns.isEmpty();
-                last = r.bindIntent;
+                bd = r.bindings.get(k);
+                callUnbind = r.service != null && bd != null && bd.bound && !bd.unbound;
+                // Only once no binding with an equal intent is left.
+                for (Connection c : r.conns.values()) {
+                    if (callUnbind && k.equals(key(c.intent))) callUnbind = false;
+                }
             }
             if (callUnbind) {
                 boolean rebind = false;
                 try {
-                    rebind = r.service.onUnbind(last);
+                    rebind = r.service.onUnbind(bd.intent);
                 } catch (Throwable t) {
                     android.util.Log.e(TAG, "services: " + r.name + ".onUnbind threw", t);
                 }
                 synchronized (AppServices.class) {
-                    r.unbound = true;
-                    r.rebind = rebind;
+                    bd.unbound = true;
+                    bd.rebind = rebind;
                 }
             }
             maybeDestroy(r);
@@ -865,19 +889,26 @@ final class AppServices {
         IBinder binder;
         boolean callBind;
         boolean callRebind;
+        final Binding bd;
         synchronized (AppServices.class) {
             if (r.service == null || r.conns.get(c.conn) != c || c.connected) return;
-            callBind = !r.bound;
-            callRebind = r.bound && r.unbound && r.rebind;
-            r.unbound = false;
+            final Intent.FilterComparison k = key(c.intent);
+            Binding b = r.bindings.get(k);
+            if (b == null) {
+                b = new Binding(c.intent);
+                r.bindings.put(k, b);
+            }
+            bd = b;
+            callBind = !bd.bound;
+            callRebind = bd.bound && bd.unbound && bd.rebind;
+            bd.unbound = false;
         }
         try {
             if (callBind) {
-                binder = r.service.onBind(c.intent);
+                binder = r.service.onBind(bd.intent);
                 synchronized (AppServices.class) {
-                    r.binder = binder;
-                    r.bindIntent = c.intent;
-                    r.bound = true;
+                    bd.binder = binder;
+                    bd.bound = true;
                 }
             } else if (callRebind) {
                 r.service.onRebind(c.intent);
@@ -888,7 +919,7 @@ final class AppServices {
         }
         synchronized (AppServices.class) {
             c.connected = true;
-            binder = r.binder;
+            binder = bd.binder;
         }
         final IBinder b = binder;
         final ComponentName cn = r.component;
@@ -903,6 +934,7 @@ final class AppServices {
     private static void maybeDestroy(Record r) {
         Service s;
         int fg;
+        final List<Binding> unbindFirst = new ArrayList<>();
         synchronized (AppServices.class) {
             if (r.started || r.service == null) return;
             for (Connection c : r.conns.values()) {
@@ -910,6 +942,16 @@ final class AppServices {
             }
             s = r.service;
             fg = r.foregroundId;
+            // A binding whose connections have all gone but whose onUnbind has not run yet
+            // (an unbind queued behind this one) gets it now, before onDestroy, as on Android.
+            for (Binding bd : r.bindings.values()) {
+                if (!bd.bound || bd.unbound) continue;
+                boolean held = false;
+                for (Connection c : r.conns.values()) {
+                    if (key(bd.intent).equals(key(c.intent))) held = true;
+                }
+                if (!held) unbindFirst.add(bd);
+            }
             // Cleared at once: a second check queued behind this one (an unbind and a stop
             // together) finds nothing to destroy.
             r.service = null;
@@ -918,13 +960,16 @@ final class AppServices {
             } else {
                 // Bindings made without BIND_AUTO_CREATE stay, and connect again if the
                 // Service is started again.
-                r.bound = false;
-                r.bindIntent = null;
-                r.binder = null;
-                r.unbound = false;
-                r.rebind = false;
+                r.bindings.clear();
                 r.foregroundId = 0;
                 for (Connection c : r.conns.values()) c.connected = false;
+            }
+        }
+        for (Binding bd : unbindFirst) {
+            try {
+                s.onUnbind(bd.intent);
+            } catch (Throwable t) {
+                android.util.Log.e(TAG, "services: " + r.name + ".onUnbind threw", t);
             }
         }
         android.util.Log.i(TAG, "services: " + r.name + " destroyed");

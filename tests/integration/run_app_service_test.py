@@ -37,6 +37,7 @@ SERVICES = [
     (f"{PACKAGE}.Main$MessengerService", [f"{PACKAGE}.MESSENGER"]),
     (f"{PACKAGE}.Main$StartedService", []),
     (f"{PACKAGE}.Main$LateService", []),
+    (f"{PACKAGE}.Main$MultiService", []),
     (f"{PACKAGE}.Main$ForegroundService", []),
     (f"{PACKAGE}.Main$JobLikeService", [], {"permission": "android.permission.BIND_JOB_SERVICE"}),
     (f"{PACKAGE}.Main$DisabledService", [f"{PACKAGE}.OFF"], {"enabled": False}),
