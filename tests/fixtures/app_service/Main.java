@@ -1074,6 +1074,7 @@ public class Main extends Activity {
             case 40: windowFocus(); break;
             case 41: resourcesForApplication(); break;
             case 42: locationRequests(); break;
+            case 43: bindPerIntent(); break;
             default:
                 log("PASS");
                 // An app ends itself this way; it does not return.
@@ -2577,6 +2578,52 @@ public class Main extends Activity {
         });
     }
 
+    // 43. One Service bound with two intents that differ in their data, and a third binding
+    // equal to the first but for an extra: onBind runs once per distinct intent, the third
+    // gets the first's binder, and onUnbind runs for an intent once its last binding goes.
+    static final class Recorded implements ServiceConnection {
+        IBinder binder;
+        @Override public void onServiceConnected(ComponentName n, IBinder s) { binder = s; }
+        @Override public void onServiceDisconnected(ComponentName n) {}
+    }
+
+    void bindPerIntent() {
+        final Intent a = new Intent(this, MultiService.class).setData(android.net.Uri.parse("x:a"));
+        final Intent b = new Intent(this, MultiService.class).setData(android.net.Uri.parse("x:b"));
+        final Intent a2 = new Intent(a).putExtra("n", 2);
+        final Recorded ra = new Recorded(), rb = new Recorded(), ra2 = new Recorded();
+        expect(bindService(a, ra, BIND_AUTO_CREATE), "bind MultiService a");
+        expect(bindService(b, rb, BIND_AUTO_CREATE), "bind MultiService b");
+        expect(bindService(a2, ra2, BIND_AUTO_CREATE), "bind MultiService a again");
+        later(new Runnable() {
+            @Override public void run() {
+                log("per intent binds=" + MultiService.binds + " a!=b=" + (ra.binder != rb.binder)
+                        + " a==a2=" + (ra.binder == ra2.binder));
+                expect(MultiService.binds == 2 && ra.binder != null && rb.binder != null
+                        && ra.binder != rb.binder && ra.binder == ra2.binder, "binder per intent");
+                unbindService(ra);
+                later(new Runnable() {
+                    @Override public void run() {
+                        final int afterFirst = MultiService.unbinds;
+                        unbindService(ra2);
+                        unbindService(rb);
+                        later(new Runnable() {
+                            @Override public void run() {
+                                log("per intent unbinds after one=" + afterFirst + " all="
+                                        + MultiService.unbinds + " " + MultiService.unboundData
+                                        + " destroyed=" + MultiService.destroyed);
+                                expect(afterFirst == 0 && MultiService.unbinds == 2
+                                        && "x:a,x:b".equals(MultiService.unboundData)
+                                        && MultiService.destroyed == 1, "unbind per intent");
+                                next();
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+
     // 5. A binding without BIND_AUTO_CREATE connects once the Service is started.
     boolean lateConnected;
     final ServiceConnection lateConn = new ServiceConnection() {
@@ -2971,6 +3018,23 @@ public class Main extends Activity {
 
     public static class TickReceiver extends android.content.BroadcastReceiver {
         @Override public void onReceive(Context c, Intent i) {}
+    }
+
+    // Case 43: a binder of its own for each onBind, and what it was asked and told.
+    public static class MultiService extends Service {
+        static int binds, unbinds, destroyed;
+        static String unboundData = "";
+
+        @Override public IBinder onBind(Intent i) {
+            binds++;
+            return new Binder();
+        }
+        @Override public boolean onUnbind(Intent i) {
+            unbinds++;
+            unboundData += (unboundData.isEmpty() ? "" : ",") + i.getData();
+            return false;
+        }
+        @Override public void onDestroy() { destroyed++; }
     }
 
     public static class LocalService extends Service {
