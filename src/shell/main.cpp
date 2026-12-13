@@ -1306,8 +1306,8 @@ int cmd_run(const std::vector<std::string>& args) {
                     lib_error);
       }
       cfg.options.push_back("-Djava.library.path=" + libdir);
-      acl::log::i(kTag, "native libs: extracted {} lib(s) for abi '{}' -> {}",
-                  nlibs, abi, libdir);
+      acl::log::i(kTag, "native libs: {} lib(s) for abi '{}' -> {}", nlibs, abi,
+                  libdir);
       // Hand the extracted dir to the bionic loader as an extra search path, so
       // an app lib's NEEDED on a *sibling* app lib resolves (the staged sysroot
       // only carries bionic itself). The loader is gated on ACL_BIONIC_LINKER;

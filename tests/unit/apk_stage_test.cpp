@@ -110,6 +110,37 @@ TEST_CASE("native libraries are replaced, not accumulated", "[pkg][stage]") {
   CHECK_FALSE(fs::exists(lib_dir + "/libstale.so"));
   CHECK(fs::file_size(lib_dir + "/libfoo.so") == 11);
 
+  // Unchanged since: nothing is written again, and the file is the same one.
+  struct stat before{};
+  REQUIRE(::stat((lib_dir + "/libfoo.so").c_str(), &before) == 0);
+  REQUIRE(extract_native_libs(apk, "x86_64", lib_dir, count, error));
+  CHECK(count == 1);
+  struct stat after{};
+  REQUIRE(::stat((lib_dir + "/libfoo.so").c_str(), &after) == 0);
+  CHECK(after.st_ino == before.st_ino);
+
+  // A library planted beside it still goes, though nothing else changed.
+  std::ofstream(lib_dir + "/libplanted.so") << "planted";
+  REQUIRE(extract_native_libs(apk, "x86_64", lib_dir, count, error));
+  CHECK_FALSE(fs::exists(lib_dir + "/libplanted.so"));
+
+  // Changed in place to the same size: written again from the APK.
+  REQUIRE(::chmod((lib_dir + "/libfoo.so").c_str(), 0600) == 0);
+  {
+    std::ifstream in(lib_dir + "/libfoo.so", std::ios::binary);
+    std::string orig((std::istreambuf_iterator<char>(in)), {});
+    REQUIRE(orig.size() == 11);
+    std::ofstream(lib_dir + "/libfoo.so", std::ios::trunc | std::ios::binary)
+        << std::string(11, 'x');
+  }
+  REQUIRE(fs::file_size(lib_dir + "/libfoo.so") == 11);
+  REQUIRE(extract_native_libs(apk, "x86_64", lib_dir, count, error));
+  {
+    std::ifstream in(lib_dir + "/libfoo.so", std::ios::binary);
+    std::string now((std::istreambuf_iterator<char>(in)), {});
+    CHECK(now != std::string(11, 'x'));
+  }
+
   // An ABI the APK does not carry extracts nothing and clears the directory.
   REQUIRE(extract_native_libs(apk, "riscv64", lib_dir, count, error));
   CHECK(count == 0);

@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <span>
 #include <system_error>
@@ -155,6 +156,63 @@ std::string safe_package_dir(std::string_view package) {
   return ok ? std::string(package) : std::string(kFallback);
 }
 
+namespace {
+
+struct WantedLib {
+  std::string name;
+  std::uint32_t crc32 = 0;
+  std::uint64_t size = 0;
+};
+
+constexpr const char* kLibStamp = ".libs.stamp";
+
+// What lib_dir holds for `wanted`, as the stamp records it: each library's
+// CRC and size in the APK, and the inode and change time of the file
+// extract_native_libs wrote. Empty when a library is missing, is not a
+// regular file, or has the wrong size. A file changed in any way since it was
+// written has a new change time, which no process can set back, so a stamp
+// that still matches means the files are the ones this APK put there.
+std::string lib_stamp(const std::string& lib_dir,
+                      std::string_view abi,
+                      const std::vector<WantedLib>& wanted) {
+  std::string out = "a4l-libs 1 " + std::string(abi) + "\n";
+  for (const WantedLib& w : wanted) {
+    struct stat st{};
+    const std::string path = lib_dir + "/" + w.name;
+    if (::lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) ||
+        static_cast<std::uint64_t>(st.st_size) != w.size) {
+      return {};
+    }
+    out += w.name + " " + std::to_string(w.crc32) + " " +
+           std::to_string(w.size) + " " + std::to_string(st.st_ino) + " " +
+           std::to_string(st.st_ctim.tv_sec) + "." +
+           std::to_string(st.st_ctim.tv_nsec) + "\n";
+  }
+  return out;
+}
+
+// The stamp file's text, or empty. It is a4l's own, small, file.
+std::string read_lib_stamp(const std::string& lib_dir) {
+  const std::string path = lib_dir + "/" + kLibStamp;
+  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0)
+    return {};
+  std::string text;
+  char buf[4096];
+  for (;;) {
+    const ssize_t n = ::read(fd, buf, sizeof(buf));
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0 || text.size() + static_cast<std::size_t>(n) > (1u << 20))
+      break;
+    text.append(buf, static_cast<std::size_t>(n));
+  }
+  ::close(fd);
+  return text;
+}
+
+}  // namespace
+
 bool extract_native_libs(const Apk& apk,
                          std::string_view abi,
                          const std::string& lib_dir,
@@ -167,7 +225,9 @@ bool extract_native_libs(const Apk& apk,
     return false;
   }
   const std::string want = "lib/" + std::string(abi) + "/";
-  std::set<std::string> expected;
+  // By name, sorted; of entries with the same name the last wins, as it did
+  // when each was written over the one before.
+  std::map<std::string, const Apk::Entry*> libs;
   for (const Apk::Entry& e : apk.entries()) {
     if (e.name.size() <= want.size() + 3 || !e.name.starts_with(want) ||
         !e.name.ends_with(".so")) {
@@ -176,17 +236,16 @@ bool extract_native_libs(const Apk& apk,
     const std::string name = e.name.substr(want.size());
     if (name.find('/') != std::string::npos || name.front() == '.')
       continue;  // flat, and never a name that could hide or climb
-    ZipError zerr;
-    std::vector<std::uint8_t> bytes;
-    if (!apk.read(e, bytes, zerr)) {
-      error = "cannot read " + e.name + ": " + zerr.message;
-      return false;
-    }
-    if (!write_file_atomic(lib_dir, name, bytes, error))
-      return false;
-    if (expected.insert(name).second)
-      ++count;
+    libs[name] = &e;
   }
+  std::vector<WantedLib> wanted;
+  std::set<std::string> expected;
+  for (const auto& [name, e] : libs) {
+    wanted.push_back({name, e->crc32, e->uncomp_size});
+    expected.insert(name);
+  }
+  count = static_cast<int>(wanted.size());
+
   // Remove what this APK did not put there. Another run's temporary files are
   // left alone; they are dot-names, which no library lookup resolves.
   std::error_code ec;
@@ -194,6 +253,40 @@ bool extract_native_libs(const Apk& apk,
     const std::string name = d.path().filename().string();
     if (!name.starts_with('.') && !expected.contains(name))
       fs::remove_all(d.path(), ec);
+  }
+  if (wanted.empty()) {
+    ::unlink((lib_dir + "/" + kLibStamp).c_str());
+    return true;
+  }
+
+  // Unchanged since the last run put them there: nothing to write. An app with
+  // many libraries (Zoom has 148, 363 MB) took most of a minute to inflate them
+  // again on a Pi's SD card, at every start of each of its processes.
+  const std::string stamp = read_lib_stamp(lib_dir);
+  if (!stamp.empty() && stamp == lib_stamp(lib_dir, abi, wanted))
+    return true;
+
+  // Not to be trusted while the files change.
+  ::unlink((lib_dir + "/" + kLibStamp).c_str());
+  for (const auto& [name, e] : libs) {
+    ZipError zerr;
+    std::vector<std::uint8_t> bytes;
+    if (!apk.read(*e, bytes, zerr)) {
+      error = "cannot read " + e->name + ": " + zerr.message;
+      return false;
+    }
+    if (!write_file_atomic(lib_dir, name, bytes, error))
+      return false;
+  }
+  // A stamp that cannot be written costs the next run a full extraction only.
+  const std::string now = lib_stamp(lib_dir, abi, wanted);
+  if (!now.empty()) {
+    std::string ignored;
+    write_file_atomic(
+        lib_dir, kLibStamp,
+        std::span<const std::uint8_t>(
+            reinterpret_cast<const std::uint8_t*>(now.data()), now.size()),
+        ignored);
   }
   return true;
 }
