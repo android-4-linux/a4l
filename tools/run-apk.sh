@@ -402,6 +402,14 @@ if [ -f "$SOUNDPOOL_DIR/libsoundpool.so" ]; then
            LD_LIBRARY_PATH="$SOUNDPOOL_DIR:${LD_LIBRARY_PATH:-}")
 fi
 [ -n "${FRES:-}" ] && RUNNER+=(ACL_ART_FRAMEWORK_RES="$FRES")
+# Shared libraries an app may ask for with <uses-library> (as <name>.jar): those AOSP has built.
+LIBLINKS="$ACLROOT/build/framework/artjars/lib"
+mkdir -p "$LIBLINKS"
+for lib in org.apache.http.legacy; do
+  j=$(first "$ROOT"/out/target/product/*/system/framework/"$lib".jar)
+  if [ -n "$j" ]; then ln -sfn "$j" "$LIBLINKS/$lib.jar"; else rm -f "$LIBLINKS/$lib.jar"; fi
+done
+RUNNER+=(ACL_SHARED_LIBS="$LIBLINKS")
 # Config-split resource APKs (from an app-bundle input) -> a4l loads base + these via the framework
 # ResourcesManager so split-only resources resolve. An explicit ACL_SPLIT_APKS in the environment
 # wins (manual override); otherwise use what the bundle extraction above found.

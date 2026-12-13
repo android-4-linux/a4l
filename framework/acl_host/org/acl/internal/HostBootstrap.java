@@ -1642,6 +1642,18 @@ public final class HostBootstrap {
                     return null;
                 }
             }
+            if ("device_policy".equals(name)) {
+                // An unmanaged device: no device or profile owner, no admins (an empty list), nothing
+                // restricted. Every IDevicePolicyManager call answers its type's default
+                // (null, false, 0). Play services' check-in asks for the device owner.
+                try {
+                    Class<?> idpm = Class.forName("android.app.admin.IDevicePolicyManager");
+                    return new android.app.admin.DevicePolicyManager(this,
+                            (android.app.admin.IDevicePolicyManager) noop(idpm));
+                } catch (Throwable t) {
+                    return null;
+                }
+            }
             if ("clipboard".equals(name)) {
                 // ClipboardManager(Context, Handler) → ServiceManager("clipboard") IClipboard
                 // (seeded no-op). Compose's AndroidComposeView reads it.
@@ -2203,6 +2215,16 @@ public final class HostBootstrap {
                     return null;
                 }
             }
+            if ("telephony_subscription_service".equals(name)) {
+                // SubscriptionManager(Context). With no subscription service (the telephony
+                // services resolve to none here) it answers as a device without a SIM: no
+                // active subscriptions. Play services' check-in lists them.
+                try {
+                    return new android.telephony.SubscriptionManager(this);
+                } catch (Throwable t) {
+                    return null;
+                }
+            }
             if ("batterymanager".equals(name)) {
                 // BatteryManager(Context, IBatteryStats, IBatteryPropertiesRegistrar), backed by the
                 // host UPower daemon via svc/battery (BatteryBridge.snapshot()). Chromium's
@@ -2288,6 +2310,8 @@ public final class HostBootstrap {
             if (serviceClass == android.media.session.MediaSessionManager.class) return "media_session";
             if (serviceClass == android.app.WallpaperManager.class) return "wallpaper";
             if (serviceClass == android.telephony.TelephonyManager.class) return "phone";
+            if (serviceClass == android.telephony.SubscriptionManager.class)
+                return "telephony_subscription_service";
             if (serviceClass == android.content.RestrictionsManager.class) return "restrictions";
             if (serviceClass == android.os.DeviceIdleManager.class) return "deviceidle";
             if (serviceClass == android.os.PowerExemptionManager.class) return "power_exemption";
@@ -9133,6 +9157,9 @@ public final class HostBootstrap {
         // ContentResolver.takePersistableUriPermission and getPersistedUriPermissions, which an
         // app calls on a file the user chose (HostFiles): kept, and listed back.
         svc.put("uri_grants", "android.app.IUriGrantsManager");
+        // Build.getSerial. A desktop has no serial an app should see: "unknown", which is
+        // Android's answer for a device without one. Play services' check-in asks for it.
+        svc.put("device_identifiers", "android.os.IDeviceIdentifiersPolicyService");
         Class<?> ism = Class.forName("android.os.IServiceManager");
         Object proxy = java.lang.reflect.Proxy.newProxyInstance(
                 ism.getClassLoader(), new Class<?>[]{ism},
@@ -9170,6 +9197,12 @@ public final class HostBootstrap {
                                 : "window".equals(name) ? makeWindowManagerHandler(iface)
                                 : "location".equals(name) ? AclLocationManager.newService()
                                 : "uri_grants".equals(name) ? HostFiles.uriGrants(iface)
+                                : "device_identifiers".equals(name)
+                                        ? java.lang.reflect.Proxy.newProxyInstance(
+                                                iface.getClassLoader(), new Class<?>[]{iface},
+                                                (ip, im, ia) -> im.getReturnType()
+                                                        == String.class ? android.os.Build.UNKNOWN
+                                                        : defaultValue(im.getReturnType()))
                                 : noop(iface);
                         final String descriptor = ifaceName;  // AIDL DESCRIPTOR == interface FQN
                         // Proxy IBinder (an interface) rather than new Binder() — the latter

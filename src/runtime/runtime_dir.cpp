@@ -114,6 +114,8 @@ bool runtime_dir_plan(const std::string& dir_in,
   env.emplace_back("ACL_ART_NATIVE", "1");
   env.emplace_back("ACL_ART_HOST_BOOTSTRAP", fw + "/hostboot.jar");
   env.emplace_back("ACL_ART_FRAMEWORK_RES", fw + "/framework-res.apk");
+  // Shared libraries an app may ask for with <uses-library>, as <name>.jar.
+  env.emplace_back("ACL_SHARED_LIBS", fw + "/lib");
   if (is_file(fw + "/Roboto-Regular.ttf"))
     env.emplace_back("ACL_GRAPHICS_FONT", fw + "/Roboto-Regular.ttf");
   if (is_file(art + "/lib64/libacl_graphics_jni.so"))

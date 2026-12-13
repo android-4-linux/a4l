@@ -65,6 +65,9 @@ struct Manifest {
   std::uint32_t application_theme =
       0;  // <application android:theme> style resId (0 if none)
   std::vector<Activity> activities;
+  // <uses-library android:name>: shared libraries the platform provides that
+  // the app asks for, required or not, in manifest order.
+  std::vector<std::string> uses_libraries;
 
   // First activity marked as a launcher, or nullptr.
   const Activity* launcher() const noexcept;
@@ -76,6 +79,11 @@ struct Manifest {
 //   "Foo"      -> package + ".Foo"
 //   "a.b.Foo"  -> "a.b.Foo"  (already qualified)
 std::string resolve_class_name(std::string_view package, std::string_view name);
+
+// Whether `name` can name a shared library: dotted letters, digits and
+// underscores, as a Java package is written. Anything else (a slash, "..")
+// could reach outside the runtime's directory of libraries.
+bool is_library_name(std::string_view name) noexcept;
 
 // Parse AXML bytes into `out`. On failure returns a non-ok error and leaves
 // `out` partially populated.

@@ -147,7 +147,7 @@ def end_elem(pool, name):
 def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                permissions=None, services=None, launcher_theme=None, activities=None,
                receivers=None, label="Example", providers=None, application=None,
-               component_factory=None, launcher_meta=None):
+               component_factory=None, launcher_meta=None, uses_libraries=None):
     pool = Pool()
     uri = lambda: pool.sid(ANDROID_URI)          # noqa: E731
     a = lambda name, val: _attribute(pool, uri(), pool.sid(name), val)  # noqa: E731
@@ -179,6 +179,11 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
     if component_factory is not None:  # <application android:appComponentFactory="...">
         app_attrs.append(a("appComponentFactory", ("str", component_factory)))
     body += start_elem(pool, "application", app_attrs)
+    # <uses-library android:name="..." android:required="...">: (name, required) pairs.
+    for name, required in (uses_libraries or []):
+        body += start_elem(pool, "uses-library", [a("name", ("str", name)),
+                                                  a("required", ("bool", required))])
+        body += end_elem(pool, "uses-library")
     launcher_attrs = [a("name", ("str", launcher))]
     if launcher_theme is not None:
         launcher_attrs.append(a("theme", ("ref", launcher_theme)))
@@ -293,7 +298,8 @@ def main():
         sys.stderr.write("usage: make_axml.py [--utf16] <output.axml>\n")
         return 2
     with open(args[0], "wb") as f:
-        f.write(build_axml(utf8=utf8))
+        f.write(build_axml(utf8=utf8, uses_libraries=[("org.apache.http.legacy", False),
+                                                      ("com.example.lib", True)]))
     return 0
 
 

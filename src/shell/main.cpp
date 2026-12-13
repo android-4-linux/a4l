@@ -8,6 +8,7 @@
 // until they land (R-1 / ADR-0001); `--vm=null` exercises the full plumbing
 // today.
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -1246,6 +1247,35 @@ int cmd_run(const std::vector<std::string>& args) {
   cfg.classpath = {apk_path};
   cfg.classpath.insert(cfg.classpath.end(), extra_classpath.begin(),
                        extra_classpath.end());
+  // Shared libraries the platform provides (<uses-library>), from the
+  // runtime's directory of them. They go after the APK, so a class the app
+  // ships itself wins, as it does on Android. An app that targets an API
+  // level below 28 has org.apache.http.legacy without asking, as on Android 9
+  // and later.
+  {
+    std::vector<std::string> libs = manifest.uses_libraries;
+    if (manifest.target_sdk.has_value() && *manifest.target_sdk < 28)
+      libs.emplace_back("org.apache.http.legacy");
+    const char* dir = std::getenv("ACL_SHARED_LIBS");
+    std::vector<std::string> added;
+    for (const std::string& name : libs) {
+      if (!acl::pkg::is_library_name(name) ||
+          std::find(added.begin(), added.end(), name) != added.end())
+        continue;
+      const std::string jar = dir != nullptr && *dir != '\0'
+                                  ? std::string(dir) + "/" + name + ".jar"
+                                  : std::string();
+      struct stat st{};
+      if (!jar.empty() && ::stat(jar.c_str(), &st) == 0 &&
+          S_ISREG(st.st_mode)) {
+        cfg.classpath.push_back(jar);
+        added.push_back(name);
+        acl::log::i(kTag, "shared library {}", name);
+      } else {
+        acl::log::i(kTag, "shared library {} is not in this runtime", name);
+      }
+    }
+  }
   cfg.cache_dir = cache_dir;
   cfg.package_name =
       manifest.package;  // injected into the entry point's Context

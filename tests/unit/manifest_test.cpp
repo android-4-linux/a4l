@@ -91,6 +91,28 @@ TEST_CASE("parse a UTF-16 AXML manifest (exercises UTF-16 string pool)",
   AxmlError err = parse_manifest(bytes, m);
   REQUIRE(err.is_ok());
   check_known_manifest(m);
+  // <uses-library>, required or not, in manifest order.
+  REQUIRE(m.uses_libraries.size() == 2);
+  CHECK(m.uses_libraries[0] == "org.apache.http.legacy");
+  CHECK(m.uses_libraries[1] == "com.example.lib");
+}
+
+TEST_CASE(
+    "is_library_name takes a dotted name and nothing that leaves "
+    "the directory",
+    "[pkg][manifest]") {
+  CHECK(is_library_name("org.apache.http.legacy"));
+  CHECK(is_library_name("android.test.base"));
+  CHECK(is_library_name("com.example_lib.v2"));
+  CHECK_FALSE(is_library_name(""));
+  CHECK_FALSE(is_library_name("../etc/passwd"));
+  CHECK_FALSE(is_library_name("a/b"));
+  CHECK_FALSE(is_library_name("a..b"));
+  CHECK_FALSE(is_library_name(".hidden"));
+  CHECK_FALSE(is_library_name("trailing."));
+  CHECK_FALSE(is_library_name("a.2b"));
+  CHECK_FALSE(is_library_name("sp ace"));
+  CHECK_FALSE(is_library_name(std::string(201, 'a')));
 }
 
 TEST_CASE("parse_manifest rejects non-AXML input", "[pkg][manifest]") {

@@ -2729,6 +2729,51 @@ public class Main extends Activity {
         }
         final String deDir = createDeviceProtectedStorageContext().getDataDir().getPath();
         log("device protected dir same=" + deDir.equals(dpDir));
+        // <uses-library android:name="org.apache.http.legacy">: its classes load when the
+        // runtime has the library (an AOSP build without it has none to give).
+        final String libs = System.getenv("ACL_SHARED_LIBS");
+        final boolean have = libs != null
+                && new java.io.File(libs, "org.apache.http.legacy.jar").isFile();
+        boolean loads;
+        try {
+            Class.forName("org.apache.http.client.HttpClient");
+            loads = true;
+        } catch (ClassNotFoundException e) {
+            loads = false;
+        }
+        log("http legacy " + (loads == have ? "as the runtime has it" : "loads=" + loads
+                + " have=" + have) + (have ? "" : " (not in this runtime)"));
+        expect(loads == have, "http legacy");
+        // Build.getSerial: "unknown", as for a device without a serial.
+        String serial;
+        try {
+            serial = android.os.Build.getSerial();
+        } catch (RuntimeException e) {
+            serial = String.valueOf(e);
+        }
+        log("serial " + serial);
+        // DevicePolicyManager: there, and the device unmanaged.
+        final android.app.admin.DevicePolicyManager dpm =
+                (android.app.admin.DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+        final String policy = dpm == null ? "none"
+                : "owner app=" + dpm.isDeviceOwnerApp(getPackageName()) + " admins="
+                        + dpm.getActiveAdmins() + " keyguard="
+                        + dpm.getKeyguardDisabledFeatures(null);
+        log("device policy " + policy);
+        // SubscriptionManager: there, with no SIM.
+        final android.telephony.SubscriptionManager subs =
+                getSystemService(android.telephony.SubscriptionManager.class);
+        String ids;
+        try {  // getActiveSubscriptionIdList (API 30) is newer than the API this builds against
+            ids = subs == null ? "none" : String.valueOf(((int[]) subs.getClass()
+                    .getMethod("getActiveSubscriptionIdList").invoke(subs)).length);
+        } catch (ReflectiveOperationException e) {
+            ids = String.valueOf(e);
+        }
+        log("subscriptions " + ids);
+        expect("0".equals(ids), "subscriptions");
+        expect("owner app=false admins=[] keyguard=0".equals(policy), "device policy");
+        expect(android.os.Build.UNKNOWN.equals(serial), "serial");
         expect(deDir.equals(dpDir), "device protected dir");
         expect("LOCKED_BOOT_COMPLETED,BOOT_COMPLETED".equals(BootReceiver.got.toString()),
                 "boot broadcasts");

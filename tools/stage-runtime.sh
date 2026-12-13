@@ -343,6 +343,16 @@ if [ -n "$MP" ]; then
 else
   echo "  NOTE: framework-mediaprovider is not built; apps that use MediaStore will fail"
 fi
+# Shared libraries an app may ask for with <uses-library>, as fw/lib/<name>.jar.
+mkdir -p "$R/fw/lib"
+for lib in org.apache.http.legacy; do
+  J=$(first "$AOSP"/out/target/product/*/system/framework/"$lib".jar)
+  if [ -n "$J" ]; then
+    cp "$J" "$R/fw/lib/$lib.jar"
+  else
+    echo "  NOTE: $lib is not built (m $lib); apps that ask for it will not find its classes"
+  fi
+done
 cp "$FRES" "$R/fw/"
 cp "$AOSP/external/roboto-fonts/Roboto-Regular.ttf" "$R/fw/"
 echo "== fw/ a4l's dex jars, from ${A4L_REV:0:12}"

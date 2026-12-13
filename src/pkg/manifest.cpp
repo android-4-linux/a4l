@@ -336,6 +336,10 @@ class AxmlParser {
         out_.version_name = a->string_value;
       if (const Attr* a = find(attrs, "compileSdkVersion"))
         out_.compile_sdk = a->as_int();
+    } else if (elem == "uses-library") {
+      if (const Attr* a = find(attrs, "name");
+          a != nullptr && !a->string_value.empty())
+        out_.uses_libraries.push_back(a->string_value);
     } else if (elem == "uses-sdk") {
       if (const Attr* a = find(attrs, "minSdkVersion"))
         out_.min_sdk = a->as_int();
@@ -428,6 +432,27 @@ const Activity* Manifest::launcher() const noexcept {
       return &a;
   }
   return nullptr;
+}
+
+bool is_library_name(std::string_view name) noexcept {
+  if (name.empty() || name.size() > 200)
+    return false;
+  bool part_start = true;
+  for (const char c : name) {
+    if (c == '.') {
+      if (part_start)
+        return false;  // a leading dot, or two together
+      part_start = true;
+      continue;
+    }
+    const bool letter =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    const bool digit = c >= '0' && c <= '9';
+    if (!letter && !(digit && !part_start))
+      return false;
+    part_start = false;
+  }
+  return !part_start;  // not ending in a dot
 }
 
 std::string resolve_class_name(std::string_view package,
