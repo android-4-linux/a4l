@@ -2350,12 +2350,45 @@ public final class HostBootstrap {
         // One list for the process, as Android has one bus: a receiver registered through
         // one context (an Activity's, the Application's) gets what is sent through another,
         // and what another process of the app sends (HostBootstrap.serveBroadcast).
+        // Each: {receiver, filter, the context it was registered with, the permission a sender
+        // from another app must ask for (or null), its Handler (or null: the main thread),
+        // Boolean whether other apps reach it}.
         private static final java.util.List<Object[]> receivers = new java.util.ArrayList<>();
 
+        /**
+         * The receivers registered here that take {@code intent} from another app (AppBroadcasts):
+         * those exported, as Android counts a receiver registered without RECEIVER_NOT_EXPORTED,
+         * whose filter matches it, in the order they were registered. Entries as in receivers.
+         */
+        static java.util.List<Object[]> registeredForOtherApp(android.content.Intent intent) {
+            final java.util.List<Object[]> out = new java.util.ArrayList<>();
+            final AppContext c = sAppContext;
+            if (c == null || intent == null || intent.getComponent() != null) return out;
+            final java.util.List<Object[]> all;
+            synchronized (receivers) { all = new java.util.ArrayList<>(receivers); }
+            for (Object[] e : all) {
+                if (!Boolean.TRUE.equals(e[5])) continue;
+                if (((android.content.IntentFilter) e[1]).match(c.getContentResolver(), intent,
+                        false, "acl.broadcast") >= 0) {
+                    out.add(e);
+                }
+            }
+            return out;
+        }
+
         private android.content.Intent stickyFor(android.content.BroadcastReceiver r,
-                                                 android.content.IntentFilter f) {
+                android.content.IntentFilter f) {
+            return stickyFor(r, f, null, null, 0);
+        }
+
+        private android.content.Intent stickyFor(android.content.BroadcastReceiver r,
+                android.content.IntentFilter f, String perm, android.os.Handler h, int flags) {
             if (r != null && f != null) {
-                synchronized (receivers) { receivers.add(new Object[] { r, f }); }
+                final boolean exported =
+                        (flags & android.content.Context.RECEIVER_NOT_EXPORTED) == 0;
+                synchronized (receivers) {
+                    receivers.add(new Object[] { r, f, this, perm, h, exported });
+                }
             }
             android.content.Intent sticky = new android.content.Intent();
             if (f != null && f.hasAction(android.content.Intent.ACTION_BATTERY_CHANGED)) {
@@ -2470,17 +2503,17 @@ public final class HostBootstrap {
         }
         @Override public android.content.Intent registerReceiver(
                 android.content.BroadcastReceiver r, android.content.IntentFilter f, int flags) {
-            return stickyFor(r, f);
+            return stickyFor(r, f, null, null, flags);
         }
         @Override public android.content.Intent registerReceiver(
                 android.content.BroadcastReceiver r, android.content.IntentFilter f,
                 String perm, android.os.Handler h) {
-            return stickyFor(r, f);
+            return stickyFor(r, f, perm, h, 0);
         }
         @Override public android.content.Intent registerReceiver(
                 android.content.BroadcastReceiver r, android.content.IntentFilter f,
                 String perm, android.os.Handler h, int flags) {
-            return stickyFor(r, f);
+            return stickyFor(r, f, perm, h, flags);
         }
         @Override public void unregisterReceiver(android.content.BroadcastReceiver r) {
             synchronized (receivers) {

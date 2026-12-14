@@ -31,6 +31,9 @@
 //              and one whose permission the client does not ask for, throw
 //              SecurityException; one the server does not have returns null; stopService of
 //              the started one returns true
+//   broadcast  (two packages only) broadcasts to the server app reach the receivers it
+//              declares and those it registered, in Android's order, with its permission
+//              and export checks; an ordered one's result comes back (broadcastChecks)
 //   death      the server ends: the death recipient runs, and a call then throws
 //              DeadObjectException
 //   unbound    (two packages only) the server ending calls onServiceDisconnected on a binding
@@ -235,6 +238,7 @@ public class Main extends Activity {
     }
 
     private void serve() throws Exception {
+        registerReceivers();
         Method add = Class.forName("android.os.ServiceManager")
                 .getMethod("addService", String.class, IBinder.class);
         add.invoke(null, NAME, new Echo(getPackageManager()));
@@ -524,23 +528,31 @@ public class Main extends Activity {
     }
 
     /**
-     * Null when broadcasts to the server app reach the receivers its manifest declares as
-     * Android delivers them. An ordered ORDER, code 1 and data "", runs First (priority 10,
-     * goAsync: +1, "a"), Guard (3, a permission the client asks for: "g") and Second (0: x10,
-     * "b"), and not Shut (20, not exported) or Lock (5, a permission the client does not ask
-     * for); the client's final receiver gets 20 and "agb". The same sent with a permission
-     * the server does not ask for reaches none, and the final receiver gets what was sent.
+     * Null when broadcasts to the server app reach the receivers its manifest declares and
+     * those it registered (registerReceivers) as Android delivers them. An ordered ORDER,
+     * code 1 and data "", runs the registered "r" (priority 10, before the manifest's receiver
+     * of the same priority), First (10, goAsync: +1, "a"), Guard (3, a permission the client
+     * asks for: "g"), the registered "q" (1, on its Handler) and Second (0: x10, "b"), and not
+     * Shut (20, not exported), Lock (5, a permission the client does not ask for) or the
+     * registered "x" ones; the client's final receiver gets 20 and "ragqb". The same sent with a permission
+     * the server does not ask for reaches none, and the final receiver gets what was sent, as
+     * does a BOOT_COMPLETED to the server, which only the system may send.
      * A plain PING makes the server send a plain PONG back, which the client's receiver gets.
      */
     private String broadcastChecks(String pkg) throws Exception {
         final String[] got = ordered(pkg, null, 1, "");
         if (got == null) return "ordered: no result in 15 s";
-        if (!"20 agb".equals(got[0] + " " + got[1]))
+        if (!"20 ragqb".equals(got[0] + " " + got[1]))
             return "ordered: code " + got[0] + " data " + got[1];
         final String[] none = ordered(pkg, PKG + ".NOT_ASKED", 1, "init");
         if (none == null) return "permission: no result in 15 s";
         if (!"1 init".equals(none[0] + " " + none[1]))
             return "permission: code " + none[0] + " data " + none[1];
+        final String[] boot = ordered(new Intent(Intent.ACTION_BOOT_COMPLETED).setPackage(pkg),
+                null, 1, "init");
+        if (boot == null) return "protected: no result in 15 s";
+        if (!"1 init".equals(boot[0] + " " + boot[1]))
+            return "protected: code " + boot[0] + " data " + boot[1];
         sendBroadcast(new Intent(PKG + ".PING").setPackage(pkg)
                 .putExtra("reply", getPackageName()));
         if (!Pong.got.await(15, TimeUnit.SECONDS)) return "plain: no PONG back in 15 s";
@@ -549,9 +561,14 @@ public class Main extends Activity {
 
     private String[] ordered(String pkg, String permission, int code, String data)
             throws InterruptedException {
+        return ordered(new Intent(PKG + ".ORDER").setPackage(pkg), permission, code, data);
+    }
+
+    private String[] ordered(Intent intent, String permission, int code, String data)
+            throws InterruptedException {
         final CountDownLatch done = new CountDownLatch(1);
         final String[] got = new String[2];
-        sendOrderedBroadcast(new Intent(PKG + ".ORDER").setPackage(pkg), permission,
+        sendOrderedBroadcast(intent, permission,
                 new android.content.BroadcastReceiver() {
                     @Override public void onReceive(Context c, Intent i) {
                         got[0] = String.valueOf(getResultCode());
@@ -560,6 +577,50 @@ public class Main extends Activity {
                     }
                 }, null, code, data, null);
         return done.await(15, TimeUnit.SECONDS) ? got : null;
+    }
+
+    /**
+     * The broadcast check's receivers registered at run time, in the server app (see
+     * broadcastChecks): for ORDER, one exported at priority 10 ("r"), one at 1 with a
+     * permission the client asks for, on a Handler thread of its own ("q" there, "Q"
+     * elsewhere), and two that must not run: one not exported at 30 and one with a
+     * permission the client does not ask for at 4 ("x"); and one exported for BOOT_COMPLETED
+     * ("x"), which another app may not send.
+     */
+    private void registerReceivers() {
+        android.content.IntentFilter at10 = new android.content.IntentFilter(PKG + ".ORDER");
+        at10.setPriority(10);
+        registerReceiver(new Append("r"), at10, RECEIVER_EXPORTED);
+        android.content.IntentFilter at30 = new android.content.IntentFilter(PKG + ".ORDER");
+        at30.setPriority(30);
+        registerReceiver(new Append("x"), at30, RECEIVER_NOT_EXPORTED);
+        android.content.IntentFilter at4 = new android.content.IntentFilter(PKG + ".ORDER");
+        at4.setPriority(4);
+        registerReceiver(new Append("x"), at4, PKG + ".NOT_ASKED", null, RECEIVER_EXPORTED);
+        registerReceiver(new Append("x"),
+                new android.content.IntentFilter(Intent.ACTION_BOOT_COMPLETED), RECEIVER_EXPORTED);
+        final android.os.HandlerThread ht = new android.os.HandlerThread("blink-receiver");
+        ht.start();
+        android.content.IntentFilter at1 = new android.content.IntentFilter(PKG + ".ORDER");
+        at1.setPriority(1);
+        registerReceiver(new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                setResultData(getResultData()
+                        + (android.os.Looper.myLooper() == ht.getLooper() ? "q" : "Q"));
+            }
+        }, at1, PKG + ".ASKED", new android.os.Handler(ht.getLooper()), RECEIVER_EXPORTED);
+    }
+
+    static final class Append extends android.content.BroadcastReceiver {
+        private final String s;
+
+        Append(String s) {
+            this.s = s;
+        }
+
+        @Override public void onReceive(Context c, Intent i) {
+            setResultData(getResultData() + s);
+        }
     }
 
     // The broadcast check's receivers, in the server app (see broadcastChecks).

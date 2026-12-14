@@ -136,6 +136,11 @@ final class ManifestReceivers {
 
     /** The classes of the receivers here that take {@code intent}, highest priority first. */
     static List<String> receiversFor(Intent intent) {
+        return receiversFor(intent, new ArrayList<Integer>());
+    }
+
+    /** As receiversFor, with each one's priority put in {@code priorities}, in the same order. */
+    static List<String> receiversFor(Intent intent, List<Integer> priorities) {
         final List<String> out = new ArrayList<>();
         final Context c = HostBootstrap.sAppContext;
         if (c == null || intent == null) return out;
@@ -152,7 +157,7 @@ final class ManifestReceivers {
         } else if (!pkg.equals(cn.getPackageName())) {
             return out;
         }
-        final List<Integer> priorities = new ArrayList<>();
+        priorities.clear();
         for (Declared d : declared()) {
             if (!enabled(d.name) || HostBootstrap.otherProcess(d.name, pkg) != null) continue;
             int best = Integer.MIN_VALUE;
