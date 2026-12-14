@@ -100,6 +100,10 @@ public final class BinderLink {
     // A broadcast another process of the same app sent (HostBootstrap.serveBroadcast):
     // intent -> nothing.
     static final int ROOT_BROADCAST = 10;
+    // A broadcast another app sent to this one (AppBroadcasts.serve): intent, int ordered,
+    // string permission, int code, string data, bundle extras -> int receivers, then for an
+    // ordered one the result: int code, string data, bundle extras.
+    static final int ROOT_APP_BROADCAST = 11;
 
     private static final int MAX_FDS_IN = 65;
 
@@ -1144,6 +1148,10 @@ public final class BinderLink {
         }
         if (code == ROOT_BROADCAST) {
             HostBootstrap.serveBroadcast(this, data);
+            return OK;
+        }
+        if (code == ROOT_APP_BROADCAST) {
+            AppBroadcasts.serve(this, data, reply);
             return OK;
         }
         if (code == ROOT_GET_PROVIDER) {
