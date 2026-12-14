@@ -259,7 +259,11 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                 attrs.append(a("process", ("str", extra["process"])))
             body += start_elem(pool, tag, attrs)
             if actions:
-                body += start_elem(pool, "intent-filter", [])
+                # "priority": the intent filter's android:priority (receivers run highest
+                # first for an ordered broadcast).
+                body += start_elem(pool, "intent-filter",
+                                   [a("priority", ("int", extra["priority"]))]
+                                   if "priority" in extra else [])
                 for action in actions:
                     body += start_elem(pool, "action", [a("name", ("str", action))])
                     body += end_elem(pool, "action")

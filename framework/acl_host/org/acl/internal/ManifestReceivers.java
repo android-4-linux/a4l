@@ -234,8 +234,20 @@ final class ManifestReceivers {
     }
 
     private static void receive(String name, Intent intent) {
+        // Not ordered: goAsync's finish has nothing to answer.
+        run(name, intent, new BroadcastReceiver.PendingResult(0, null, null,
+                BroadcastReceiver.PendingResult.TYPE_UNREGISTERED, false, false, null, 0,
+                intent.getFlags()));
+    }
+
+    /**
+     * Makes receiver {@code name} and runs its onReceive here with {@code pr}. Whether the
+     * receiver took the result with goAsync (it then finishes it itself), or null when it
+     * could not be made.
+     */
+    static Boolean run(String name, Intent intent, BroadcastReceiver.PendingResult pr) {
         final Context base = HostBootstrap.sAppContext;
-        if (base == null) return;
+        if (base == null) return null;
         final Context ctx = HostBootstrap.sApplication != null ? HostBootstrap.sApplication : base;
         final Intent sent = new Intent(intent);
         sent.setExtrasClassLoader(base.getClassLoader());
@@ -248,16 +260,15 @@ final class ManifestReceivers {
                             .newInstance();
         } catch (Throwable t) {
             android.util.Log.e(TAG, "cannot make receiver " + name, t);
-            return;
+            return null;
         }
-        // Not ordered: goAsync's finish has nothing to answer.
-        r.setPendingResult(new BroadcastReceiver.PendingResult(0, null, null,
-                BroadcastReceiver.PendingResult.TYPE_UNREGISTERED, false, false, null, 0,
-                sent.getFlags()));
+        r.setPendingResult(pr);
         try {
             r.onReceive(ctx, sent);
         } catch (Throwable t) {
             android.util.Log.e(TAG, name + ".onReceive threw", t);
         }
+        // goAsync hands the result to the receiver and clears it here.
+        return r.getPendingResult() == null;
     }
 }

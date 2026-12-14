@@ -823,7 +823,7 @@ final class AppServices {
      * for (ADR-0003) and does not tell protection levels apart, so a signature permission is
      * granted the same way. Which of these to hold back is for later.
      */
-    private static boolean requests(BinderLink link, String permission) {
+    static boolean requests(BinderLink link, String permission) {
         android.os.Parcel d = android.os.Parcel.obtain();
         android.os.Parcel r = android.os.Parcel.obtain();
         try {

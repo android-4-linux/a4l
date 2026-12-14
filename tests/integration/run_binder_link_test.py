@@ -40,7 +40,7 @@ CHECKS = ("lookup", "descriptor", "echo", "nested", "identity", "fd", "back", "o
 APP_UID = {"server": "10001", "client": "10002"}
 # Only where the two are separate packages: the client binds the server app's Services, and
 # those of a third app, which the broker starts.
-BROKER_CHECKS = ("bind", "start", "unbound", "started", "package")
+BROKER_CHECKS = ("bind", "start", "broadcast", "unbound", "started", "package")
 # How long the third app runs with no link before it ends (ACL_BACKGROUND_IDLE_MS).
 IDLE_MS = "2000"
 PKG = "com.acl.blink"
@@ -50,6 +50,18 @@ SERVICES = [
     (PKG + ".Main$Closed", [], {"exported": False}),
     (PKG + ".Main$Guarded", [], {"exported": True, "permission": PKG + ".ASKED"}),
     (PKG + ".Main$Locked", [], {"exported": True, "permission": PKG + ".NOT_ASKED"}),
+]
+# The broadcast check's receivers: (class, actions, attributes).
+RECEIVERS = [
+    (PKG + ".Main$First", [PKG + ".ORDER"], {"exported": True, "priority": 10}),
+    (PKG + ".Main$Second", [PKG + ".ORDER"], {"exported": True, "priority": 0}),
+    (PKG + ".Main$Guard", [PKG + ".ORDER"],
+     {"exported": True, "permission": PKG + ".ASKED", "priority": 3}),
+    (PKG + ".Main$Lock", [PKG + ".ORDER"],
+     {"exported": True, "permission": PKG + ".NOT_ASKED", "priority": 5}),
+    (PKG + ".Main$Shut", [PKG + ".ORDER"], {"exported": False, "priority": 20}),
+    (PKG + ".Main$Ping", [PKG + ".PING"], {"exported": True}),
+    (PKG + ".Main$Pong", [PKG + ".PONG"], {"exported": True}),
 ]
 
 
@@ -105,7 +117,8 @@ def main() -> int:
             pkg = PKG + "." + role if use_broker else PKG
             with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
                 fh.write(build_axml(utf8=True, package=pkg, launcher=PKG + ".Main",
-                                    permissions=[PKG + ".ASKED"], services=SERVICES))
+                                    permissions=[PKG + ".ASKED"], services=SERVICES,
+                                    receivers=RECEIVERS))
             unaligned = os.path.join(work, role + "-u.apk")
             apks[role] = os.path.join(work, role + ".apk")
             run(["zip", "-X", "-0", "-q", unaligned, "AndroidManifest.xml", "classes.dex"],

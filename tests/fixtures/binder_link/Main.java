@@ -45,6 +45,7 @@ package com.acl.blink;
 import android.app.Activity;
 import android.app.Service;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
@@ -69,6 +70,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 public class Main extends Activity {
+    static final String PKG = "com.acl.blink";
+
     static final String NAME = "com.acl.blink.echo";
     static final String DESCRIPTOR = "com.acl.blink.IEcho";
     static final int ECHO = 1, CALLBACK = 2, FD = 3, ONEWAY = 4, ORDER = 5, BACK = 6,
@@ -425,6 +428,7 @@ public class Main extends Activity {
         final CountDownLatch disconnected = new CountDownLatch(1);
         if (serverPkg != null) report("bind", bindChecks(serverPkg, disconnected));
         if (serverPkg != null) report("start", startChecks(serverPkg));
+        if (serverPkg != null) report("broadcast", broadcastChecks(serverPkg));
         if (serverPkg != null) report("package", packageChecks(serverPkg, serverUid));
         // started: an app that is not running, which the broker starts to bind it
         if (serverPkg != null) {
@@ -517,6 +521,101 @@ public class Main extends Activity {
             return "Missing: bindService returned true";
         unbindService(open);
         return null;  // guarded stays bound, for the unbound check
+    }
+
+    /**
+     * Null when broadcasts to the server app reach the receivers its manifest declares as
+     * Android delivers them. An ordered ORDER, code 1 and data "", runs First (priority 10,
+     * goAsync: +1, "a"), Guard (3, a permission the client asks for: "g") and Second (0: x10,
+     * "b"), and not Shut (20, not exported) or Lock (5, a permission the client does not ask
+     * for); the client's final receiver gets 20 and "agb". The same sent with a permission
+     * the server does not ask for reaches none, and the final receiver gets what was sent.
+     * A plain PING makes the server send a plain PONG back, which the client's receiver gets.
+     */
+    private String broadcastChecks(String pkg) throws Exception {
+        final String[] got = ordered(pkg, null, 1, "");
+        if (got == null) return "ordered: no result in 15 s";
+        if (!"20 agb".equals(got[0] + " " + got[1]))
+            return "ordered: code " + got[0] + " data " + got[1];
+        final String[] none = ordered(pkg, PKG + ".NOT_ASKED", 1, "init");
+        if (none == null) return "permission: no result in 15 s";
+        if (!"1 init".equals(none[0] + " " + none[1]))
+            return "permission: code " + none[0] + " data " + none[1];
+        sendBroadcast(new Intent(PKG + ".PING").setPackage(pkg)
+                .putExtra("reply", getPackageName()));
+        if (!Pong.got.await(15, TimeUnit.SECONDS)) return "plain: no PONG back in 15 s";
+        return null;
+    }
+
+    private String[] ordered(String pkg, String permission, int code, String data)
+            throws InterruptedException {
+        final CountDownLatch done = new CountDownLatch(1);
+        final String[] got = new String[2];
+        sendOrderedBroadcast(new Intent(PKG + ".ORDER").setPackage(pkg), permission,
+                new android.content.BroadcastReceiver() {
+                    @Override public void onReceive(Context c, Intent i) {
+                        got[0] = String.valueOf(getResultCode());
+                        got[1] = getResultData();
+                        done.countDown();
+                    }
+                }, null, code, data, null);
+        return done.await(15, TimeUnit.SECONDS) ? got : null;
+    }
+
+    // The broadcast check's receivers, in the server app (see broadcastChecks).
+    public static class First extends android.content.BroadcastReceiver {
+        @Override public void onReceive(Context c, Intent i) {
+            final PendingResult pr = goAsync();
+            new Thread(() -> {
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                pr.setResultCode(pr.getResultCode() + 1);
+                pr.setResultData(pr.getResultData() + "a");
+                pr.finish();
+            }).start();
+        }
+    }
+
+    public static class Second extends android.content.BroadcastReceiver {
+        @Override public void onReceive(Context c, Intent i) {
+            setResultCode(getResultCode() * 10);
+            setResultData(getResultData() + "b");
+        }
+    }
+
+    public static class Guard extends android.content.BroadcastReceiver {
+        @Override public void onReceive(Context c, Intent i) {
+            setResultData(getResultData() + "g");
+        }
+    }
+
+    public static class Lock extends android.content.BroadcastReceiver {
+        @Override public void onReceive(Context c, Intent i) {
+            setResultData(getResultData() + "l");
+        }
+    }
+
+    public static class Shut extends android.content.BroadcastReceiver {
+        @Override public void onReceive(Context c, Intent i) {
+            setResultData(getResultData() + "x");
+        }
+    }
+
+    public static class Ping extends android.content.BroadcastReceiver {
+        @Override public void onReceive(Context c, Intent i) {
+            c.sendBroadcast(new Intent(PKG + ".PONG").setPackage(i.getStringExtra("reply")));
+        }
+    }
+
+    public static class Pong extends android.content.BroadcastReceiver {
+        static final CountDownLatch got = new CountDownLatch(1);
+
+        @Override public void onReceive(Context c, Intent i) {
+            got.countDown();
+        }
     }
 
     /**
