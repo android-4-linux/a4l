@@ -18,7 +18,9 @@
         <provider
             android:name=".Main$Files"
             android:authorities="@string/authority"
-            android:exported="false" />
+            android:exported="false">
+            <meta-data android:name="com.acl.PATHS" android:resource="@xml/paths" />
+        </provider>
         <!-- A documents provider, which starts only when the manifest protects it with
              MANAGE_DOCUMENTS. -->
         <provider

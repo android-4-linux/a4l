@@ -4,8 +4,10 @@
 // A content provider whose android:authorities is a string resource. The Activity asks the
 // ContentResolver for the type of a URI under the authority the string holds, which reaches
 // the provider only if it was installed under that name and not under the reference to it.
-// It then lists the roots of a documents provider, which starts only if the manifest's
-// android:permission reached it, and asks the Files app to open that provider, as an app
+// While it is attached the provider finds itself by that authority and reads the XML its
+// <meta-data> names, as a FileProvider does.
+// The Activity then lists the roots of a documents provider, which starts only if the
+// manifest's android:permission reached it, and asks the Files app to open that provider, as an app
 // whose files are kept behind one does from its launcher. a4l's own Files screen lists the
 // root's folder, and the provider ends the run once it has been asked for it.
 package com.acl.authres;
@@ -13,6 +15,10 @@ package com.acl.authres;
 import android.app.Activity;
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
+import android.content.res.XmlResourceParser;
 import android.database.Cursor;
 import android.net.Uri;
 import android.database.MatrixCursor;
@@ -28,6 +34,41 @@ import android.util.Log;
 
 public class Main extends Activity {
     public static class Files extends ContentProvider {
+        static String paths = "not attached";
+
+        // As a FileProvider does: it looks itself up by its authority, before it is
+        // installed, and reads the paths file its <meta-data> names.
+        @Override public void attachInfo(Context context, ProviderInfo info) {
+            super.attachInfo(context, info);
+            try {
+                final PackageManager pm = context.getPackageManager();
+                final ProviderInfo self = pm.resolveContentProvider(info.authority,
+                        PackageManager.GET_META_DATA);
+                if (self == null) {
+                    paths = "not found";
+                    return;
+                }
+                try (XmlResourceParser xml = self.loadXmlMetaData(pm, "com.acl.PATHS")) {
+                    paths = xml == null ? "no xml" : "empty";
+                    while (xml != null && xml.next() != XmlResourceParser.END_DOCUMENT) {
+                        if (xml.getEventType() == XmlResourceParser.START_TAG
+                                && "cache-path".equals(xml.getName())) {
+                            paths = self.name.replaceFirst(".*\\$", "") + " exported="
+                                    + self.exported + " " + xml.getAttributeValue(null, "name");
+                        }
+                    }
+                }
+                if (pm.resolveContentProvider("com.acl.authres.docs", 0) == null) {
+                    paths += ", docs not found";
+                }
+                if (pm.resolveContentProvider("com.acl.authres.none", 0) != null) {
+                    paths += ", an undeclared one found";
+                }
+            } catch (Exception e) {
+                paths = e.toString();
+            }
+        }
+
         @Override public boolean onCreate() { return true; }
         @Override public String getType(Uri uri) { return "text/x-fixture"; }
         @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) {
@@ -91,6 +132,7 @@ public class Main extends Activity {
         final boolean filesApp = getPackageManager().resolveActivity(files, 0) != null;
         Log.i("acl", "AUTHORITY: " + authority + " type=" + type + " documents root=" + root
                 + " files app=" + filesApp + " title=" + getTitle());
+        Log.i("acl", "PATHS: " + Files.paths);
         if (!"text/x-fixture".equals(type) || !"fixture".equals(root) || !filesApp
                 || !"Fixture title".equals(String.valueOf(getTitle()))) {
             System.exit(1);

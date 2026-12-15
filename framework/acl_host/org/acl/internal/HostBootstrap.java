@@ -3040,6 +3040,10 @@ public final class HostBootstrap {
     // The manifest's components are in sDeclared: one that is not there is not in the app.
     static volatile boolean sManifestRead;
 
+    // Authority -> the provider the app's manifest declares for it, in any of its processes.
+    static final java.util.Map<String, android.content.pm.ProviderInfo> sProviderInfo =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     // Installed providers keyed by each declared authority — AppContentResolver.acquireProvider
     // resolves content:// lookups here so query/insert/openFile reach the live provider instead of
     // the no-op stub. Populated by installContentProviders after a successful attachInfo/onCreate.
@@ -4164,6 +4168,21 @@ public final class HostBootstrap {
                     + sVersionCode + " / " + sVersionName);
             return sPerms;
         }
+        /**
+         * The app's provider for an authority, whichever of its processes it runs in, as its
+         * manifest declares it; null for one it does not declare. FileProvider reads its
+         * paths from the metaData.
+         */
+        @Override public android.content.pm.ProviderInfo resolveContentProvider(
+                String authority, int flags) {
+            final android.content.pm.ProviderInfo pi =
+                    authority == null ? null : sProviderInfo.get(authority);
+            return pi == null ? null : new android.content.pm.ProviderInfo(pi);
+        }
+        @Override public android.content.pm.ProviderInfo resolveContentProviderAsUser(
+                String authority, int flags, int userId) {
+            return resolveContentProvider(authority, flags);
+        }
         // A non-null ProviderInfo carrying the provider's <meta-data> (installContentProviders parsed
         // it). androidx.startup calls this on its own InitializationProvider to discover Initializers;
         // a null return (StubPackageManager default) would NPE it before any app code runs.
@@ -4343,6 +4362,18 @@ public final class HostBootstrap {
                 android.content.pm.ApplicationInfo app)
                 throws android.content.pm.PackageManager.NameNotFoundException {
             return getResourcesForApplication(app == null ? null : app.packageName);
+        }
+        /** An XML resource of a package here; null, as on Android, where it has none such. */
+        @Override public android.content.res.XmlResourceParser getXml(String p, int resid,
+                android.content.pm.ApplicationInfo app) {
+            try {
+                return getResourcesForApplication(p).getXml(resid);
+            } catch (android.content.pm.PackageManager.NameNotFoundException
+                    | Resources.NotFoundException e) {
+                android.util.Log.w("acl", "no XML resource 0x" + Integer.toHexString(resid)
+                        + " in " + p);
+                return null;
+            }
         }
         @Override public Resources getResourcesForApplicationAsUser(String p, int userId)
                 throws android.content.pm.PackageManager.NameNotFoundException {
@@ -4949,6 +4980,28 @@ public final class HostBootstrap {
         // ActivityThread does, and a multiprocess one; so does the main run where the
         // processes run apart. Otherwise the main run makes them all, as before.
         final boolean named = !here.equals(pkg) || splitProcesses();
+        // All are known to resolveContentProvider before the first is made: a FileProvider may
+        // look itself up in attachInfo, and any onCreate may look up another provider.
+        final java.util.Map<String[], android.content.pm.ProviderInfo> infos =
+                new java.util.IdentityHashMap<>();
+        for (String[] p : providers) {
+            final android.content.pm.ProviderInfo info = new android.content.pm.ProviderInfo();
+            info.name = p[0];
+            info.authority = p[1];
+            info.packageName = pkg;
+            info.processName = processOf(p[0], pkg);
+            info.applicationInfo = base.getApplicationInfo();
+            info.metaData = sProviderMeta.get(p[0]);
+            info.exported = Boolean.parseBoolean(p[2]);
+            info.grantUriPermissions = Boolean.parseBoolean(p[3]);
+            info.readPermission = p[4];
+            info.writePermission = p[5];
+            infos.put(p, info);
+            if (p[1] == null) continue;
+            for (String a : p[1].split(";")) {
+                if (!a.isEmpty()) sProviderInfo.putIfAbsent(a, info);
+            }
+        }
         for (String[] p : providers) {
             String cls = p[0], auth = p[1];
             final String where = processOf(cls, pkg);
@@ -4968,17 +5021,7 @@ public final class HostBootstrap {
                         ? f.instantiateProvider(base.getClassLoader(), cls)
                         : (android.content.ContentProvider) Class.forName(cls, false,
                                 base.getClassLoader()).getConstructor().newInstance();
-                android.content.pm.ProviderInfo info = new android.content.pm.ProviderInfo();
-                info.name = cls;
-                info.authority = auth;
-                info.packageName = pkg;
-                info.applicationInfo = base.getApplicationInfo();
-                info.metaData = sProviderMeta.get(cls);
-                info.exported = Boolean.parseBoolean(p[2]);
-                info.grantUriPermissions = Boolean.parseBoolean(p[3]);
-                info.readPermission = p[4];
-                info.writePermission = p[5];
-                cp.attachInfo(base, info);  // → ContentProvider.onCreate()
+                cp.attachInfo(base, infos.get(p));  // → ContentProvider.onCreate()
                 // android:authorities is a ';'-separated list; register each so the resolver routes.
                 if (auth != null) {
                     for (String a : auth.split(";")) {
