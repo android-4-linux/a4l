@@ -11,6 +11,9 @@
 # the fixture with --present (the GL present path a GLSurfaceView filling the window takes),
 # and checks the version, the frames, and a screenshot that is green.
 #
+# The library links libnativewindow.so, as Google Maps' does, and drives a Java SurfaceTexture on
+# the GL thread through ASurfaceTexture_* (gl_native.c).
+#
 # --plane: the same with ACL_SURFACEVIEW=plane, which keeps the app on the View-tree present
 # with its GL on the plane under the views. The GL present draws no view over the picture, so
 # a game's text field over it (Zwift's) was not seen; here the banner must show, red over the
@@ -108,11 +111,20 @@ def main() -> int:
         gles = os.path.join(stage, "bionic", "libGLESv2.so")
         if not os.path.isfile(gles):
             return skip("staged libGLESv2.so absent")
+        # The fixture links libnativewindow.so, as an NDK library that uses windows does.
+        window = os.path.join(stage, "bionic", "libnativewindow.so")
+        android = os.path.join(stage, "bionic", "libandroid.so")
+        vulkan = os.path.join(stage, "bionic", "libvulkan.so")
+        for lib in (window, vulkan):
+            if not os.path.isfile(lib):
+                sys.stderr.write(f"FAIL: no {os.path.basename(lib)} in the staged runtime\n")
+                return 1
         so = os.path.join(work, "libglnative.so")
         run([clang, "--target=x86_64-linux-android31", "-fPIC", "-shared", "-nostdlib",
              "-fno-emulated-tls", "-O1", "-Wl,-soname,libglnative.so", "-I", inc_jni,
              "-o", so, crtbegin, os.path.join(fixtures, "gl_surface_native/gl_native.c"),
-             crtend, libc, libdl, gles, "-fuse-ld=lld"])
+             crtend, libc, libdl, gles, window, android, vulkan,
+             "-fuse-ld=lld"])
 
         cls, appdir, dexdir = (os.path.join(work, d) for d in ("cls", "app", "dex"))
         for d in (cls, os.path.join(appdir, "lib/x86_64"), dexdir):
@@ -176,6 +188,14 @@ def main() -> int:
             sys.stderr.write(f"FAIL: the app runs without allow_glsl_relaxed_es=true\n"
                              f"{out[-4000:]}\n")
             return 1
+        if "GLNATIVE: fonts and Vulkan result=0" not in out:
+            sys.stderr.write("FAIL: the NDK's system fonts, or a libvulkan.so with no driver\n"
+                             f"{out[-4000:]}\n")
+            return 1
+        if not egl14 and "GLNATIVE: ASurfaceTexture result=0" not in out:
+            sys.stderr.write("FAIL: native code could not drive a SurfaceTexture\n"
+                             f"{out[-4000:]}\n")
+            return 1
         if egl14 and "GLNATIVE: a second window on a SurfaceTexture made=true" not in out:
             sys.stderr.write("FAIL: no window was made on a Surface that is a SurfaceTexture's\n"
                              f"{out[-4000:]}\n")
@@ -187,6 +207,11 @@ def main() -> int:
         if egl14 and ("a second window for the SurfaceView" in out
                       or "eglSwapBuffers failed" in out):
             sys.stderr.write("FAIL: the second window took the view's window\n"
+                             f"{out[-4000:]}\n")
+            return 1
+        if ("GLNATIVE: current EGL10=true EGL14=true bad=true error=true then=true"
+                not in out):
+            sys.stderr.write("FAIL: Java's EGL does not see the context native GL draws with\n"
                              f"{out[-4000:]}\n")
             return 1
         if "GLNATIVE: 60 frames" not in out:

@@ -61,6 +61,9 @@ int bind_class_natives(BionicRuntime& rt,
 // `loader` (ClassLoader.loadClass, no init), and binds its natives against
 // `handle`. This is what libGDX-style libs need: one .so loaded from a central
 // class, but natives declared across many (Gdx2DPixmap, BufferUtils, …).
+// The app's own libraries it depends on are walked too, each once in the
+// process: Google Maps loads a small library whose natives are all in one it
+// links, and ART finds them there.
 // Returns total methods bound (0 if none / the ELF has no by-name natives /
 // loader is null).
 int bind_lib_natives(BionicRuntime& rt,

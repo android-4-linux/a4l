@@ -11,6 +11,7 @@
 package com.acl.glnative;
 
 import android.app.Activity;
+import android.opengl.EGL14;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
 import android.util.Log;
@@ -19,6 +20,7 @@ import android.view.View;
 import android.view.Window;
 import android.widget.FrameLayout;
 
+import javax.microedition.khronos.egl.EGL10;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
@@ -28,6 +30,12 @@ public class Main extends Activity {
     static native String nativeVersion();
 
     static native void nativeDraw();
+
+    // 0, or the step that failed (gl_native.c).
+    static native int nativeSurfaceTexture(android.graphics.SurfaceTexture st, float[] matrix);
+
+    // 0, or the check that failed (gl_native.c).
+    static native int nativeLinked();
 
     private int frames;
 
@@ -39,6 +47,7 @@ public class Main extends Activity {
         Log.i(TAG, "GLNATIVE: allow_glsl_relaxed_es=" + System.getenv("allow_glsl_relaxed_es"));
         // Loaded before the GL thread starts, as Zwift's library is.
         System.loadLibrary("glnative");
+        Log.i(TAG, "GLNATIVE: fonts and Vulkan result=" + nativeLinked());
         final FrameLayout root = new FrameLayout(this);
         if (System.getenv("ACL_TEST_EGL14") != null) {
             root.addView(egl14View(), new FrameLayout.LayoutParams(-1, -1));
@@ -53,6 +62,12 @@ public class Main extends Activity {
         view.setRenderer(new GLSurfaceView.Renderer() {
             public void onSurfaceCreated(GL10 gl, EGLConfig c) {
                 Log.i(TAG, "GLNATIVE: version " + nativeVersion());
+                final android.graphics.SurfaceTexture st =
+                        new android.graphics.SurfaceTexture(false);
+                final float[] matrix = new float[16];
+                st.getTransformMatrix(matrix);
+                Log.i(TAG, "GLNATIVE: ASurfaceTexture result=" + nativeSurfaceTexture(st, matrix));
+                st.release();
             }
 
             public void onSurfaceChanged(GL10 gl, int w, int h) {
@@ -60,7 +75,10 @@ public class Main extends Activity {
 
             public void onDrawFrame(GL10 gl) {
                 nativeDraw();
-                if (++frames == 60) Log.i(TAG, "GLNATIVE: 60 frames");
+                if (++frames == 60) {
+                    currentSeen();
+                    Log.i(TAG, "GLNATIVE: 60 frames");
+                }
             }
         });
         root.addView(view, new FrameLayout.LayoutParams(-1, -1));
@@ -163,7 +181,32 @@ public class Main extends Activity {
                 Log.i(TAG, "GLNATIVE: on the second window native GL="
                         + (v != null && v.startsWith("OpenGL ES")) + " swap=" + swapped);
             }
-            if (i == 60) Log.i(TAG, "GLNATIVE: 60 frames");
+            if (i == 60) {
+                currentSeen();
+                Log.i(TAG, "GLNATIVE: 60 frames");
+            }
         }
+    }
+
+    // What is current, as Java's EGL10 and EGL14 have it, on a thread that draws in native
+    // code, and an error from the last call but none after it was read.
+    private static void currentSeen() {
+        EGL10 egl = (EGL10)
+                javax.microedition.khronos.egl.EGLContext.getEGL();
+        boolean ten = !EGL10.EGL_NO_CONTEXT.equals(egl.eglGetCurrentContext())
+                && !EGL10.EGL_NO_SURFACE.equals(egl.eglGetCurrentSurface(EGL10.EGL_DRAW))
+                && !EGL10.EGL_NO_DISPLAY.equals(egl.eglGetCurrentDisplay());
+        boolean fourteen = !EGL14.EGL_NO_CONTEXT.equals(EGL14.eglGetCurrentContext())
+                && !EGL14.EGL_NO_SURFACE.equals(EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW))
+                && !EGL14.EGL_NO_DISPLAY.equals(EGL14.eglGetCurrentDisplay());
+        EGL14.eglGetError();
+        // A surface and no context: EGL_BAD_MATCH, and the current one stays.
+        boolean made = EGL14.eglMakeCurrent(EGL14.eglGetCurrentDisplay(),
+                EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW),
+                EGL14.eglGetCurrentSurface(EGL14.EGL_READ), EGL14.EGL_NO_CONTEXT);
+        int error = EGL14.eglGetError();
+        Log.i(TAG, "GLNATIVE: current EGL10=" + ten + " EGL14=" + fourteen + " bad=" + !made
+                + " error=" + (error != EGL14.EGL_SUCCESS)
+                + " then=" + (EGL14.eglGetError() == EGL14.EGL_SUCCESS));
     }
 }

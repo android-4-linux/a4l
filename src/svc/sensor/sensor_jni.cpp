@@ -12,6 +12,7 @@
 #include <cstddef>
 
 #include "log/log.h"
+#include "svc/jni_thread.h"
 #include "svc/sensor/sensor.h"
 
 namespace acl::svc::sensor {
@@ -81,17 +82,13 @@ void nDisable(JNIEnv*, jclass, jint handle) {
 }
 
 // Hub listener (runs on the hub's poll thread): push one sample up to Java. The
-// poll thread attaches to the JVM as a daemon once (it lives for the process),
-// then stays attached.
+// poll thread stays attached to the JVM until it ends.
 void deliver(const SensorSample& s) {
   if (g_vm == nullptr || g_cls == nullptr || g_on_event == nullptr)
     return;
-  JNIEnv* env = nullptr;
-  if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-    if (g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env),
-                                          nullptr) != JNI_OK)
-      return;
-  }
+  JNIEnv* env = thread_env(g_vm);
+  if (env == nullptr)
+    return;
   const int n = s.value_count > 0 ? s.value_count : 0;
   jfloatArray vals = env->NewFloatArray(n);
   if (vals == nullptr) {

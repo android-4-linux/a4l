@@ -410,7 +410,7 @@ jstring _eglQueryString(JNIEnv* e, jobject, jobject display, jint name) {
   return e->NewStringUTF(s != nullptr ? s : "");
 }
 jint _eglGetError(JNIEnv*, jobject) {
-  return static_cast<jint>(eglGetError());
+  return static_cast<jint>(egl_app_get_error());
 }
 jboolean _eglReleaseThread(JNIEnv*, jobject) {
   return to_jbool(eglReleaseThread());
@@ -428,13 +428,13 @@ jboolean _eglCopyBuffers(JNIEnv* e, jobject, jobject, jobject, jobject) {
   return JNI_FALSE;
 }
 jlong _eglGetCurrentContext(JNIEnv*, jobject) {
-  return reinterpret_cast<jlong>(eglGetCurrentContext());
+  return reinterpret_cast<jlong>(egl_app_current_context());
 }
 jlong _eglGetCurrentDisplay(JNIEnv*, jobject) {
-  return reinterpret_cast<jlong>(eglGetCurrentDisplay());
+  return reinterpret_cast<jlong>(egl_app_current_display());
 }
 jlong _eglGetCurrentSurface(JNIEnv*, jobject, jint readdraw) {
-  return reinterpret_cast<jlong>(eglGetCurrentSurface(readdraw));
+  return reinterpret_cast<jlong>(egl_app_current_surface(readdraw));
 }
 jint _getInitCount(JNIEnv*, jclass, jobject) {
   return 1;
@@ -747,6 +747,49 @@ EGLBoolean egl_app_swap_buffers(EGLDisplay display, EGLSurface s) {
   }
   // Mesa's Wayland WSI attaches/commits/throttles a4l's wl_surface here.
   return eglSwapBuffers(display, s);
+}
+
+// Each asks on the thread's own thread pointer first, which is where a context
+// on a display a4l does not own is bound, and where most errors are set.
+EGLContext egl_app_current_context() {
+  EGLContext ctx = eglGetCurrentContext();
+  if (ctx == EGL_NO_CONTEXT && acl_gl_donor_route_get() != 0)
+    acl_gl_run_on_donor(
+        +[](void* p) { *static_cast<EGLContext*>(p) = eglGetCurrentContext(); },
+        &ctx);
+  return ctx;
+}
+
+EGLSurface egl_app_current_surface(EGLint which) {
+  struct Args {
+    EGLint which;
+    EGLSurface surface;
+  } a{which, eglGetCurrentSurface(which)};
+  if (a.surface == EGL_NO_SURFACE && acl_gl_donor_route_get() != 0)
+    acl_gl_run_on_donor(
+        +[](void* p) {
+          auto* a = static_cast<Args*>(p);
+          a->surface = eglGetCurrentSurface(a->which);
+        },
+        &a);
+  return a.surface;
+}
+
+EGLDisplay egl_app_current_display() {
+  EGLDisplay dpy = eglGetCurrentDisplay();
+  if (dpy == EGL_NO_DISPLAY && acl_gl_donor_route_get() != 0)
+    acl_gl_run_on_donor(
+        +[](void* p) { *static_cast<EGLDisplay*>(p) = eglGetCurrentDisplay(); },
+        &dpy);
+  return dpy;
+}
+
+EGLint egl_app_get_error() {
+  EGLint error = eglGetError();
+  if (error == EGL_SUCCESS && acl_gl_donor_route_get() != 0)
+    acl_gl_run_on_donor(
+        +[](void* p) { *static_cast<EGLint*>(p) = eglGetError(); }, &error);
+  return error;
 }
 
 // GLSurfaceView makes its context current before onSurfaceCreated, and an app

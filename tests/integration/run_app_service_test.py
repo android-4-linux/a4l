@@ -73,6 +73,7 @@ CHECKS = [
     "SERVICE: accounts stored=true token dropped=true removed=true",
     "SERVICE: absent property not found=true legacy storage=",
     "SERVICE: store queries libraries=true modules=0 absent=true staged=0 metric=true",
+    "SERVICE: power and fonts location mode=0 font=null fast=true",
     "SERVICE: package uid consistent=true",
     "SERVICE: image file decoded=true junk refused=true",
     "SERVICE: base context chain ends=true",

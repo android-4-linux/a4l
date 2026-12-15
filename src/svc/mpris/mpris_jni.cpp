@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "log/log.h"
+#include "svc/jni_thread.h"
 #include "svc/mpris/mpris_backend.h"
 
 namespace acl::mpris {
@@ -133,9 +134,8 @@ void JNICALL n_clear(JNIEnv*, jclass) {
 void dispatch_command(const MprisCommand& c) {
   if (g_vm == nullptr || g_bridge == nullptr || g_on_command == nullptr)
     return;
-  JNIEnv* env = nullptr;
-  if (g_vm->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr) !=
-      JNI_OK)
+  JNIEnv* env = svc::thread_env(g_vm);
+  if (env == nullptr)
     return;
   env->CallStaticVoidMethod(g_bridge, g_on_command, static_cast<jint>(c.kind),
                             static_cast<jlong>(c.arg));

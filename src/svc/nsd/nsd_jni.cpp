@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "log/log.h"
+#include "svc/jni_thread.h"
 #include "svc/nsd/nsd_backend.h"
 
 namespace acl::nsd {
@@ -32,18 +33,9 @@ std::unique_ptr<INsdBackend>& backend() {
   return b;
 }
 
-// The Avahi event-loop thread attaches to the JVM once (it lives for the
-// process).
+// The Avahi event-loop thread's.
 JNIEnv* event_env() {
-  if (g_vm == nullptr)
-    return nullptr;
-  JNIEnv* env = nullptr;
-  if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-    if (g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env),
-                                          nullptr) != JNI_OK)
-      return nullptr;
-  }
-  return env;
+  return svc::thread_env(g_vm);
 }
 
 std::string to_utf8(JNIEnv* env, jstring s) {

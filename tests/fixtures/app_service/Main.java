@@ -61,9 +61,13 @@ public class Main extends Activity {
 
     public static class App extends android.app.Application {
         static final StringBuilder calls = new StringBuilder();
+        // The process name as attachBaseContext finds it. Some apps choose there what to start.
+        static String attachProcess;
 
         @Override protected void attachBaseContext(Context base) {
             super.attachBaseContext(base);
+            attachProcess = android.app.Application.getProcessName() + ","
+                    + android.os.Process.myProcessName();
             calls.append('a');
         }
 
@@ -363,6 +367,28 @@ public class Main extends Activity {
             store = e.toString();
         }
         log("store queries " + store);
+        // Battery saver changes nothing for location, and a downloadable font whose provider is
+        // not here is answered at once, the second time too, and not by the 500 ms timeout.
+        String asked;
+        try {
+            final int mode = ((android.os.PowerManager) getSystemService(POWER_SERVICE))
+                    .getLocationPowerSaveMode();
+            final java.lang.reflect.Method get = Class.forName("android.provider.FontsContract")
+                    .getMethod("getFontSync", android.provider.FontRequest.class);
+            boolean fast = true;
+            Object font = null;
+            for (int i = 0; i < 2; i++) {
+                final long t0 = android.os.SystemClock.elapsedRealtime();
+                font = get.invoke(null, new android.provider.FontRequest("com.acl.svc.absent",
+                        "com.acl.svc.absent", "font " + i,
+                        java.util.Collections.<java.util.List<byte[]>>emptyList()));
+                fast &= android.os.SystemClock.elapsedRealtime() - t0 < 400;
+            }
+            asked = "location mode=" + mode + " font=" + font + " fast=" + fast;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            asked = e.toString();
+        }
+        log("power and fonts " + asked);
         // Two calls an app's context has to answer without a base context behind it:
         // KeyguardManager.isDeviceLocked() asks it for getAssociatedDisplayId(), and the
         // enforce forms of the permission checks (LocationManager.getProvider() calls one)
@@ -725,6 +751,8 @@ public class Main extends Activity {
         expect(attached, "Application calls " + App.calls + ", code path " + code);
         log("process name " + proc + " application " + android.app.Application.getProcessName());
         expect(getPackageName().equals(proc), "Process.myProcessName() is " + proc);
+        expect((proc + "," + proc).equals(App.attachProcess),
+                "the process name in attachBaseContext is " + App.attachProcess);
         // Native libraries are extracted to nativeLibraryDir, and the flags say so: a loader
         // that reads the flag clear expects to load them out of the APK instead.
         final android.content.pm.ApplicationInfo self = getApplicationInfo();

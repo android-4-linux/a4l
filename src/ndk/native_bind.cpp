@@ -16,9 +16,12 @@
 
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "log/log.h"
 #include "ndk/bionic_runtime.h"
@@ -205,6 +208,9 @@ int bind_class_natives(BionicRuntime& rt,
       env->GetMethodID(method_cls, "getParameterTypes", "()[Ljava/lang/Class;");
   jmethodID m_get_ret =
       env->GetMethodID(method_cls, "getReturnType", "()Ljava/lang/Class;");
+  const jfieldID m_flags = env->GetFieldID(method_cls, "accessFlags", "I");
+  if (m_flags == nullptr)
+    return fail("accessFlags");
   if (cls_get_name == nullptr || cls_get_methods == nullptr ||
       m_get_name == nullptr || m_get_mods == nullptr ||
       m_get_params == nullptr || m_get_ret == nullptr)
@@ -235,6 +241,8 @@ int bind_class_natives(BionicRuntime& rt,
       env->DeleteLocalRef(m);
       continue;
     }
+    const bool critical =
+        is_critical_native_flags(env->GetIntField(m, m_flags));
     auto m_name_str =
         reinterpret_cast<jstring>(env->CallObjectMethod(m, m_get_name));
     const std::string m_name = jstring_to_utf8(env, m_name_str);
@@ -278,13 +286,15 @@ int bind_class_natives(BionicRuntime& rt,
     if (m_name.empty() || !mangle(m_name, mangled_m))
       continue;
     sym += mangled_m;
-    void* tramp = rt.downcall_symbol(handle, sym.c_str(), sig.c_str());
+    void* tramp =
+        rt.downcall_symbol(handle, sym.c_str(), sig.c_str(), critical);
     if (tramp == nullptr) {
       std::string mangled_args;
       if (!mangle(args, mangled_args))
         continue;
       const std::string long_sym = sym + "__" + mangled_args;
-      tramp = rt.downcall_symbol(handle, long_sym.c_str(), sig.c_str());
+      tramp =
+          rt.downcall_symbol(handle, long_sym.c_str(), sig.c_str(), critical);
     }
     if (tramp == nullptr)
       continue;  // not exported by name (e.g. bound via JNI_OnLoad, or absent)
@@ -366,25 +376,27 @@ std::string class_binary_name(const char* tail) {
 }
 
 // Walk a .so's ELF .dynsym for exported (defined) Java_* FUNC symbols and
-// collect the distinct classes they belong to (binary names). The .so is
-// trusted (a4l's own bionic linker just loaded it); still bounds-check the
-// section table so a truncated file can't fault us.
-std::set<std::string> java_native_classes(const char* so_path) {
-  std::set<std::string> classes;
+// collect the distinct classes they belong to (binary names), and the names of
+// the libraries it depends on (DT_NEEDED). The .so is trusted (a4l's own bionic
+// linker just loaded it); still bounds-check the section table so a truncated
+// file can't fault us.
+void read_so(const char* so_path,
+             std::set<std::string>& classes,
+             std::vector<std::string>& needed) {
   const int fd = ::open(so_path, O_RDONLY | O_CLOEXEC);
   if (fd < 0)
-    return classes;
+    return;
   struct stat st{};
   if (::fstat(fd, &st) != 0 ||
       st.st_size < static_cast<off_t>(sizeof(Elf64_Ehdr))) {
     ::close(fd);
-    return classes;
+    return;
   }
   const std::size_t size = static_cast<std::size_t>(st.st_size);
   void* map = ::mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
   ::close(fd);
   if (map == MAP_FAILED)
-    return classes;
+    return;
   const char* base = static_cast<const char*>(map);
   const auto& eh = *reinterpret_cast<const Elf64_Ehdr*>(base);
   if (std::memcmp(eh.e_ident, ELFMAG, SELFMAG) != 0 ||
@@ -392,11 +404,12 @@ std::set<std::string> java_native_classes(const char* so_path) {
       eh.e_shoff + static_cast<std::uint64_t>(eh.e_shnum) * sizeof(Elf64_Shdr) >
           size) {
     ::munmap(map, size);
-    return classes;
+    return;
   }
   const auto* sh = reinterpret_cast<const Elf64_Shdr*>(base + eh.e_shoff);
   for (int i = 0; i < eh.e_shnum; ++i) {
-    if (sh[i].sh_type != SHT_DYNSYM || sh[i].sh_entsize == 0 ||
+    const bool dynamic = sh[i].sh_type == SHT_DYNAMIC;
+    if ((sh[i].sh_type != SHT_DYNSYM && !dynamic) || sh[i].sh_entsize == 0 ||
         sh[i].sh_link >= eh.e_shnum)
       continue;
     if (sh[i].sh_offset + sh[i].sh_size > size)
@@ -404,6 +417,19 @@ std::set<std::string> java_native_classes(const char* so_path) {
     const Elf64_Shdr& str = sh[sh[i].sh_link];
     if (str.sh_offset >= size)
       continue;
+    if (dynamic) {
+      const auto* dyn =
+          reinterpret_cast<const Elf64_Dyn*>(base + sh[i].sh_offset);
+      const std::size_t count = sh[i].sh_size / sizeof(Elf64_Dyn);
+      const std::size_t max = size - str.sh_offset;
+      for (std::size_t k = 0; k < count && dyn[k].d_tag != DT_NULL; ++k) {
+        if (dyn[k].d_tag != DT_NEEDED || dyn[k].d_un.d_val >= max)
+          continue;
+        const char* name = base + str.sh_offset + dyn[k].d_un.d_val;
+        needed.emplace_back(name, ::strnlen(name, max - dyn[k].d_un.d_val));
+      }
+      continue;
+    }
     const auto* syms =
         reinterpret_cast<const Elf64_Sym*>(base + sh[i].sh_offset);
     const std::size_t n = sh[i].sh_size / sh[i].sh_entsize;
@@ -424,6 +450,45 @@ std::set<std::string> java_native_classes(const char* so_path) {
     }
   }
   ::munmap(map, size);
+}
+
+// The dependencies whose natives are bound already. Several of an app's
+// libraries may depend on one that has all the natives; it is bound once. A
+// path is enough to tell it by: Android lets one class loader open a library.
+std::mutex g_bound_deps_mtx;
+std::set<std::string> g_bound_deps;
+
+// The classes `so_path` has natives for, and those of the app's own libraries
+// it depends on, directly or not: the ones beside it. ART finds a native method
+// in either, as dlsym() on a library's handle searches what it depends on.
+// `deps` gets the dependencies read, for g_bound_deps once they are bound.
+std::set<std::string> java_native_classes(const std::string& so_path,
+                                          std::set<std::string>& deps) {
+  std::set<std::string> classes;
+  const auto slash = so_path.rfind('/');
+  const std::string dir =
+      slash == std::string::npos ? "" : so_path.substr(0, slash + 1);
+  std::vector<std::string> todo{so_path};
+  while (!todo.empty()) {
+    const std::string path = std::move(todo.back());
+    todo.pop_back();
+    std::vector<std::string> needed;
+    read_so(path.c_str(), classes, needed);
+    for (const std::string& name : needed) {
+      if (dir.empty() || name.empty() || name.find('/') != std::string::npos)
+        continue;
+      const std::string dep = dir + name;
+      if (dep == so_path || ::access(dep.c_str(), R_OK) != 0)
+        continue;  // a system library
+      {
+        std::lock_guard<std::mutex> lk(g_bound_deps_mtx);
+        if (g_bound_deps.count(dep) != 0)
+          continue;
+      }
+      if (deps.insert(dep).second)
+        todo.push_back(dep);
+    }
+  }
   return classes;
 }
 
@@ -436,7 +501,8 @@ int bind_lib_natives(BionicRuntime& rt,
                      const char* so_path) {
   if (handle == nullptr || loader == nullptr || so_path == nullptr)
     return 0;
-  const std::set<std::string> classes = java_native_classes(so_path);
+  std::set<std::string> deps;
+  const std::set<std::string> classes = java_native_classes(so_path, deps);
   if (classes.empty())
     return 0;
 
@@ -472,6 +538,10 @@ int bind_lib_natives(BionicRuntime& rt,
     env->DeleteLocalRef(klass);
   }
   env->DeleteLocalRef(loader_cls);
+  // Only now: a second library with the same dependency, loading on another
+  // thread meanwhile, binds it itself and does not go on without it.
+  std::lock_guard<std::mutex> lk(g_bound_deps_mtx);
+  g_bound_deps.merge(deps);
   return total;
 }
 

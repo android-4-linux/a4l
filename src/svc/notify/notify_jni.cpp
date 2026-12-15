@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "log/log.h"
+#include "svc/jni_thread.h"
 #include "svc/notify/notify_backend.h"
 
 namespace acl::notify {
@@ -134,9 +135,8 @@ void JNICALL n_close(JNIEnv*, jclass, jlong id) {
 void dispatch_event(const NotifyEvent& ev) {
   if (g_vm == nullptr || g_bridge == nullptr || g_on_event == nullptr)
     return;
-  JNIEnv* env = nullptr;
-  if (g_vm->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr) !=
-      JNI_OK)
+  JNIEnv* env = svc::thread_env(g_vm);
+  if (env == nullptr)
     return;
   jstring action = env->NewStringUTF(ev.action_key.c_str());
   env->CallStaticVoidMethod(

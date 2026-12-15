@@ -111,7 +111,7 @@ void JNICALL nativeClassInit(JNIEnv* e, jclass) {
 // --- passthroughs to host Mesa libEGL
 // ----------------------------------------------------------
 jint JNICALL EGL14_eglGetError(JNIEnv*, jclass) {
-  return eglGetError();
+  return egl_app_get_error();
 }
 
 // Mesa's surfaceless platform: pbuffers on the render node and no window
@@ -378,13 +378,13 @@ jboolean JNICALL EGL14_eglMakeCurrent(JNIEnv* e,
                                   : eglMakeCurrent(d, dr, rd, c)) == EGL_TRUE;
 }
 jobject JNICALL EGL14_eglGetCurrentContext(JNIEnv* e, jclass) {
-  return to_handle(e, g_ctx_cls, g_ctx_ctor, eglGetCurrentContext());
+  return to_handle(e, g_ctx_cls, g_ctx_ctor, egl_app_current_context());
 }
 jobject JNICALL EGL14_eglGetCurrentSurface(JNIEnv* e, jclass, jint which) {
-  return to_handle(e, g_sur_cls, g_sur_ctor, eglGetCurrentSurface(which));
+  return to_handle(e, g_sur_cls, g_sur_ctor, egl_app_current_surface(which));
 }
 jobject JNICALL EGL14_eglGetCurrentDisplay(JNIEnv* e, jclass) {
-  return to_handle(e, g_dpy_cls, g_dpy_ctor, eglGetCurrentDisplay());
+  return to_handle(e, g_dpy_cls, g_dpy_ctor, egl_app_current_display());
 }
 jboolean JNICALL EGL14_eglQueryContext(JNIEnv* e,
                                        jclass,

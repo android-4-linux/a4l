@@ -28,6 +28,8 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
 
+import dalvik.annotation.optimization.CriticalNative;
+
 public class Main extends Activity {
     static {
         // Set through Java before the library loads, as Qt's loader passes its plugin
@@ -54,6 +56,35 @@ public class Main extends Activity {
     // Teams declares its natives in LogManagerProvider$LogManagerImpl.
     static final class Nested {
         static native int nestedAnswer();
+    }
+
+    // Bound by NAME from a library the one loaded depends on: libndkvia1.so and libndkvia2.so
+    // have no natives, and both link libndkdep.so, which exports this one. Google Maps loads
+    // such a library, and all its natives are in the one it links.
+    static final class Linked {
+        static native int linkedAnswer();
+    }
+
+    // ART calls a @CriticalNative with its arguments alone: no JNIEnv, no class. One is bound by
+    // name, the other by registerCritical(); both return a + 2b + 3c ... of what they were given,
+    // some of it on the stack. a4l put a JNIEnv over the first argument, and Google Maps' protobuf
+    // library read that as a pointer of its own.
+    static final class Critical {
+        @CriticalNative static native long byName(long a, long b, long c, long d, long e, long f,
+                                                  long g, long h, long i, double x, float y);
+        @CriticalNative static native long registered(long a, int b);
+        static native long plain(long a, int b);
+        static native int registerCritical();
+
+        static String check() {
+            int bound = registerCritical();
+            boolean ok = true;
+            for (int i = 0; i < 20000; i++) {  // long enough for the JIT's own call as well
+                ok &= byName(1L << 40, 2, 3, 4, 5, 6, 7, 8, 9, 0.5, 2.0f) == (1L << 40) + 284 + 5
+                        && registered(i, 7) == i + 14 && plain(i, 7) == i + 14;
+            }
+            return "bound=" + bound + " arguments=" + ok;
+        }
     }
 
     // Bound by name. Two native threads, one after the other, attach to the VM, call
@@ -161,6 +192,12 @@ public class Main extends Activity {
         super.onCreate(savedInstanceState);
         Log.i("acl", "Main.onCreate: bionic native answer()=" + answer()
                      + " nativeAnswer()=" + nativeAnswer());
+
+        System.loadLibrary("ndkvia1");
+        System.loadLibrary("ndkvia2");
+        Log.i("acl", "LINKED: Main$Linked.linkedAnswer()=" + Linked.linkedAnswer());
+
+        Log.i("acl", "CRITICAL: " + Critical.check());
 
         Log.i("acl", "PROPS: native ro.build.version.sdk=" + sdkProperty());
 

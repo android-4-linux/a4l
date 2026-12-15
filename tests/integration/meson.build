@@ -1997,4 +1997,17 @@ if have_sdbus
     depends : [location_probe, geoclue_stub],
     timeout : 120,
   )
+  # An app that stops listening for locations with GeoClue2 as the source, three times over.
+  # Needs host ART as well; SKIPs otherwise, which includes CI.
+  if framework_android_jar != ''
+    test(
+      'location-stop-app',
+      py3,
+      args : [files('run_location_stop_app_test.py'), acl_exe, framework_android_jar,
+              geoclue_stub],
+      depends : [acl_exe, geoclue_stub],
+      timeout : 300,
+      is_parallel : false,
+    )
+  endif
 endif
