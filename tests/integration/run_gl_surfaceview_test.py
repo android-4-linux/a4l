@@ -18,6 +18,12 @@
 # the layer, and the picture has to show all the same, under the banner: a4l punches the
 # hole in the window before it composites the layer.
 #
+# A third run (A4L_TEST_TEXTURE=1) has the same picture on a TextureView, whose window surface
+# the fixture destroys and makes again several times first, as Google Maps does while its Street
+# View slides in. The driver gives a new surface the address of one that was destroyed, and a4l
+# must not take the two for the same. Such a view's swaps do not wait for the display, and are
+# not timed.
+#
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, Weston with its kiosk shell and
 # weston-screenshooter, and a render node. Exits 77 (skip) where any of these is missing.
 #
@@ -140,11 +146,14 @@ def main() -> int:
         weston, display = start_weston(runtime_dir, work)
         if weston is None:
             return skip(display)
-        for tag, layer, what in (("plain", "0", "views drawn as they are"),
-                                 ("layer", "1", "views in a compositing layer")):
+        for tag, layer, texture, what in (
+                ("plain", "0", "0", "views drawn as they are"),
+                ("layer", "1", "0", "views in a compositing layer"),
+                ("texture", "0", "1", "a TextureView, its surface made again")):
             env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="90", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", XDG_CACHE_HOME=os.path.join(work, tag, "cache"),
-                       XDG_DATA_HOME=os.path.join(work, tag, "data"), A4L_TEST_LAYER=layer)
+                       XDG_DATA_HOME=os.path.join(work, tag, "data"), A4L_TEST_LAYER=layer,
+                       A4L_TEST_TEXTURE=texture)
             app = subprocess.Popen([os.path.join(src_root, "tools/run-apk.sh"), apk,
                                     "--verify=off", "--present"], env=env,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -188,7 +197,7 @@ def main() -> int:
                 return 1
             elapsed = int(m.group(1))
             # 120 swaps at 60 Hz are two seconds. Far less means nothing held the thread.
-            if elapsed < 1400:
+            if texture == "0" and elapsed < 1400:
                 sys.stderr.write(f"FAIL ({what}): 120 swaps took {elapsed} ms: the swap "
                                  "does not wait\n")
                 return 1
