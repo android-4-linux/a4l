@@ -209,6 +209,11 @@ def main() -> int:
             got = tuple(px[(y * w + x) * 3:(y * w + x) * 3 + 3])
             if any(abs(g - c) > TOLERANCE for g, c in zip(got, colour)):
                 wrong.append(f"{x},{y} is {got}, not {colour}")
+        if ("GLNATIVE: current EGL10=true EGL14=true bad=true error=true then=true"
+                not in out):
+            sys.stderr.write("FAIL: Java's EGL does not see the context native GL draws with\n"
+                             f"{out[-4000:]}\n")
+            return 1
         if wrong:
             sys.stderr.write("FAIL: " + "; ".join(wrong) + f"\n{out[-4000:]}\n")
             return 1

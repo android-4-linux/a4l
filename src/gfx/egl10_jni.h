@@ -129,6 +129,14 @@ EGLBoolean egl_app_make_current(EGLDisplay display,
                                 EGLContext context);
 EGLBoolean egl_app_swap_buffers(EGLDisplay display, EGLSurface surface);
 EGLBoolean egl_app_destroy_surface(EGLDisplay display, EGLSurface surface);
+// The calling thread's current context, surface and display, and its last EGL
+// error. Where egl_app_make_current bound the context for native GL, they are
+// looked up there too: an app that finds no current context takes it for lost,
+// and makes another.
+EGLContext egl_app_current_context();
+EGLSurface egl_app_current_surface(EGLint which);
+EGLDisplay egl_app_current_display();
+EGLint egl_app_get_error();
 // After the app loads a native library that draws with GL: if this thread's
 // context was made current on one of a4l's surfaces before there was native GL
 // to bind it for, bind it again where the native GL looks for it, and route
