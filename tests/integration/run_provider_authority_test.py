@@ -7,7 +7,8 @@
 # of a documents provider the manifest protects with MANAGE_DOCUMENTS, and exits 0 when both
 # answered. A documents provider refuses to start unless that permission reaches it. The
 # Activity then asks the Files app to open that provider, and a4l's Files screen must list
-# the root's folder, a file and a folder in it.
+# the root's folder, a file and a folder in it. The first provider must also find itself with
+# PackageManager.resolveContentProvider and read the XML its <meta-data> names.
 #
 # The fixture is built with aapt2, since it has a resource table; the other fixtures are a
 # manifest and a dex.
@@ -29,6 +30,7 @@ from run_notify_test import first, skip, start_weston, stop
 SKIP = 77
 WANT = ("AUTHORITY: com.acl.authres.files type=text/x-fixture documents root=fixture"
         " files app=true title=Fixture title")
+PATHS = "PATHS: Files exported=false shared"
 LISTED = "files: com.acl.authres.docs, depth 1: 2 entries"
 
 
@@ -104,9 +106,10 @@ def main():
         if p.returncode == SKIP:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         story = "\n".join(ln for ln in out.splitlines()
-                          if "AUTHORITY: " in ln or "ContentProvider" in ln or "files: " in ln)
-        if WANT not in out or LISTED not in out or p.returncode != 0:
-            sys.stderr.write(f"FAIL: exit {p.returncode}; wanted '{WANT}' and '{LISTED}'\n"
+                          if "AUTHORITY: " in ln or "PATHS: " in ln or "ContentProvider" in ln or "files: " in ln)
+        if WANT not in out or PATHS not in out or LISTED not in out or p.returncode != 0:
+            sys.stderr.write(f"FAIL: exit {p.returncode}; wanted '{WANT}', '{PATHS}' "
+                             f"and '{LISTED}'\n"
                              f"{story}\n")
             return 1
     except subprocess.CalledProcessError as e:
