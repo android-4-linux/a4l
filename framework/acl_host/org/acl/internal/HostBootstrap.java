@@ -8235,6 +8235,14 @@ public final class HostBootstrap {
     private static final java.util.Map<android.content.ComponentName, Integer> sForegroundIds =
             new java.util.concurrent.ConcurrentHashMap<android.content.ComponentName, Integer>();
 
+    // The binder of a PendingIntent another app made, which reached this one over a binder
+    // link; null for one of this app's own or one from nowhere known.
+    private static RemoteBinder remoteSender(Object sender) {
+        if (!(sender instanceof android.os.IInterface)) return null;
+        final android.os.IBinder b = ((android.os.IInterface) sender).asBinder();
+        return b instanceof RemoteBinder ? (RemoteBinder) b : null;
+    }
+
     private static IntentSenderRecord intentSenderFor(Object sender) {
         synchronized (sIntentSenders) {
             for (IntentSenderRecord r : sIntentSenders) if (r.sender == sender) return r;
@@ -8242,10 +8250,22 @@ public final class HostBootstrap {
         return null;
     }
 
+    // The IIntentSender of a PendingIntent this app made. A Binder of its own, so another app
+    // that is given the PendingIntent can send it, and one that comes back is this one again.
+    // Sent from there, it is still this app that sends the Intent, with what this app may do:
+    // that is what a PendingIntent is for.
+    private static final class OwnSender extends android.content.IIntentSender.Stub {
+        @Override public void send(int code, android.content.Intent intent, String resolvedType,
+                android.os.IBinder token, android.content.IIntentReceiver finished,
+                String permission, android.os.Bundle options) {
+            sendIntentSender(this, intent);
+        }
+    }
+
     // PendingIntent.getActivity/getBroadcast/getService. Two requests of the same kind, request
     // code and Intent (by filterEquals) are one PendingIntent, as on Android; the flags decide
     // whether the existing one is returned, updated, replaced or required.
-    private static Object getIntentSender(Class<?> senderIface, int type, int requestCode,
+    private static Object getIntentSender(int type, int requestCode,
             android.content.Intent[] intents, int flags) {
         if (intents == null || intents.length == 0 || intents[intents.length - 1] == null) {
             return null;
@@ -8278,32 +8298,26 @@ public final class HostBootstrap {
             r.requestCode = requestCode;
             r.intent = new android.content.Intent(intent);
             r.immutable = (flags & android.app.PendingIntent.FLAG_IMMUTABLE) != 0;
-            // PendingIntent compares and hashes the sender's binder, so each has its own.
-            final android.os.IBinder binder = new android.os.Binder();
-            r.sender = java.lang.reflect.Proxy.newProxyInstance(
-                    senderIface.getClassLoader(), new Class<?>[]{senderIface},
-                    (sp, sm, sa) -> {
-                        switch (sm.getName()) {
-                            case "asBinder": return binder;
-                            case "send":  // (code, intent, resolvedType, token, receiver, ...)
-                                sendIntentSender(sp, (android.content.Intent) sa[1]);
-                                return null;
-                            case "hashCode": return System.identityHashCode(sp);
-                            case "equals": return sp == sa[0];
-                            case "toString": return "IntentSender{" + binder + "}";
-                            default: return defaultValue(sm.getReturnType());
-                        }
-                    });
+            r.sender = new OwnSender();
             sIntentSenders.add(r);
             return r.sender;
         }
     }
 
-    // PendingIntent.send. The Intent goes out on the main thread, to this app only: a4l runs one
-    // app, and every PendingIntent here is one the app made for itself. Returns false for a
-    // sender that is unknown or cancelled.
+    // PendingIntent.send. The Intent goes out on the main thread. One that another app made is
+    // sent by that app. Returns false for a sender that is unknown or cancelled, or whose app
+    // has ended. What is sent with one that is immutable (`fillIn`) is left out, as on Android.
     private static boolean sendIntentSender(Object sender, android.content.Intent fillIn) {
         final IntentSenderRecord r = intentSenderFor(sender);
+        if (r == null && remoteSender(sender) != null) {
+            try {
+                ((android.content.IIntentSender) sender).send(0, fillIn, null, null, null, null,
+                        null);
+                return true;
+            } catch (android.os.RemoteException e) {
+                return false;
+            }
+        }
         final android.content.Context ctx = sAppContext;
         if (r == null || ctx == null) return false;
         final android.content.Intent intent;
@@ -8312,7 +8326,11 @@ public final class HostBootstrap {
             intent = new android.content.Intent(r.intent);
             type = r.type;
         }
-        if (fillIn != null) intent.fillIn(fillIn, 0);
+        if (fillIn != null && !r.immutable) {
+            // One that came from another app is read with this app's classes.
+            fillIn.setExtrasClassLoader(ctx.getClassLoader());
+            intent.fillIn(fillIn, 0);
+        }
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             try {
                 switch (type) {
@@ -8445,15 +8463,13 @@ public final class HostBootstrap {
                             return null;
                         case "getIntentSender":
                             // (type, pkg, token, resultWho, requestCode, intents, types, flags, ...)
-                            return getIntentSender(method.getReturnType(), (Integer) a[0],
-                                    (Integer) a[4], (android.content.Intent[]) a[5],
-                                    (Integer) a[7]);
+                            return getIntentSender((Integer) a[0], (Integer) a[4],
+                                    (android.content.Intent[]) a[5], (Integer) a[7]);
                         case "getIntentSenderWithFeature":
                             // (type, pkg, feature, token, resultWho, requestCode, intents, types,
                             //  flags, ...)
-                            return getIntentSender(method.getReturnType(), (Integer) a[0],
-                                    (Integer) a[5], (android.content.Intent[]) a[6],
-                                    (Integer) a[8]);
+                            return getIntentSender((Integer) a[0], (Integer) a[5],
+                                    (android.content.Intent[]) a[6], (Integer) a[8]);
                         case "sendIntentSender":
                             // (target, token, code, intent, ...). 0 is ActivityManager's
                             // START_SUCCESS, -96 its START_CANCELED.
@@ -8465,15 +8481,27 @@ public final class HostBootstrap {
                             }
                             return null;
                         }
-                        case "getPackageForIntentSender":
-                            return intentSenderFor(a[0]) != null && sAppContext != null
-                                    ? sAppContext.getPackageName() : null;
+                        case "getPackageForIntentSender": {
+                            if (intentSenderFor(a[0]) != null)
+                                return sAppContext != null ? sAppContext.getPackageName() : null;
+                            final RemoteBinder rb = remoteSender(a[0]);
+                            return rb != null ? BinderLink.packageForUid(rb.link.peerUid()) : null;
+                        }
                         case "getInfoForIntentSender": {
                             // What PendingIntent.getCreatorPackage, getCreatorUid, isImmutable
-                            // and isActivity/isBroadcast/isService read. Every PendingIntent
-                            // here is the app's own, so one that was cancelled still names the
-                            // app; its kind is no longer known (0, INTENT_SENDER_UNKNOWN).
+                            // and isActivity/isBroadcast/isService read. One that was cancelled
+                            // still names the app; its kind is no longer known (0,
+                            // INTENT_SENDER_UNKNOWN). One from another app (it came over a
+                            // binder link) is that app's: the app on the other side of the
+                            // link made it. Its kind and whether it is immutable are not
+                            // known here (0, false).
                             final IntentSenderRecord r = intentSenderFor(a[0]);
+                            final RemoteBinder rb = r == null ? remoteSender(a[0]) : null;
+                            if (rb != null) {
+                                final int uid = rb.link.peerUid();
+                                return new android.app.ActivityManager.PendingIntentInfo(
+                                        BinderLink.packageForUid(uid), uid, false, 0);
+                            }
                             final String pkg =
                                     sAppContext != null ? sAppContext.getPackageName() : null;
                             return new android.app.ActivityManager.PendingIntentInfo(pkg,
