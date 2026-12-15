@@ -901,6 +901,11 @@ public class Main extends Activity {
         @Override
         protected void onCreate(Bundle b) {
             super.onCreate(b);
+            // What the app's last window left behind is collected before the next one opens,
+            // which must not draw with any of it.
+            System.gc();
+            System.runFinalization();
+            android.os.SystemClock.sleep(200);
             final android.view.View v = new android.view.View(this);
             v.setBackgroundColor(0xFF204060);
             setContentView(v);

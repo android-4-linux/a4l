@@ -3395,8 +3395,18 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
         wv_hooked = true;
       }
     }
+    // A deferred present's root canvas and node are made once, and every window
+    // after the first draws into the same. The graphics natives keep the one
+    // recorder they made for the root, and a canvas the last window had would
+    // free it when it is collected: an app in the background opens a window
+    // each time it is asked for one. Only touched here, on the main thread.
+    static jobject root_canvas = nullptr, root_node = nullptr;
     bool recording = false;
-    if (jclass rnC = env->FindClass("android/graphics/RenderNode")) {
+    if (s->deferred && root_canvas != nullptr) {
+      s->canvas = env->NewGlobalRef(root_canvas);
+      s->root_node = env->NewGlobalRef(root_node);
+      recording = true;
+    } else if (jclass rnC = env->FindClass("android/graphics/RenderNode")) {
       jmethodID rnCtor =
           env->GetMethodID(rnC, "<init>", "(Ljava/lang/String;)V");
       jmethodID beginRec = env->GetMethodID(
@@ -3431,6 +3441,10 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
           if (c != nullptr && env->ExceptionCheck() == JNI_FALSE) {
             s->canvas = env->NewGlobalRef(c);
             s->root_node = env->NewGlobalRef(node);
+            if (s->deferred) {
+              root_canvas = env->NewGlobalRef(c);
+              root_node = env->NewGlobalRef(node);
+            }
             recording = true;
             env->DeleteLocalRef(c);
           }
