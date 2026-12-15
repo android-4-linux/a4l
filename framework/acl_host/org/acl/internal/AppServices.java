@@ -520,6 +520,8 @@ final class AppServices {
 
     // ROOT_BIND's answer.
     private static final int BIND_OK = 0, BIND_NONE = 1, BIND_NOT_EXPORTED = 2, BIND_DENIED = 3;
+    // The Service is in another of the app's processes, whose name follows.
+    private static final int BIND_ELSEWHERE = 4;
     // The call a serving app makes on a client's connection: string component, binder or null.
     private static final int CONNECTED = IBinder.FIRST_CALL_TRANSACTION;
 
@@ -616,6 +618,11 @@ final class AppServices {
             final String[] permission = new String[1];
             final int status = sendBind(rc, app.link, intent, flags, permission);
             if (status == BIND_OK) return true;
+            if (status == BIND_ELSEWHERE) {
+                // That process may have to start, so the rest is done as for an app that is.
+                bindLater(rc, intent, pkg, conn, flags, () -> elsewhere(pkg, permission[0]));
+                return true;
+            }
             forgetRemote(conn, rc);
             // As ActivityManager answers: a Service another app may not use is a
             // SecurityException.
@@ -631,11 +638,33 @@ final class AppServices {
         // whether the app's Service exists and may be used is known only once it runs.
         android.util.Log.i(TAG, "services: " + pkg + " is starting; binding " + intent
                 + " when it runs");
+        bindLater(rc, intent, pkg, conn, flags, app::await);
+        return true;
+    }
+
+    /**
+     * The link to {@code process}, which {@code pkg} says has the Service, started if it is not
+     * running; null if it cannot be, or is not a process of that app.
+     */
+    private static BinderLink elsewhere(String pkg, String process) {
+        if (process == null || !process.startsWith(pkg + ":")) return null;
+        final BinderLink.AppLink app = BinderLink.appLink(process);
+        return app == null ? null : app.await();
+    }
+
+    /** Sends the bind from a thread of its own, over the link {@code to} waits for. */
+    private static void bindLater(RemoteConnection rc, Intent intent, String pkg,
+            ServiceConnection conn, int flags, java.util.function.Supplier<BinderLink> to) {
         final Thread t = new Thread(() -> {
-            final BinderLink link = app.await();
+            BinderLink link = to.get();
             final String[] permission = new String[1];
-            final int status = link == null ? BIND_NONE
+            int status = link == null ? BIND_NONE
                     : sendBind(rc, link, intent, flags, permission);
+            if (status == BIND_ELSEWHERE) {
+                link = elsewhere(pkg, permission[0]);
+                status = link == null ? BIND_NONE
+                        : sendBind(rc, link, intent, flags, permission);
+            }
             if (status == BIND_OK) {
                 if (rc.unbound) sendUnbind(rc);  // unbindService came while it started
                 return;
@@ -649,10 +678,9 @@ final class AppServices {
         }, "a4l-bind-" + pkg);
         t.setDaemon(true);
         t.start();
-        return true;
     }
 
-    /** Sends the bind over {@code link}; the status, and the permission when denied. */
+    /** Sends the bind over {@code link}; the status, and the permission or process with it. */
     private static int sendBind(RemoteConnection rc, BinderLink link, Intent intent, int flags,
             String[] permission) {
         rc.link = link;
@@ -665,7 +693,8 @@ final class AppServices {
             d.writeStrongBinder(rc);
             if (link.rootCall(BinderLink.ROOT_BIND, d, r)) {
                 status = r.readInt();
-                if (status == BIND_DENIED) permission[0] = r.readString();
+                if (status == BIND_DENIED || status == BIND_ELSEWHERE)
+                    permission[0] = r.readString();
             }
         } catch (android.os.RemoteException | RuntimeException e) {
             android.util.Log.w(TAG, "services: binding " + intent + " failed: " + e);
@@ -771,11 +800,6 @@ final class AppServices {
         final HostBootstrap.Declared d = HostBootstrap.sDeclared.get(name);
         // Another process of this app has its uid, and may bind what is not exported.
         final boolean sameApp = link.peerUid() == android.os.Process.myUid();
-        // Only a Service of this process: one sent on would go round between processes.
-        if (HostBootstrap.otherProcess(name, appPackage(ctx)) != null) {
-            reply.writeInt(BIND_NONE);
-            return true;
-        }
         if (d == null || !d.enabled || (!sameApp && !d.exportedToOthers())) {
             android.util.Log.w(TAG, "services: " + name + " is not exported; uid "
                     + Binder.getCallingUid() + " may not bind it");
@@ -787,6 +811,16 @@ final class AppServices {
                     + d.permission + "; it may not bind " + name);
             reply.writeInt(BIND_DENIED);
             reply.writeString(d.permission);
+            return true;
+        }
+        // Not a Service of this process. Another app is told where it is, by the main process
+        // only, so a bind does not go round; this app's own processes know.
+        final String pkg = appPackage(ctx);
+        final String proc = HostBootstrap.otherProcess(name, pkg);
+        if (proc != null) {
+            final boolean tell = !sameApp && pkg.equals(HostBootstrap.processName(pkg));
+            reply.writeInt(tell ? BIND_ELSEWHERE : BIND_NONE);
+            if (tell) reply.writeString(proc);
             return true;
         }
         final ServedConnection sc = new ServedConnection(client);
