@@ -50,6 +50,8 @@ SERVICES = [
     (PKG + ".Main$Closed", [], {"exported": False}),
     (PKG + ".Main$Guarded", [], {"exported": True, "permission": PKG + ".ASKED"}),
     (PKG + ".Main$Locked", [], {"exported": True, "permission": PKG + ".NOT_ASKED"}),
+    (PKG + ".Main$Apart", [], {"exported": True, "process": ":apart"}),
+    (PKG + ".Main$ApartClosed", [], {"exported": False, "process": ":apart"}),
 ]
 # The broadcast check's receivers: (class, actions, attributes).
 RECEIVERS = [
@@ -178,7 +180,8 @@ def main() -> int:
             # The third app, once, in the background: it registers, so the broker keeps how
             # to start it, and ends when it has had no link for IDLE_MS.
             env = app_env("idle")
-            env.update(ACL_BROKER=broker_sock, ACL_BACKGROUND_IDLE_MS=IDLE_MS)
+            env.update(ACL_BROKER=broker_sock, ACL_BACKGROUND_IDLE_MS=IDLE_MS,
+                       ACL_PROCESSES="split")
             with open(os.path.join(work, "idle.log"), "w+") as fh:
                 idle = subprocess.Popen(
                     [os.path.join(src_root, "tools/run-apk.sh"), apks["idle"], "--verify=off",
@@ -207,6 +210,9 @@ def main() -> int:
             env = app_env(role)
             if use_broker:
                 env.update(ACL_BROKER=broker_sock)
+                if role == "server":
+                    # Its ":apart", which the broker starts as it starts the third app.
+                    env.update(ACL_PROCESSES="split", ACL_BACKGROUND_IDLE_MS=IDLE_MS)
             else:
                 env.update(ACL_APP_UID=APP_UID[role],
                            ACL_BINDER_LINK_FD=str(ends[role].fileno()))

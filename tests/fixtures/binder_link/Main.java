@@ -25,7 +25,8 @@
 //              connects and is called, with the client as the caller; one not exported, and
 //              one whose permission the client does not ask for, throw SecurityException;
 //              one guarded by a permission the client asks for connects; one the server
-//              does not have returns false
+//              does not have returns false; one the manifest puts in the process ":apart"
+//              connects there, and one there that is not exported throws too
 //   start      (two packages only) startService to the server app's Services: an exported
 //              one starts with the intent sent and returns its component; one not exported,
 //              and one whose permission the client does not ask for, throw
@@ -132,6 +133,10 @@ public class Main extends Activity {
                         r.writeInt(lastStart);
                         return true;
                     }
+                    if (c == 3) {
+                        r.writeString(android.app.Application.getProcessName());
+                        return true;
+                    }
                     if (c != 1) return super.onTransact(c, d, r, f);
                     r.writeInt(d.readInt() * 3);
                     r.writeInt(Binder.getCallingUid());
@@ -146,6 +151,11 @@ public class Main extends Activity {
     public static class Guarded extends Open {}
 
     public static class Locked extends Open {}
+
+    // In the app's process ":apart"; ApartClosed is not exported.
+    public static class Apart extends Open {}
+
+    public static class ApartClosed extends Open {}
 
     static final class Echo extends Binder {
         final List<Integer> order = new ArrayList<>();
@@ -490,6 +500,21 @@ public class Main extends Activity {
         return new Intent().setComponent(new ComponentName(pkg, "com.acl.blink.Main$" + cls));
     }
 
+    /** Null when {@code conn}, a binding of Apart, connects to pkg's process ":apart". */
+    private static String inApart(Conn conn, String pkg) throws Exception {
+        if (!conn.connected.await(60, TimeUnit.SECONDS)) return "Apart: not connected in 60 s";
+        Parcel d = Parcel.obtain();
+        Parcel r = Parcel.obtain();
+        try {
+            conn.service.transact(3, d, r, 0);
+            String process = r.readString();
+            return (pkg + ":apart").equals(process) ? null : "Apart: runs in " + process;
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
+    }
+
     /** Null when every bind case does what Android does, else what went wrong. */
     private String bindChecks(String pkg, CountDownLatch disconnected) throws Exception {
         Conn open = new Conn(null);
@@ -508,7 +533,7 @@ public class Main extends Activity {
             d.recycle();
             r.recycle();
         }
-        for (String cls : new String[] {"Closed", "Locked"}) {
+        for (String cls : new String[] {"Closed", "Locked", "ApartClosed"}) {
             try {
                 bindService(service(pkg, cls), new Conn(null), BIND_AUTO_CREATE);
                 return cls + ": no SecurityException";
@@ -524,6 +549,12 @@ public class Main extends Activity {
         if (bindService(service(pkg, "Missing"), new Conn(null), BIND_AUTO_CREATE))
             return "Missing: bindService returned true";
         unbindService(open);
+        Conn apart = new Conn(null);
+        if (!bindService(service(pkg, "Apart"), apart, BIND_AUTO_CREATE))
+            return "Apart: bindService returned false";
+        String fail = inApart(apart, pkg);
+        if (fail != null) return fail;
+        unbindService(apart);
         return null;  // guarded stays bound, for the unbound check
     }
 
@@ -723,7 +754,8 @@ public class Main extends Activity {
 
     /**
      * Null when binding a Service of {@code idle}, which ran once and ended, starts it again and
-     * connects, and binding one of {@code nobody}, which never ran, returns false. bindService
+     * connects, as one in its process ":apart" does, asked for before the app runs; and binding
+     * one of {@code nobody}, which never ran, returns false. bindService
      * returns while the app starts, as on Android, not once it runs.
      */
     private String packageChecks(String pkg, int serverUid) throws Exception {
@@ -766,6 +798,9 @@ public class Main extends Activity {
         if (!bindService(service(idle, "Open"), conn, BIND_AUTO_CREATE))
             return idle + ": bindService returned false";
         long bindMs = (System.nanoTime() - t0) / 1_000_000;
+        Conn apart = new Conn(null);  // asked for while the app starts
+        if (!bindService(service(idle, "Apart"), apart, BIND_AUTO_CREATE))
+            return idle + ": Apart: bindService returned false";
         if (!conn.connected.await(30, TimeUnit.SECONDS)) return idle + ": not connected in 30 s";
         long connectMs = (System.nanoTime() - t0) / 1_000_000;
         Log.i("acl", "BLINK: started: bindService " + bindMs + " ms, connected " + connectMs
@@ -785,6 +820,9 @@ public class Main extends Activity {
             r.recycle();
         }
         unbindService(conn);
+        String fail = inApart(apart, idle);
+        if (fail != null) return idle + ": " + fail;
+        unbindService(apart);
         if (bindService(service(nobody, "Open"), new Conn(null), BIND_AUTO_CREATE))
             return nobody + ": bindService returned true";
         return null;
