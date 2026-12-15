@@ -19,6 +19,7 @@
 // members of the non-movable Presenter, so their addresses never change.
 
 #include "wm/present.h"
+#include "wm/present_clock.h"
 #include "wm/shell_env.h"
 #include "wm/split_present.h"
 #include "wm/touch_pointer.h"
@@ -612,7 +613,9 @@ class Presenter : public wl::ime::TextInputListener {
 
   // wp_presentation feedback — the vsync clock that aligns the frame time.
   void OnPresented(const wl::PresentFeedback& fb) {
-    last_present_ns_ = fb.present_ns;
+    last_present_ns_ = to_monotonic_ns(
+        fb.present_ns,
+        presentation_.Bound() ? presentation_.clock() : CLOCK_MONOTONIC);
     if (fb.refresh_ns != 0)
       refresh_ns_ = fb.refresh_ns;
     ++presented_count_;
@@ -741,12 +744,11 @@ class Presenter : public wl::ime::TextInputListener {
  private:
   // The vsync-aligned time for the frame about to be drawn: the last
   // presentation time plus one refresh interval (Choreographer.frameTimeNanos),
-  // or the raw presentation clock before any feedback has arrived.
+  // or now before any feedback has arrived. On CLOCK_MONOTONIC.
   std::uint64_t frame_time() const {
     if (last_present_ns_ != 0 && refresh_ns_ != 0)
       return last_present_ns_ + refresh_ns_;
-    return now_ns(presentation_.Bound() ? presentation_.clock()
-                                        : CLOCK_MONOTONIC);
+    return now_ns(CLOCK_MONOTONIC);
   }
 
   void request_frame() {

@@ -15,6 +15,7 @@
 // present (ACL_HAVE_WCS && ACL_HAVE_VULKAN).
 
 #include "wm/present.h"
+#include "wm/present_clock.h"
 #include "wm/shell_env.h"
 #include "wm/split_present.h"
 #include "wm/toplevel_bounds.h"
@@ -2174,7 +2175,9 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // wp_presentation feedback — the vsync clock that aligns Choreographer's
   // frameTimeNanos.
   void OnPresented(const wl::PresentFeedback& fb) noexcept {
-    last_present_ns_ = fb.present_ns;
+    last_present_ns_ = to_monotonic_ns(
+        fb.present_ns,
+        presentation_.Bound() ? presentation_.clock() : CLOCK_MONOTONIC);
     if (fb.refresh_ns != 0)
       refresh_ns_ = fb.refresh_ns;
     last_flags_ = fb.flags;
@@ -2531,10 +2534,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // past, advance it by whole refresh intervals to the next grid point at or
   // after now.
   std::uint64_t frame_time_ns() const noexcept override {
-    const clockid_t clk =
-        presentation_.Bound() ? presentation_.clock() : CLOCK_MONOTONIC;
     timespec ts{};
-    clock_gettime(clk, &ts);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     const std::uint64_t now =
         static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull +
         static_cast<std::uint64_t>(ts.tv_nsec);
@@ -2550,27 +2551,20 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     // continuously.
     std::uint64_t t = last_present_ns_;
     if (t > now)
-      return now;  // presentation clock read ahead of our own read — just use
-                   // now
+      return now;  // presented after our own read — just use now
     t += ((now - t) / refresh_ns_) *
          refresh_ns_;  // floor to the grid point <= now
     return t;
   }
 
   // Real wp_presentation feedback for the last committed frame — see
-  // IPresenter. Only exposed when the presentation clock is CLOCK_MONOTONIC
-  // (matching Chromium's base::TimeTicks); a foreign clock would hand the
-  // consumer nonsense timestamps. Read on the present thread (same as
-  // OnPresented).
+  // IPresenter. On CLOCK_MONOTONIC, as Chromium's base::TimeTicks is. Read on
+  // the present thread (same as OnPresented).
   bool last_present_feedback(std::uint64_t* present_ns,
                              std::uint32_t* refresh_ns,
                              std::uint32_t* flags) const noexcept override {
     if (last_present_ns_ == 0)
       return false;  // nothing presented yet
-    const clockid_t clk =
-        presentation_.Bound() ? presentation_.clock() : CLOCK_MONOTONIC;
-    if (clk != CLOCK_MONOTONIC)
-      return false;
     if (present_ns != nullptr)
       *present_ns = last_present_ns_;
     if (refresh_ns != nullptr)
