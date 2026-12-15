@@ -4,14 +4,17 @@
 //
 // The app broker: one process per user that the a4l apps of that user
 // connect to, so they can call each other's services over Binder links
-// (org.acl.internal.BinderLink). It does three things:
+// (org.acl.internal.BinderLink). It does four things:
 //
 //   - gives each package a uid of its own (10001-19999), kept in a file so
 //     a package has the same uid every time;
 //   - keeps the service names apps publish (ServiceManager.addService);
 //   - when an app asks for a name another app published, makes a socket pair
 //     and gives one end to each, with who the other is. Calls then go
-//     between the two apps directly; the broker is not on the call path.
+//     between the two apps directly; the broker is not on the call path;
+//   - keeps which app has the authenticator for each account type, so the
+//     accounts it has are found by the others (AccountManager). The accounts
+//     stay in that app.
 //
 // It takes an app's pid from the socket (SO_PEERCRED), not from the app.
 // All apps run as the same host user, so the broker tells them apart; it
@@ -33,7 +36,7 @@ namespace acl::broker {
 // message follows), then u32 type and the fields of that type, little-endian;
 // a string is u32 length then UTF-8 bytes. This framing is BinderLink's, so
 // the Java side reads it with the link's own natives.
-inline constexpr std::uint32_t kVersion = 5;
+inline constexpr std::uint32_t kVersion = 6;
 inline constexpr std::uint32_t kFrame = 1;
 enum Msg : std::uint32_t {
   // app -> broker: u32 version, string package, string process (empty: the
@@ -71,6 +74,15 @@ enum Msg : std::uint32_t {
   // installed when it has registered and its recorded APK still is that
   // package. As on Android, any app may read another's APK.
   Package = 10,
+  // app -> broker: string account type, which the app's manifest has an
+  // authenticator for. Not answered. Taken from a package's main process
+  // only; the first package to name a type keeps it while it is installed.
+  OwnAccountType = 11,
+  // app -> broker: u64 request. Answered by AccountTypes.
+  ListAccountTypes = 12,
+  // broker -> app: u64 request, u32 count, and that many of: string account
+  // type, string package.
+  AccountTypes = 13,
 };
 inline constexpr std::uint32_t kFound = 0;
 enum LookupStatus : std::uint32_t {
@@ -113,7 +125,7 @@ std::string default_uids_path();
 
 // `a4l broker [--socket=PATH] [--uids=PATH] [--launch=DIR]`: runs until
 // SIGTERM or SIGINT. Launch records go in DIR, by default "launch" beside
-// the uid file.
+// the uid file. The account types' owners go in "accounts" beside it.
 int run(int argc, const char* const* argv);
 
 // For `a4l run`: when ACL_BROKER is set (a socket path, or "1" for the

@@ -2121,7 +2121,8 @@ public final class HostBootstrap {
                     Object svc = java.lang.reflect.Proxy.newProxyInstance(ium.getClassLoader(),
                             new Class<?>[]{ium}, (p, m, a) -> {
                                 String mn = m.getName();
-                                if (mn.endsWith("Restrictions") && m.getReturnType() == android.os.Bundle.class)
+                                // getUserRestrictions, getApplicationRestrictionsForUser, ...
+                                if (mn.contains("Restrictions") && m.getReturnType() == android.os.Bundle.class)
                                     return new android.os.Bundle();
                                 // The host user is past first-unlock and running. Default here is false,
                                 // which reads as Direct Boot Mode: FirebaseApp then POSTPONES init
@@ -4009,6 +4010,36 @@ public final class HostBootstrap {
             return pi;
         }
 
+        // Whether two packages are signed alike, as PackageManagerService tells it: the same
+        // signers, or one's key a past key of the other's. The stub said that any two are.
+        @Override public int checkSignatures(String p1, String p2) {
+            final android.content.pm.SigningDetails[] d =
+                    new android.content.pm.SigningDetails[2];
+            for (int i = 0; i < 2; i++) {
+                final String p = i == 0 ? p1 : p2;
+                final Other other = pkg.equals(p) ? null : otherPackage(p);
+                if (!pkg.equals(p) && other == null)
+                    return android.content.pm.PackageManager.SIGNATURE_UNKNOWN_PACKAGE;
+                d[i] = other != null ? other.signing : signing();
+            }
+            if (pkg.equals(p1) && pkg.equals(p2))
+                return android.content.pm.PackageManager.SIGNATURE_MATCH;
+            if (d[0] == null || d[1] == null)
+                return d[0] == d[1] ? android.content.pm.PackageManager.SIGNATURE_NEITHER_SIGNED
+                        : d[0] == null ? android.content.pm.PackageManager.SIGNATURE_FIRST_NOT_SIGNED
+                        : android.content.pm.PackageManager.SIGNATURE_SECOND_NOT_SIGNED;
+            return d[0].signaturesMatchExactly(d[1]) || d[0].hasAncestor(d[1])
+                    || d[1].hasAncestor(d[0])
+                    ? android.content.pm.PackageManager.SIGNATURE_MATCH
+                    : android.content.pm.PackageManager.SIGNATURE_NO_MATCH;
+        }
+        @Override public int checkSignatures(int uid1, int uid2) {
+            final String[] p1 = getPackagesForUid(uid1), p2 = getPackagesForUid(uid2);
+            return p1 == null || p2 == null || p1.length == 0 || p2.length == 0
+                    ? android.content.pm.PackageManager.SIGNATURE_UNKNOWN_PACKAGE
+                    : checkSignatures(p1[0], p2[0]);
+        }
+
         // Whether the app is signed with this certificate, given whole or as its SHA-256.
         // Only the app's own package has certificates here; no other package is installed.
         @Override public boolean hasSigningCertificate(String packageName, byte[] certificate,
@@ -4807,6 +4838,7 @@ public final class HostBootstrap {
             }
         } catch (Throwable ignored) {}
         AppServices.applicationCreated();
+        AppAccounts.applicationCreated();
         ManifestReceivers.bootCompletedOnce();
         return app;  // never null → Activity.getApplication() works even if app init failed
     }
@@ -6841,8 +6873,44 @@ public final class HostBootstrap {
                         + "every app is exempt");
                 return null;
             }
+            if (android.provider.Settings.ACTION_ADD_ACCOUNT.equals(intent.getAction())
+                    && addAccount(intent, callerToken, requestCode)) return null;
             System.out.println("acl HostBootstrap: startActivity suppressed (no external-activity host): " + intent);
             return null;
+        }
+
+        // Settings' "Add account" screen, asked for with the account types it may offer: there is
+        // no choice to show where one of them is known, and its authenticator is run. The screen
+        // that asked has its result when that is done.
+        private boolean addAccount(android.content.Intent intent,
+                android.os.IBinder callerToken, int requestCode) {
+            final ActivityRecord caller = callerToken != null ? sByToken.get(callerToken) : null;
+            final String[] asked = intent.getStringArrayExtra(
+                    android.provider.Settings.EXTRA_ACCOUNT_TYPES);
+            final android.accounts.AccountManager am =
+                    android.accounts.AccountManager.get(sAppContext);
+            if (caller == null || asked == null || am == null) return false;
+            final java.util.Set<String> known = new java.util.HashSet<>();
+            for (android.accounts.AuthenticatorDescription d : am.getAuthenticatorTypes())
+                known.add(d.type);
+            for (String type : asked) {
+                if (!known.contains(type)) continue;
+                android.util.Log.i("acl", "adding an account of " + type);
+                am.addAccount(type, null, null, null, caller.activity, future -> {
+                    int code = android.app.Activity.RESULT_CANCELED;
+                    try {
+                        if (future.getResult().containsKey(
+                                android.accounts.AccountManager.KEY_ACCOUNT_NAME))
+                            code = android.app.Activity.RESULT_OK;
+                    } catch (Exception e) {
+                        android.util.Log.i("acl", "no account of " + type + " added: " + e);
+                    }
+                    if (requestCode >= 0 && sByToken.get(callerToken) == caller)
+                        deliverActivityResult(caller.activity, requestCode, code, null);
+                }, new android.os.Handler(android.os.Looper.getMainLooper()));
+                return true;
+            }
+            return false;
         }
 
         // Pull the shared text from a Share intent: EXTRA_TEXT of an ACTION_SEND, or of the wrapped
