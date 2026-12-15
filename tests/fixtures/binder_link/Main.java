@@ -444,6 +444,7 @@ public class Main extends Activity {
         if (serverPkg != null) report("start", startChecks(serverPkg));
         if (serverPkg != null) report("broadcast", broadcastChecks(serverPkg));
         if (serverPkg != null) report("package", packageChecks(serverPkg, serverUid));
+        if (serverPkg != null) report("context", contextChecks(serverPkg));
         // started: an app that is not running, which the broker starts to bind it
         if (serverPkg != null) {
             String base = serverPkg.substring(0, serverPkg.length() - 7);
@@ -787,6 +788,77 @@ public class Main extends Activity {
         try {
             pm.getPackageInfo(base + ".nobody", 0);
             return "a package that never ran is installed";
+        } catch (PackageManager.NameNotFoundException expected) {
+            return null;
+        }
+    }
+
+    /** Reached by its name, in this app and as another package's code. */
+    public static final class Code {
+        static native Class<?> atLoad();
+        static native boolean only();
+
+        /** Null when the library's JNI_OnLoad found this class, not another app's. */
+        public static String load() {
+            System.loadLibrary("blink");
+            return atLoad() == Code.class ? null : "JNI_OnLoad found " + atLoad();
+        }
+    }
+
+    private static String asset(android.content.Context c) throws Exception {
+        try (java.io.InputStream in = c.getAssets().open("role.txt")) {
+            byte[] b = new byte[16];
+            return new String(b, 0, in.read(b), "UTF-8");
+        }
+    }
+
+    /**
+     * Null when createPackageContext gives {@code pkg}'s name, assets and, for one that asks
+     * for it by both flags, code; and refuses the rest.
+     */
+    private String contextChecks(String pkg) throws Exception {
+        final String base = pkg.substring(0, pkg.length() - 7);
+        final int code = CONTEXT_INCLUDE_CODE | CONTEXT_IGNORE_SECURITY;
+        android.content.Context c = createPackageContext(pkg, 0);
+        if (!pkg.equals(c.getPackageName())) return "package name " + c.getPackageName();
+        if (!"server".equals(asset(c))) return "assets of " + asset(c);
+        if (!"client".equals(asset(this))) return "own assets are of " + asset(this);
+        try {
+            c.getClassLoader().loadClass("com.acl.blink.Main$Code");
+            return "code without CONTEXT_INCLUDE_CODE";
+        } catch (ClassNotFoundException expected) {
+            // only the platform's classes
+        }
+        try {
+            createPackageContext(pkg, CONTEXT_INCLUDE_CODE);
+            return "code without CONTEXT_IGNORE_SECURITY";
+        } catch (SecurityException expected) {
+            // as Android refuses it
+        }
+        if (System.getenv("A4L_BINDER_NATIVE") != null) {
+            String own = Code.load();
+            if (own != null) return "own library: " + own;
+        }
+        Class<?> other = createPackageContext(pkg, code).getClassLoader()
+                .loadClass("com.acl.blink.Main$Code");
+        if (other == Code.class) return "the class is this app's";
+        if (createPackageContext(pkg, code).getClassLoader() != other.getClassLoader())
+            return "a second class loader";
+        if (System.getenv("A4L_BINDER_NATIVE") != null) {
+            Object s = other.getMethod("load").invoke(null);
+            if (s != null) return "the package's library: " + s;
+            if (Code.only()) return "own library finds a class of the package's";
+        }
+        createPackageContext(base + ".idle", 0);
+        try {
+            createPackageContext(base + ".idle", code);
+            return "code of an unsigned package";
+        } catch (SecurityException expected) {
+            // nothing says whose it is
+        }
+        try {
+            createPackageContext(base + ".nobody", 0);
+            return "a context of a package that never ran";
         } catch (PackageManager.NameNotFoundException expected) {
             return null;
         }

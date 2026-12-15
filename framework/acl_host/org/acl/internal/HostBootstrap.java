@@ -831,6 +831,19 @@ public final class HostBootstrap {
         return r;
     }
 
+    /** The Resources of another app's APK at {@code apk}, or null where they cannot be read. */
+    static Resources otherPackageResources(String apk) {
+        try {
+            final android.content.res.AssetManager am = new android.content.res.AssetManager();
+            if (sFrameworkResPath != null) am.addAssetPath(sFrameworkResPath);  // android.R.*
+            return am.addAssetPath(apk) == 0 ? null
+                    : new Resources(am, appMetrics(), appConfiguration());
+        } catch (RuntimeException e) {
+            android.util.Log.w("acl", "resources of " + apk + ": " + e);
+            return null;
+        }
+    }
+
     private static Resources buildAppResources(String apkPath, String frameworkResPath) {
         // App-bundle install (base + config splits): route through the framework's split-aware
         // ResourcesManager so split-only resources resolve. Single-APK apps (no ACL_SPLIT_APKS) keep
@@ -1021,11 +1034,14 @@ public final class HostBootstrap {
         // to give it to, and no base under this context to pass it on to.
         @Override public void setAutofillClient(
                 android.view.autofill.AutofillManager.AutofillClient client) {}
-        // Another null-base ContextWrapper delegate: createPackageContext NPEs on mBase. a4l runs one
-        // app in-process; return self (own-package resources/classloader) as a best effort — enough for
-        // e.g. audio_service (agersant.polaris) building a context for its notification/PendingIntent.
-        @Override public android.content.Context createPackageContext(String packageName, int flags) {
-            return this;
+        // The app's own package, as audio_service (agersant.polaris) asks for to make its
+        // notification, and the two that are part of the runtime: this Context. Another app's:
+        // PackageContext.
+        @Override public android.content.Context createPackageContext(String packageName, int flags)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            if (pkg.equals(packageName) || "android".equals(packageName)
+                    || "com.android.webview".equals(packageName)) return this;
+            return PackageContext.create(this, packageName, flags);
         }
         // A null-base ContextWrapper's getActivityToken() NPEs on mBase. Flutter's WindowManagerImpl.
         // getMaximumWindowMetrics -> computeWindowInsets -> Context.getToken -> getActivityToken hits
