@@ -6079,6 +6079,16 @@ void main_looper_bridge_pump() {
 #endif
 }
 
+jobject BionicRuntime::app_class_loader(JNIEnv* real_env) {
+#if defined(__x86_64__) || defined(__aarch64__)
+  if (real_env != nullptr && g_app_class_loader != nullptr)
+    return real_env->NewLocalRef(g_app_class_loader);
+#else
+  (void)real_env;
+#endif
+  return nullptr;
+}
+
 void BionicRuntime::set_app_class_loader(JNIEnv* real_env, jobject loader) {
 #if defined(__x86_64__) || defined(__aarch64__)
   if (real_env == nullptr)

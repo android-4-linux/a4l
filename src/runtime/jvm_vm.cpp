@@ -1092,6 +1092,57 @@ jstring JNICALL supplement_native_load(JNIEnv* env,
 }
 #endif  // ACL_HAVE_GL
 
+// Whether `loader` is that of another app's package (PackageContext). By its
+// name: FindClass here sees the boot classes alone, and that one is the app's.
+bool is_package_loader(JNIEnv* env, jobject loader) {
+  if (loader == nullptr)
+    return false;
+  jclass k = env->GetObjectClass(loader);
+  jclass class_class = env->GetObjectClass(k);
+  jmethodID get_name =
+      env->GetMethodID(class_class, "getName", "()Ljava/lang/String;");
+  auto name = get_name != nullptr
+                  ? static_cast<jstring>(env->CallObjectMethod(k, get_name))
+                  : nullptr;
+  bool is = false;
+  if (name != nullptr) {
+    if (const char* c = env->GetStringUTFChars(name, nullptr)) {
+      is = std::strcmp(c, "org.acl.internal.PackageContext$Loader") == 0;
+      env->ReleaseStringUTFChars(name, c);
+    }
+    env->DeleteLocalRef(name);
+  }
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+  env->DeleteLocalRef(class_class);
+  env->DeleteLocalRef(k);
+  return is;
+}
+
+// Puts back the class loader FindClass falls back to, once another package's
+// library is loaded: the app's own libraries look for the app's classes.
+class RestoreLoader {
+ public:
+  RestoreLoader(acl::ndk::BionicRuntime* rt, JNIEnv* env, jobject loader)
+      : rt_(is_package_loader(env, loader) ? rt : nullptr),
+        env_(env),
+        was_(rt_ != nullptr ? rt->app_class_loader(env) : nullptr) {}
+  ~RestoreLoader() {
+    if (rt_ == nullptr)
+      return;
+    rt_->set_app_class_loader(env_, was_);
+    if (was_ != nullptr)
+      env_->DeleteLocalRef(was_);
+  }
+  RestoreLoader(const RestoreLoader&) = delete;
+  RestoreLoader& operator=(const RestoreLoader&) = delete;
+
+ private:
+  acl::ndk::BionicRuntime* rt_;
+  JNIEnv* env_;
+  jobject was_;
+};
+
 // Override of java.lang.Runtime.nativeLoad(String absPath, ClassLoader, Class
 // caller): returns null on success, an error String otherwise (the libcore
 // contract). `caller` is the class whose System.loadLibrary triggered the load
@@ -1120,6 +1171,7 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
     // that live in the app loader, not the boot loader FindClass otherwise
     // searches. ART's own LoadNativeLibrary does this via a class-loader
     // override; here `loader` is Runtime.nativeLoad's ClassLoader arg.
+    const RestoreLoader restore(rt, env, loader);
     rt->set_app_class_loader(env, loader);
     std::string why;
     void* h = rt->load_library(path.c_str(), g_ndk_vm, env, &why);
@@ -8938,6 +8990,11 @@ class ArtVm final : public JniVm {
          const_cast<char*>("(Ljava/lang/String;)Z"),
          reinterpret_cast<void*>(
              +[](JNIEnv*, jclass, jstring) -> jboolean { return JNI_FALSE; })},
+        // Asked where the whole APK is verified, not only its certificates
+        // read.
+        {const_cast<char*>("nativeIsIncrementalFd"), const_cast<char*>("(I)Z"),
+         reinterpret_cast<void*>(
+             +[](JNIEnv*, jclass, jint) -> jboolean { return JNI_FALSE; })},
     };
     for (const JNINativeMethod& one : m) {
       if (env->RegisterNatives(c, &one, 1) != JNI_OK)

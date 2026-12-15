@@ -15,7 +15,9 @@
 #              A third package runs first, in the background, and ends: the client binds
 #              one of its Services, and the broker starts it again for that (#155). The
 #              server's APK is signed (scheme v2, a key made for the run), and the client
-#              reads the server's and the third app's PackageInfo through the broker.
+#              reads the server's and the third app's PackageInfo through the broker, and
+#              loads a class and a native library of the server's (createPackageContext).
+#              The native part needs a built bionic, and is left out with a note without one.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node and a Wayland
 # compositor; with --broker, openssl too. Exits 77 (skip) where any is missing.
@@ -40,7 +42,8 @@ CHECKS = ("lookup", "descriptor", "echo", "nested", "identity", "fd", "back", "o
 APP_UID = {"server": "10001", "client": "10002"}
 # Only where the two are separate packages: the client binds the server app's Services, and
 # those of a third app, which the broker starts.
-BROKER_CHECKS = ("bind", "start", "broadcast", "unbound", "started", "package")
+BROKER_CHECKS = ("bind", "start", "broadcast", "unbound", "started", "package",
+                 "context")
 # How long the third app runs with no link before it ends (ACL_BACKGROUND_IDLE_MS).
 IDLE_MS = "2000"
 PKG = "com.acl.blink"
@@ -65,6 +68,30 @@ RECEIVERS = [
     (PKG + ".Main$Ping", [PKG + ".PING"], {"exported": True}),
     (PKG + ".Main$Pong", [PKG + ".PONG"], {"exported": True}),
 ]
+
+
+def build_native(home, fixtures, app) -> bool:
+    """Builds blink_native.c into app/lib; False, with a note, where that cannot be done."""
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
+    inter = os.path.join(root, "out/soong/.intermediates/bionic/libc")
+    clang = os.path.join(root, "prebuilts/clang/host/linux-x86/clang-r450784d/bin/clang")
+    libc = os.path.join(inter, "libc/android_x86_64_shared/libc.so")
+    begin = os.path.join(inter, "crtbegin_so/android_x86_64/crtbegin_so.o")
+    end = os.path.join(
+        inter, "crtend_so/android_x86_64/obj/bionic/libc/arch-common/bionic/crtend_so.o")
+    for f in (clang, libc, begin, end):
+        if not os.path.exists(f):
+            print(f"note: no {os.path.basename(f)}; the native library is not checked")
+            return False
+    lib = os.path.join(app, "lib/x86_64")
+    os.makedirs(lib)
+    subprocess.run([clang, "--target=x86_64-linux-android31", "-fPIC", "-shared", "-nostdlib",
+                    "-O1", "-Wl,-soname,libblink.so", "-I",
+                    os.path.join(root, "libnativehelper/include_jni"), "-o",
+                    os.path.join(lib, "libblink.so"), begin,
+                    os.path.join(fixtures, "binder_link/blink_native.c"), end, libc,
+                    "-fuse-ld=lld"], check=True)
+    return True
 
 
 def main() -> int:
@@ -107,13 +134,23 @@ def main() -> int:
     try:
         # 1. The fixture APK.
         cls, dexdir, app = (os.path.join(work, d) for d in ("cls", "dex", "app"))
-        for d in (cls, dexdir, app):
+        for d in (cls, dexdir, app, os.path.join(app, "assets")):
             os.makedirs(d)
         run([javac, "--release", "8", "-nowarn", "-cp", android_jar, "-d", cls,
              os.path.join(fixtures, "binder_link/Main.java")])
         run([d8, "--min-api", "28", "--lib", android_jar, "--output", dexdir]
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
         shutil.copy(os.path.join(dexdir, "classes.dex"), app)
+        # A class of the server's alone, in a second dex (blink_native.c).
+        only = os.path.join(work, "only")
+        os.makedirs(only)
+        with open(os.path.join(only, "Only.java"), "w", encoding="utf-8") as fh:
+            fh.write("package com.acl.blink;\npublic class Only { }\n")
+        run([javac, "--release", "8", "-nowarn", "-d", only, os.path.join(only, "Only.java")])
+        run([d8, "--min-api", "28", "--lib", android_jar, "--output", only,
+             os.path.join(only, "com/acl/blink/Only.class")])
+        shutil.move(os.path.join(only, "classes.dex"), os.path.join(app, "classes2.dex"))
+        native = use_broker and build_native(home, fixtures, app)
         apks = {}
         for role in ("server", "client") + (("idle",) if use_broker else ()):
             pkg = PKG + "." + role if use_broker else PKG
@@ -121,10 +158,13 @@ def main() -> int:
                 fh.write(build_axml(utf8=True, package=pkg, launcher=PKG + ".Main",
                                     permissions=[PKG + ".ASKED"], services=SERVICES,
                                     receivers=RECEIVERS))
+            with open(os.path.join(app, "assets", "role.txt"), "w", encoding="utf-8") as fh:
+                fh.write(role)
             unaligned = os.path.join(work, role + "-u.apk")
             apks[role] = os.path.join(work, role + ".apk")
-            run(["zip", "-X", "-0", "-q", unaligned, "AndroidManifest.xml", "classes.dex"],
-                cwd=app)
+            run(["zip", "-X", "-0", "-q", "-r", unaligned, "AndroidManifest.xml", "classes.dex",
+                 "assets"] + (["lib"] if native and role != "idle" else [])
+                + (["classes2.dex"] if role == "server" else []), cwd=app)
             run([zipalign, "-f", "4", unaligned, apks[role]])
         server_cert = ""
         if use_broker:
@@ -172,6 +212,7 @@ def main() -> int:
             env.update(WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", A4L_BINDER_ROLE=role,
                        A4L_BINDER_SERVER_CERT=server_cert,
+                       **({"A4L_BINDER_NATIVE": "1"} if native else {}),
                        XDG_CACHE_HOME=os.path.join(work, role, "cache"),
                        XDG_DATA_HOME=os.path.join(work, role, "data"))
             return env

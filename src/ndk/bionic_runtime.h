@@ -344,6 +344,8 @@ class BionicRuntime {
   // LoadNativeLibrary installs a class-loader override around JNI_OnLoad.
   // `real_env` is ART's.
   void set_app_class_loader(JNIEnv* real_env, jobject loader);
+  // The loader set last, as a local reference of `real_env`, or null.
+  jobject app_class_loader(JNIEnv* real_env);
 
   // dlsym `sym` in `handle` and wrap it in a down-call trampoline ART can
   // invoke directly. The raw symbol must never be called by ART: it is bionic
