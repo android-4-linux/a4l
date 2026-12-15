@@ -4687,6 +4687,10 @@ public final class HostBootstrap {
             System.err.println("acl HostBootstrap: RenderScript cache directory not set ("
                     + t + ")");
         }
+        // Before any of the app's code, as ActivityThread.handleBindApplication has it. Google
+        // Maps reads Application.getProcessName() in attachBaseContext, and starts the app proper
+        // only where it is the package's name.
+        seedActivityThread(pkg);
         // Construct the app's Application, falling back to a bare Application if the declared
         // class can't be instantiated — so getApplication() is ALWAYS a real object.
         android.app.Application app = null;
@@ -4721,13 +4725,22 @@ public final class HostBootstrap {
             cause.printStackTrace();
         }
         if (app.getBaseContext() == null) setField(ContextWrapper.class, app, "mBase", base);
-        seedActivityThread(pkg);
         // ActivityThread.currentApplication() (read by e.g. AutofillManager) → mInitialApplication.
         try {
             Class<?> at = Class.forName("android.app.ActivityThread");
             Object cur = at.getMethod("currentActivityThread").invoke(null);
             if (cur != null) setField(at, cur, "mInitialApplication", app);
         } catch (Throwable ignored) {
+        }
+        // ActivityThread gives FontsContract its context. Without one, the first downloadable
+        // font ends the thread that fetches them, and each one after it holds its caller, the
+        // main thread as a rule, for the half second it waits for an answer.
+        try {
+            Class.forName("android.provider.FontsContract")
+                    .getMethod("setApplicationContextForResources", android.content.Context.class)
+                    .invoke(null, app);
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: no context for downloadable fonts: " + t);
         }
         // WebView needs the full app environment (process name from seedActivityThread above, initial
         // Application, app Context), so install the provider here — not in init() (too early: chromium's
@@ -9004,6 +9017,13 @@ public final class HostBootstrap {
                             return PowerBridge.isInteractive();
                         case "isPowerSaveMode":
                             return PowerBridge.isPowerSaveMode();
+                        // a4l holds no service back in battery saver; only the global state
+                        // is the host's. PowerManager reads the answer without a null check.
+                        case "getPowerSaveState":
+                            return new android.os.PowerSaveState.Builder()
+                                    .setBatterySaverEnabled(false)
+                                    .setGlobalBatterySaverEnabled(PowerBridge.isPowerSaveMode())
+                                    .build();
                         case "isDeviceIdleMode":
                         case "isLightDeviceIdleMode":
                             return PowerBridge.isDeviceIdleMode();
