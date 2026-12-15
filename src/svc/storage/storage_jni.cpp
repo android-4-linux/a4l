@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "log/log.h"
+#include "svc/jni_thread.h"
 #include "svc/storage/storage_backend.h"
 
 namespace acl::storage {
@@ -35,12 +36,9 @@ jmethodID g_on_changed = nullptr;  // static void onStorageChanged()
 void storage_sink(const AndroidStorageState&) {
   if (g_vm == nullptr || g_bridge_cls == nullptr || g_on_changed == nullptr)
     return;
-  JNIEnv* e = nullptr;
-  if (g_vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK) {
-    if (g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&e),
-                                          nullptr) != JNI_OK)
-      return;
-  }
+  JNIEnv* e = svc::thread_env(g_vm);
+  if (e == nullptr)
+    return;
   e->CallStaticVoidMethod(g_bridge_cls, g_on_changed);
   if (e->ExceptionCheck() == JNI_TRUE)
     e->ExceptionClear();

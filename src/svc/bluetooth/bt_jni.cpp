@@ -19,6 +19,7 @@
 
 #include "log/log.h"
 #include "svc/bluetooth/bt_backend.h"
+#include "svc/jni_thread.h"
 
 namespace acl::bt {
 namespace {
@@ -104,12 +105,9 @@ EventThread& events() {
 void bt_changed() {
   if (g_vm == nullptr || g_bridge_cls == nullptr || g_on_changed == nullptr)
     return;
-  JNIEnv* e = nullptr;
-  if (g_vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK) {
-    if (g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&e),
-                                          nullptr) != JNI_OK)
-      return;
-  }
+  JNIEnv* e = svc::thread_env(g_vm);
+  if (e == nullptr)
+    return;
   e->CallStaticVoidMethod(g_bridge_cls, g_on_changed);
   if (e->ExceptionCheck() == JNI_TRUE)
     e->ExceptionClear();
@@ -262,12 +260,7 @@ jmethodID g_on_read = nullptr, g_on_written = nullptr,
 JNIEnv* event_env() {
   if (g_vm == nullptr || g_bridge_cls == nullptr)
     return nullptr;
-  JNIEnv* e = nullptr;
-  if (g_vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK &&
-      g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&e),
-                                        nullptr) != JNI_OK)
-    return nullptr;
-  return e;
+  return svc::thread_env(g_vm);
 }
 
 void finish_event(JNIEnv* e) {

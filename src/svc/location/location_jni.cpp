@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "log/log.h"
+#include "svc/jni_thread.h"
 #include "svc/location/location.h"
 
 namespace acl::svc::location {
@@ -54,17 +55,14 @@ void nWantNmea(JNIEnv*, jclass, jboolean want) {
 }
 
 // Hub listener (runs on the source's D-Bus loop thread): push one fix up to
-// Java. The loop thread attaches to the JVM as a daemon once (it lives for the
-// process), then stays attached.
+// Java. The loop ends when the app stops listening, and another starts when it
+// listens again; thread_env() detaches each as it ends.
 void deliver(const LocationFix& f) {
   if (g_vm == nullptr || g_cls == nullptr || g_on_location == nullptr)
     return;
-  JNIEnv* env = nullptr;
-  if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-    if (g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env),
-                                          nullptr) != JNI_OK)
-      return;
-  }
+  JNIEnv* env = thread_env(g_vm);
+  if (env == nullptr)
+    return;
   env->CallStaticVoidMethod(
       g_cls, g_on_location, f.latitude, f.longitude, f.accuracy_m, f.altitude_m,
       f.speed_mps, f.bearing_deg, static_cast<jlong>(f.timestamp_ms),
@@ -79,12 +77,9 @@ void deliver(const LocationFix& f) {
 void deliver_satellites(const std::vector<Satellite>& sats) {
   if (g_vm == nullptr || g_cls == nullptr || g_on_satellites == nullptr)
     return;
-  JNIEnv* env = nullptr;
-  if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-    if (g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env),
-                                          nullptr) != JNI_OK)
-      return;
-  }
+  JNIEnv* env = thread_env(g_vm);
+  if (env == nullptr)
+    return;
   const auto n = static_cast<jsize>(sats.size());
   std::vector<jint> constellation(sats.size()), svid(sats.size());
   std::vector<jfloat> cn0(sats.size()), el(sats.size()), az(sats.size()),
@@ -135,12 +130,9 @@ void deliver_nmea(std::string_view sentence) {
   if (!g_want_nmea || g_vm == nullptr || g_cls == nullptr ||
       g_on_nmea == nullptr)
     return;
-  JNIEnv* env = nullptr;
-  if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-    if (g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env),
-                                          nullptr) != JNI_OK)
-      return;
-  }
+  JNIEnv* env = thread_env(g_vm);
+  if (env == nullptr)
+    return;
   const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
                        std::chrono::system_clock::now().time_since_epoch())
                        .count();
