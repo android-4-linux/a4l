@@ -331,6 +331,38 @@ public class Main extends Activity {
         }
         final boolean legacy = android.os.Environment.isExternalStorageLegacy();
         log("absent property not found=" + noProperty + " legacy storage=" + legacy);
+        // What a store app asks at startup: the shared libraries, the mainline modules (a4l
+        // has none), staged installs, and a metric with a repeated field.
+        String store;
+        try {
+            final android.content.pm.PackageManager pm = getPackageManager();
+            final String dir = System.getenv("ACL_SHARED_LIBS");
+            final boolean http = dir != null
+                    && new java.io.File(dir, "org.apache.http.legacy.jar").exists();
+            boolean noModule = false;
+            try {
+                pm.getModuleInfo("com.acl.svc.absent", 0);
+            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                noModule = true;
+            }
+            store = "libraries=" + (http == java.util.Arrays.asList(
+                            pm.getSystemSharedLibraryNames()).contains("org.apache.http.legacy"))
+                    + " modules=" + pm.getInstalledModules(0).size() + " absent=" + noModule
+                    + " staged=" + pm.getPackageInstaller().getStagedSessions().size();
+            final Class<?> event = Class.forName("android.util.StatsEvent");
+            final Object builder = event.getMethod("newBuilder").invoke(null);
+            for (Object a : new Object[]{new boolean[1], new int[1], new long[1], new float[1],
+                    new String[]{"a"}}) {
+                final String type = a.getClass().getComponentType().getSimpleName();
+                builder.getClass().getMethod("write" + type.substring(0, 1).toUpperCase(
+                        java.util.Locale.ROOT) + type.substring(1) + "Array", a.getClass())
+                        .invoke(builder, a);
+            }
+            store += " metric=true";
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            store = e.toString();
+        }
+        log("store queries " + store);
         // Two calls an app's context has to answer without a base context behind it:
         // KeyguardManager.isDeviceLocked() asks it for getAssociatedDisplayId(), and the
         // enforce forms of the permission checks (LocationManager.getProvider() calls one)
