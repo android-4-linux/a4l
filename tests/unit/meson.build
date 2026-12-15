@@ -41,6 +41,7 @@ unit_test_sources = files(
   'permission_test.cpp',
   'audio_codec_test.cpp',
   'timed_release_test.cpp',
+  'present_clock_test.cpp',
   'confine_test.cpp',
   'runtime_test.cpp',
   'debug_heap_test.cpp',
