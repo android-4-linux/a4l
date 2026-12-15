@@ -4600,7 +4600,11 @@ int downcall_stack_slots(const char* sig) {
 //     A JNIEnv belongs to one thread, so this cannot be a global.
 // Only %rax/%r10/%r11 are clobbered: all caller-saved, none an argument
 // register, and %al carries no varargs count (JNI natives are not variadic).
-void* make_downcall(void* real_native, int stack_slots = kDowncallMaxSlots) {
+//
+// A @CriticalNative (`critical`) is called with its own arguments alone, no
+// JNIEnv and no class, so nothing is put in %rdi. downcall_stack_slots counts
+// the two it does not have, and may copy more than it needs.
+void* make_downcall(void* real_native, int stack_slots, bool critical) {
   auto* p = static_cast<unsigned char*>(
       ::mmap(nullptr, kPage, PROT_READ | PROT_WRITE | PROT_EXEC,
              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
@@ -4666,15 +4670,17 @@ void* make_downcall(void* real_native, int stack_slots = kDowncallMaxSlots) {
   emit({0x49, 0x89, 0xC3});  // mov %rax,%r11  (this thread's TCB)
   // Still on glibc %fs: point this thread's wrapped env at the real JNIEnv in
   // %rdi, and pass it.
-  emit({0xF3, 0x48, 0x0F, 0xAE,
-        0xC0});  // rdfsbase %rax   (glibc thread pointer)
-  emit({0x48, 0x8D, 0x80});
-  imm32(static_cast<std::int32_t>(g_wrap_disp));  // lea disp32(%rax),%rax
-  emit({0x49, 0xBA});
-  imm64(reinterpret_cast<std::uintptr_t>(&g_env_tbl));  // mov $env_tbl,%r10
-  emit({0x4C, 0x89, 0x10});        // mov %r10,0(%rax)  wrap.functions
-  emit({0x48, 0x89, 0x78, 0x08});  // mov %rdi,8(%rax)  wrap.real = ART's env
-  emit({0x48, 0x89, 0xC7});        // mov %rax,%rdi     arg0 = &t_wrap_env
+  if (!critical) {
+    emit({0xF3, 0x48, 0x0F, 0xAE,
+          0xC0});  // rdfsbase %rax   (glibc thread pointer)
+    emit({0x48, 0x8D, 0x80});
+    imm32(static_cast<std::int32_t>(g_wrap_disp));  // lea disp32(%rax),%rax
+    emit({0x49, 0xBA});
+    imm64(reinterpret_cast<std::uintptr_t>(&g_env_tbl));  // mov $env_tbl,%r10
+    emit({0x4C, 0x89, 0x10});        // mov %r10,0(%rax)  wrap.functions
+    emit({0x48, 0x89, 0x78, 0x08});  // mov %rdi,8(%rax)  wrap.real = ART's env
+    emit({0x48, 0x89, 0xC7});        // mov %rax,%rdi     arg0 = &t_wrap_env
+  }
   // Copy the stack slots in reverse (slotN..slot0) so the native sees them just
   // above its return address. rbp-relative; plain memory, %fs-agnostic. rsp
   // stays ≡ 0 (even push count). disp32 form (ModRM 0x85), since 0x10+8k
@@ -4783,6 +4789,16 @@ namespace {
   "#(" ACL_NDK_STR(ACL_BIONIC_TLS_SLOT_ART_THREAD_SELF_) "*8)"
 asm(R"(
     .text
+    // For a @CriticalNative, which is called with its own arguments alone, no
+    // JNIEnv and no class: as below, with x0 left as it is.
+    .globl acl_ndk_downcall_critical
+    .hidden acl_ndk_downcall_critical
+    .type acl_ndk_downcall_critical,%function
+acl_ndk_downcall_critical:
+    hint  #34
+    mov   x15, #1
+    b     0f
+    .size acl_ndk_downcall_critical,.-acl_ndk_downcall_critical
     .globl acl_ndk_downcall_common
     .hidden acl_ndk_downcall_common
     .type acl_ndk_downcall_common,%function
@@ -4793,6 +4809,8 @@ acl_ndk_downcall_common:
     // SIGILL at an indirect branch to anything else. hint #34 is bti c, written
     // so that it assembles for any -march; it is a no-op where there is no BTI.
     hint  #34
+    mov   x15, #0
+0:
     // x17: the native. x0-x8, v0-v7 and the stack: its arguments.
     mrs   x9, tpidr_el0                    // glibc thread pointer
     adrp  x10, acl_ndk_tls_disp
@@ -4800,6 +4818,7 @@ acl_ndk_downcall_common:
     ldr   x11, [x9, x10]                   // this thread's bionic one, or 0
     cbz   x11, 2f
 1:
+    cbnz  x15, 4f
     // The wrapped JNIEnv of this thread, around the real one in x0.
     adrp  x10, acl_ndk_wrap_disp
     ldr   x10, [x10, :lo12:acl_ndk_wrap_disp]
@@ -4809,6 +4828,7 @@ acl_ndk_downcall_common:
     str   x14, [x13]
     str   x0, [x13, #8]
     mov   x0, x13
+4:
     // Remember where to go back to, and as what.
     adrp  x10, acl_ndk_block_disp
     ldr   x10, [x10, :lo12:acl_ndk_block_disp]
@@ -4845,7 +4865,7 @@ acl_ndk_downcall_common:
     stp   x4, x5, [sp, #0xA0]
     stp   x6, x7, [sp, #0xB0]
     stp   x8, x17, [sp, #0xC0]
-    str   x30, [sp, #0xD0]
+    stp   x30, x15, [sp, #0xD0]
     bl    acl_ndk_attach_now
     mov   x11, x0
     ldp   q0, q1, [sp, #0x00]
@@ -4857,7 +4877,7 @@ acl_ndk_downcall_common:
     ldp   x4, x5, [sp, #0xA0]
     ldp   x6, x7, [sp, #0xB0]
     ldp   x8, x17, [sp, #0xC0]
-    ldr   x30, [sp, #0xD0]
+    ldp   x30, x15, [sp, #0xD0]
     add   sp, sp, #0xE0
     mrs   x9, tpidr_el0
     b     1b
@@ -4866,10 +4886,11 @@ acl_ndk_downcall_common:
     .size acl_ndk_downcall_common,.-acl_ndk_downcall_common
 )");
 extern "C" void acl_ndk_downcall_common();
+extern "C" void acl_ndk_downcall_critical();
 
 // The stub ART is given for one native: load its address, go to the common
 // code. The stack slot count is x86_64's concern.
-void* make_downcall(void* real_native, int stack_slots = kDowncallMaxSlots) {
+void* make_downcall(void* real_native, int stack_slots, bool critical) {
   (void)stack_slots;
   const std::size_t page = boot_page();
   auto* p = static_cast<std::uint32_t*>(
@@ -4882,7 +4903,8 @@ void* make_downcall(void* real_native, int stack_slots = kDowncallMaxSlots) {
   p[2] = 0xD61F0200;  // br  x16
   const std::uintptr_t words[2] = {
       reinterpret_cast<std::uintptr_t>(real_native),
-      reinterpret_cast<std::uintptr_t>(&acl_ndk_downcall_common)};
+      reinterpret_cast<std::uintptr_t>(critical ? &acl_ndk_downcall_critical
+                                                : &acl_ndk_downcall_common)};
   std::memcpy(p + 3, words, sizeof(words));
   __builtin___clear_cache(reinterpret_cast<char*>(p),
                           reinterpret_cast<char*>(p + 7));
@@ -4890,11 +4912,112 @@ void* make_downcall(void* real_native, int stack_slots = kDowncallMaxSlots) {
 }
 #else
 // The block's slot is one of the measured offsets.
-void* make_downcall(void*, int = kDowncallMaxSlots) {
+void* make_downcall(void*, int, bool) {
   return nullptr;
 }
 #endif
 #endif
+
+// Whether ART calls the method as a @CriticalNative. ART marks one in the
+// access flags that java.lang.reflect keeps, and only a static native with no
+// objects in its signature can be one, so the rest are not looked up. The
+// lookup does not initialize the class, as GetStaticMethodID would.
+bool is_critical_native(JNIEnv* env,
+                        jclass cls,
+                        const char* name,
+                        const char* sig) {
+  if (name == nullptr || sig == nullptr)
+    return false;
+  if (*sig == '!')  // the old mark of a fast native, which ART skips too
+    ++sig;
+  const std::string_view s(sig);
+  const std::size_t close = s.find(')');
+  if (s.empty() || s[0] != '(' || close == std::string_view::npos ||
+      s.find_first_of("L[") != std::string_view::npos)
+    return false;
+  // The probe's stand-in for ART has a partial function table.
+  const auto* f = env->functions;
+  if (f->PushLocalFrame == nullptr || f->CallObjectMethodA == nullptr ||
+      f->NewObjectArray == nullptr || f->GetStaticObjectField == nullptr ||
+      f->ExceptionCheck == nullptr || f->ExceptionCheck(env))
+    return false;
+  if (env->PushLocalFrame(16) != JNI_OK) {
+    env->ExceptionClear();
+    return false;
+  }
+  const auto flags = [&]() -> jint {
+    jclass class_cls = env->FindClass("java/lang/Class");
+    jclass executable = env->FindClass("java/lang/reflect/Executable");
+    if (class_cls == nullptr || executable == nullptr)
+      return 0;
+    const jmethodID get = env->GetMethodID(
+        class_cls, "getDeclaredMethod",
+        "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;");
+    const jfieldID access = env->GetFieldID(executable, "accessFlags", "I");
+    if (get == nullptr || access == nullptr)
+      return 0;
+    const auto count = static_cast<jsize>(close - 1);
+    jobjectArray params = env->NewObjectArray(count, class_cls, nullptr);
+    if (params == nullptr)
+      return 0;
+    for (jsize i = 0; i < count; ++i) {
+      const char* box = nullptr;
+      switch (s[static_cast<std::size_t>(i) + 1]) {
+        case 'Z':
+          box = "java/lang/Boolean";
+          break;
+        case 'B':
+          box = "java/lang/Byte";
+          break;
+        case 'C':
+          box = "java/lang/Character";
+          break;
+        case 'S':
+          box = "java/lang/Short";
+          break;
+        case 'I':
+          box = "java/lang/Integer";
+          break;
+        case 'J':
+          box = "java/lang/Long";
+          break;
+        case 'F':
+          box = "java/lang/Float";
+          break;
+        case 'D':
+          box = "java/lang/Double";
+          break;
+        default:
+          return 0;
+      }
+      jclass b = env->FindClass(box);
+      const jfieldID type =
+          b != nullptr ? env->GetStaticFieldID(b, "TYPE", "Ljava/lang/Class;")
+                       : nullptr;
+      if (type == nullptr)
+        return 0;
+      jobject primitive = env->GetStaticObjectField(b, type);
+      env->SetObjectArrayElement(params, i, primitive);
+      env->DeleteLocalRef(primitive);
+      env->DeleteLocalRef(b);
+    }
+    jstring jname = env->NewStringUTF(name);
+    if (jname == nullptr)
+      return 0;
+    jvalue args[2];
+    args[0].l = jname;
+    args[1].l = params;
+    jobject method = env->CallObjectMethodA(cls, get, args);
+    if (env->ExceptionCheck() || method == nullptr)
+      return 0;
+    return env->GetIntField(method, access);
+  }();
+  // No such method: RegisterNatives says so.
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+  env->PopLocalFrame(nullptr);
+  return is_critical_native_flags(flags);
+}
 
 // What a JNI_OnLoad explicitly bound, so later name resolution can leave those
 // methods alone (see BionicRuntime::was_registered). Global refs: these outlive
@@ -4923,7 +5046,8 @@ jint JNICALL w_RegisterNatives(JNIEnv* e,
   // that dominates JNI-heavy paths (e.g. libGDX's millions of per-pixel Pixmap
   // calls).
   for (auto& wm : wrapped)
-    wm.fnPtr = make_downcall(wm.fnPtr, downcall_stack_slots(wm.signature));
+    wm.fnPtr = make_downcall(wm.fnPtr, downcall_stack_slots(wm.signature),
+                             is_critical_native(r, c, wm.name, wm.signature));
   const jint rc = RF->RegisterNatives(r, c, wrapped.data(), n);
   static const bool diag = std::getenv("ACL_NDK_JNI_DIAG") != nullptr;
   if (diag) {
@@ -6162,18 +6286,21 @@ void* BionicRuntime::load_library(const char* abs_path,
 
 void* BionicRuntime::downcall_symbol(void* handle,
                                      const char* sym,
-                                     const char* sig) {
+                                     const char* sig,
+                                     bool critical) {
 #if defined(__x86_64__) || defined(__aarch64__)
   void* raw = symbol(handle, sym);
   if (raw == nullptr)
     return nullptr;  // not exported by name — the common, non-error case
   return make_downcall(
       raw,
-      downcall_stack_slots(sig));  // size the stack-arg copy to the signature
+      downcall_stack_slots(sig),  // size the stack-arg copy to the signature
+      critical);
 #else
   (void)handle;
   (void)sym;
   (void)sig;
+  (void)critical;
   return nullptr;
 #endif
 }

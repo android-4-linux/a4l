@@ -765,6 +765,46 @@ EOF
      "$CRTBEGIN" "$OUT/ndktest.c" "$CRTEND" \
      "$BIONIC_LIBC" "$BIONIC_LIBLOG" "$BIONIC_LIBDL" $ACL_LIBANDROID -fuse-ld=lld
 
+# --- Two libraries with no natives of their own, which both link one that has ---
+cat >"$OUT/dep.c" <<'EOF'
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l fixture (generated). No GPL-3.0 sources.
+#include <jni.h>
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_00024Linked_linkedAnswer(JNIEnv* e, jclass c) {
+  (void)e; (void)c;
+  return 88;
+}
+// @CriticalNative: no JNIEnv and no class. 1a + 2b ... + 9i, + 2x + 2y.
+JNIEXPORT jlong JNICALL
+Java_com_acl_ndktest_Main_00024Critical_byName(jlong a, jlong b, jlong c, jlong d, jlong e,
+                                               jlong f, jlong g, jlong h, jlong i, jdouble x,
+                                               jfloat y) {
+  return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + (jlong)(2 * x) +
+         (jlong)(2 * y);
+}
+static jlong critical_registered(jlong a, jint b) {
+  return a + 2 * b;
+}
+static jlong plain_registered(JNIEnv* env, jclass cls, jlong a, jint b) {
+  return (*env)->GetVersion(env) > 0 && cls != 0 ? a + 2 * b : -1;
+}
+// How many of the two it bound, and itself.
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_00024Critical_registerCritical(JNIEnv* env, jclass cls) {
+  const JNINativeMethod m[] = {{"registered", "(JI)J", (void*)critical_registered},
+                               {"plain", "(JI)J", (void*)plain_registered}};
+  return (*env)->RegisterNatives(env, cls, m, 2) == JNI_OK ? 3 : 0;
+}
+EOF
+"$CLANG" --target="${TRIPLE[@]}" -fPIC -shared -nostdlib -fno-emulated-tls -I"$INC_JNI" \
+  -Wl,-soname,libndkdep.so -o "$OUT/libndkdep.so" \
+  "$CRTBEGIN" "$OUT/dep.c" "$CRTEND" "$BIONIC_LIBC" -fuse-ld=lld
+for via in libndkvia1 libndkvia2; do
+  "$CLANG" --target="${TRIPLE[@]}" -fPIC -shared -nostdlib -Wl,-soname,"$via.so" \
+    -o "$OUT/$via.so" "$CRTBEGIN" "$CRTEND" "$OUT/libndkdep.so" "$BIONIC_LIBC" -fuse-ld=lld
+done
+
 # --- A second .so that links a4l's libmediandk.so, where the stage has one ---
 ACL_LIBMEDIANDK="$(dirname "$ACL_LIBANDROID")/libmediandk.so"
 if [ -f "$ACL_LIBMEDIANDK" ]; then

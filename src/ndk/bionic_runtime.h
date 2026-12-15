@@ -26,6 +26,16 @@ namespace acl::ndk {
 // from a4l's own glibc supplemental libs.
 bool is_bionic_elf(const char* path);
 
+#if ACL_HAVE_JNI
+// Whether ART's access flags of a method, as java.lang.reflect.Executable keeps
+// them, mark a @CriticalNative: kAccCriticalNative (art/libdexfile/dex/
+// modifiers.h), which means something else on a method that is not native.
+constexpr bool is_critical_native_flags(jint flags) {
+  constexpr jint kNative = 0x0100, kCritical = 0x00100000;
+  return (flags & (kNative | kCritical)) == (kNative | kCritical);
+}
+#endif
+
 // Phase 3 surface binding: the runtime (which owns the GL session — a4l's
 // wl_display-bound GlDevice
 // + the app's wl_surface) supplies these so the bionic EGL forwarders can back
@@ -344,10 +354,12 @@ class BionicRuntime {
   // natives by NAME — JNI_OnLoad's RegisterNatives path gets its trampolines
   // inside the wrapped RegisterNatives. `sig` is the method's JNI signature
   // ("(...)ret"), used to size the trampoline's stack-arg copy; pass nullptr if
-  // unknown (falls back to the safe max).
+  // unknown (falls back to the safe max). `critical` for a method ART calls as
+  // a @CriticalNative, with no JNIEnv and no class (is_critical_native_flags).
   void* downcall_symbol(void* handle,
                         const char* sym,
-                        const char* sig = nullptr);
+                        const char* sig = nullptr,
+                        bool critical = false);
 
   // True if a JNI_OnLoad already RegisterNatives'd (name, sig) on `klass`.
   // Those bindings are the app's explicit choice, so name resolution must not

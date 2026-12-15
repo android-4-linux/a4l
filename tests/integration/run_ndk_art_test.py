@@ -149,6 +149,10 @@ CHECKS = [
     "ENV: native sees 7",
     # a native of a nested class, bound by its exported name (Main$Nested is _00024Nested)
     "NESTED: Main$Nested.nestedAnswer()=77",
+    # a native exported by a library that the loaded ones depend on
+    "LINKED: Main$Linked.linkedAnswer()=88",
+    # @CriticalNative methods get their own arguments, with no JNIEnv put over the first
+    "CRITICAL: bound=3 arguments=true",
 ]
 
 
@@ -284,14 +288,22 @@ def main() -> int:
         app_java = os.path.join(src_root, "tests/fixtures/art_ndk/Main.java")
         app_cls = os.path.join(work, "appclasses")
         os.makedirs(app_cls)
-        run([javac, "--release", "8", "-cp", android_jar, "-d", app_cls, app_java])
+        # The annotation is on the class path and not in the app.
+        note_cls = os.path.join(work, "annotation")
+        os.makedirs(note_cls)
+        run([javac, "--release", "8", "-d", note_cls,
+             os.path.join(src_root, "tests/fixtures/art_ndk/annotation/CriticalNative.java")])
+        run([javac, "--release", "8", "-cp", f"{android_jar}:{note_cls}", "-d", app_cls, app_java])
         app = os.path.join(work, "app")
         os.makedirs(app)
-        run([d8, "--min-api", "24", "--lib", android_jar, "--output", app]
+        run([d8, "--min-api", "24", "--lib", android_jar, "--classpath", note_cls, "--output", app]
             + glob.glob(os.path.join(app_cls, "**/*.class"), recursive=True))
         run(["unzip", "-o", ndk_apk, "AndroidManifest.xml", "-d", app])
         os.makedirs(os.path.join(app, "lib", abi))
-        run(["cp", os.path.join(so_dir, "libndktest.so"), os.path.join(app, "lib", abi)])
+        libs = [f"lib/{abi}/{so}" for so in ("libndktest.so", "libndkvia1.so", "libndkvia2.so",
+                                             "libndkdep.so")]
+        run(["cp"] + [os.path.join(so_dir, os.path.basename(so)) for so in libs]
+            + [os.path.join(app, "lib", abi)])
         unaligned = os.path.join(work, "unaligned.apk")
         apk = os.path.join(work, "ndk_art.apk")
         # -j flattens the top-level entries; the second pass runs in `app` (no -j) so the .so
@@ -303,10 +315,10 @@ def main() -> int:
             split_unaligned = os.path.join(work, "split-unaligned.apk")
             run(["zip", "-X", "-0", "-j", "-q", split_unaligned,
                  os.path.join(app, "AndroidManifest.xml")])
-            run(["zip", "-X", "-0", "-q", split_unaligned, f"lib/{abi}/libndktest.so"], cwd=app)
+            run(["zip", "-X", "-0", "-q", split_unaligned] + libs, cwd=app)
             run([zipalign, "-f", "4", split_unaligned, split_apk])
         else:
-            run(["zip", "-X", "-0", "-q", unaligned, f"lib/{abi}/libndktest.so"], cwd=app)
+            run(["zip", "-X", "-0", "-q", unaligned] + libs, cwd=app)
         run([zipalign, "-f", "4", unaligned, apk])
 
         # 4. run it on host ART with the bionic loader armed. ACL_BIONIC_APP_LIBS is NOT set
@@ -489,6 +501,11 @@ def main() -> int:
             if c not in out:
                 sys.stderr.write(f"FAIL: missing '{c}'\n")
                 ok = False
+        # Two libraries link the one that has it.
+        times = out.count("bind-by-name: com.acl.ndktest.Main$Linked.linkedAnswer()I")
+        if times != 1:
+            sys.stderr.write(f"FAIL: linkedAnswer was bound {times} times, not once\n")
+            ok = False
     if not ok:
         sys.stderr.write("--- captured output ---\n" + out + "\n")
         return 1
