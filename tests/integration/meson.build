@@ -641,6 +641,15 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # Bitmaps given to GL by GLUtils: premultiplied, and in the Bitmap's own format.
+    test(
+      'glutils-bitmap',
+      py3,
+      args : [files('run_glutils_bitmap_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 180,
+      is_parallel : false,
+    )
     # The same through GStreamer's software decoder (the hardware ones ranked out), whose
     # frames are copied: FFmpeg's avdec_h264 leaves the clip's left crop to the consumer.
     test(
