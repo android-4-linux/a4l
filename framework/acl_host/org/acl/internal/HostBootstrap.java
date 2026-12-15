@@ -8308,11 +8308,21 @@ public final class HostBootstrap {
     // sent by that app. Returns false for a sender that is unknown or cancelled, or whose app
     // has ended. What is sent with one that is immutable (`fillIn`) is left out, as on Android.
     private static boolean sendIntentSender(Object sender, android.content.Intent fillIn) {
+        return sendIntentSender(sender, fillIn, 0, 0, null, -1);
+    }
+
+    // The flags in `flagsMask` are set as `flagsValues` has them (Activity.startIntentSender).
+    // `resultTo`, where `requestCode` is not negative, is the Activity that waits for a result:
+    // it gets that of an Activity of this app.
+    private static boolean sendIntentSender(Object sender, android.content.Intent fillIn,
+            int flagsMask, int flagsValues, android.os.IBinder resultTo, int requestCode) {
         final IntentSenderRecord r = intentSenderFor(sender);
         if (r == null && remoteSender(sender) != null) {
             try {
                 ((android.content.IIntentSender) sender).send(0, fillIn, null, null, null, null,
                         null);
+                if (requestCode >= 0) android.util.Log.w("acl", "startIntentSenderForResult: "
+                        + "another app's; its result is not returned");
                 return true;
             } catch (android.os.RemoteException e) {
                 return false;
@@ -8331,6 +8341,10 @@ public final class HostBootstrap {
             fillIn.setExtrasClassLoader(ctx.getClassLoader());
             intent.fillIn(fillIn, 0);
         }
+        if (!r.immutable) {
+            final int mask = flagsMask & ~android.content.Intent.IMMUTABLE_FLAGS;
+            intent.setFlags((intent.getFlags() & ~mask) | (flagsValues & mask));
+        }
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             try {
                 switch (type) {
@@ -8338,6 +8352,10 @@ public final class HostBootstrap {
                         ctx.sendBroadcast(intent);
                         break;
                     case INTENT_SENDER_ACTIVITY:
+                        if (requestCode >= 0 && sByToken.containsKey(resultTo)) {
+                            new NoopInstrumentation().suppress(intent, resultTo, requestCode);
+                            break;
+                        }
                         intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                         ctx.startActivity(intent);
                         break;
@@ -8576,6 +8594,14 @@ public final class HostBootstrap {
                     }
                     if ("getDeviceConfigurationInfo".equals(method.getName())) {
                         return deviceConfigurationInfo();
+                    }
+                    // Activity.startIntentSender, and startIntentSenderForResult: (caller,
+                    // target, whitelistToken, fillIn, resolvedType, resultTo, resultWho,
+                    // requestCode, flagsMask, flagsValues, options).
+                    if ("startActivityIntentSender".equals(method.getName())) {
+                        return sendIntentSender(a[1], (android.content.Intent) a[3],
+                                (Integer) a[8], (Integer) a[9], (android.os.IBinder) a[5],
+                                (Integer) a[7]) ? 0 : -96;  // START_SUCCESS, START_CANCELED
                     }
                     return defaultValue(method.getReturnType());
                 });
