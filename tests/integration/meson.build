@@ -497,6 +497,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # An app's own screen started by an action it made up, one that holds a method of a later
+    # Android. SKIPs without a host ART build, Weston or a render node.
+    test(
+      'own-action',
+      py3,
+      args : [files('run_own_action_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # A screen started with NEW_TASK | CLEAR_TASK that starts the home screen from its own
     # onCreate and finishes: the earlier screens go, the home screen stays. Needs what
     # link-hop needs; SKIPs otherwise, which includes CI.

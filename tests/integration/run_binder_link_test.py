@@ -17,6 +17,8 @@
 #              server's APK is signed (scheme v2, a key made for the run), and the client
 #              reads the server's and the third app's PackageInfo through the broker, and
 #              loads a class and a native library of the server's (createPackageContext).
+#              It starts Activities of both: the third app, in the background, opens a
+#              window for one, closes it when the Activity finishes, and runs on.
 #              The native part needs a built bionic, and is left out with a note without one.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node and a Wayland
@@ -43,7 +45,7 @@ APP_UID = {"server": "10001", "client": "10002"}
 # Only where the two are separate packages: the client binds the server app's Services, and
 # those of a third app, which the broker starts.
 BROKER_CHECKS = ("bind", "start", "broadcast", "unbound", "started", "package",
-                 "context")
+                 "context", "activity")
 # How long the third app runs with no link before it ends (ACL_BACKGROUND_IDLE_MS).
 IDLE_MS = "2000"
 PKG = "com.acl.blink"
@@ -55,6 +57,12 @@ SERVICES = [
     (PKG + ".Main$Locked", [], {"exported": True, "permission": PKG + ".NOT_ASKED"}),
     (PKG + ".Main$Apart", [], {"exported": True, "process": ":apart"}),
     (PKG + ".Main$ApartClosed", [], {"exported": False, "process": ":apart"}),
+]
+# The activity check's Activities: (class, theme, attributes).
+ACTIVITIES = [
+    (PKG + ".Main$Shown", None, {"exported": True}),
+    (PKG + ".Main$Hidden", None, {"exported": False}),
+    (PKG + ".Main$Barred", None, {"exported": True, "permission": PKG + ".NOT_ASKED"}),
 ]
 # The broadcast check's receivers: (class, actions, attributes).
 RECEIVERS = [
@@ -157,7 +165,7 @@ def main() -> int:
             with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
                 fh.write(build_axml(utf8=True, package=pkg, launcher=PKG + ".Main",
                                     permissions=[PKG + ".ASKED"], services=SERVICES,
-                                    receivers=RECEIVERS))
+                                    receivers=RECEIVERS, activities=ACTIVITIES))
             with open(os.path.join(app, "assets", "role.txt"), "w", encoding="utf-8") as fh:
                 fh.write(role)
             unaligned = os.path.join(work, role + "-u.apk")

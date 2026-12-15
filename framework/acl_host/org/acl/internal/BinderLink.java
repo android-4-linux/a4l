@@ -91,8 +91,8 @@ public final class BinderLink {
     // then the component (started) or the permission not asked for.
     static final int ROOT_START_SERVICE = 6;
     static final int ROOT_STOP_SERVICE = 7;
-    // startActivity to an Activity in this process, from another process of the same app
-    // (AppServices.serveStartActivity): intent -> int status.
+    // startActivity to an Activity of this app, from another process of it or from another
+    // app (AppServices.serveStartActivity): intent -> int status.
     static final int ROOT_START_ACTIVITY = 8;
     // A ContentProvider of this process, for another process of the same app
     // (HostBootstrap.serveProvider): string authority -> binder (its transport) or null.
