@@ -151,9 +151,12 @@ public class Owner {
 
     public static class Closed extends Open {}
 
+    // Started by another app, which it is told of; the Room it starts is started by this one.
     public static class Door extends Activity {
         @Override protected void onCreate(Bundle b) {
             super.onCreate(b);
+            final Uri by = getReferrer();
+            if (by == null || !Main.FRIEND.equals(by.getHost())) Main.log("FAIL door from " + by);
             try {
                 startIntentSender(((PendingIntent) getIntent().getParcelableExtra("room"))
                         .getIntentSender(), new Intent(), 0, 0, 0);
@@ -167,6 +170,9 @@ public class Owner {
     public static class Room extends Activity {
         @Override protected void onCreate(Bundle b) {
             super.onCreate(b);
+            final Uri by = getReferrer();
+            if (by == null || !getPackageName().equals(by.getHost()))
+                Main.log("FAIL room from " + by);
             final android.view.View v = new android.view.View(this);
             v.setBackgroundColor(0xFF206040);
             setContentView(v);

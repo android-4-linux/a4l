@@ -5387,14 +5387,15 @@ public final class HostBootstrap {
 
     /**
      * An Activity another process of the app, or another app, started here
-     * (AppServices.serveStartActivity),
+     * (AppServices.serveStartActivity), {@code from} its package, or null when not known,
      * on the main thread. A run in the background has no window: it opens one, which shows
      * the task's top from then on.
      */
-    static void startRoutedActivity(android.content.Intent intent, boolean forOtherApp) {
+    static void startRoutedActivity(android.content.Intent intent, boolean forOtherApp,
+            String from) {
         // Before the launch: an Activity that only starts another finishes during it.
         sForOtherApp = forOtherApp || (sForOtherApp && PresentDriver.presenting());
-        if (!launchInternalActivity(intent)) {
+        if (!launchInternalActivity(intent, from)) {
             android.util.Log.w("acl", "startRoutedActivity: " + intent + " was not launched");
             return;
         }
@@ -6432,6 +6433,14 @@ public final class HostBootstrap {
     // OWN-package component: instantiate -> attach -> onCreate/onStart/onResume -> attach the decor
     // and swap it into the present window. Returns true if it launched and presented.
     static boolean launchInternalActivity(android.content.Intent intent) {
+        return launchInternalActivity(intent,
+                sAppContext == null ? null : sAppContext.getPackageName());
+    }
+
+    // from: the package that started it, which Activity.getReferrer reads. An Activity that a
+    // PendingIntent starts is started by the app that made it. Play services' sign-in screen
+    // drops what it was given, where to answer included, when this is not a Google app.
+    private static boolean launchInternalActivity(android.content.Intent intent, String from) {
         android.content.ComponentName cmp = intent != null ? intent.getComponent() : null;
         if (cmp == null || sAppContext == null) return false;
         // An Activity the manifest puts in another process, with the processes apart: it is
@@ -6535,6 +6544,7 @@ public final class HostBootstrap {
                     a instanceof BrowserActivity || a instanceof FilesActivity
                             ? hostApplication() : sApplication);  // pushes record
             try { setField(android.app.Activity.class, a, "mIntent", intent); } catch (Throwable ignored) {}
+            setField(android.app.Activity.class, a, "mReferrer", from);
             final ActivityRecord rec = sTask.peek();
             final boolean own = rec != null && rec.activity == a;
             if (own) rec.created = false;

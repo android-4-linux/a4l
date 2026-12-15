@@ -425,8 +425,9 @@ final class AppServices {
                     ? START_OK : START_NONE);
             return;
         }
+        final String from = sameApp ? appPackage(ctx) : BinderLink.packageForUid(link.peerUid());
         new android.os.Handler(android.os.Looper.getMainLooper())
-                .post(() -> HostBootstrap.startRoutedActivity(intent, !sameApp));
+                .post(() -> HostBootstrap.startRoutedActivity(intent, !sameApp, from));
         reply.writeInt(START_OK);
     }
 
