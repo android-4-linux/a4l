@@ -52,6 +52,7 @@
 package com.acl.blink;
 
 import android.app.Activity;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.ComponentName;
 import android.content.Context;
@@ -84,7 +85,8 @@ public class Main extends Activity {
     static final String NAME = "com.acl.blink.echo";
     static final String DESCRIPTOR = "com.acl.blink.IEcho";
     static final int ECHO = 1, CALLBACK = 2, FD = 3, ONEWAY = 4, ORDER = 5, BACK = 6,
-            OBJECT = 7, THROW = 8, EXIT = 9, WHO = 10, UNKNOWN = 500;
+            OBJECT = 7, THROW = 8, EXIT = 9, WHO = 10, PENDING = 11, SEND = 12,
+            UNKNOWN = 500;
 
     private static void report(String name, String failure) {
         Log.i("acl", "BLINK: " + name + (failure == null ? " ok" : " FAIL " + failure));
@@ -164,10 +166,12 @@ public class Main extends Activity {
 
     static final class Echo extends Binder {
         final List<Integer> order = new ArrayList<>();
+        final Context ctx;
         final PackageManager pm;
 
-        Echo(PackageManager pm) {
-            this.pm = pm;
+        Echo(Context ctx) {
+            this.ctx = ctx;
+            this.pm = ctx.getPackageManager();
             attachInterface(null, DESCRIPTOR);
         }
 
@@ -240,6 +244,26 @@ public class Main extends Activity {
                     reply.writeString(pkgs == null || pkgs.length == 0 ? null : pkgs[0]);
                     return true;
                 }
+                case PENDING: {
+                    // For an Activity of this app's that other apps may not start.
+                    Intent i = shown(ctx.getPackageName(), "Hidden", -1, data.readStrongBinder());
+                    i.removeExtra("n");
+                    int flag = data.readInt() != 0 ? PendingIntent.FLAG_IMMUTABLE
+                            : PendingIntent.FLAG_MUTABLE;
+                    reply.writeParcelable(PendingIntent.getActivity(ctx, flag, i, flag), 0);
+                    return true;
+                }
+                case SEND: {
+                    PendingIntent p = data.readParcelable(null);
+                    reply.writeString(p.getCreatorPackage());
+                    try {
+                        p.send();
+                        reply.writeString(null);
+                    } catch (PendingIntent.CanceledException e) {
+                        reply.writeString(String.valueOf(e));
+                    }
+                    return true;
+                }
                 case THROW:
                     throw new IllegalStateException("thrown in the server");
                 case EXIT:
@@ -256,7 +280,7 @@ public class Main extends Activity {
         registerReceivers();
         Method add = Class.forName("android.os.ServiceManager")
                 .getMethod("addService", String.class, IBinder.class);
-        add.invoke(null, NAME, new Echo(getPackageManager()));
+        add.invoke(null, NAME, new Echo(this));
         Log.i("acl", "BLINK: published");
     }
 
@@ -454,6 +478,7 @@ public class Main extends Activity {
         if (serverPkg != null) {
             String base = serverPkg.substring(0, serverPkg.length() - 7);
             report("started", startedChecks(base + ".idle", base + ".nobody"));
+            report("pending", pendingChecks(s, serverPkg));
             report("activity", activityChecks(serverPkg, base + ".idle", base + ".nobody"));
         }
 
@@ -913,6 +938,55 @@ public class Main extends Activity {
     public static class Hidden extends Shown { }
 
     public static class Barred extends Shown { }
+
+    // A PendingIntent the server made, sent from here and from the server it came from: it
+    // starts an Activity of the server's that is not exported, as the server may.
+    private String pendingChecks(IBinder s, String server) throws Exception {
+        final java.util.concurrent.LinkedBlockingQueue<Object[]> told =
+                new java.util.concurrent.LinkedBlockingQueue<>();
+        final Binder to = new Binder() {
+            @Override
+            protected boolean onTransact(int c, Parcel d, Parcel r, int f)
+                    throws RemoteException {
+                if (c != 1) return super.onTransact(c, d, r, f);
+                told.add(new Object[] {d.readString(), d.readInt(), d.readInt()});
+                return true;
+            }
+        };
+        for (int way = 0; way < 3; way++) {
+            final String what = new String[] {"mutable", "immutable", "sent back"}[way];
+            Parcel d = Parcel.obtain();
+            Parcel r = Parcel.obtain();
+            d.writeStrongBinder(to);
+            d.writeInt(way == 1 ? 1 : 0);
+            call(s, PENDING, d, r);
+            PendingIntent p = r.readParcelable(null);
+            if (p == null) return what + ": no PendingIntent";
+            if (!server.equals(p.getCreatorPackage()))
+                return what + ": made by " + p.getCreatorPackage();
+            if (way == 2) {
+                d = fresh(d);
+                r = fresh(r);
+                d.writeParcelable(p, 0);
+                call(s, SEND, d, r);
+                String by = r.readString();
+                String failed = r.readString();
+                if (failed != null || !server.equals(by))
+                    return what + ": made by " + by + ", " + failed;
+            } else {
+                p.send(this, 0, new Intent().putExtra("n", 7));
+            }
+            d.recycle();
+            r.recycle();
+            Object[] got = told.poll(20, TimeUnit.SECONDS);
+            if (got == null) return what + ": Hidden did not run in 20 s";
+            // What is sent along fills in a mutable one only.
+            if (!server.equals(got[0]) || (Integer) got[2] != (way == 0 ? 7 : -1))
+                return what + ": " + Arrays.toString(got);
+            Thread.sleep(500);
+        }
+        return null;
+    }
 
     private String activityChecks(String server, String idle, String nobody) throws Exception {
         final java.util.concurrent.LinkedBlockingQueue<Object[]> told =
