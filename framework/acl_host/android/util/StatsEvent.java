@@ -48,6 +48,11 @@ public final class StatsEvent {
         public Builder writeAttributionChain(final int[] uids, final String[] tags) { return this; }
         public Builder writeKeyValuePairs(final SparseIntArray intMap, final SparseLongArray longMap,
                 final SparseArray<String> stringMap, final SparseArray<Float> floatMap) { return this; }
+        public Builder writeBooleanArray(final boolean[] elements) { return this; }
+        public Builder writeIntArray(final int[] elements) { return this; }
+        public Builder writeLongArray(final long[] elements) { return this; }
+        public Builder writeFloatArray(final float[] elements) { return this; }
+        public Builder writeStringArray(final String[] elements) { return this; }
         public Builder addBooleanAnnotation(final byte annotationId, final boolean value) { return this; }
         public Builder addIntAnnotation(final byte annotationId, final int value) { return this; }
         public Builder usePooledBuffer() { return this; }

@@ -4039,7 +4039,7 @@ public final class HostBootstrap {
         // SessionInstallManager ctor calls getPackageInstaller().getMySessions() during startup, the
         // NPE is uncaught, and its crash reporter kills the process before the UI. a4l cannot install
         // APKs, so hand back a real PackageInstaller wrapping an IPackageInstaller proxy that reports
-        // no sessions (getMySessions/getAllSessions -> empty). Built by reflection: IPackageInstaller
+        // no sessions (every list of them is empty). Built by reflection: IPackageInstaller
         // is a hidden AIDL interface and PackageInstaller has no no-arg constructor. Best-effort --
         // on any failure fall back to the old null, i.e. no worse than before.
         private android.content.pm.PackageInstaller pkgInstaller;
@@ -4055,7 +4055,9 @@ public final class HostBootstrap {
                         ipiCls.getClassLoader(), new Class<?>[]{ipiCls},
                         (p, method, a) -> {
                             String n = method.getName();
-                            if ("getMySessions".equals(n) || "getAllSessions".equals(n)) return emptySlice;
+                            // getMySessions, getAllSessions, getStagedSessions: PackageInstaller
+                            // calls getList() on each without a null check.
+                            if (method.getReturnType().isInstance(emptySlice)) return emptySlice;
                             if ("asBinder".equals(n)) return null;
                             return defaultValue(method.getReturnType());
                         });
@@ -4072,6 +4074,29 @@ public final class HostBootstrap {
         // than null (hasSystemFeature() answers individual queries).
         @Override public android.content.pm.FeatureInfo[] getSystemAvailableFeatures() {
             return new android.content.pm.FeatureInfo[0];
+        }
+        // The libraries <uses-library> can be given here: the jars in ACL_SHARED_LIBS. An empty
+        // array for none, as callers pass the answer to Arrays.asList().
+        @Override public String[] getSystemSharedLibraryNames() {
+            final String dir = System.getenv("ACL_SHARED_LIBS");
+            final String[] jars = dir == null ? null
+                    : new java.io.File(dir).list((d, name) -> name.endsWith(".jar"));
+            if (jars == null) return new String[0];
+            for (int i = 0; i < jars.length; i++) {
+                jars[i] = jars[i].substring(0, jars[i].length() - ".jar".length());
+            }
+            java.util.Arrays.sort(jars);
+            return jars;
+        }
+        // No mainline modules here. PackageManager's own versions throw
+        // UnsupportedOperationException, which callers do not expect.
+        @Override public java.util.List<android.content.pm.ModuleInfo> getInstalledModules(
+                int flags) {
+            return new java.util.ArrayList<>();
+        }
+        @Override public android.content.pm.ModuleInfo getModuleInfo(String name, int flags)
+                throws NameNotFoundException {
+            throw new NameNotFoundException("No module info for package: " + name);
         }
         private android.content.pm.PackageInfo ownPackageInfo() {
             android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
