@@ -1932,6 +1932,181 @@ ACL_EXPORT int32_t ANativeWindow_setBuffersDataSpace(ANativeWindow* w,
   (void)dataSpace;
   return 0;
 }
+// The data space is not kept (above): 0 is ADATASPACE_UNKNOWN, the answer for a
+// window none was set on.
+ACL_EXPORT int32_t ANativeWindow_getBuffersDataSpace(ANativeWindow* w) {
+  return w == NULL ? -EINVAL : 0;
+}
+
+// ── ASurfaceTexture (android/surface_texture.h) ─ the native side of a
+// java.graphics.SurfaceTexture. Each call is the Java object's own method, so
+// native and Java code see one state. The GL context a call needs is the
+// calling thread's, as it is for the Java method. ─
+typedef struct ASurfaceTexture {
+  JavaVM* vm;
+  jobject obj;  // a global reference
+} ASurfaceTexture;
+
+// The calling thread's JNIEnv. A thread the runtime does not know is attached
+// for the call, and *attached says it has to be detached after it.
+static JNIEnv* ast_env(const ASurfaceTexture* st, int* attached) {
+  JNIEnv* env = NULL;
+  *attached = 0;
+  if ((*st->vm)->GetEnv(st->vm, (void**)&env, JNI_VERSION_1_6) == JNI_OK)
+    return env;
+  if ((*st->vm)->AttachCurrentThread(st->vm, &env, NULL) != JNI_OK)
+    return NULL;
+  *attached = 1;
+  return env;
+}
+
+// Calls a method of the SurfaceTexture: one that returns a long into *result,
+// or a void one with result NULL. 0, or -EINVAL where it threw: these return an
+// error where the Java method has an exception.
+static int ast_call(const ASurfaceTexture* st,
+                    JNIEnv* env,
+                    const char* name,
+                    const char* sig,
+                    jvalue arg,
+                    int64_t* result) {
+  jclass c = (*env)->GetObjectClass(env, st->obj);
+  jmethodID m = (*env)->GetMethodID(env, c, name, sig);
+  (*env)->DeleteLocalRef(env, c);
+  if (m != NULL) {
+    if (result != NULL)
+      *result = (*env)->CallLongMethodA(env, st->obj, m, &arg);
+    else
+      (*env)->CallVoidMethodA(env, st->obj, m, &arg);
+  }
+  if (!(*env)->ExceptionCheck(env))
+    return 0;
+  (*env)->ExceptionClear(env);
+  return -EINVAL;
+}
+
+static int ast_void(ASurfaceTexture* st,
+                    const char* name,
+                    const char* sig,
+                    jint value) {
+  if (st == NULL)
+    return -EINVAL;
+  int attached;
+  JNIEnv* env = ast_env(st, &attached);
+  if (env == NULL)
+    return -EINVAL;
+  jvalue arg;
+  arg.i = value;
+  const int rc = ast_call(st, env, name, sig, arg, NULL);
+  if (attached)
+    (*st->vm)->DetachCurrentThread(st->vm);
+  return rc;
+}
+
+ACL_EXPORT ASurfaceTexture* ASurfaceTexture_fromSurfaceTexture(JNIEnv* env,
+                                                               jobject obj) {
+  if (env == NULL || obj == NULL)
+    return NULL;
+  ASurfaceTexture* st = calloc(1, sizeof(*st));
+  if (st == NULL)
+    return NULL;
+  if ((*env)->GetJavaVM(env, &st->vm) == JNI_OK)
+    st->obj = (*env)->NewGlobalRef(env, obj);
+  if (st->obj == NULL) {
+    free(st);
+    return NULL;
+  }
+  return st;
+}
+ACL_EXPORT void ASurfaceTexture_release(ASurfaceTexture* st) {
+  if (st == NULL)
+    return;
+  int attached;
+  JNIEnv* env = ast_env(st, &attached);
+  if (env != NULL)
+    (*env)->DeleteGlobalRef(env, st->obj);
+  if (attached)
+    (*st->vm)->DetachCurrentThread(st->vm);
+  free(st);
+}
+ACL_EXPORT int ASurfaceTexture_attachToGLContext(ASurfaceTexture* st,
+                                                 uint32_t texName) {
+  return ast_void(st, "attachToGLContext", "(I)V", (jint)texName);
+}
+ACL_EXPORT int ASurfaceTexture_detachFromGLContext(ASurfaceTexture* st) {
+  return ast_void(st, "detachFromGLContext", "()V", 0);
+}
+ACL_EXPORT int ASurfaceTexture_updateTexImage(ASurfaceTexture* st) {
+  return ast_void(st, "updateTexImage", "()V", 0);
+}
+ACL_EXPORT int64_t ASurfaceTexture_getTimestamp(ASurfaceTexture* st) {
+  if (st == NULL)
+    return -EINVAL;
+  int attached;
+  JNIEnv* env = ast_env(st, &attached);
+  if (env == NULL)
+    return -EINVAL;
+  jvalue none;
+  none.j = 0;
+  int64_t ns = 0;
+  const int rc = ast_call(st, env, "getTimestamp", "()J", none, &ns);
+  if (attached)
+    (*st->vm)->DetachCurrentThread(st->vm);
+  return rc != 0 ? rc : ns;
+}
+// The matrix is the identity where it cannot be read: there is no result to say
+// so with.
+ACL_EXPORT void ASurfaceTexture_getTransformMatrix(ASurfaceTexture* st,
+                                                   float mtx[16]) {
+  if (mtx == NULL)
+    return;
+  for (int i = 0; i < 16; i++)
+    mtx[i] = i % 5 == 0 ? 1.0f : 0.0f;
+  if (st == NULL)
+    return;
+  int attached;
+  JNIEnv* env = ast_env(st, &attached);
+  if (env == NULL)
+    return;
+  jfloatArray arr = (*env)->NewFloatArray(env, 16);
+  if (arr == NULL) {
+    (*env)->ExceptionClear(env);
+  } else {
+    jvalue arg;
+    arg.l = arr;
+    if (ast_call(st, env, "getTransformMatrix", "([F)V", arg, NULL) == 0)
+      (*env)->GetFloatArrayRegion(env, arr, 0, 16, mtx);
+    (*env)->DeleteLocalRef(env, arr);
+  }
+  if (attached)
+    (*st->vm)->DetachCurrentThread(st->vm);
+}
+// A window on the SurfaceTexture, as new Surface(surfaceTexture) gives one.
+ACL_EXPORT ANativeWindow* ASurfaceTexture_acquireANativeWindow(
+    ASurfaceTexture* st) {
+  if (st == NULL)
+    return NULL;
+  int attached;
+  JNIEnv* env = ast_env(st, &attached);
+  if (env == NULL)
+    return NULL;
+  ANativeWindow* w = NULL;
+  jclass c = (*env)->FindClass(env, "android/view/Surface");
+  jmethodID make =
+      c == NULL ? NULL
+                : (*env)->GetMethodID(env, c, "<init>",
+                                      "(Landroid/graphics/SurfaceTexture;)V");
+  jobject surface =
+      make == NULL ? NULL : (*env)->NewObject(env, c, make, st->obj);
+  if ((*env)->ExceptionCheck(env))
+    (*env)->ExceptionClear(env);
+  else if (surface != NULL)
+    w = ANativeWindow_fromSurface(env, surface);
+  (*env)->DeleteLocalRef(env, surface);
+  (*env)->DeleteLocalRef(env, c);
+  if (attached)
+    (*st->vm)->DetachCurrentThread(st->vm);
+  return w;
+}
 
 // ── ATrace (android/trace.h) ─ systrace markers; a4l has no ftrace sink, so
 // these are no-ops. ──────

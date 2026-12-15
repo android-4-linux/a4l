@@ -74,6 +74,12 @@ stage_libstdcxx() {  # $1 = the triple directory, $2 = where the staged librarie
   fi
 }
 
+# libvulkan.so: that of a device with no Vulkan driver (acl_libvulkan.c), so a library linked to it
+# loads and draws with GL. In WebView Vulkan-functor mode (ACL_WEBVIEW_VULKAN) the Vulkan analog of
+# the GL forwarders below (bionic->host-Mesa; DT_NEEDED libEGL for the shared acl_gl_pick_donor).
+VK_LIB="libvulkan.so:acl_libvulkan.c:"
+[ -n "${ACL_WEBVIEW_VULKAN:-}" ] && VK_LIB="libvulkan.so:acl_vulkan_fwd.c:$OUT/bionic/libEGL.so"
+
 if [ "${ACL_BIONIC_ARCH:-x86_64}" = "arm64" ]; then
   V=linux_bionic_arm64
   A_LINKER="$INT/bionic/linker/linker/$V/linker64"
@@ -113,14 +119,15 @@ if [ "${ACL_BIONIC_ARCH:-x86_64}" = "arm64" ]; then
   A_CRTE_SO="$INT/bionic/libc/crtend_so/$V/obj/bionic/libc/arch-common/bionic/crtend_so.o"
   # soname : source : extra flags and libraries. Hidden visibility where x86_64 has it.
   for spec in \
-      "libandroid.so:acl_libandroid.c:-fvisibility=hidden $HERE/../src/ndk/bionic/acl_native_activity.c $SYS/liblog.so $SYS/libdl.so" \
+      "libandroid.so:acl_libandroid.c:-fvisibility=hidden $HERE/../src/ndk/bionic/acl_native_activity.c $HERE/../src/ndk/bionic/acl_system_fonts.c $SYS/liblog.so $SYS/libdl.so" \
       "libEGL.so:acl_egl_fwd.c:" \
       "libGLESv2.so:acl_gles_fwd.c:$SYS/libEGL.so" \
       "libGLESv3.so:acl_gles_fwd.c:$SYS/libEGL.so" \
       "libGLESv1_CM.so:acl_gles_fwd.c:$SYS/libEGL.so" \
-      ${ACL_WEBVIEW_VULKAN:+"libvulkan.so:acl_vulkan_fwd.c:$SYS/libEGL.so"} \
+      "$VK_LIB" \
       "libjnigraphics.so:acl_libjnigraphics.c:" \
       "libmediandk.so:acl_libmediandk.c:$SYS/libandroid.so" \
+      "libnativewindow.so:acl_libnativewindow.c:$SYS/libandroid.so" \
       "libaaudio.so:acl_libaaudio.c:$SYS/libandroid.so" \
       "libwebviewchromium_plat_support.so:acl_libwebviewchromium_plat_support.c:" \
       "libOpenSLES.so:acl_libopensles.c:-fvisibility=hidden $SYS/libandroid.so -Wl,--version-script=$HERE/../src/ndk/bionic/acl_libopensles.map" \
@@ -226,6 +233,7 @@ BIONIC_INC=(
   "$INT/bionic/libc/crtbegin_so/android_x86_64/crtbegin_so.o" \
   "$HERE/../src/ndk/bionic/acl_libandroid.c" \
   "$HERE/../src/ndk/bionic/acl_native_activity.c" \
+  "$HERE/../src/ndk/bionic/acl_system_fonts.c" \
   "$INT/bionic/libc/crtend_so/android_x86_64/obj/bionic/libc/arch-common/bionic/crtend_so.o" \
   "$BLIBC" "$BLIBLOG" "$BLIBDL" -fuse-ld=lld
 
@@ -240,11 +248,6 @@ GLCRTE="$INT/bionic/libc/crtend_so/android_x86_64/obj/bionic/libc/arch-common/bi
 # the lazy resolver (which would clobber the live argument registers). libEGL.so owns the shared
 # per-thread-donor helper; libGLESv2.so DT_NEEDED links it so its forwarders resolve acl_gl_pick_donor.
 # libEGL FIRST so it exists for the libGLESv2 link.
-# libvulkan.so is the Vulkan analog of the GL forwarders (bionic->host-Mesa; DT_NEEDED libEGL for the
-# shared acl_gl_pick_donor). Staged only in WebView Vulkan-functor mode (ACL_WEBVIEW_VULKAN) so the
-# default GL/software path is unchanged; a4l's install wiring handles its absence gracefully.
-VK_FWD=""
-[ -n "${ACL_WEBVIEW_VULKAN:-}" ] && VK_FWD="libvulkan.so:acl_vulkan_fwd.c:$SYS/libEGL.so"
 # libGLESv3.so / libGLESv1_CM.so are the SAME generated forwarder as libGLESv2.so (its symbol table
 # covers the GLES2/3 core; nothing a4l runs uses GLES1 fixed-function). A native GL lib that links
 # -lGLESv3 (librive-android.so) or -lGLESv1_CM (YouTube's libgoogle3.so) DT_NEEDs those sonames;
@@ -258,9 +261,10 @@ for pair in "libEGL.so:acl_egl_fwd.c:" "libGLESv2.so:acl_gles_fwd.c:$SYS/libEGL.
             "libGLESv1_CM.so:acl_gles_fwd.c:$SYS/libEGL.so" \
             "libjnigraphics.so:acl_libjnigraphics.c:" \
             "libmediandk.so:acl_libmediandk.c:$SYS/libandroid.so" \
+            "libnativewindow.so:acl_libnativewindow.c:$SYS/libandroid.so" \
             "libaaudio.so:acl_libaaudio.c:$SYS/libandroid.so" \
             "libwebviewchromium_plat_support.so:acl_libwebviewchromium_plat_support.c:" \
-            ${VK_FWD:+"$VK_FWD"}; do
+            "$VK_LIB"; do
   gso="${pair%%:*}"; rest="${pair#*:}"; gsrc="${rest%%:*}"; gextra="${rest#*:}"
   "$CLANG" --target=x86_64-linux-android31 -fPIC -shared -nostdlib -fno-emulated-tls -mfsgsbase \
     -O2 -Wl,-soname,"$gso" -Wl,-z,now "${BIONIC_INC[@]}" -o "$SYS/$gso" \

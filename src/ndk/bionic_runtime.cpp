@@ -2789,9 +2789,9 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
   // which relays to host Mesa's libvulkan — the SAME one graphics_jni's
   // gpu_dmabuf.cpp creates the present VkInstance/device with, so Chromium's
   // WebView Vulkan functor shares one loader and the handles are compatible.
-  // Wired only when a bionic libvulkan.so was staged (ACL_WEBVIEW_VULKAN);
-  // harmless otherwise (Chromium never calls it in GL mode). Uses the SAME
-  // donor pool as GL.
+  // Wired only when the forwarder was staged (ACL_WEBVIEW_VULKAN): the
+  // libvulkan.so staged otherwise has no bridge, and makes no instance. Uses
+  // the SAME donor pool as GL.
   {
     void* mvk = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
     if (mvk == nullptr)

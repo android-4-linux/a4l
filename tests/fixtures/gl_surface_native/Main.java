@@ -31,6 +31,12 @@ public class Main extends Activity {
 
     static native void nativeDraw();
 
+    // 0, or the step that failed (gl_native.c).
+    static native int nativeSurfaceTexture(android.graphics.SurfaceTexture st, float[] matrix);
+
+    // 0, or the check that failed (gl_native.c).
+    static native int nativeLinked();
+
     private int frames;
 
     @Override
@@ -41,6 +47,7 @@ public class Main extends Activity {
         Log.i(TAG, "GLNATIVE: allow_glsl_relaxed_es=" + System.getenv("allow_glsl_relaxed_es"));
         // Loaded before the GL thread starts, as Zwift's library is.
         System.loadLibrary("glnative");
+        Log.i(TAG, "GLNATIVE: fonts and Vulkan result=" + nativeLinked());
         final FrameLayout root = new FrameLayout(this);
         if (System.getenv("ACL_TEST_EGL14") != null) {
             root.addView(egl14View(), new FrameLayout.LayoutParams(-1, -1));
@@ -55,6 +62,12 @@ public class Main extends Activity {
         view.setRenderer(new GLSurfaceView.Renderer() {
             public void onSurfaceCreated(GL10 gl, EGLConfig c) {
                 Log.i(TAG, "GLNATIVE: version " + nativeVersion());
+                final android.graphics.SurfaceTexture st =
+                        new android.graphics.SurfaceTexture(false);
+                final float[] matrix = new float[16];
+                st.getTransformMatrix(matrix);
+                Log.i(TAG, "GLNATIVE: ASurfaceTexture result=" + nativeSurfaceTexture(st, matrix));
+                st.release();
             }
 
             public void onSurfaceChanged(GL10 gl, int w, int h) {
@@ -174,7 +187,6 @@ public class Main extends Activity {
             }
         }
     }
-}
 
     // What is current, as Java's EGL10 and EGL14 have it, on a thread that draws in native
     // code, and an error from the last call but none after it was read.
@@ -197,3 +209,4 @@ public class Main extends Activity {
                 + " error=" + (error != EGL14.EGL_SUCCESS)
                 + " then=" + (EGL14.eglGetError() == EGL14.EGL_SUCCESS));
     }
+}
