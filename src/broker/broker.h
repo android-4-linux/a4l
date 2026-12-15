@@ -107,6 +107,11 @@ inline constexpr std::size_t kMaxName = 255;
 // prefix and "<package>:<name>" is that one of the package's processes,
 // started with --process=:<name>.
 inline constexpr std::string_view kAppPrefix = "a4l.app:";
+// A name with this prefix and an authority after it is a ContentProvider that
+// other apps may use, published by the app that has it. Unlike a service's
+// name, it stays that package's while the app runs: Publish of one by another
+// package is refused, as Android refuses to install a second owner.
+inline constexpr std::string_view kProviderPrefix = "a4l.provider:";
 inline constexpr std::uint32_t kFirstUid = 10001;
 inline constexpr std::uint32_t kLastUid = 19999;
 

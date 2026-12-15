@@ -129,6 +129,7 @@ public class Main extends Activity {
         final Account[] two = am.getAccountsByTypeAndFeatures(TYPE, new String[] {"user2"}, null,
                 null).getResult();
         check("user2".equals(names(two)), "with the feature: " + names(two));
+        providers(FRIEND, "user1 user2");
         // A PendingIntent for an Activity, sent for its result.
         startIntentSenderForResult(PendingIntent.getActivity(this, 0, new Intent(this,
                 Answer.class), PendingIntent.FLAG_IMMUTABLE).getIntentSender(), 6, null, 0, 0, 0);
@@ -156,6 +157,7 @@ public class Main extends Activity {
         Thread.sleep(3000);  // past what is answered while the owner starts
         check(names().isEmpty(), "sees " + names());
         refused();
+        providers(STRANGER, "user1 user2");
         final Account a = new Account("user1", TYPE);
         check(am.getAccountVisibility(a, FRIEND) == AccountManager.VISIBILITY_USER_MANAGED_NOT_VISIBLE,
                 "told of another app: " + am.getAccountVisibility(a, FRIEND));
@@ -165,6 +167,33 @@ public class Main extends Activity {
         } catch (AuthenticatorException | SecurityException
                 | android.accounts.OperationCanceledException e) {
             // As it should be.
+        }
+    }
+
+    // The owner's ContentProviders: the one that is open answers, and knows who calls; the one
+    // with a permission this app does not ask for, and the one not exported, do not.
+    void providers(String self, String names) {
+        final android.content.ContentResolver cr = getContentResolver();
+        final Bundle b = cr.call("com.acl.accts.open", "who", null, null);
+        check(b != null, "the open provider did not answer");
+        b.setClassLoader(getClassLoader());
+        check(self.equals(b.getString("from")) && self.equals(b.getString("package")),
+                "called by " + b.getString("from") + ", " + b.getString("package"));
+        final android.os.Parcelable[] got = b.getParcelableArray("accounts");
+        final Account[] accounts = Arrays.copyOf(got, got.length, Account[].class);
+        check(names.equals(names(accounts)), "the provider's " + names(accounts));
+        try (android.database.Cursor c = cr.query(
+                android.net.Uri.parse("content://com.acl.accts.open/row"), null, null, null)) {
+            check(c != null && c.moveToFirst() && "/row".equals(c.getString(0)), "no row");
+        }
+        for (String not : new String[] {"guarded", "closed"}) {
+            Bundle no = null;
+            try {
+                no = cr.call("com.acl.accts." + not, "who", null, null);
+            } catch (SecurityException | IllegalArgumentException e) {
+                // As it should be.
+            }
+            check(no == null || no.getString("from") == null, "the " + not + " provider answered");
         }
     }
 

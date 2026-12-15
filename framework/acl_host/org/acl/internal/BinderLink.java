@@ -94,8 +94,8 @@ public final class BinderLink {
     // startActivity to an Activity of this app, from another process of it or from another
     // app (AppServices.serveStartActivity): intent -> int status.
     static final int ROOT_START_ACTIVITY = 8;
-    // A ContentProvider of this process, for another process of the same app
-    // (HostBootstrap.serveProvider): string authority -> binder (its transport) or null.
+    // A ContentProvider of this process, for another process of the same app or for another
+    // app (HostBootstrap.serveProvider): string authority -> binder (its transport) or null.
     static final int ROOT_GET_PROVIDER = 9;
     // A broadcast another process of the same app sent (HostBootstrap.serveBroadcast):
     // intent -> nothing.
@@ -340,6 +340,21 @@ public final class BinderLink {
         if (b != null) b.publish(name);
     }
 
+    /**
+     * Tells the broker that this process has the ContentProvider of {@code authority} for other
+     * apps. They are given it by ROOT_GET_PROVIDER, which checks the caller.
+     */
+    static void publishProvider(String authority) {
+        Broker b = sBroker;
+        if (b != null) b.publish(Broker.PROVIDER_PREFIX + authority);
+    }
+
+    /** The link to the running app that has the provider of {@code authority}, or null. */
+    static BinderLink providerLink(String authority) {
+        Broker b = sBroker;
+        return b == null ? null : b.linkFor(Broker.PROVIDER_PREFIX + authority);
+    }
+
     /** The live links: the direct one and the broker's. */
     private static List<BinderLink> links() {
         List<BinderLink> out = new ArrayList<>();
@@ -495,6 +510,7 @@ public final class BinderLink {
         static final BinderLink[] STARTING_MARK = new BinderLink[0];
         static final int MAX_NAME = 255;
         static final String APP_PREFIX = "a4l.app:";  // + package: that app (broker.h)
+        static final String PROVIDER_PREFIX = "a4l.provider:";  // + authority (broker.h)
 
         final int sock;
         final Object sendLock = new Object();

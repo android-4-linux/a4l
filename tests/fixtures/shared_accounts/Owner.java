@@ -16,9 +16,15 @@ import android.app.Activity;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.ComponentName;
+import android.content.ContentProvider;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.net.Uri;
+import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.UserManager;
@@ -99,6 +105,51 @@ public class Owner {
             return null;
         }
     }
+
+    /** Says who calls it, and the names of the accounts. */
+    public static class Open extends ContentProvider {
+        @Override public boolean onCreate() {
+            return true;
+        }
+
+        @Override public Bundle call(String method, String arg, Bundle extras) {
+            final String[] of = getContext().getPackageManager().getPackagesForUid(
+                    Binder.getCallingUid());
+            final Bundle b = new Bundle();
+            b.putString("from", of == null ? null : of[0]);
+            b.putString("package", getCallingPackage());
+            b.putParcelableArray("accounts",
+                    AccountManager.get(getContext()).getAccountsByType(TYPE));
+            return b;
+        }
+
+        @Override public Cursor query(Uri uri, String[] columns, String where, String[] args,
+                String order) {
+            final MatrixCursor c = new MatrixCursor(new String[] {"path"});
+            c.addRow(new Object[] {uri.getPath()});
+            return c;
+        }
+
+        @Override public String getType(Uri uri) {
+            return null;
+        }
+
+        @Override public Uri insert(Uri uri, ContentValues values) {
+            return null;
+        }
+
+        @Override public int delete(Uri uri, String where, String[] args) {
+            return 0;
+        }
+
+        @Override public int update(Uri uri, ContentValues values, String where, String[] args) {
+            return 0;
+        }
+    }
+
+    public static class Guarded extends Open {}
+
+    public static class Closed extends Open {}
 
     public static class Door extends Activity {
         @Override protected void onCreate(Bundle b) {

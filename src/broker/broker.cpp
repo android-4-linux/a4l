@@ -353,8 +353,16 @@ class Broker {
         return false;
       // As ServiceManager.addService: the last to add a name has it.
       if (auto it = names_.find(name);
-          it != names_.end() && it->second != app.id)
-        apps_.at(it->second).names.erase(name);
+          it != names_.end() && it->second != app.id) {
+        App& holder = apps_.at(it->second);
+        if (name.rfind(kProviderPrefix, 0) == 0 &&
+            holder.package != app.package) {
+          log::w(kTag, "app {}: may not publish '{}', which {} has", app.id,
+                 name, holder.package);
+          return true;
+        }
+        holder.names.erase(name);
+      }
       names_[name] = app.id;
       app.names.insert(name);
       return true;

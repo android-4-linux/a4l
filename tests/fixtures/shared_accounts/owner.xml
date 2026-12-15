@@ -18,6 +18,13 @@
             </intent-filter>
         </activity>
         <activity android:name="com.acl.accts.Owner$Room" android:exported="false" />
+        <provider android:name="com.acl.accts.Owner$Open" android:exported="true"
+            android:authorities="com.acl.accts.open" />
+        <provider android:name="com.acl.accts.Owner$Guarded" android:exported="true"
+            android:authorities="com.acl.accts.guarded"
+            android:readPermission="com.acl.accts.READ" />
+        <provider android:name="com.acl.accts.Owner$Closed" android:exported="false"
+            android:authorities="com.acl.accts.closed" />
         <service android:name="com.acl.accts.Owner$Keeper" android:exported="false">
             <intent-filter>
                 <action android:name="android.accounts.AccountAuthenticator" />

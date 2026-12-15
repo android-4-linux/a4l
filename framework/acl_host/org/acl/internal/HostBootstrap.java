@@ -3095,6 +3095,35 @@ public final class HostBootstrap {
                     + " cannot be reached");
             return null;
         }
+        return providerOver(link, authority, where);
+    }
+
+    // Authorities no running app had when last asked for, and when that was: an app that
+    // looks one up over and over asks the broker once a second at most.
+    private static final java.util.Map<String, Long> sNoProviderAt =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * The provider of {@code authority} in another app, or null: no running app has it for
+     * others, or it does not let this one use it.
+     */
+    static android.content.IContentProvider otherAppsProvider(String authority) {
+        final android.content.IContentProvider had = sRemoteProviders.get(authority);
+        if (had != null && had.asBinder().isBinderAlive()) return had;
+        final long now = android.os.SystemClock.uptimeMillis();
+        final Long at = sNoProviderAt.get(authority);
+        if (at != null && now - at < 1000) return null;
+        final BinderLink link = BinderLink.providerLink(authority);
+        final android.content.IContentProvider p = link == null ? null
+                : providerOver(link, authority, "uid " + link.peerUid());
+        if (p == null) sNoProviderAt.put(authority, now);
+        else sNoProviderAt.remove(authority);
+        return p;
+    }
+
+    // The provider's transport, asked for over the link to the process that has it.
+    private static android.content.IContentProvider providerOver(BinderLink link,
+            String authority, String where) {
         final android.os.Parcel d = android.os.Parcel.obtain();
         final android.os.Parcel r = android.os.Parcel.obtain();
         try {
@@ -3103,7 +3132,7 @@ public final class HostBootstrap {
             final android.os.IBinder b = r.readStrongBinder();
             if (b == null) {
                 android.util.Log.w("acl", "provider " + authority + ": " + where
-                        + " has none");
+                        + " gave none");
                 return null;
             }
             final android.content.IContentProvider p =
@@ -3187,16 +3216,20 @@ public final class HostBootstrap {
     }
 
     /**
-     * ROOT_GET_PROVIDER: a provider of this process, for another process of the app. Its
-     * transport, or null: for another app's uid, which does not reach providers this way, or
-     * for an authority this process does not have.
+     * ROOT_GET_PROVIDER: a provider of this process, for another process of the app or for
+     * another app. Its transport, or null: for an authority this process does not have, or
+     * one that other app may not use. It may use one that is exported and whose permissions
+     * it asks for. Android also gives it one it has a single one of the two permissions for,
+     * and the transport then refuses the other half; checkPermission here grants everything
+     * (ADR-3), so both are asked for.
      */
     static void serveProvider(BinderLink link, android.os.Parcel data,
             android.os.Parcel reply) {
         final String authority = data.readString();
         android.content.ContentProvider cp = null;
-        if (link.peerUid() == android.os.Process.myUid() && authority != null
-                && AppServices.awaitApplication()) {
+        if (authority != null && AppServices.awaitApplication()
+                && (link.peerUid() == android.os.Process.myUid()
+                        || providerOpenTo(link, authority))) {
             // Installed before the Application was made, which awaitApplication waited for.
             cp = sProviderByAuthority.get(authority);
         }
@@ -3209,6 +3242,23 @@ public final class HostBootstrap {
             }
         }
         reply.writeStrongBinder(b);
+    }
+
+    // Whether the other app on the link may use the provider of the authority.
+    private static boolean providerOpenTo(BinderLink link, String authority) {
+        final android.content.pm.ProviderInfo info = sProviderInfo.get(authority);
+        if (info == null || !info.exported) {
+            android.util.Log.w("acl", "provider " + authority + ": not exported; uid "
+                    + link.peerUid() + " may not use it");
+            return false;
+        }
+        for (String perm : new String[] {info.readPermission, info.writePermission}) {
+            if (perm == null || AppServices.requests(link, perm)) continue;
+            android.util.Log.w("acl", "provider " + authority + ": uid " + link.peerUid()
+                    + " does not ask for " + perm + "; it may not use it");
+            return false;
+        }
+        return true;
     }
 
     // full activity class -> full parentActivityName, parsed once from AndroidManifest.xml. Backs
@@ -4516,6 +4566,10 @@ public final class HostBootstrap {
                 if (remote != null) return remote;
             }
             if ("settings".equals(authority)) return settingsProvider();
+            if (authority != null && where == null) {
+                final android.content.IContentProvider other = otherAppsProvider(authority);
+                if (other != null) return other;
+            }
             if (authority != null && sStubbed.add(authority))
                 android.util.Log.i("acl", "provider " + authority
                         + ": none here; answered by the empty stub");
@@ -5114,7 +5168,9 @@ public final class HostBootstrap {
                 // android:authorities is a ';'-separated list; register each so the resolver routes.
                 if (auth != null) {
                     for (String a : auth.split(";")) {
-                        if (!a.isEmpty()) sProviderByAuthority.put(a, cp);
+                        if (a.isEmpty()) continue;
+                        sProviderByAuthority.put(a, cp);
+                        if (infos.get(p).exported) BinderLink.publishProvider(a);
                     }
                 }
                 System.out.println("acl HostBootstrap: ContentProvider installed: " + cls
