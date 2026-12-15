@@ -12041,6 +12041,32 @@ extern "C" bool acl_read_bitmap(long handle, std::uint32_t* dst, int w, int h) {
   return b->bitmap.readPixels(info, dst, static_cast<std::size_t>(w) * 4, 0, 0);
 }
 
+// The same Bitmap's pixels as it stores them: nothing converted but the byte
+// order, so a premultiplied color stays so. For a caller on Android that is
+// handed the pixel memory itself, as GLUtils is. Rows are packed. Returns the
+// bytes of one pixel: 4 for RGBA_8888, 2 for RGB_565, 1 for ALPHA_8, and 0
+// where there are no pixels to read or `size` is too small. With a null `dst`
+// nothing is read.
+extern "C" int acl_read_bitmap_stored(long handle,
+                                      void* dst,
+                                      std::size_t size) {
+  auto* b = reinterpret_cast<AclBitmap*>(handle);
+  if (b == nullptr || b->bitmap.empty())
+    return 0;
+  const SkColorType stored = b->bitmap.colorType();
+  const SkColorType ct =
+      stored == kAlpha_8_SkColorType || stored == kRGB_565_SkColorType
+          ? stored
+          : kRGBA_8888_SkColorType;
+  const SkImageInfo info = b->bitmap.info().makeColorType(ct);
+  if (dst == nullptr)
+    return info.bytesPerPixel();
+  if (size < info.computeMinByteSize() ||
+      !b->bitmap.readPixels(info, dst, info.minRowBytes(), 0, 0))
+    return 0;
+  return info.bytesPerPixel();
+}
+
 // Profiling: bucket counts of non-optimal paths, for prioritising real
 // implementations before the final optimal path. Today: RenderNode shim nodes
 // created (ADR-4 hwui-drop).

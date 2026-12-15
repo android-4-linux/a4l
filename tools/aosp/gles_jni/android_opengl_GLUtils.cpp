@@ -3,8 +3,8 @@
 // frameworks/base/core/jni/android_opengl_GLUtils.cpp (Apache-2.0): upload an
 // android.graphics.Bitmap into the currently-bound GL texture via glTexImage2D
 // / glTexSubImage2D. a4l reads the Bitmap's pixels through the graphics_jni
-// acl_read_bitmap seam (BGRA_8888), swizzles to RGBA, and uploads on the
-// process's host Mesa libGLESv2 (the same context
+// acl_read_bitmap_stored seam and uploads them as the Bitmap stores them, on
+// the process's host Mesa libGLESv2 (the same context
 // com.google.android.gles_jni.EGLImpl makes current). Needed by apps that load
 // GL textures from Bitmaps (e.g. Telegram's IntroActivity intro renderer). No
 // GPL-3.0 sources.
@@ -18,13 +18,13 @@
 
 namespace {
 
-// graphics_jni seam: copy a Bitmap's pixels (BGRA_8888, unpremul) given its
-// native handle (android.graphics.Bitmap.mNativePtr). Resolved once from the
-// process (libacl_graphics_jni).
-using ReadBitmapFn = bool (*)(long, std::uint32_t*, int, int);
+// graphics_jni seam: a Bitmap's pixels as it stores them, given its native
+// handle (android.graphics.Bitmap.mNativePtr), and the bytes of one pixel.
+// Resolved once from the process (libacl_graphics_jni).
+using ReadBitmapFn = int (*)(long, void*, std::size_t);
 ReadBitmapFn read_bitmap() {
-  static auto f =
-      reinterpret_cast<ReadBitmapFn>(dlsym(RTLD_DEFAULT, "acl_read_bitmap"));
+  static auto f = reinterpret_cast<ReadBitmapFn>(
+      dlsym(RTLD_DEFAULT, "acl_read_bitmap_stored"));
   return f;
 }
 
@@ -44,42 +44,50 @@ RunOnDonorFn run_on_donor() {
       dlsym(RTLD_DEFAULT, "acl_gl_run_on_donor"));
   return f;
 }
-struct TexImgArgs {
-  GLenum target;
-  GLint level;
-  GLsizei w, h;
-  GLint border;
-  const void* px;
+// A Bitmap's pixels, rows packed, and the GL format and type they are in.
+struct Pixels {
+  std::vector<std::uint8_t> bytes;
+  int w = 0, h = 0;
+  GLenum format = GL_RGBA, type = GL_UNSIGNED_BYTE;
 };
-void do_tex_image(void* p) {
-  auto* a = static_cast<TexImgArgs*>(p);
-  glTexImage2D(a->target, a->level, GL_RGBA, a->w, a->h, a->border, GL_RGBA,
-               GL_UNSIGNED_BYTE, a->px);
+
+struct TexArgs {
+  GLenum target;
+  GLint level, xoff, yoff, border;
+  bool sub;
+  const Pixels* px;
+};
+void do_tex(void* p) {
+  const auto* a = static_cast<TexArgs*>(p);
+  const Pixels& px = *a->px;
+  GLint align = 4;
+  glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  if (a->sub)
+    glTexSubImage2D(a->target, a->level, a->xoff, a->yoff, px.w, px.h,
+                    px.format, px.type, px.bytes.data());
+  else
+    glTexImage2D(a->target, a->level, static_cast<GLint>(px.format), px.w, px.h,
+                 a->border, px.format, px.type, px.bytes.data());
+  glPixelStorei(GL_UNPACK_ALIGNMENT, align);
 }
-struct TexSubArgs {
-  GLenum target;
-  GLint level, xoff, yoff;
-  GLsizei w, h;
-  const void* px;
-};
-void do_tex_sub(void* p) {
-  auto* a = static_cast<TexSubArgs*>(p);
-  glTexSubImage2D(a->target, a->level, a->xoff, a->yoff, a->w, a->h, GL_RGBA,
-                  GL_UNSIGNED_BYTE, a->px);
+
+// Upload on the thread pointer the context is current on (see above).
+void upload(TexArgs a) {
+  RouteGetFn rg = route_get();
+  RunOnDonorFn rd = run_on_donor();
+  if (rg != nullptr && rd != nullptr && rg())
+    rd(do_tex, &a);
+  else
+    do_tex(&a);
 }
 
 jfieldID g_bmp_ptr = nullptr;
 jmethodID g_bmp_w = nullptr, g_bmp_h = nullptr;
 
-// Read `bitmap` into `out` as tightly-packed, top-down RGBA_8888 (GL upload
-// order). false on any gap.
-bool bitmap_rgba(JNIEnv* env,
-                 jobject bitmap,
-                 std::vector<std::uint32_t>* out,
-                 int* w,
-                 int* h) {
+long bitmap_handle(JNIEnv* env, jobject bitmap) {
   if (bitmap == nullptr)
-    return false;
+    return 0;
   if (g_bmp_ptr == nullptr) {
     jclass c = env->GetObjectClass(bitmap);
     g_bmp_ptr = env->GetFieldID(c, "mNativePtr", "J");
@@ -89,36 +97,45 @@ bool bitmap_rgba(JNIEnv* env,
     if (env->ExceptionCheck()) {
       env->ExceptionClear();
       g_bmp_ptr = nullptr;
-      return false;
+      return 0;
     }
   }
-  const int bw = env->CallIntMethod(bitmap, g_bmp_w);
-  const int bh = env->CallIntMethod(bitmap, g_bmp_h);
-  const long handle = static_cast<long>(env->GetLongField(bitmap, g_bmp_ptr));
-  if (bw <= 0 || bh <= 0 || handle == 0)
-    return false;
+  return static_cast<long>(env->GetLongField(bitmap, g_bmp_ptr));
+}
+
+// The GL format and type of a pixel of `bytes` bytes (acl_read_bitmap_stored).
+GLenum gl_format(int bytes) {
+  return bytes == 1 ? GL_ALPHA : bytes == 2 ? GL_RGB : GL_RGBA;
+}
+GLenum gl_type(int bytes) {
+  return bytes == 2 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE;
+}
+
+// Read `bitmap` as it stores its pixels, top row first (GL upload order). On
+// Android GL is given the Bitmap's own memory, so the colors of one with alpha
+// are premultiplied, and an app blends them as such. false on any gap.
+bool bitmap_pixels(JNIEnv* env, jobject bitmap, Pixels* out) {
+  const long handle = bitmap_handle(env, bitmap);
   ReadBitmapFn rb = read_bitmap();
-  if (rb == nullptr)
+  if (handle == 0 || rb == nullptr)
     return false;
-  out->assign(static_cast<std::size_t>(bw) * static_cast<std::size_t>(bh), 0);
-  if (!rb(handle, out->data(), bw, bh))
+  out->w = env->CallIntMethod(bitmap, g_bmp_w);
+  out->h = env->CallIntMethod(bitmap, g_bmp_h);
+  const int bpp = rb(handle, nullptr, 0);
+  if (out->w <= 0 || out->h <= 0 || bpp <= 0)
     return false;
-  // acl_read_bitmap yields BGRA (LE uint32 0xAARRGGBB); GL_RGBA/UNSIGNED_BYTE
-  // wants memory R,G,B,A (0xAABBGGRR) — swap the R and B bytes, keep A and G.
-  for (std::uint32_t& px : *out) {
-    const std::uint32_t v = px;
-    px = (v & 0xFF00FF00u) | ((v & 0x00FF0000u) >> 16) |
-         ((v & 0x000000FFu) << 16);
-  }
-  *w = bw;
-  *h = bh;
-  return true;
+  out->bytes.resize(static_cast<std::size_t>(out->w) *
+                    static_cast<std::size_t>(out->h) *
+                    static_cast<std::size_t>(bpp));
+  out->format = gl_format(bpp);
+  out->type = gl_type(bpp);
+  return rb(handle, out->bytes.data(), out->bytes.size()) == bpp;
 }
 
 // native_texImage2D(target, level, internalformat, bitmap, type, border).
-// Always uploads the converted RGBA data as GL_RGBA/GL_UNSIGNED_BYTE
-// (internalformat forced to GL_RGBA so it matches the format, as GLES2
-// requires); the app's texcoords own orientation, so no flip (matches AOSP).
+// Uploads in the Bitmap's own format, which GLES2 requires the internal format
+// to match, whatever the app named; the app's texcoords own orientation, so no
+// flip (matches AOSP).
 jint texImage2D(JNIEnv* env,
                 jclass,
                 jint target,
@@ -127,19 +144,10 @@ jint texImage2D(JNIEnv* env,
                 jobject bitmap,
                 jint /*type*/,
                 jint border) {
-  std::vector<std::uint32_t> px;
-  int w = 0, h = 0;
-  if (!bitmap_rgba(env, bitmap, &px, &w, &h))
+  Pixels px;
+  if (!bitmap_pixels(env, bitmap, &px))
     return -1;  // GLUtils treats nonzero as error
-  RouteGetFn rg = route_get();
-  RunOnDonorFn rd = run_on_donor();
-  if (rg != nullptr && rd != nullptr && rg()) {
-    TexImgArgs a{static_cast<GLenum>(target), level, w, h, border, px.data()};
-    rd(do_tex_image, &a);
-  } else {
-    glTexImage2D(static_cast<GLenum>(target), level, GL_RGBA, w, h, border,
-                 GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-  }
+  upload({static_cast<GLenum>(target), level, 0, 0, border, false, &px});
   return 0;
 }
 
@@ -152,28 +160,26 @@ jint texSubImage2D(JNIEnv* env,
                    jobject bitmap,
                    jint /*format*/,
                    jint /*type*/) {
-  std::vector<std::uint32_t> px;
-  int w = 0, h = 0;
-  if (!bitmap_rgba(env, bitmap, &px, &w, &h))
+  Pixels px;
+  if (!bitmap_pixels(env, bitmap, &px))
     return -1;
-  RouteGetFn rg = route_get();
-  RunOnDonorFn rd = run_on_donor();
-  if (rg != nullptr && rd != nullptr && rg()) {
-    TexSubArgs a{
-        static_cast<GLenum>(target), level, xoffset, yoffset, w, h, px.data()};
-    rd(do_tex_sub, &a);
-  } else {
-    glTexSubImage2D(static_cast<GLenum>(target), level, xoffset, yoffset, w, h,
-                    GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-  }
+  upload({static_cast<GLenum>(target), level, xoffset, yoffset, 0, true, &px});
   return 0;
 }
 
-jint getInternalFormat(JNIEnv*, jclass, jobject) {
-  return GL_RGBA;
+// The bytes of one of `bitmap`'s pixels, 4 where that is not known.
+int bitmap_bytes(JNIEnv* env, jobject bitmap) {
+  const long handle = bitmap_handle(env, bitmap);
+  ReadBitmapFn rb = read_bitmap();
+  const int bpp = handle != 0 && rb != nullptr ? rb(handle, nullptr, 0) : 0;
+  return bpp > 0 ? bpp : 4;
 }
-jint getType(JNIEnv*, jclass, jobject) {
-  return GL_UNSIGNED_BYTE;
+
+jint getInternalFormat(JNIEnv* env, jclass, jobject bitmap) {
+  return static_cast<jint>(gl_format(bitmap_bytes(env, bitmap)));
+}
+jint getType(JNIEnv* env, jclass, jobject bitmap) {
+  return static_cast<jint>(gl_type(bitmap_bytes(env, bitmap)));
 }
 
 }  // namespace
