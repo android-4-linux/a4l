@@ -1468,7 +1468,9 @@ public final class HostBootstrap {
                 startOwnActivity(intent);
                 return;
             }
-            // An address in a scheme of the app's own goes to the Activity that takes it.
+            if (own != null && AppServices.startActivityOf(this, intent)) return;
+            // An address in a scheme of the app's own, or an action of its own, goes to the
+            // Activity that takes it.
             final android.content.ComponentName takes = ownActivityFor(intent, false);
             if (takes != null) {
                 startOwnActivity(new android.content.Intent(intent).setComponent(takes));
@@ -3750,9 +3752,9 @@ public final class HostBootstrap {
             }
             return unresolved(intent, java.util.Collections.emptyList());
         }
-        // The app's own activities answer an Intent that names one, or that an address in a
-        // scheme of the app's own sends to one (what startActivity launches), as an installed
-        // package's do. One the manifest does not have is not found. Meta's apps ask before they
+        // The app's own activities answer an Intent that names one, or that their filters take
+        // (ownActivityFor: an address in a scheme of the app's own, an action of its own), as an
+        // installed package's do. One the manifest does not have is not found. Meta's apps ask before they
         // start one of their own and start nothing when nothing answers: WhatsApp opened no chat.
         private java.util.List<android.content.pm.ResolveInfo> queryOwnActivities(
                 android.content.Intent intent, int flags) {
@@ -3763,7 +3765,8 @@ public final class HostBootstrap {
             if (cn != null) {
                 if (pkg.equals(cn.getPackageName())) name = cn.getClassName();
             } else {
-                final android.content.ComponentName takes = ownActivityFor(intent, false);
+                final android.content.ComponentName takes = ownActivityFor(intent, false,
+                        (flags & android.content.pm.PackageManager.MATCH_DEFAULT_ONLY) != 0);
                 if (takes != null) name = takes.getClassName();
             }
             if (name == null) return out;
@@ -5257,6 +5260,9 @@ public final class HostBootstrap {
     // Whether this run is a --background one (HostBootstrap.runBackground).
     private static volatile boolean sBackground;
 
+    // Whether the window a --background run has open was asked for by another app (main thread).
+    private static boolean sForOtherApp;
+
     /**
      * Keeps the app running, its task empty, while another of its processes runs one of the
      * Activities this one started there, as Android keeps a process the app has not ended.
@@ -5292,11 +5298,14 @@ public final class HostBootstrap {
     }
 
     /**
-     * An Activity another process of the app started here (AppServices.serveStartActivity),
+     * An Activity another process of the app, or another app, started here
+     * (AppServices.serveStartActivity),
      * on the main thread. A run in the background has no window: it opens one, which shows
      * the task's top from then on.
      */
-    static void startRoutedActivity(android.content.Intent intent) {
+    static void startRoutedActivity(android.content.Intent intent, boolean forOtherApp) {
+        // Before the launch: an Activity that only starts another finishes during it.
+        sForOtherApp = forOtherApp || (sForOtherApp && PresentDriver.presenting());
         if (!launchInternalActivity(intent)) {
             android.util.Log.w("acl", "startRoutedActivity: " + intent + " was not launched");
             return;
@@ -5569,7 +5578,12 @@ public final class HostBootstrap {
                     "onActivityResult", int.class, int.class, android.content.Intent.class);
             m.setAccessible(true);
             m.invoke(a, requestCode, resultCode, data);
-        } catch (Throwable t) { System.err.println("acl activity-stack: onActivityResult failed: " + t); }
+        } catch (Throwable t) {
+            final Throwable cause = t instanceof java.lang.reflect.InvocationTargetException
+                    && t.getCause() != null ? t.getCause() : t;
+            android.util.Log.w("acl", "activity-stack: " + a.getClass().getName()
+                    + ".onActivityResult failed", cause);
+        }
     }
 
     // The real finish() seam: ActivityClient.finishActivity(token,…) routes here (see makeActivityTask
@@ -5743,6 +5757,16 @@ public final class HostBootstrap {
             }
             final ActivityRecord next = sTask.peek();
             if (next == null) {  // the root finished -> the task (and this single-app process) is done
+                // Started for another app while this one ran in the background: that app may
+                // use it still (a Service it binds), so only the window goes. Once unused it
+                // ends as it would have without one (runBackground).
+                if (sBackground && sForOtherApp) {
+                    System.out.println("acl activity-stack: task empty (root finished); in the"
+                            + " background again");
+                    sForOtherApp = false;
+                    PresentDriver.closeWindow();
+                    return;
+                }
                 if (AppServices.anyStarted()) {
                     // Unless a started Service runs on: Android keeps its process, and the
                     // Service may start an Activity again (Zoom's launcher finishes once a
@@ -6110,23 +6134,26 @@ public final class HostBootstrap {
         return sHostApplication;
     }
 
-    // An <intent-filter> of one of the app's Activities that names data: the Activity takes
-    // addresses, from the app itself or from a browser.
-    private static final class DataFilter {
+    // An <intent-filter> of one of the app's Activities. One that names data takes addresses,
+    // from the app itself or from a browser.
+    private static final class ActivityFilter {
         final String activity;  // the class to start: an alias's target
         final boolean exported;
+        final boolean data;
         final android.content.IntentFilter filter;
-        DataFilter(String activity, boolean exported, android.content.IntentFilter filter) {
+        ActivityFilter(String activity, boolean exported, boolean data,
+                android.content.IntentFilter filter) {
             this.activity = activity;
             this.exported = exported;
+            this.data = data;
             this.filter = filter;
         }
     }
-    // Read from the manifest the first time an address has to be matched.
-    private static java.util.List<DataFilter> sDataFilters;
-    private static synchronized java.util.List<DataFilter> dataFilters() {
-        if (sDataFilters != null) return sDataFilters;
-        final java.util.List<DataFilter> out = new java.util.ArrayList<DataFilter>();
+    // Read from the manifest the first time an Intent has to be matched.
+    private static java.util.List<ActivityFilter> sActivityFilters;
+    private static synchronized java.util.List<ActivityFilter> activityFilters() {
+        if (sActivityFilters != null) return sActivityFilters;
+        final java.util.List<ActivityFilter> out = new java.util.ArrayList<ActivityFilter>();
         final AppContext c = sAppContext;
         if (c == null) return out;  // asked again once there is a context
         android.content.res.XmlResourceParser xml = null;
@@ -6145,8 +6172,8 @@ public final class HostBootstrap {
                 final String tag = xml.getName();
                 if (ev == android.content.res.XmlResourceParser.END_TAG) {
                     if ("intent-filter".equals(tag)) {
-                        if (filter != null && data && current != null) {
-                            out.add(new DataFilter(current, exported, filter));
+                        if (filter != null && current != null) {
+                            out.add(new ActivityFilter(current, exported, data, filter));
                         }
                         filter = null;
                     } else if ("activity".equals(tag) || "activity-alias".equals(tag)) {
@@ -6167,6 +6194,7 @@ public final class HostBootstrap {
                     continue;  // a service's, a receiver's
                 } else if ("intent-filter".equals(tag)) {
                     filter = new android.content.IntentFilter();
+                    filter.setPriority(xml.getAttributeIntValue(NS, "priority", 0));
                     data = false;
                 } else if (filter == null) {
                     continue;
@@ -6214,7 +6242,7 @@ public final class HostBootstrap {
         } finally {
             if (xml != null) xml.close();
         }
-        sDataFilters = out;
+        sActivityFilters = out;
         return out;
     }
 
@@ -6230,41 +6258,55 @@ public final class HostBootstrap {
         }
     }
 
-    // The Activity of the app's own that takes `intent`: an ACTION_VIEW of an address in a
-    // scheme of the app's own, naming no component. null when none does. The match is
-    // IntentFilter's. As on Android, the filter has to have CATEGORY_DEFAULT, and for an
-    // address that comes from a web page (`fromBrowser`) CATEGORY_BROWSABLE too, on an
-    // Activity that is exported: a page does not get to start the others.
-    //
-    // http and https addresses are web links, and file and content addresses are files;
-    // those keep the handlers they have, whatever the app's filters say.
+    // The Activity of the app's own that takes `intent`, which names no component; null when
+    // none does. The match is IntentFilter's. As on Android, for a start the filter has to
+    // have CATEGORY_DEFAULT, and for an address that comes from a web page (`fromBrowser`)
+    // CATEGORY_BROWSABLE too, on an Activity that is exported: a page does not get to start
+    // the others.
     static android.content.ComponentName ownActivityFor(android.content.Intent intent,
             boolean fromBrowser) {
+        return ownActivityFor(intent, fromBrowser, true);
+    }
+
+    // `needDefault`: whether the filter has to have CATEGORY_DEFAULT. A query asks for it with
+    // MATCH_DEFAULT_ONLY.
+    static android.content.ComponentName ownActivityFor(android.content.Intent intent,
+            boolean fromBrowser, boolean needDefault) {
         final AppContext c = sAppContext;
-        if (intent == null || c == null || intent.getComponent() != null
-                || !android.content.Intent.ACTION_VIEW.equals(intent.getAction())) {
-            return null;
-        }
-        final android.net.Uri d = intent.getData();
-        final String scheme = d != null ? d.getScheme() : null;
-        if (scheme == null || "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)
-                || "file".equalsIgnoreCase(scheme) || "content".equalsIgnoreCase(scheme)) {
-            return null;
-        }
+        if (intent == null || c == null || intent.getComponent() != null) return null;
         final String pkg = c.getPackageName();
         if (intent.getPackage() != null && !intent.getPackage().equals(pkg)) return null;
+        final String action = intent.getAction();
+        final android.net.Uri d = intent.getData();
+        final String scheme = d != null ? d.getScheme() : null;
+        final boolean address = android.content.Intent.ACTION_VIEW.equals(action);
+        if (address) {
+            // http and https addresses are web links, and file and content addresses are
+            // files; those keep the handlers they have, whatever the app's filters say.
+            if (scheme == null || "http".equalsIgnoreCase(scheme)
+                    || "https".equalsIgnoreCase(scheme) || "file".equalsIgnoreCase(scheme)
+                    || "content".equalsIgnoreCase(scheme)) {
+                return null;
+            }
+        } else if (fromBrowser || action == null
+                || (action.startsWith("android.") && intent.getPackage() == null)) {
+            // One of Android's actions is for whichever app takes it (a share, a settings
+            // screen), unless the app says it means itself.
+            return null;
+        }
         final java.util.Set<String> categories = new java.util.HashSet<String>();
         if (intent.getCategories() != null) categories.addAll(intent.getCategories());
-        categories.add(android.content.Intent.CATEGORY_DEFAULT);
+        if (needDefault) categories.add(android.content.Intent.CATEGORY_DEFAULT);
         if (fromBrowser) categories.add(android.content.Intent.CATEGORY_BROWSABLE);
-        for (DataFilter f : dataFilters()) {
+        ActivityFilter best = null;
+        for (ActivityFilter f : activityFilters()) {
             if (fromBrowser && !f.exported) continue;
-            if (f.filter.match(intent.getAction(), intent.getType(), scheme, d, categories,
-                    "acl") >= 0) {
-                return new android.content.ComponentName(pkg, f.activity);
-            }
+            if (address && !f.data) continue;
+            if (best != null && f.filter.getPriority() <= best.filter.getPriority()) continue;
+            if (f.filter.match(action, intent.getType(), scheme, d, categories, "acl") >= 0)
+                best = f;
         }
-        return null;
+        return best == null ? null : new android.content.ComponentName(pkg, best.activity);
     }
 
     static void startOwnActivity(final android.content.Intent intent) {
@@ -6468,11 +6510,10 @@ public final class HostBootstrap {
             Throwable cause = (t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null)
                     ? t.getCause() : t;
             android.util.Log.w("acl", "launchInternalActivity " + cmp.getClassName() + " failed: " + cause);
+            int frames = 0;
             for (StackTraceElement e : cause.getStackTrace()) {
-                if (e.getClassName().startsWith("com.pandora") || e.getClassName().startsWith("android.")
-                        || e.getClassName().startsWith("androidx.")) {
-                    android.util.Log.w("acl", "    at " + e);
-                }
+                if (++frames > 24) break;
+                android.util.Log.w("acl", "    at " + e);
             }
             return false;
         }
@@ -6679,10 +6720,20 @@ public final class HostBootstrap {
                 && findStateGetter(o.getClass()) != null;
     }
 
+    // cls.getMethods(), or none: an app's own class may have a method of a later Android, with
+    // a type (ComponentCaller, API 35) this one does not have.
+    private static java.lang.reflect.Method[] publicMethods(Class<?> cls) {
+        try {
+            return cls.getMethods();
+        } catch (LinkageError e) {
+            return new java.lang.reflect.Method[0];
+        }
+    }
+
     // getCurrentState(): the no-argument method that returns an enum of the 5 Lifecycle.State
     // constants.
     private static java.lang.reflect.Method findStateGetter(Class<?> cls) {
-        for (java.lang.reflect.Method m : cls.getMethods()) {
+        for (java.lang.reflect.Method m : publicMethods(cls)) {
             if (m.getParameterCount() != 0) continue;
             Class<?> rt = m.getReturnType();
             if (rt.isEnum() && rt.getEnumConstants() != null && rt.getEnumConstants().length == 5) return m;
@@ -6693,7 +6744,7 @@ public final class HostBootstrap {
     // A LifecycleRegistry exposes exactly one method taking a single enum whose type has the 7
     // Lifecycle.Event constants (ON_CREATE..ON_ANY): that's handleLifecycleEvent(Event).
     private static java.lang.reflect.Method findEventHandle(Class<?> cls) {
-        for (java.lang.reflect.Method m : cls.getMethods()) {
+        for (java.lang.reflect.Method m : publicMethods(cls)) {
             Class<?>[] p = m.getParameterTypes();
             if (p.length == 1 && p[0].isEnum()) {
                 Object[] consts = p[0].getEnumConstants();
@@ -6716,7 +6767,8 @@ public final class HostBootstrap {
             android.content.ComponentName cmp = intent.getComponent();
             String pkg = sAppContext.getPackageName();
             if (cmp == null) {
-                // An address in a scheme of the app's own goes to the Activity that takes it.
+                // An address in a scheme of the app's own, or an action of its own, goes to the
+                // Activity that takes it.
                 final android.content.ComponentName takes = ownActivityFor(intent, false);
                 return takes != null && launchInternalActivity(
                         new android.content.Intent(intent).setComponent(takes));
@@ -6755,6 +6807,14 @@ public final class HostBootstrap {
                 return null;
             }
             sPendingCallerToken = null; sPendingRequestCode = -1;  // not launched; don't leak to the next
+            // An Activity of another app, named: that app's to start.
+            if (intent != null && intent.getComponent() != null && sAppContext != null
+                    && AppServices.startActivityOf(sAppContext, intent)) {
+                if (requestCode >= 0) android.util.Log.w("acl", "startActivityForResult: "
+                        + intent.getComponent().flattenToShortString()
+                        + " is another app's; its result is not returned");
+                return null;
+            }
             // An email launch (ACTION_SENDTO mailto:, or a SEND with recipients) -> the host's default
             // mail client via the xdg Email portal. Checked before Share so an email-share isn't
             // mistaken for a plain text share. Consumes the intent whether or not the portal succeeds.

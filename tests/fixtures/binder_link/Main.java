@@ -35,6 +35,11 @@
 //   broadcast  (two packages only) broadcasts to the server app reach the receivers it
 //              declares and those it registered, in Android's order, with its permission
 //              and export checks; an ordered one's result comes back (broadcastChecks)
+//   activity   (two packages only) startActivity to the server app's Activities and to the
+//              third app's: an exported one runs in its own app with the intent's extras, a
+//              binder among them; one not exported, and one whose permission the client does
+//              not ask for, do not. The third app runs on when its Activity has finished, in
+//              the process it was, and shows another
 //   death      the server ends: the death recipient runs, and a call then throws
 //              DeadObjectException
 //   unbound    (two packages only) the server ending calls onServiceDisconnected on a binding
@@ -449,6 +454,7 @@ public class Main extends Activity {
         if (serverPkg != null) {
             String base = serverPkg.substring(0, serverPkg.length() - 7);
             report("started", startedChecks(base + ".idle", base + ".nobody"));
+            report("activity", activityChecks(serverPkg, base + ".idle", base + ".nobody"));
         }
 
         // death
@@ -862,6 +868,96 @@ public class Main extends Activity {
         } catch (PackageManager.NameNotFoundException expected) {
             return null;
         }
+    }
+
+    // Once drawn, tells the binder in its intent which app and process it runs in, and
+    // finishes.
+    public static class Shown extends Activity {
+        @Override
+        protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            final android.view.View v = new android.view.View(this);
+            v.setBackgroundColor(0xFF204060);
+            setContentView(v);
+            // Told once it draws, so that its window is known to be on screen. The server's is
+            // behind the client's, where a compositor need not ask for a frame.
+            if (!getPackageName().endsWith(".server"))
+                v.getViewTreeObserver().addOnDrawListener(() -> v.post(this::tell));
+        }
+
+        @Override
+        protected void onResume() {
+            super.onResume();
+            if (getPackageName().endsWith(".server"))
+                getWindow().getDecorView().post(this::tell);
+        }
+
+        private void tell() {
+            if (isFinishing()) return;
+            Parcel d = Parcel.obtain();
+            try {
+                d.writeString(getPackageName());
+                d.writeInt(Process.myPid());
+                d.writeInt(getIntent().getIntExtra("n", -1));
+                getIntent().getExtras().getBinder("to").transact(1, d, null,
+                        IBinder.FLAG_ONEWAY);
+            } catch (RemoteException e) {
+                Log.i("acl", "BLINK: Shown: " + e);
+            } finally {
+                d.recycle();
+            }
+            finish();
+        }
+    }
+
+    public static class Hidden extends Shown { }
+
+    public static class Barred extends Shown { }
+
+    private String activityChecks(String server, String idle, String nobody) throws Exception {
+        final java.util.concurrent.LinkedBlockingQueue<Object[]> told =
+                new java.util.concurrent.LinkedBlockingQueue<>();
+        final Binder to = new Binder() {
+            @Override
+            protected boolean onTransact(int c, Parcel d, Parcel r, int f)
+                    throws RemoteException {
+                if (c != 1) return super.onTransact(c, d, r, f);
+                told.add(new Object[] {d.readString(), d.readInt(), d.readInt(),
+                        Binder.getCallingUid()});
+                return true;
+            }
+        };
+        // Refused, or of no app: nothing is told. Asked first, so that a late one would be
+        // taken for the next.
+        for (String[] no : new String[][] {{server, "Hidden"}, {server, "Barred"},
+                {server, "Absent"}, {idle, "Hidden"}, {nobody, "Shown"}})
+            startActivity(shown(no[0], no[1], -2, to));
+        Object[] early = told.poll(2, TimeUnit.SECONDS);
+        if (early != null) return Arrays.toString(early) + " was started";
+        int idlePid = 0;
+        for (int n = 1; n <= 4; n++) {
+            final String pkg = n == 1 ? server : idle;
+            final Context from = n == 3 ? getApplicationContext() : this;
+            from.startActivity(shown(pkg, "Shown", n, to).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK));
+            Object[] got = told.poll(20, TimeUnit.SECONDS);
+            if (got == null) return pkg + ": Shown " + n + " did not run in 20 s";
+            if (!pkg.equals(got[0]) || (Integer) got[2] != n)
+                return pkg + ": Shown " + n + ": " + Arrays.toString(got);
+            if ((Integer) got[3] == Process.myUid()) return pkg + ": ran with this app's uid";
+            if (n == 2) idlePid = (Integer) got[1];
+            if (n > 2 && (Integer) got[1] != idlePid)
+                return idle + ": ran in process " + idlePid + ", then " + got[1];
+            Thread.sleep(500);  // its window closes
+        }
+        return null;
+    }
+
+    private static Intent shown(String pkg, String name, int n, IBinder to) {
+        Bundle b = new Bundle();
+        b.putBinder("to", to);
+        return new Intent().setComponent(new ComponentName(pkg, PKG + ".Main$" + name))
+                .putExtra("n", n).putExtras(b);
     }
 
     private String startedChecks(String idle, String nobody) throws Exception {

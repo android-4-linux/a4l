@@ -288,8 +288,8 @@ final class AppServices {
 
     // ROOT_START_SERVICE's and ROOT_STOP_SERVICE's answer. START_OK is followed by the
     // Service's component, START_NOT_ASKED by the permission the caller does not ask for.
-    private static final int START_OK = 0, START_NONE = 1, START_DENIED = 2,
-            START_NOT_EXPORTED = 3, START_NOT_ASKED = 4;
+    private static final int START_OK = 0, START_NONE = 1, START_NOT_EXPORTED = 2,
+            START_NOT_ASKED = 3;
 
     /** {@code intent} naming the Service {@code name} of this app. */
     private static Intent explicit(Context ctx, Intent intent, String name) {
@@ -321,7 +321,21 @@ final class AppServices {
     }
 
     /**
-     * Sends {@code sent} to the app's process {@code proc} with the root call {@code code},
+     * startActivity to an Activity of another app that {@code intent} names: sent to that app,
+     * which the broker starts when it is not running, and which opens its own window for it.
+     * False when there is no such app; whether the Activity may be started is the other app's
+     * to say ({@link #serveStartActivity}), and is logged here, as this has returned by then.
+     */
+    static boolean startActivityOf(Context ctx, Intent intent) {
+        final ComponentName cmp = intent.getComponent();
+        if (cmp == null || appPackage(ctx).equals(cmp.getPackageName())) return false;
+        return sendTo(cmp.getPackageName(), new Intent(intent), BinderLink.ROOT_START_ACTIVITY,
+                "starting the Activity");
+    }
+
+    /**
+     * Sends {@code sent} to the process {@code proc}, one of this app's or another app's main
+     * one (its package), with the root call {@code code},
      * off this thread, as Android answers a start at once. False when the process cannot be
      * reached at all.
      */
@@ -344,9 +358,12 @@ final class AppServices {
             android.os.Parcel r = android.os.Parcel.obtain();
             try {
                 sent.writeToParcel(d, 0);
-                final boolean ok = link.rootCall(code, d, r) && r.readInt() == START_OK;
-                if (!ok) android.util.Log.w(TAG, "services: " + proc + " did not take " + what
-                        + " " + name);
+                final int status = link.rootCall(code, d, r) ? r.readInt() : START_NONE;
+                if (status != START_OK) android.util.Log.w(TAG, "services: " + proc
+                        + " did not take " + what + " " + name
+                        + (status == START_NOT_EXPORTED ? ": not exported to other apps"
+                        : status == START_NOT_ASKED ? ": this app does not ask for "
+                                + r.readString() : ""));
             } catch (android.os.RemoteException | RuntimeException e) {
                 android.util.Log.w(TAG, "services: " + what + " " + name + " in " + proc
                         + " failed: " + e);
@@ -362,30 +379,54 @@ final class AppServices {
     }
 
     /**
-     * ROOT_START_ACTIVITY: startActivity from another process of this app, for an Activity
-     * of this one. Launched on the main thread; a run in the background opens a window for it.
+     * ROOT_START_ACTIVITY: startActivity from another process of this app, or from another
+     * app, for an Activity of this one. Another app may start only one that is exported and
+     * whose permission, if it has one, it asks for, as ActivityManager checks. Launched on the
+     * main thread; a run in the background opens a window for it.
      */
     static void serveStartActivity(BinderLink link, android.os.Parcel data,
             android.os.Parcel reply) {
         final Intent intent = Intent.CREATOR.createFromParcel(data);
-        if (link.peerUid() != android.os.Process.myUid()) {
-            android.util.Log.w(TAG, "services: uid " + link.peerUid() + " may not start "
-                    + intent);
-            reply.writeInt(START_DENIED);
-            return;
-        }
         final Context ctx = awaitApplication() ? HostBootstrap.sAppContext : null;
         // The extras are read with the app's classes, which hold its Parcelables.
         if (ctx != null) intent.setExtrasClassLoader(ctx.getClassLoader());
         final ComponentName cmp = intent.getComponent();
-        // Only an Activity of this process: one sent on would go round between processes.
-        if (ctx == null || cmp == null || !appPackage(ctx).equals(cmp.getPackageName())
-                || HostBootstrap.otherProcess(cmp.getClassName(), appPackage(ctx)) != null) {
+        if (ctx == null || cmp == null || !appPackage(ctx).equals(cmp.getPackageName())) {
             reply.writeInt(START_NONE);
             return;
         }
+        final String name = cmp.getClassName();
+        final boolean sameApp = link.peerUid() == android.os.Process.myUid();
+        if (!sameApp) {
+            final HostBootstrap.DeclaredActivity d = HostBootstrap.sActivities.get(name);
+            if (d == null || !d.enabled) {
+                reply.writeInt(START_NONE);
+                return;
+            }
+            if (!d.exported) {
+                android.util.Log.w(TAG, "services: " + name + " is not exported; uid "
+                        + link.peerUid() + " may not start it");
+                reply.writeInt(START_NOT_EXPORTED);
+                return;
+            }
+            if (d.permission != null && !requests(link, d.permission)) {
+                android.util.Log.w(TAG, "services: uid " + link.peerUid() + " does not ask for "
+                        + d.permission + "; it may not start " + name);
+                reply.writeInt(START_NOT_ASKED);
+                reply.writeString(d.permission);
+                return;
+            }
+        }
+        final String proc = HostBootstrap.otherProcess(name, appPackage(ctx));
+        if (proc != null) {
+            // One for another process of this app: another app's is passed on there. This
+            // app's own processes know where it runs, and one sent on would go round.
+            reply.writeInt(!sameApp && startActivityIn(ctx, intent, name, proc)
+                    ? START_OK : START_NONE);
+            return;
+        }
         new android.os.Handler(android.os.Looper.getMainLooper())
-                .post(() -> HostBootstrap.startRoutedActivity(intent));
+                .post(() -> HostBootstrap.startRoutedActivity(intent, !sameApp));
         reply.writeInt(START_OK);
     }
 

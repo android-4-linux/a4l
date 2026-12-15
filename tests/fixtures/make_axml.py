@@ -209,10 +209,11 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
     body += end_elem(pool, "activity")
     # More <activity android:name="..." android:theme="@...">: activities is a list of
     # (class name, theme resource id or None) or (class name, theme, {...}) with any of
-    # "noHistory": bool, "exported": bool, "process": name, "launchMode": 1 for singleTop,
-    # 2 for singleTask,
+    # "noHistory": bool, "exported": bool, "process": name, "permission": name,
+    # "launchMode": 1 for singleTop, 2 for singleTask,
     # and "view": scheme, which gives the Activity an <intent-filter> a browser can start it
-    # through: VIEW, DEFAULT, BROWSABLE and <data android:scheme="...">.
+    # through: VIEW, DEFAULT, BROWSABLE and <data android:scheme="...">;
+    # and "action": (action, [category, ...]), which gives it an <intent-filter> with no data.
     for entry in (activities or []):
         name, theme = entry[0], entry[1]
         extra = entry[2] if len(entry) > 2 else {}
@@ -227,6 +228,8 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
             attrs.append(a("process", ("str", extra["process"])))
         if "launchMode" in extra:
             attrs.append(a("launchMode", ("int", extra["launchMode"])))
+        if "permission" in extra:
+            attrs.append(a("permission", ("str", extra["permission"])))
         body += start_elem(pool, "activity", attrs)
         if "view" in extra:
             body += start_elem(pool, "intent-filter", [])
@@ -239,6 +242,16 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                 body += end_elem(pool, "category")
             body += start_elem(pool, "data", [a("scheme", ("str", extra["view"]))])
             body += end_elem(pool, "data")
+            body += end_elem(pool, "intent-filter")
+        if "action" in extra:
+            action, categories = extra["action"]
+            body += start_elem(pool, "intent-filter", [])
+            body += start_elem(pool, "action", [a("name", ("str", action))])
+            body += end_elem(pool, "action")
+            for category in categories:
+                body += start_elem(pool, "category", [
+                    a("name", ("str", "android.intent.category." + category))])
+                body += end_elem(pool, "category")
             body += end_elem(pool, "intent-filter")
         body += end_elem(pool, "activity")
     # <service android:name="..."> and <receiver android:name="..."> with an <intent-filter>

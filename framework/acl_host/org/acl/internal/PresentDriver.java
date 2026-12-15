@@ -179,12 +179,12 @@ public final class PresentDriver {
     }
 
     /**
-     * {@code a4l run --background}, asked by another process of the app to start one of its
-     * Activities: opens the window the run did not have, showing the task's top, at the
-     * display's size. Called on the main thread from a message; the present loop runs
-     * inside it, and the app ends with the window (quitLooper: the main Looper cannot quit).
-     * When no window opens, the run goes on in the background for its other callers, the
-     * Activity unseen.
+     * {@code a4l run --background}, asked by another process of the app, or by another app, to
+     * start one of its Activities: opens the window the run did not have, showing the task's
+     * top, at the display's size. Called on the main thread from a message; the present loop
+     * runs inside it, until {@link #closeWindow}. A window the user closes ends the app
+     * (quitLooper: the main Looper cannot quit). When no window opens, the run goes on in the
+     * background for its other callers, the Activity unseen.
      */
     static void presentFromBackground(String pkg) {
         final View decor = HostBootstrap.currentTopDecorView();
@@ -193,11 +193,39 @@ public final class PresentDriver {
         final android.util.DisplayMetrics dm = decor.getResources().getDisplayMetrics();
         android.util.Log.i("acl.present", "opening a window for " + pkg + " ("
                 + dm.widthPixels + "x" + dm.heightPixels + "), started from another process");
+        sWindowDone = false;
         run(decor, dm.widthPixels, dm.heightPixels, pkg, pkg);
-        // Back here only when no window opened.
+        // Back here when closeWindow closed it, or when none opened.
         sPresenting = false;
-        android.util.Log.w("acl.present", "no window for " + pkg
-                + "; it runs on in the background, the Activity unseen");
+        if (sWindowDone)
+            android.util.Log.i("acl.present", "the window of " + pkg
+                    + " is closed; it runs on in the background");
+        else
+            android.util.Log.w("acl.present", "no window for " + pkg
+                    + "; it runs on in the background, the Activity unseen");
+    }
+
+    /** Ends the present loop presentFromBackground runs (closeWindow). Never leaves loop(). */
+    private static final class WindowDone extends RuntimeException {
+        WindowDone() {
+            super("the window is done", null, false, false);
+        }
+    }
+
+    // Set by the message that ends the loop. Main thread.
+    private static boolean sWindowDone;
+
+    /**
+     * Closes the window presentFromBackground opened, the app running on: its last Activity
+     * has finished and other apps still use it. On a later turn of the main loop, and not if
+     * an Activity has been started by then. Main thread.
+     */
+    static void closeWindow() {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (!sPresenting || HostBootstrap.currentTopDecorView() != null) return;
+            sWindowDone = true;
+            throw new WindowDone();
+        });
     }
 
     /**
@@ -294,6 +322,7 @@ public final class PresentDriver {
         final Runnable[] traversal = new Runnable[1];
         traversal[0] = new Runnable() {
             @Override public void run() {
+                if (sSession != s) return;  // the window is closed
                 // Back a lazily-created video SurfaceView (media3 PlayerView) with a real Surface so
                 // ExoPlayer stops rendering to a PlaceholderSurface (which skips every frame) — before
                 // the traversal, so the surfaceCreated it fires is reflected this frame.
@@ -323,6 +352,7 @@ public final class PresentDriver {
             final Runnable[] cancel = new Runnable[1];
             cancel[0] = new Runnable() {
                 @Override public void run() {
+                    if (sSession != s) return;
                     HostBootstrap.cancelOverlayTraversals();
                     try { postCallback.invoke(choreo, CALLBACK_INSETS_ANIMATION, cancel[0], null); }
                     catch (Throwable ignored) { /* the pass in presentOverlays is what is left */ }
@@ -348,12 +378,16 @@ public final class PresentDriver {
                     return EVENT_INPUT;
                 }
             };
-        mq.addOnFileDescriptorEventListener(makeFd(nFd(s)), 0x1 /*EVENT_INPUT*/ | 0x4 /*EVENT_ERROR*/,
+        final java.util.List<FileDescriptor> watched = new java.util.ArrayList<>();
+        watched.add(makeFd(nFd(s)));
+        mq.addOnFileDescriptorEventListener(watched.get(0), 0x1 /*EVENT_INPUT*/ | 0x4 /*EVENT_ERROR*/,
                                             wlListener);
 
         final int repeatFd = nRepeatFd(s);
         if (repeatFd >= 0) {
-            mq.addOnFileDescriptorEventListener(makeFd(repeatFd), 0x1 /*EVENT_INPUT*/,
+            final FileDescriptor fd0 = makeFd(repeatFd);
+            watched.add(fd0);
+            mq.addOnFileDescriptorEventListener(fd0, 0x1 /*EVENT_INPUT*/,
                 new MessageQueue.OnFileDescriptorEventListener() {
                     @Override public int onFileDescriptorEvents(FileDescriptor fd, int events) {
                         nDispatchRepeat(s);
@@ -377,7 +411,9 @@ public final class PresentDriver {
         // would otherwise freeze until the next mouse move). Present-thread only touches Wayland here.
         final int videoFd = nVideoWakeFd(s);
         if (videoFd >= 0) {
-            mq.addOnFileDescriptorEventListener(makeFd(videoFd), 0x1 /*EVENT_INPUT*/,
+            final FileDescriptor fd0 = makeFd(videoFd);
+            watched.add(fd0);
+            mq.addOnFileDescriptorEventListener(fd0, 0x1 /*EVENT_INPUT*/,
                 new MessageQueue.OnFileDescriptorEventListener() {
                     @Override public int onFileDescriptorEvents(FileDescriptor fd, int events) {
                         nPumpVideo(s);
@@ -395,6 +431,8 @@ public final class PresentDriver {
             loop();
         } finally {
             sSession = 0L;  // stop routing IME show/hide to a session about to be freed
+            handler.removeCallbacks(vsyncRetry[0]);
+            for (FileDescriptor fd : watched) mq.removeOnFileDescriptorEventListener(fd);
             nClose(s);
         }
     }
@@ -424,6 +462,8 @@ public final class PresentDriver {
             try {
                 Looper.loop();
                 return;  // the looper was quit
+            } catch (WindowDone done) {
+                return;
             } catch (RuntimeException | Error t) {
                 android.util.Log.e("AndroidRuntime", "FATAL EXCEPTION: main", t);
                 final long now = android.os.SystemClock.uptimeMillis();
