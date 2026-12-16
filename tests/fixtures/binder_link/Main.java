@@ -800,6 +800,13 @@ public class Main extends Activity {
                     + ", the server's is " + serverUid;
         if (pm.getApplicationInfo(pkg, 0).uid != serverUid)
             return "getApplicationInfo has another uid";
+        // Its APK can be read, as Play services does to check who signed an app that calls it.
+        String apk = pm.getApplicationInfo(pkg, 0).sourceDir;
+        if (apk == null || !apk.equals(pi.applicationInfo.publicSourceDir))
+            return "sourceDir " + apk + ", publicSourceDir " + pi.applicationInfo.publicSourceDir;
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk)) {
+            if (zip.getEntry("AndroidManifest.xml") == null) return "sourceDir is not an APK";
+        }
         if (pi.signatures == null || pi.signatures.length != 1)
             return "signatures " + (pi.signatures == null ? "null" : pi.signatures.length);
         byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
