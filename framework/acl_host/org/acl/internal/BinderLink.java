@@ -92,7 +92,8 @@ public final class BinderLink {
     static final int ROOT_START_SERVICE = 6;
     static final int ROOT_STOP_SERVICE = 7;
     // startActivity to an Activity of this app, from another process of it or from another
-    // app (AppServices.serveStartActivity): intent -> int status.
+    // app (AppServices.serveStartActivity): intent, then for a result the binder it goes to,
+    // string package, string class -> int status, then for a result a binder of this process's.
     static final int ROOT_START_ACTIVITY = 8;
     // A ContentProvider of this process, for another process of the same app or for another
     // app (HostBootstrap.serveProvider): string authority -> binder (its transport) or null.
@@ -112,6 +113,7 @@ public final class BinderLink {
     static final int ROOT_ACCOUNTS_CHANGED = 13;
 
     private static final int MAX_FDS_IN = 65;
+    private static final long DRAIN_MS = 2000;
 
     // ACL_BINDER_TRACE=1: each call a link brings in is logged, by the interface it is for
     // and its code, to see what an app's processes ask of each other.
@@ -1447,10 +1449,6 @@ public final class BinderLink {
         synchronized (mProxies) {
             proxies = new ArrayList<>(mProxies.values());
         }
-        synchronized (mExports) {
-            mExports.clear();
-            mExportIds.clear();
-        }
         if (mPeerApp >= 0) {
             synchronized (sByApp) {
                 sByApp.remove(mPeerApp, this);
@@ -1459,8 +1457,20 @@ public final class BinderLink {
         android.util.Log.i(TAG, "link down");
         mPool.shutdown();
         mOneway.shutdown();
-        // Recipients run on a thread of their own, as Binder runs them on a binder thread.
+        // Recipients run on a thread of their own, as Binder runs them on a binder thread. The
+        // oneway calls that came before the link closed are answered first: an app can send a
+        // result and end.
         daemon(() -> {
+            try {
+                if (!mOneway.awaitTermination(DRAIN_MS, TimeUnit.MILLISECONDS))
+                    android.util.Log.w(TAG, "link: a oneway call is still running");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            synchronized (mExports) {
+                mExports.clear();
+                mExportIds.clear();
+            }
             for (RemoteBinder r : proxies) r.died();
         }, "a4l-binder-death").start();
     }

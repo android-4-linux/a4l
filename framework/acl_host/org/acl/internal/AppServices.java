@@ -315,9 +315,10 @@ final class AppServices {
      * {@code proc}: sent there, the process started by the broker when it is not running.
      * False when the process cannot be reached.
      */
-    static boolean startActivityIn(Context ctx, Intent intent, String name, String proc) {
+    static boolean startActivityIn(Context ctx, Intent intent, String name, String proc,
+            Caller caller) {
         return sendTo(proc, explicit(ctx, intent, name), BinderLink.ROOT_START_ACTIVITY,
-                "starting the Activity");
+                "starting the Activity", caller);
     }
 
     /**
@@ -328,11 +329,116 @@ final class AppServices {
      * to say ({@link #serveStartActivity}), and is logged here, as this has returned by then.
      */
     static boolean startActivityOf(Context ctx, Intent intent) {
+        return startActivityOf(ctx, intent, null);
+    }
+
+    /** The same, for a result where {@code caller} is not null. */
+    static boolean startActivityOf(Context ctx, Intent intent, Caller caller) {
         final String to = intent == null ? null : targetPackage(intent);
         if (to == null || appPackage(ctx).equals(to)) return false;
         return sendTo(to, new Intent(intent), BinderLink.ROOT_START_ACTIVITY,
-                "starting the Activity");
+                "starting the Activity", caller);
     }
+
+    /**
+     * The Activity in another process that waits for a result: where the result is sent, the
+     * Activity's package, and its class.
+     */
+    static final class Caller {
+        final IBinder resultTo;
+        final String pkg, cls;
+        boolean taken;  // an Activity here has it, and gives the result; main thread
+
+        Caller(IBinder resultTo, String pkg, String cls) {
+            this.resultTo = resultTo;
+            this.pkg = pkg;
+            this.cls = cls;
+        }
+
+        /** Sends the result. One that cannot be sent is RESULT_CANCELED. */
+        void result(int code, Intent data) {
+            if (send(code, data) || data == null) return;
+            send(android.app.Activity.RESULT_CANCELED, null);
+        }
+
+        private boolean send(int code, Intent data) {
+            final android.os.Parcel d = android.os.Parcel.obtain();
+            try {
+                d.writeInt(code);
+                d.writeTypedObject(data, 0);
+                return resultTo.transact(ResultTo.RESULT, d, null, IBinder.FLAG_ONEWAY);
+            } catch (android.os.DeadObjectException e) {
+                return true;  // the app that asked has ended
+            } catch (android.os.RemoteException | RuntimeException e) {
+                android.util.Log.w(TAG, "the result for " + pkg + " was not sent: " + e);
+                return false;
+            } finally {
+                d.recycle();
+            }
+        }
+    }
+
+    /**
+     * Takes the result of an Activity another process runs to the Activity here that asked for
+     * it, once. It is RESULT_CANCELED when that process ends with none sent.
+     */
+    static final class ResultTo extends android.os.Binder implements IBinder.DeathRecipient {
+        static final int RESULT = IBinder.FIRST_CALL_TRANSACTION;
+
+        private final IBinder mActivity;
+        private final int mRequest;
+        private IBinder mFrom;
+        private boolean mDone;
+
+        ResultTo(IBinder activity, int request) {
+            mActivity = activity;
+            mRequest = request;
+        }
+
+        @Override
+        protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply,
+                int flags) throws android.os.RemoteException {
+            if (code != RESULT) return super.onTransact(code, data, reply, flags);
+            final int result = data.readInt();
+            done(result, data.readTypedObject(Intent.CREATOR));
+            return true;
+        }
+
+        /** {@code from}: an object of the process that runs the Activity. */
+        void waitFor(IBinder from) {
+            if (from == null) return;
+            synchronized (this) {
+                if (mDone) return;
+                mFrom = from;
+            }
+            try {
+                from.linkToDeath(this, 0);
+            } catch (android.os.RemoteException e) {
+                binderDied();
+            }
+        }
+
+        @Override
+        public void binderDied() {
+            done(android.app.Activity.RESULT_CANCELED, null);
+        }
+
+        private void done(int result, Intent data) {
+            final IBinder from;
+            synchronized (this) {
+                if (mDone) return;
+                mDone = true;
+                from = mFrom;
+            }
+            if (from != null) from.unlinkToDeath(this, 0);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(
+                    () -> HostBootstrap.resultFromElsewhere(mActivity, mRequest, result, data));
+        }
+    }
+
+    // Given to a process that waits for a result from this one, which learns by it when this
+    // one ends.
+    private static final IBinder sAlive = new android.os.Binder();
 
     /**
      * Sends {@code sent} to the process {@code proc}, one of this app's or another app's main
@@ -341,6 +447,11 @@ final class AppServices {
      * reached at all.
      */
     private static boolean sendTo(String proc, Intent sent, int code, String what) {
+        return sendTo(proc, sent, code, what, null);
+    }
+
+    private static boolean sendTo(String proc, Intent sent, int code, String what,
+            Caller caller) {
         final String name = sent.getComponent() != null ? sent.getComponent().getClassName()
                 : String.valueOf(sent.getAction());
         final BinderLink.AppLink app = BinderLink.appLink(proc);
@@ -354,13 +465,22 @@ final class AppServices {
             if (link == null) {
                 android.util.Log.w(TAG, "services: " + proc + " did not start; not " + what
                         + " " + name);
+                if (caller != null) caller.result(android.app.Activity.RESULT_CANCELED, null);
                 return;
             }
             android.os.Parcel d = android.os.Parcel.obtain();
             android.os.Parcel r = android.os.Parcel.obtain();
+            int status = START_NONE;
             try {
                 sent.writeToParcel(d, 0);
-                final int status = link.rootCall(code, d, r) ? r.readInt() : START_NONE;
+                if (caller != null) {
+                    d.writeStrongBinder(caller.resultTo);
+                    d.writeString(caller.pkg);
+                    d.writeString(caller.cls);
+                }
+                if (link.rootCall(code, d, r)) status = r.readInt();
+                if (status == START_OK && caller != null && caller.resultTo instanceof ResultTo)
+                    ((ResultTo) caller.resultTo).waitFor(r.readStrongBinder());
                 if (status != START_OK) android.util.Log.w(TAG, "services: " + proc
                         + " did not take " + what + " " + name
                         + (status == START_NOT_EXPORTED ? ": not exported to other apps"
@@ -373,6 +493,8 @@ final class AppServices {
                 d.recycle();
                 r.recycle();
             }
+            if (status != START_OK && caller != null)
+                caller.result(android.app.Activity.RESULT_CANCELED, null);
         }, "a4l-start-" + proc);
         t.setDaemon(true);
         t.start();
@@ -384,11 +506,16 @@ final class AppServices {
      * ROOT_START_ACTIVITY: startActivity from another process of this app, or from another
      * app, for an Activity of this one. Another app may start only one that is exported and
      * whose permission, if it has one, it asks for, as ActivityManager checks. Launched on the
-     * main thread; a run in the background opens a window for it.
+     * main thread; a run in the background opens a window for it. An Activity that waits for
+     * the result comes after the Intent (Caller), and the reply then has an object of this
+     * process's.
      */
     static void serveStartActivity(BinderLink link, android.os.Parcel data,
             android.os.Parcel reply) {
         final Intent intent = Intent.CREATOR.createFromParcel(data);
+        final IBinder resultTo = data.dataAvail() > 0 ? data.readStrongBinder() : null;
+        final String callerPkg = resultTo == null ? null : data.readString();
+        final String callerCls = resultTo == null ? null : data.readString();
         final Context ctx = awaitApplication() ? HostBootstrap.sAppContext : null;
         // The extras are read with the app's classes, which hold its Parcelables.
         if (ctx != null) intent.setExtrasClassLoader(ctx.getClassLoader());
@@ -428,18 +555,25 @@ final class AppServices {
                 return;
             }
         }
+        // Another app is the one the broker says it is. This app's main process says which app
+        // it passes one on for.
+        final String peer = sameApp ? appPackage(ctx) : BinderLink.packageForUid(link.peerUid());
+        final Caller caller = resultTo == null ? null
+                : new Caller(resultTo, sameApp ? callerPkg : peer, callerCls);
         final String proc = HostBootstrap.otherProcess(name, appPackage(ctx));
         if (proc != null) {
             // One for another process of this app: another app's is passed on there. This
             // app's own processes know where it runs, and one sent on would go round.
-            reply.writeInt(!sameApp && startActivityIn(ctx, intent, name, proc)
-                    ? START_OK : START_NONE);
+            final boolean sent = !sameApp && startActivityIn(ctx, intent, name, proc, caller);
+            reply.writeInt(sent ? START_OK : START_NONE);
+            if (sent && caller != null) reply.writeStrongBinder(sAlive);
             return;
         }
-        final String from = sameApp ? appPackage(ctx) : BinderLink.packageForUid(link.peerUid());
+        final String from = caller != null && caller.pkg != null ? caller.pkg : peer;
         new android.os.Handler(android.os.Looper.getMainLooper())
-                .post(() -> HostBootstrap.startRoutedActivity(intent, !sameApp, from));
+                .post(() -> HostBootstrap.startRoutedActivity(intent, !sameApp, from, caller));
         reply.writeInt(START_OK);
+        if (caller != null) reply.writeStrongBinder(sAlive);
     }
 
     /** ROOT_START_SERVICE: startService from another process of this app. */

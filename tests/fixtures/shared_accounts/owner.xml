@@ -32,6 +32,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <activity android:name="com.acl.accts.Owner$Ask" android:exported="true">
+            <intent-filter>
+                <action android:name="com.acl.accts.ASK" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.acl.accts.Owner$Told" android:exported="false" />
         <activity android:name="com.acl.accts.Owner$Hidden" android:exported="false">
             <intent-filter>
                 <action android:name="com.acl.accts.HIDDEN" />

@@ -28,6 +28,7 @@ public class Main extends Activity {
             FRIEND = "com.acl.accts.friend", STRANGER = "com.acl.accts.stranger";
     static volatile boolean sPrivate;
     final LinkedBlockingQueue<Integer> results = new LinkedBlockingQueue<>();
+    volatile Intent answer;  // of the last result
     AccountManager am;
 
     static void log(String s) {
@@ -79,6 +80,7 @@ public class Main extends Activity {
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
+        answer = data;
         results.add(result);
     }
 
@@ -248,6 +250,37 @@ public class Main extends Activity {
                         PendingIntent.FLAG_IMMUTABLE)));
         for (int i = 0; i < 100 && !sPrivate; i++) Thread.sleep(200);
         check(sPrivate, "the screen the owner turned on was not started");
+        // Asked for a result: Ask passes that on to Told, which is told who asked.
+        check(asked("ASK", null) == RESULT_OK, "Ask's result");
+        check(answer != null && (FRIEND + " " + Main.class.getName()).equals(
+                answer.getStringExtra("by")), "Ask's answer " + answer);
+        // One that may not be started, and one whose app ends with no answer.
+        check(asked("HIDDEN", null) == RESULT_CANCELED, "Hidden's result");
+        check(asked("ASK", "end") == RESULT_CANCELED, "the result of an app that ended");
+        // Within this app.
+        startActivityForResult(new Intent(this, Within.class), 7);
+        check(Integer.valueOf(RESULT_OK).equals(results.poll(20, TimeUnit.SECONDS))
+                && (FRIEND + " " + Main.class.getName()).equals(answer.getStringExtra("by")),
+                "Within's answer " + answer);
+    }
+
+    private int asked(String action, String then) throws Exception {
+        startActivityForResult(new Intent("com.acl.accts." + action).setPackage(OWNER)
+                .putExtra("then", then), 6);
+        final Integer result = results.poll(40, TimeUnit.SECONDS);
+        check(result != null, "no result of " + action);
+        return result;
+    }
+
+    // Answers with the Activity that asked.
+    public static class Within extends Activity {
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            setResult(RESULT_OK, new Intent().putExtra("by", String.valueOf(getCallingPackage())
+                    + " " + (getCallingActivity() == null ? null
+                    : getCallingActivity().getClassName())));
+            finish();
+        }
     }
 
     // Shown one of the two accounts, and nothing that is in it.
