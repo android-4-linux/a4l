@@ -203,6 +203,16 @@ if py3.found()
   )
 endif
 
+# A stand-in systemd-networkd, for net-changes and net-timeout.
+if have_sdbus
+  networkd_stub = executable(
+    'acl-networkd-stub',
+    files('networkd_stub_main.cpp'),
+    dependencies : [sdbus_dep],
+    install : false,
+  )
+endif
+
 # Zero-copy hardware video-decode path ([[flutter-texture-bridge]] M5): FFmpeg VAAPI decode ->
 # DRM_PRIME dma-buf -> ahb_import (no copy) -> multi-plane NV12 EGLImage -> YUV->RGB sample. Generates
 # a solid-color clip and asserts the probe recovers the color. SKIPs without ffmpeg/VAAPI/GL.
@@ -723,6 +733,17 @@ if py3.found() and have_gl and have_ffmpeg
         py3,
         args : [files('run_notify_test.py'), acl_exe, framework_android_jar, notify_stub],
         depends : [acl_exe, notify_stub],
+        timeout : 300,
+      )
+      # An app's network callbacks, its requests and CONNECTIVITY_ACTION follow the host's
+      # network as it comes, changes and goes. Runs a private system bus with the stand-in
+      # networkd on it, and a headless Weston. Needs host ART; SKIPs otherwise, which includes
+      # CI.
+      test(
+        'net-changes',
+        py3,
+        args : [files('run_net_changes_test.py'), acl_exe, framework_android_jar, networkd_stub],
+        depends : [acl_exe, networkd_stub],
         timeout : 300,
       )
     endif
@@ -1993,12 +2014,6 @@ endif
 # systemd-networkd that does not reply, on a private bus standing in for the system bus.
 # Needs sdbus-c++ and dbus-daemon; SKIPs without the latter.
 if have_sdbus
-  networkd_stub = executable(
-    'acl-networkd-stub',
-    files('networkd_stub_main.cpp'),
-    dependencies : [sdbus_dep],
-    install : false,
-  )
   test(
     'net-timeout',
     py3,
