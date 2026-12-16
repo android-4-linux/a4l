@@ -1238,6 +1238,10 @@ public final class HostBootstrap {
             // views made in build()); left at 0, every app took the oldest path.
             ai.minSdkVersion = manifestMinSdk;
             ai.targetSdkVersion = manifestTargetSdk > 0 ? manifestTargetSdk : manifestMinSdk;
+            // The app's name, as a resource or as text. An app reads the two fields itself:
+            // Google Maps does in a background task, which failed with neither there.
+            ai.labelRes = manifestLabelRes;
+            ai.nonLocalizedLabel = manifestLabel;
             appInfo = ai;
             return ai;
         }
@@ -1250,6 +1254,9 @@ public final class HostBootstrap {
         // a targetSdkVersion that is not given equals minSdkVersion.
         private int manifestMinSdk = 1;
         private int manifestTargetSdk;
+        // android:label of <application>: one of the two at most.
+        private int manifestLabelRes;
+        private String manifestLabel;
 
         private android.os.Bundle parseManifestMetaData() {
             android.os.Bundle b = new android.os.Bundle();
@@ -1263,6 +1270,10 @@ public final class HostBootstrap {
                         String tag = xml.getName();
                         if ("application".equals(tag)) {
                             inApp = true;
+                            final String NS = "http://schemas.android.com/apk/res/android";
+                            manifestLabelRes = xml.getAttributeResourceValue(NS, "label", 0);
+                            if (manifestLabelRes == 0)
+                                manifestLabel = xml.getAttributeValue(NS, "label");
                         } else if ("uses-sdk".equals(tag)) {
                             final String NS = "http://schemas.android.com/apk/res/android";
                             manifestMinSdk = Math.max(1,
@@ -4004,6 +4015,17 @@ public final class HostBootstrap {
         // UAirship.waitForTakeOff() inside PandoraApp.onCreate, hangs forever and no Activity launches.
         // Resolve the real android:label when the ApplicationInfo carries it, else the package name;
         // never null.
+        // PackageItemInfo.loadLabel reads a labelRes through this.
+        @Override public CharSequence getText(String p, int resId,
+                android.content.pm.ApplicationInfo info) {
+            final AppContext c = sAppContext;
+            if (c == null || !pkg.equals(p)) return null;
+            try {
+                return c.getResources().getText(resId);
+            } catch (android.content.res.Resources.NotFoundException e) {
+                return null;
+            }
+        }
         @Override public CharSequence getApplicationLabel(android.content.pm.ApplicationInfo info) {
             if (info != null) {
                 if (info.nonLocalizedLabel != null) return info.nonLocalizedLabel;
