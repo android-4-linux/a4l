@@ -15,6 +15,7 @@ const char* module_name() noexcept {
 
 namespace {
 std::atomic<int> g_scale_120{120};
+std::atomic<WindowLimitFn> g_window_limit{nullptr};
 }  // namespace
 
 void set_display_scale(int scale_120) noexcept {
@@ -23,5 +24,14 @@ void set_display_scale(int scale_120) noexcept {
 
 int display_scale() noexcept {
   return g_scale_120.load();
+}
+
+void set_window_limit(WindowLimitFn fn) noexcept {
+  g_window_limit.store(fn);
+}
+
+int window_limit(int pixels) noexcept {
+  const WindowLimitFn fn = g_window_limit.load();
+  return fn != nullptr ? fn(pixels) : 0;
 }
 }  // namespace acl::wm

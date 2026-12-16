@@ -117,7 +117,8 @@ std::string bring_up_context(EGLDisplay dpy,
                              GlBackend backend,
                              EGLContext* ctx_out,
                              EGLConfig* cfg_out,
-                             std::string* renderer_out) {
+                             std::string* renderer_out,
+                             int* max_window_out) {
   if (eglBindAPI(EGL_OPENGL_ES_API) != EGL_TRUE)
     return with_egl("eglBindAPI(ES) failed");
 
@@ -177,6 +178,12 @@ std::string bring_up_context(EGLDisplay dpy,
     const char* r = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
     if (renderer_out)
       *renderer_out = (r != nullptr) ? r : "(unknown)";
+    // V3D's is 4096, where its Vulkan driver has 7680.
+    GLint buffer = 0;
+    GLint view[2] = {0, 0};
+    glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &buffer);
+    glGetIntegerv(GL_MAX_VIEWPORT_DIMS, view);
+    *max_window_out = std::max(std::min({buffer, view[0], view[1]}), 0);
     eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   }
   *ctx_out = ctx;
@@ -354,8 +361,8 @@ class WaylandGlDevice final : public GlDevice {
     wl_display_ = static_cast<struct wl_display*>(wl_display);
     EGLContext ctx = EGL_NO_CONTEXT;
     EGLConfig cfg = nullptr;
-    if (std::string ce =
-            bring_up_context(dpy, GlBackend::Wayland, &ctx, &cfg, &renderer_);
+    if (std::string ce = bring_up_context(dpy, GlBackend::Wayland, &ctx, &cfg,
+                                          &renderer_, &max_window_);
         !ce.empty()) {
       if (error)
         *error = ce;
@@ -838,8 +845,8 @@ class GbmGlDevice final : public GlDevice {
     dpy_ = dpy;
     EGLContext ctx = EGL_NO_CONTEXT;
     EGLConfig cfg = nullptr;
-    if (std::string ce =
-            bring_up_context(dpy, GlBackend::Gbm, &ctx, &cfg, &renderer_);
+    if (std::string ce = bring_up_context(dpy, GlBackend::Gbm, &ctx, &cfg,
+                                          &renderer_, &max_window_);
         !ce.empty()) {
       if (error)
         *error = ce;
