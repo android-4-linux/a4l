@@ -101,6 +101,7 @@
 #include "utils/SkNoDrawCanvas.h"
 #include "utils/SkParsePath.h"
 #include "utils/SkShadowUtils.h"
+#include "utils/SkTextUtils.h"  // Paint.getTextPath
 
 namespace {
 
@@ -891,6 +892,36 @@ float unit_advances(const AclPaint* ap, const jchar* text, int n, jfloat* adv) {
         }
       });
   return total;
+}
+
+// How far from x text[0, n) starts, by the paint's alignment.
+float align_offset(const AclPaint* ap, const jchar* text, int n) {
+  if (ap->textAlign == 0)
+    return 0;
+  const float w = measure_utf16(ap, text, n);
+  return ap->textAlign == 1 ? -w / 2 : -w;
+}
+
+// The outline of UTF-16 text[0, n) with the pen at (x, y), as draw_utf16 would
+// draw it. Glyphs with no outline (color emoji) add nothing.
+SkPath path_of_utf16(const AclPaint* ap,
+                     const jchar* text,
+                     int n,
+                     float x,
+                     float y) {
+  SkPath path;
+  for_each_font_run(
+      ap->font, text, n, [&](const SkFont& font, int start, int count) {
+        const std::size_t bytes = static_cast<std::size_t>(count) * 2;
+        SkPath run;
+        SkTextUtils::GetPath(text + start, bytes, SkTextEncoding::kUTF16, x, y,
+                             font, &run);
+        path.addPath(run);
+        if (start + count < n)
+          x += font.measureText(text + start, bytes, SkTextEncoding::kUTF16,
+                                nullptr, &ap->paint);
+      });
+  return path;
 }
 
 jclass g_bitmap_class = nullptr;  // global ref, for nativeCreate -> NewObject
@@ -2043,7 +2074,7 @@ void draw_utf16(SkCanvas* c,
   if (n <= 0)
     return;
   // Each run in its font, the pen moved on by the run before it.
-  float pen = x;
+  float pen = x + align_offset(ap, chars + s, n);
   for_each_font_run(
       ap->font, chars + s, n, [&](const SkFont& font, int start, int count) {
         const std::size_t bytes = static_cast<std::size_t>(count) * 2;
@@ -5113,6 +5144,61 @@ void Paint_nGetStringBounds(JNIEnv* env,
   set("right", static_cast<int>(std::ceil(b.fRight)));
   set("bottom", static_cast<int>(std::ceil(b.fBottom)));
   env->DeleteLocalRef(rc);
+}
+
+// Backs both forms of Paint.getTextPath, which check the range: the text's
+// outline replaces what is in the path. The paint's alignment moves it.
+void text_path(const AclPaint* ap,
+               const jchar* text,
+               int n,
+               jfloat x,
+               jfloat y,
+               SkPath* path) {
+  if (n <= 0) {
+    path->reset();
+    return;
+  }
+  *path = path_of_utf16(ap, text, n, x + align_offset(ap, text, n), y);
+}
+void Paint_nGetTextPath(JNIEnv* env,
+                        jclass,
+                        jlong paintPtr,
+                        jint,
+                        jstring text,
+                        jint start,
+                        jint end,
+                        jfloat x,
+                        jfloat y,
+                        jlong path) {
+  auto* ap = reinterpret_cast<AclPaint*>(paintPtr);
+  auto* out = reinterpret_cast<SkPath*>(path);
+  if (ap == nullptr || out == nullptr || text == nullptr)
+    return;
+  const jchar* chars = env->GetStringChars(text, nullptr);
+  if (chars == nullptr)
+    return;
+  text_path(ap, chars + start, end - start, x, y, out);
+  env->ReleaseStringChars(text, chars);
+}
+void Paint_nGetTextPathChars(JNIEnv* env,
+                             jclass,
+                             jlong paintPtr,
+                             jint,
+                             jcharArray text,
+                             jint index,
+                             jint count,
+                             jfloat x,
+                             jfloat y,
+                             jlong path) {
+  auto* ap = reinterpret_cast<AclPaint*>(paintPtr);
+  auto* out = reinterpret_cast<SkPath*>(path);
+  if (ap == nullptr || out == nullptr || text == nullptr)
+    return;
+  jchar* chars = env->GetCharArrayElements(text, nullptr);
+  if (chars == nullptr)
+    return;
+  text_path(ap, chars + index, count, x, y, out);
+  env->ReleaseCharArrayElements(text, chars, JNI_ABORT);
 }
 
 // ── ColorSpace$Rgb (createBitmap's sRGB)
@@ -11114,6 +11200,10 @@ const JNINativeMethod kPaint[] = {
      reinterpret_cast<void*>(Paint_nGetTextAdvancesChars)},
     {"nGetStringBounds", "(JLjava/lang/String;IIILandroid/graphics/Rect;)V",
      reinterpret_cast<void*>(Paint_nGetStringBounds)},
+    {"nGetTextPath", "(JILjava/lang/String;IIFFJ)V",
+     reinterpret_cast<void*>(Paint_nGetTextPath)},
+    {"nGetTextPath", "(JI[CIIFFJ)V",
+     reinterpret_cast<void*>(Paint_nGetTextPathChars)},
 };
 const JNINativeMethod kShader[] = {
     {"nativeGetFinalizer", "()J",

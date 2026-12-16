@@ -17,6 +17,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.Shader;
 import android.os.Bundle;
@@ -138,11 +139,75 @@ public class Main extends Activity {
         report("shader-filtered", filtered(out, true));
     }
 
+    static final String TEXT = "Outline";
+    static final int TW = 240, TH = 60;
+
+    interface Draw {
+        void on(Canvas c);
+    }
+
+    // How many pixels differ by more than a faint edge, or -1 with nothing drawn.
+    static int differ(Draw one, Draw other) {
+        int[] a = new int[TW * TH], b = new int[TW * TH];
+        int at = 0, inked = 0;
+        for (Draw d : new Draw[] {one, other}) {
+            Bitmap bm = Bitmap.createBitmap(TW, TH, Bitmap.Config.ARGB_8888);
+            d.on(new Canvas(bm));
+            bm.getPixels(at++ == 0 ? a : b, 0, TW, 0, 0, TW, TH);
+        }
+        int n = 0;
+        for (int i = 0; i < a.length; i++) {
+            inked += Color.alpha(a[i]) > 128 ? 1 : 0;
+            n += Math.abs(Color.alpha(a[i]) - Color.alpha(b[i])) > 96 ? 1 : 0;
+        }
+        return inked < 100 ? -1 : n;
+    }
+
+    static String same(int differ) {
+        return differ == 0 ? null : differ < 0 ? "nothing drawn" : differ + " pixels differ";
+    }
+
+    void text() {
+        Paint p = new Paint();
+        p.setTextSize(40);
+        Path path = new Path();
+        p.getTextPath(TEXT, 0, TEXT.length(), 20, 45, path);
+        report("text-path", same(differ(c -> c.drawText(TEXT, 20, 45, p),
+                c -> c.drawPath(path, p))));
+
+        // From the middle of an array, and to the left of x.
+        p.setTextAlign(Paint.Align.RIGHT);
+        Path chars = new Path();
+        p.getTextPath(("__" + TEXT + "_").toCharArray(), 2, TEXT.length(), 220, 45, chars);
+        p.setTextAlign(Paint.Align.LEFT);
+        float w = p.measureText(TEXT);
+        report("text-path-chars", same(differ(c -> c.drawText(TEXT, 220 - w, 45, p),
+                c -> c.drawPath(chars, p))));
+
+        p.getTextPath(TEXT, 3, 3, 20, 45, path);
+        report("text-path-empty", path.isEmpty() ? null : "the old outline is still there");
+
+        Paint center = new Paint(p), right = new Paint(p);
+        center.setTextAlign(Paint.Align.CENTER);
+        right.setTextAlign(Paint.Align.RIGHT);
+        String why = same(differ(c -> c.drawText(TEXT, 120 - w / 2, 45, p),
+                c -> c.drawText(TEXT, 120, 45, center)));
+        if (why == null) {
+            why = same(differ(c -> c.drawText(TEXT, 220 - w, 45, p),
+                    c -> c.drawText(TEXT, 220, 45, right)));
+            why = why == null ? null : "right: " + why;
+        } else {
+            why = "center: " + why;
+        }
+        report("text-align", why);
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         flags();
         draws();
+        text();
         Log.i("acl", "PF: done");
         System.exit(0);
     }
