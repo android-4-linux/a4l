@@ -1087,11 +1087,22 @@ if py3.found() and have_gl and have_ffmpeg
     )
     # Paint's flags given back as set, and a scaled bitmap filtered as FILTER_BITMAP_FLAG asks
     # (Java's default paint has it): drawBitmap to a rect and through a Matrix, and a
-    # BitmapShader. Needs host ART; SKIPs otherwise, which includes CI.
+    # BitmapShader. Text's outline (getTextPath), and text drawn by the paint's alignment. Needs host ART; SKIPs otherwise, which includes CI.
     test(
       'paint-flags',
       py3,
       args : [files('run_paint_flags_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
+    # NDK calls Google Maps and YouTube link, from an app's own library: AImageDecoder on a
+    # thread Java does not know, and AChoreographer's refresh rate callbacks. Needs host ART and
+    # a built bionic; SKIPs otherwise, which includes CI.
+    test(
+      'ndk-calls',
+      py3,
+      args : [files('run_ndk_calls_test.py'), acl_exe, framework_android_jar],
       depends : [acl_exe],
       timeout : 300,
       is_parallel : false,

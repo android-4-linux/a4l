@@ -41,6 +41,7 @@
 #include <time.h>  // clock_gettime (ASurfaceTransactionStats_getLatchTime)
 #include <unistd.h>
 
+#include "../../../tools/aosp/graphics_jni/image_codec.h"  // acl_image_codec_ops
 #include "acl_audio_in.h"      // acl_audio_in_ops, for libOpenSLES.so
 #include "acl_audio_out.h"     // acl_audio_out_ops, for libaaudio.so
 #include "acl_image_reader.h"  // acl_image_reader_ops, for libmediandk.so
@@ -174,6 +175,10 @@ ACL_EXPORT const struct acl_audio_out_ops* acl_audio_out_ops = NULL;
 // libmediandk.so's image readers. NULL where the runtime gave none, and
 // AImageReader_new then fails.
 ACL_EXPORT const struct acl_image_reader_ops* acl_image_reader_ops = NULL;
+
+// libjnigraphics.so's AImageDecoder. NULL where the runtime gave none, and
+// every picture is then of an unsupported format.
+ACL_EXPORT const struct acl_image_codec_ops* acl_image_codec_ops = NULL;
 
 // PCM input for a4l's libOpenSLES.so, set the same way (see acl_audio_in.h).
 ACL_EXPORT const struct acl_audio_in_ops* acl_audio_in_ops = NULL;
@@ -529,22 +534,34 @@ typedef void (*AChoreographer_frameCallback64)(int64_t frameTimeNanos,
 typedef void (*AChoreographer_vsyncCallback)(
     const AChoreographerFrameCallbackData* cbData,
     void* data);
+typedef void (*AChoreographer_refreshRateCallback)(int64_t vsyncPeriodNanos,
+                                                   void* data);
 
 #define ACL_CHOREO_MAX_CBS 128
+// The clock's period, and so the display's as an app is told it.
+#define ACL_CHOREO_PERIOD_NS 16666667LL
 enum { ACL_CB_FRAME = 0, ACL_CB_FRAME64 = 1, ACL_CB_VSYNC = 2 };
 typedef struct {
   int kind;
   void* fn;
   void* data;
 } AclFrameCb;
+// A refresh rate callback, called once: the clock's rate does not change.
+typedef struct AclRateCb {
+  AChoreographer_refreshRateCallback fn;
+  void* data;
+  int told;
+  struct AclRateCb* next;
+} AclRateCb;
 
 struct AChoreographer {
-  ALooper* looper;
+  ALooper* looper;  // a reference: a thread that ends lets its own go first
   int timer_fd;
   int armed;
   pthread_mutex_t lock;
   AclFrameCb pending[ACL_CHOREO_MAX_CBS];
   int pending_count;
+  AclRateCb* rate_cbs;
   int64_t vsync_id;
 };
 // The data a vsync callback receives — one synthetic frame timeline (index 0).
@@ -572,6 +589,12 @@ static void acl_choreo_free(void* p) {
     ALooper_removeFd(c->looper, c->timer_fd);
   if (c->timer_fd >= 0)
     close(c->timer_fd);
+  while (c->rate_cbs != NULL) {
+    AclRateCb* next = c->rate_cbs->next;
+    free(c->rate_cbs);
+    c->rate_cbs = next;
+  }
+  ALooper_release(c->looper);
   pthread_mutex_destroy(&c->lock);
   free(c);
 }
@@ -590,6 +613,28 @@ static void acl_choreo_arm(AChoreographer* c, int64_t delay_ns) {
   c->armed = 1;
 }
 
+// Calls the refresh rate callbacks not yet called. Each is looked up when its
+// turn comes, as one may unregister another.
+static void acl_choreo_tell_rate(AChoreographer* c) {
+  for (;;) {
+    AChoreographer_refreshRateCallback fn = NULL;
+    void* data = NULL;
+    pthread_mutex_lock(&c->lock);
+    for (AclRateCb* r = c->rate_cbs; r != NULL; r = r->next) {
+      if (!r->told) {
+        r->told = 1;
+        fn = r->fn;
+        data = r->data;
+        break;
+      }
+    }
+    pthread_mutex_unlock(&c->lock);
+    if (fn == NULL)
+      return;
+    fn(ACL_CHOREO_PERIOD_NS, data);
+  }
+}
+
 // timerfd fired: drain it, snapshot the pending callbacks, invoke each with the
 // current frame time.
 static int acl_choreo_on_frame(int fd, int events, void* data) {
@@ -606,9 +651,11 @@ static int acl_choreo_on_frame(int fd, int events, void* data) {
   c->pending_count = 0;
   c->armed = 0;
   pthread_mutex_unlock(&c->lock);
+  acl_choreo_tell_rate(c);
   const int64_t now = acl_now_ns();
-  struct AChoreographerFrameCallbackData fcd = {
-      now, ++c->vsync_id, now + 16666667LL, now + 16666667LL};
+  struct AChoreographerFrameCallbackData fcd = {now, ++c->vsync_id,
+                                                now + ACL_CHOREO_PERIOD_NS,
+                                                now + ACL_CHOREO_PERIOD_NS};
   // Invoke outside the lock — a callback re-posts (re-arms the timer) for the
   // next frame.
   for (int i = 0; i < n; i++) {
@@ -637,6 +684,7 @@ ACL_EXPORT AChoreographer* AChoreographer_getInstance(void) {
   c = (AChoreographer*)calloc(1, sizeof(*c));
   if (c == NULL)
     return NULL;
+  ALooper_acquire(looper);
   c->looper = looper;
   c->timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
   pthread_mutex_init(&c->lock, NULL);
@@ -667,7 +715,7 @@ static void acl_choreo_post(AChoreographer* c,
     c->pending_count++;
   }
   if (!c->armed)
-    acl_choreo_arm(c, delay_ns > 0 ? delay_ns : 16666667LL);
+    acl_choreo_arm(c, delay_ns > 0 ? delay_ns : ACL_CHOREO_PERIOD_NS);
   pthread_mutex_unlock(&c->lock);
 }
 
@@ -704,6 +752,50 @@ ACL_EXPORT void AChoreographer_postVsyncCallback(
     AChoreographer_vsyncCallback cb,
     void* data) {
   acl_choreo_post(c, ACL_CB_VSYNC, (void*)cb, data, 0);
+}
+
+// A new callback hears the rate at the clock's next turn, on the looper's
+// thread. Registering the same one twice changes nothing.
+ACL_EXPORT void AChoreographer_registerRefreshRateCallback(
+    AChoreographer* c,
+    AChoreographer_refreshRateCallback cb,
+    void* data) {
+  if (c == NULL || cb == NULL)
+    return;
+  AclRateCb* add = (AclRateCb*)calloc(1, sizeof(*add));
+  if (add == NULL)
+    return;
+  add->fn = cb;
+  add->data = data;
+  pthread_mutex_lock(&c->lock);
+  AclRateCb** at = &c->rate_cbs;
+  while (*at != NULL && ((*at)->fn != cb || (*at)->data != data))
+    at = &(*at)->next;
+  if (*at == NULL) {
+    *at = add;
+    add = NULL;
+    if (!c->armed)
+      acl_choreo_arm(c, ACL_CHOREO_PERIOD_NS);
+  }
+  pthread_mutex_unlock(&c->lock);
+  free(add);
+}
+ACL_EXPORT void AChoreographer_unregisterRefreshRateCallback(
+    AChoreographer* c,
+    AChoreographer_refreshRateCallback cb,
+    void* data) {
+  if (c == NULL)
+    return;
+  pthread_mutex_lock(&c->lock);
+  for (AclRateCb** at = &c->rate_cbs; *at != NULL; at = &(*at)->next) {
+    if ((*at)->fn == cb && (*at)->data == data) {
+      AclRateCb* gone = *at;
+      *at = gone->next;
+      free(gone);
+      break;
+    }
+  }
+  pthread_mutex_unlock(&c->lock);
 }
 
 // AChoreographerFrameCallbackData accessors — one synthetic timeline, so
@@ -2017,50 +2109,6 @@ ACL_EXPORT void AAssetDir_rewind(AAssetDir* dir) {
 }
 ACL_EXPORT void AAssetDir_close(AAssetDir* dir) {
   free(dir);
-}
-
-// ── AImageDecoder (android/imagedecoder.h) ─ not backed: return "unsupported",
-// keep symbols present. a4l decodes images via the Java/graphics_jni path; the
-// NDK AImageDecoder is not wired. Return the unsupported-format result so
-// callers fall back instead of crashing; the symbols must exist so a lib that
-// references them (YouTube's libgoogle3.so) loads.
-// ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT=-6.
-typedef struct AImageDecoder AImageDecoder;
-ACL_EXPORT int AImageDecoder_createFromBuffer(const void* data,
-                                              size_t size,
-                                              AImageDecoder** out) {
-  (void)data;
-  (void)size;
-  if (out != NULL)
-    *out = NULL;
-  return -6;
-}
-ACL_EXPORT int AImageDecoder_decodeImage(AImageDecoder* dec,
-                                         void* px,
-                                         size_t stride,
-                                         size_t size) {
-  (void)dec;
-  (void)px;
-  (void)stride;
-  (void)size;
-  return -1;
-}
-ACL_EXPORT int AImageDecoder_setAndroidBitmapFormat(AImageDecoder* dec,
-                                                    int format) {
-  (void)dec;
-  (void)format;
-  return -1;
-}
-ACL_EXPORT int AImageDecoder_setTargetSize(AImageDecoder* dec,
-                                           int width,
-                                           int height) {
-  (void)dec;
-  (void)width;
-  (void)height;
-  return -1;
-}
-ACL_EXPORT void AImageDecoder_delete(AImageDecoder* dec) {
-  (void)dec;
 }
 
 // AHardwareBuffer_lockPlanes: delegate to the single-plane lock (the planes

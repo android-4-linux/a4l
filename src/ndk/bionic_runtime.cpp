@@ -5942,6 +5942,74 @@ void set_image_reader_ops(const acl_image_reader_ops* ops) {
   g_image_reader = ops;
 }
 
+// Pictures for libjnigraphics.so, the same way. The caller is any thread of
+// the app's.
+const acl_image_codec_ops* g_image_codec = nullptr;
+constexpr int kImageInternalError = -8;  // ANDROID_IMAGE_DECODER_INTERNAL_ERROR
+const acl_image_codec_ops kImageCodecTramps = {
+    +[](const void* data,
+        std::size_t size,
+        void** codec,
+        acl_image_header* header) -> int {
+      return with_host_fs<int>(kImageInternalError, [&] {
+        return g_image_codec->create(data, size, codec, header);
+      });
+    },
+    +[](void* codec) {
+      with_host_fs<int>(0, [&] {
+        g_image_codec->destroy(codec);
+        return 0;
+      });
+    },
+    +[](void* codec, std::int32_t format) -> int {
+      return with_host_fs<int>(kImageInternalError, [&] {
+        return g_image_codec->set_format(codec, format);
+      });
+    },
+    +[](void* codec, int required) -> int {
+      return with_host_fs<int>(kImageInternalError, [&] {
+        return g_image_codec->set_unpremultiplied(codec, required);
+      });
+    },
+    +[](void* codec, std::int32_t data_space) -> int {
+      return with_host_fs<int>(kImageInternalError, [&] {
+        return g_image_codec->set_data_space(codec, data_space);
+      });
+    },
+    +[](void* codec, std::int32_t w, std::int32_t h) -> int {
+      return with_host_fs<int>(kImageInternalError, [&] {
+        return g_image_codec->set_target_size(codec, w, h);
+      });
+    },
+    +[](void* codec,
+        std::int32_t l,
+        std::int32_t t,
+        std::int32_t r,
+        std::int32_t b) -> int {
+      return with_host_fs<int>(kImageInternalError, [&] {
+        return g_image_codec->set_crop(codec, l, t, r, b);
+      });
+    },
+    +[](void* codec, int sample, std::int32_t* w, std::int32_t* h) -> int {
+      return with_host_fs<int>(kImageInternalError, [&] {
+        return g_image_codec->sampled_size(codec, sample, w, h);
+      });
+    },
+    +[](void* codec) -> std::size_t {
+      return with_host_fs<std::size_t>(
+          0, [&] { return g_image_codec->minimum_stride(codec); });
+    },
+    +[](void* codec, void* pixels, std::size_t stride, std::size_t size)
+        -> int {
+      return with_host_fs<int>(kImageInternalError, [&] {
+        return g_image_codec->decode(codec, pixels, stride, size);
+      });
+    },
+};
+void set_image_codec_ops(const acl_image_codec_ops* ops) {
+  g_image_codec = ops;
+}
+
 // PCM input for libOpenSLES.so, the same way. The caller is the shim's
 // recording thread, or the app's thread that starts and stops a recorder.
 const acl_audio_in_ops* g_audio_in = nullptr;
@@ -6218,6 +6286,12 @@ void* BionicRuntime::load_library(const char* abs_path,
             if (auto** ir = static_cast<const acl_image_reader_ops**>(
                     symbol(la, "acl_image_reader_ops")))
               *ir = &kImageReaderTramps;
+          }
+          // libjnigraphics.so's AImageDecoder.
+          if (g_image_codec != nullptr) {
+            if (auto** ic = static_cast<const acl_image_codec_ops**>(
+                    symbol(la, "acl_image_codec_ops")))
+              *ic = &kImageCodecTramps;
           }
           // libOpenSLES.so's input, on the same terms: a recorder then fails
           // to realize.

@@ -7,6 +7,9 @@
 # Java's default paint, a paint without the flag, and no paint. The fixture draws each into
 # a bitmap and reads the pixels back.
 #
+# Also text: getTextPath's outline, filled, against the same text drawn, and text drawn
+# centered and right-aligned against the same drawn from where it then starts.
+#
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, and a render node. Exits 77
 # (skip) where any is missing.
 #
@@ -23,7 +26,8 @@ from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
 CASES = ["default-flags", "flags-round-trip", "rect-filtered", "rect-unfiltered",
-         "rect-no-paint", "matrix-filtered", "shader-filtered"]
+         "rect-no-paint", "matrix-filtered", "shader-filtered", "text-path",
+         "text-path-chars", "text-path-empty", "text-align"]
 
 
 def main() -> int:

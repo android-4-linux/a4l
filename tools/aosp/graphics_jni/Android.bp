@@ -18,6 +18,8 @@ genrule {
         "asset_fd.cpp",
         "gpu_dmabuf.cpp",
         "graphics_jni.cpp",
+        "image_codec.cpp",
+        "image_codec.h",
         "st_frame.h",
         "webview_functor.cpp",
     ],
@@ -36,6 +38,7 @@ cc_library_shared {
         "graphics_jni.cpp",
         "gpu_dmabuf.cpp",
         "webview_functor.cpp",  // WebView AwDrawFn Vulkan functor -> Ganesh-Vulkan present (SkDrawable)
+        "image_codec.cpp",  // the NDK's AImageDecoder, over SkAndroidCodec
         "asset_fd.cpp",  // AssetManager.openFd (host/layoutlib stubs it "Implement me")
     ],
     header_libs: [
