@@ -2278,6 +2278,18 @@ ACL_EXPORT void ATrace_endSection(void) {}
 ACL_EXPORT unsigned char ATrace_isEnabled(void) {
   return 0;
 }
+ACL_EXPORT void ATrace_beginAsyncSection(const char* name, int32_t cookie) {
+  (void)name;
+  (void)cookie;
+}
+ACL_EXPORT void ATrace_endAsyncSection(const char* name, int32_t cookie) {
+  (void)name;
+  (void)cookie;
+}
+ACL_EXPORT void ATrace_setCounter(const char* name, int64_t value) {
+  (void)name;
+  (void)value;
+}
 
 // ── ASensor NDK (android/sensor.h) ─ a4l exposes sensors via the Java
 // SensorManager, not this C API, so the NDK path reports "no sensors":

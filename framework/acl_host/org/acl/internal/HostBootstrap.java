@@ -3121,6 +3121,12 @@ public final class HostBootstrap {
     static final java.util.Map<String, DeclaredActivity> sActivities =
             java.util.Collections.synchronizedMap(
                     new java.util.LinkedHashMap<String, DeclaredActivity>());
+    // The class to make for an Activity by its name in the manifest: an <activity-alias> is not
+    // a class, and names the one it stands for.
+    static String activityClass(String name) {
+        final DeclaredActivity d = sActivities.get(name);
+        return d != null && d.target != null ? d.target : name;
+    }
     // The manifest's components are in sDeclared: one that is not there is not in the app.
     static volatile boolean sManifestRead;
 
@@ -6620,20 +6626,22 @@ public final class HostBootstrap {
     private static boolean launchInternalActivity(android.content.Intent intent, String from) {
         android.content.ComponentName cmp = intent != null ? intent.getComponent() : null;
         if (cmp == null || sAppContext == null) return false;
+        // The Intent keeps an alias's name, which getIntent() gives the Activity on Android.
+        // YouTube follows its links to one.
+        final String targetCls = activityClass(cmp.getClassName());
         // An Activity the manifest puts in another process, with the processes apart: it is
         // started there, and sends its result back.
-        final String elsewhere = otherProcess(cmp.getClassName(), sAppContext.getPackageName());
+        final String elsewhere = otherProcess(targetCls, sAppContext.getPackageName());
         if (elsewhere != null) {
             final AppServices.Caller waits = callerFor(sPendingCallerToken, sPendingRequestCode);
             sPendingCallerToken = null;
             sPendingRequestCode = -1;
             sPendingForward = null;
             final boolean sent = AppServices.startActivityIn(sAppContext, intent,
-                    cmp.getClassName(), elsewhere, waits);
+                    targetCls, elsewhere, waits);
             if (sent) sStartedElsewhere = true;
             return sent;
         }
-        final String targetCls = cmp.getClassName();
         final int flags = intent.getFlags();
         // The manifest's launchMode decides as the Intent's flags do. A singleTop Activity
         // that is on top takes the Intent. A singleTask one, or one of the single-instance

@@ -13,6 +13,10 @@
 # screen must be given both, the launch must not fail or be dropped, and the link screen must
 # be destroyed once each time, get no lifecycle call after that, and never be put on screen.
 #
+# The second link is passed to the main screen by an <activity-alias> of it, and the app is
+# started by that name too (--main). An alias is not a class: a4l tried to load it as one, and
+# YouTube, which follows its links to one, showed nothing.
+#
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, Weston with its kiosk shell, and a
 # render node. Exits 77 (skip) where any of these is missing.
 #
@@ -29,6 +33,7 @@ from run_gl_surfaceview_test import first, start_weston
 from run_video_plane_test import skip
 
 PACKAGE = "com.acl.linkhop"
+ALIAS = f"{PACKAGE}.Home"
 SCHEME = "a4l-test-hop"
 STEPS = ("start", "resume")
 
@@ -80,7 +85,8 @@ def main() -> int:
             fh.write(build_axml(
                 utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
                 activities=[(f"{PACKAGE}.Main$Link", None,
-                             {"exported": True, "view": SCHEME})]))
+                             {"exported": True, "view": SCHEME}),
+                            (ALIAS, None, {"exported": False, "alias": f"{PACKAGE}.Main"})]))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "linkhop.apk")
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
@@ -95,7 +101,7 @@ def main() -> int:
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))
         app = subprocess.Popen([os.path.join(src_root, "tools/run-apk.sh"), apk,
-                                "--verify=off", "--present"], env=env,
+                                "--verify=off", "--present", f"--main={ALIAS}"], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                errors="replace", start_new_session=True)
         deadline = time.monotonic() + 90

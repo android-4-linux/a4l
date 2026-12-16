@@ -47,6 +47,7 @@ ATTR_NAMES = [
     ("launchMode", 0x0101001D),
     ("appComponentFactory", 0x0101057A),
     ("process", 0x01010011),
+    ("targetActivity", 0x01010202),
 ]
 
 
@@ -214,6 +215,7 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
     # and "view": scheme, which gives the Activity an <intent-filter> a browser can start it
     # through: VIEW, DEFAULT, BROWSABLE and <data android:scheme="...">;
     # and "action": (action, [category, ...]), which gives it an <intent-filter> with no data.
+    # "alias": class name makes it an <activity-alias> of that Activity.
     for entry in (activities or []):
         name, theme = entry[0], entry[1]
         extra = entry[2] if len(entry) > 2 else {}
@@ -230,7 +232,11 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
             attrs.append(a("launchMode", ("int", extra["launchMode"])))
         if "permission" in extra:
             attrs.append(a("permission", ("str", extra["permission"])))
-        body += start_elem(pool, "activity", attrs)
+        tag = "activity"
+        if "alias" in extra:
+            tag = "activity-alias"
+            attrs.append(a("targetActivity", ("str", extra["alias"])))
+        body += start_elem(pool, tag, attrs)
         if "view" in extra:
             body += start_elem(pool, "intent-filter", [])
             body += start_elem(pool, "action",
@@ -253,7 +259,7 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                     a("name", ("str", "android.intent.category." + category))])
                 body += end_elem(pool, "category")
             body += end_elem(pool, "intent-filter")
-        body += end_elem(pool, "activity")
+        body += end_elem(pool, tag)
     # <service android:name="..."> and <receiver android:name="..."> with an <intent-filter>
     # of its actions, if any: each list holds (class name, [action, ...]) or
     # (class name, [action, ...], {"permission": name, "enabled": bool, "exported": bool}).
