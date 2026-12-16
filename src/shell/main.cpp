@@ -1228,6 +1228,14 @@ int cmd_run(const std::vector<std::string>& args) {
       main_class = launch->launch_class();
       acl::log::i(kTag, "launch activity: {}", main_class);
     }
+  } else {
+    // An alias named with --main is followed the same way.
+    for (const acl::pkg::Activity& act : manifest.activities) {
+      if (act.name == main_class) {
+        main_class = act.launch_class();
+        break;
+      }
+    }
   }
 
   // --service with --present: the service gets a window. The host layer's

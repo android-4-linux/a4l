@@ -7,7 +7,8 @@
 // links (as Waze's launch screen takes its own waze:// links) and passes it on to the main
 // screen that is already there: it starts that one with FLAG_ACTIVITY_CLEAR_TOP, which clears
 // itself from the task, and finishes. It does so from onStart for the first link and from
-// onResume for the second. The main screen gets each link in onNewIntent.
+// onResume for the second, which it sends to the main screen's <activity-alias>. The main
+// screen gets each link in onNewIntent.
 //
 // The fixture logs each screen's lifecycle and each link the main screen is given.
 package com.acl.linkhop;
@@ -67,8 +68,10 @@ public class Main extends Activity {
 
         void hop() {
             log("link " + step + " passes the link on");
-            startActivity(new Intent(this, Main.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            final Intent on = "resume".equals(step)
+                    ? new Intent().setClassName(this, "com.acl.linkhop.Home")
+                    : new Intent(this, Main.class);
+            startActivity(on.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     .setData(getIntent().getData()));
             finish();
         }
