@@ -82,6 +82,69 @@ public class Main extends Activity {
         }
     }
 
+    // Where each picture of an Annex-B H.264 stream starts, the parameter sets before it
+    // included: at the first start code after the slice that ends the one before. A slice whose
+    // first_mb_in_slice is 0 (its header's first bit is set) begins a picture.
+    private static java.util.List<Integer> pictures(byte[] d) {
+        final java.util.List<Integer> starts = new java.util.ArrayList<Integer>();
+        boolean sliced = true;
+        for (int i = 0; i + 4 < d.length; i++) {
+            if (d[i] != 0 || d[i + 1] != 0 || d[i + 2] != 1) continue;
+            final int type = d[i + 3] & 0x1F;
+            final boolean slice = type == 1 || type == 5;
+            final boolean begins = slice ? (d[i + 4] & 0x80) != 0 : true;
+            if (sliced && begins) {
+                starts.add(i > 0 && d[i - 1] == 0 ? i - 1 : i);  // a start code of four bytes
+                sliced = false;
+            }
+            if (slice) sliced = true;
+            i += 3;
+        }
+        return starts;
+    }
+
+    // A client that fills each buffer it can get before it looks for a frame, as a player with
+    // some seconds read ahead does. The decoder takes a few pictures before it wants a frame
+    // received; what it has not taken must wait for it. The last picture's buffer carries the
+    // end of the stream.
+    private static void feedAhead(byte[] data, MediaFormat f, String codecName) throws Exception {
+        final java.util.List<Integer> at = pictures(data);
+        final ImageReader r = ImageReader.newInstance(320, 240, ImageFormat.PRIVATE, 3,
+                HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE);
+        final MediaCodec c = MediaCodec.createByCodecName(codecName);
+        c.configure(f, r.getSurface(), null, 0);
+        c.start();
+        final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        final java.util.Set<Long> times = new java.util.TreeSet<Long>();
+        int sent = 0, frames = 0;
+        for (int idle = 0; idle < 100 && frames < at.size();) {
+            int in;
+            while (sent < at.size() && (in = c.dequeueInputBuffer(0)) >= 0) {
+                final int from = at.get(sent);
+                final int to = sent + 1 < at.size() ? at.get(sent + 1) : data.length;
+                final ByteBuffer b = c.getInputBuffer(in);
+                b.clear();
+                b.put(data, from, to - from);
+                c.queueInputBuffer(in, 0, to - from, 100000L * sent,
+                        ++sent == at.size() ? MediaCodec.BUFFER_FLAG_END_OF_STREAM : 0);
+            }
+            final int out = c.dequeueOutputBuffer(info, 20000);
+            if (out >= 0) {
+                frames++;
+                times.add(info.presentationTimeUs);
+                c.releaseOutputBuffer(out, false);
+                idle = 0;
+            } else {
+                idle++;
+            }
+        }
+        c.stop();
+        c.release();
+        r.close();
+        Log.i("acl", "MC decode: fed ahead, pictures=" + at.size() + " frames=" + frames
+                + " times=" + times.size());
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -140,6 +203,7 @@ public class Main extends Activity {
             Log.i("acl", "MC decode: formatChanged=" + formatSeen);
             c.stop();
             c.release();
+            feedAhead(data, f, codecName);
             Log.i("acl", got ? "MC decode: PASS" : "MC decode: FAIL (no frame)");
         } catch (Throwable t) {
             Log.e("acl", "MC decode: FAILED", t);

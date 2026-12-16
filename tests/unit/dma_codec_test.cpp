@@ -49,6 +49,7 @@ struct World {
   bool split_planes = false;            // hand out a frame as two buffers
   bool short_rows = false;              // claim more rows than the buffer has
   std::string refuse_once;              // a unit one decoder cannot take
+  bool newest_only = false;             // keep one finished frame, the last
 };
 
 // One access unit in, one frame out, from a pool of kPool buffers. A unit is
@@ -97,6 +98,10 @@ class FakeDecoder final : public v4l2wc::IDmaDecoder {
     if (free_.empty())
       return v4l2wc::SubmitResult::kTryAgain;
     w_->units.emplace_back(data, data + size);
+    if (w_->newest_only && !ready_.empty()) {
+      free_.push_back(ready_.front().first);
+      ready_.clear();
+    }
     ready_.push_back({free_.front(), timestamp});
     free_.pop_front();
     return v4l2wc::SubmitResult::kOk;
@@ -189,6 +194,44 @@ TEST_CASE("DmaCodec: frames come out in order with their timestamps",
 
   CHECK(codec->send_packet(nullptr, 0, 0, nullptr) == 0);
   CHECK(w.drains == 1);
+}
+
+TEST_CASE("DmaCodec: no frame of an engine that keeps one is lost",
+          "[media][dma]") {
+  // As the VA-API engines do.
+  World w;
+  w.newest_only = true;
+  auto codec = make(&w);
+  gfx::DmabufFrame f;
+  std::int64_t pts = 0;
+  REQUIRE(send(*codec, "a", 1) == 0);
+  REQUIRE(send(*codec, "b", 2) == 0);
+  REQUIRE(send(*codec, "c", 3) == 0);
+  for (std::int64_t want = 1; want <= 3; ++want) {
+    REQUIRE(codec->receive_frame(&f, &pts, nullptr) == 1);
+    CHECK(pts == want);
+  }
+  CHECK(codec->receive_frame(&f, &pts, nullptr) == 0);
+
+  // Nor when a replacement is sent several at once.
+  w.change_on_next = true;
+  REQUIRE(send(*codec, "K", 4) == 0);
+  REQUIRE(send(*codec, "d", 5) == 0);
+  REQUIRE(send(*codec, "e", 6) == 0);
+  for (std::int64_t want = 4; want <= 6; ++want) {
+    REQUIRE(codec->receive_frame(&f, &pts, nullptr) == 1);
+    CHECK(pts == want);
+  }
+
+  // A flush gives back the frames taken early.
+  f = gfx::DmabufFrame{};
+  w.released.clear();
+  REQUIRE(send(*codec, "g", 7) == 0);
+  REQUIRE(send(*codec, "h", 8) == 0);
+  codec->flush();
+  CHECK(w.released.size() == 1);
+  CHECK(w.flushes == 1);
+  CHECK(codec->receive_frame(&f, &pts, nullptr) == 0);
 }
 
 TEST_CASE("DmaCodec: a buffer goes back when the last copy of its frame does",

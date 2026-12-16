@@ -172,6 +172,10 @@ struct DmaCodec::Impl {
   bool change_pending = false;  // the stream outgrew the decoder
   int rebuilds_without_frame = 0;
   bool announced = false;
+  // Frames taken from the decoder ahead of receive_frame(), which hands them
+  // out first. Released or forgotten before their decoder is flushed or
+  // replaced.
+  std::deque<v4l2wc::V4l2DmaFrame> early;
 
   // This decoder in the list of devices closed before the process exits.
   std::uint64_t stop_token = 0;
@@ -189,9 +193,25 @@ struct DmaCodec::Impl {
   }
 
   // Everything below runs with shared->mu held.
+
+  // Takes the finished frames, ahead of sending a picture: the VA-API engines
+  // keep one, and the next picture's takes its place.
+  void take_finished() {
+    v4l2wc::V4l2DmaFrame f;
+    while (shared->dec->Acquire(&f))
+      early.push_back(f);
+  }
+  bool next_frame(v4l2wc::V4l2DmaFrame* f) {
+    if (early.empty())
+      return shared->dec->Acquire(f);
+    *f = early.front();
+    early.pop_front();
+    return true;
+  }
   bool rebuild() {
     ++shared->generation;
     shared->frames_out = 0;
+    early.clear();
     shared->dec.reset();
     if (shared->closed)
       return false;
@@ -235,6 +255,7 @@ struct DmaCodec::Impl {
   // Sends what the replaced decoder had not finished. False on an error.
   bool pump_replay() {
     while (!replay.empty()) {
+      take_finished();
       Unit& u = replay.front();
       const v4l2wc::SubmitResult r = shared->dec->SubmitBitstream(
           u.data.data(), u.data.size(), static_cast<std::uint64_t>(u.pts));
@@ -437,6 +458,7 @@ int DmaCodec::send_packet(const std::uint8_t* data,
     dec->Drain();
     return 0;
   }
+  d->take_finished();
   const std::uint8_t* unit = data;
   std::size_t unit_size = size;
   if (d->csd_due && !d->csd.empty()) {
@@ -480,7 +502,7 @@ int DmaCodec::receive_frame(gfx::DmabufFrame* out,
     if (s->dec == nullptr)
       return err("the decoder could not be rebuilt");
     v4l2wc::V4l2DmaFrame f;
-    bool have = s->dec->Acquire(&f);
+    bool have = d->next_frame(&f);
     // The second pass is for a change of geometry found by the first: with
     // the old decoder's frames all out, its replacement is driven at once.
     for (int pass = 0; pass < 2 && !have; ++pass) {
@@ -497,7 +519,7 @@ int DmaCodec::receive_frame(gfx::DmabufFrame* out,
         case v4l2wc::DriveResult::kError:
           return err("the decoder failed");
       }
-      have = s->dec->Acquire(&f);
+      have = d->next_frame(&f);
       if (!d->change_pending)
         break;
     }
@@ -608,6 +630,9 @@ void DmaCodec::flush() {
   d->csd_due = true;
   if (d->shared->dec == nullptr)
     return;
+  for (const v4l2wc::V4l2DmaFrame& f : d->early)
+    d->shared->dec->Release(f.capture_index);
+  d->early.clear();
   // An engine's flush takes every buffer back, so it is for when none is in
   // use. A frame on screen is still in use: the decoder is replaced, and
   // that frame keeps its memory.

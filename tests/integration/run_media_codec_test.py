@@ -30,6 +30,9 @@ SYNC_CHECKS = [
     "native_start: decoder up",              # MediaCodec.start -> CodecDecoder configured
     "MC decode: output format 320x240",      # INFO_OUTPUT_FORMAT_CHANGED -> getOutputFormat (ExoPlayer path)
     "MC decode: frame in ImageReader 320x240",  # a decoded frame reached the consumer via queue_imported
+    # Every picture comes back from a client that fills each buffer before it reads a frame. The
+    # ones the decoder had no room for were dropped: YouTube's video stopped at its second frame.
+    "MC decode: fed ahead, pictures=10 frames=10 times=10",
     "MC decode: PASS",
 ]
 ASYNC_CHECKS = [
@@ -96,10 +99,11 @@ def main() -> int:
 
     work = tempfile.mkdtemp(prefix="acl-mc-")
     try:
-        # 1. a solid clip -> raw Annex-B H.264 elementary stream (the fixture asset).
+        # 1. a solid clip -> raw Annex-B H.264 elementary stream (the fixture asset). No B-frames:
+        # the fixture times its pictures in the order it sends them.
         clip = os.path.join(work, "solid.mp4")
         g = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
-                            "-i", "color=c=0x40A060:s=320x240:d=1:r=10", "-c:v", "libx264",
+                            "-i", "color=c=0x40A060:s=320x240:d=1:r=10", "-c:v", "libx264", "-bf", "0",
                             "-pix_fmt", "yuv420p", "-profile:v", "main", clip], capture_output=True, text=True)
         if g.returncode != 0:
             sys.stdout.write("SKIP: ffmpeg could not encode the fixture\n"); return SKIP

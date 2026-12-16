@@ -174,7 +174,9 @@ struct CodecCtx {
   // MediaCodec specifies; a client discards what arrives in between.
   std::atomic<bool> await_start{false};
   // Held by whoever is using `dec`: the async driver for a pass, and flush()
-  // from the app's thread, which must not run into the middle of one.
+  // from the app's thread, which must not run into the middle of one. In
+  // synchronous mode, by each call that uses it, as an app may feed the codec
+  // from one thread and read it from another.
   std::mutex dmu;
   gfx::BufferQueue* out_queue =
       nullptr;  // the configured Surface's ImageReader BufferQueue (or null)
@@ -195,6 +197,15 @@ struct CodecCtx {
   };
   std::vector<InBuf>
       inbufs;  // input buffer pool, handed out as direct ByteBuffers
+  // Synchronous mode: input the decoder has not taken yet, in order. A buffer
+  // stays the codec's until its data is taken. Under dmu.
+  struct Waiting {
+    int index = -1;  // the input buffer to free once it is taken
+    std::size_t offset = 0, size = 0;  // size 0: nothing to decode
+    std::int64_t pts = 0;
+    bool eos = false;  // then the end of the stream
+  };
+  std::deque<Waiting> waiting;
 
   struct OutSlot {
     ::AHardwareBuffer* ahb =
@@ -1235,6 +1246,29 @@ int dequeue_wait_ms(jlong timeout_us) {
   return static_cast<int>(timeout_us / 1000);
 }
 
+// Synchronous mode: send the decoder what waits for it, until it has no room.
+// The caller holds dmu.
+void feed(CodecCtx* ctx) {
+  while (!ctx->waiting.empty()) {
+    CodecCtx::Waiting& w = ctx->waiting.front();
+    std::string err;
+    if (w.size != 0) {
+      const int r = ctx->dec->send_packet(
+          ctx->inbufs[w.index].mem.data() + w.offset, w.size, w.pts, &err);
+      if (r == 1)
+        return;  // no room until a frame is received
+      if (r < 0)
+        log::w(kTag, "queueInputBuffer: send_packet failed: {}", err);
+      w.size = 0;
+    }
+    if (w.eos && ctx->dec->send_packet(nullptr, 0, w.pts, &err) == 1)
+      return;
+    if (w.index >= 0)
+      ctx->inbufs[w.index].free = true;
+    ctx->waiting.pop_front();
+  }
+}
+
 jint JNICALL MC_native_dequeueInputBuffer(JNIEnv* env,
                                           jobject thiz,
                                           jlong timeoutUs) {
@@ -1251,13 +1285,25 @@ jint JNICALL MC_native_dequeueInputBuffer(JNIEnv* env,
     }
     return idx >= 0 ? idx : INFO_TRY_AGAIN_LATER;
   }
-  for (std::size_t i = 0; i < ctx->inbufs.size(); ++i)
-    if (ctx->inbufs[i].free) {
-      ctx->inbufs[i].free = false;
-      return static_cast<jint>(i);
+  // With every buffer waiting for the decoder, the timeout is waited out, as
+  // in dequeueOutputBuffer: another thread may be reading the frames.
+  const auto until = std::chrono::steady_clock::now() +
+                     std::chrono::milliseconds(dequeue_wait_ms(timeoutUs));
+  for (;;) {
+    {
+      std::lock_guard<std::mutex> lk(ctx->dmu);
+      if (ctx->dec != nullptr)
+        feed(ctx);
+      for (std::size_t i = 0; i < ctx->inbufs.size(); ++i)
+        if (ctx->inbufs[i].free) {
+          ctx->inbufs[i].free = false;
+          return static_cast<jint>(i);
+        }
     }
-  return INFO_TRY_AGAIN_LATER;  // all input buffers in flight — dequeue output
-                                // / retry
+    if (std::chrono::steady_clock::now() >= until)
+      return INFO_TRY_AGAIN_LATER;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
 }
 
 jobject JNICALL MC_getBuffer(JNIEnv* env,
@@ -1323,7 +1369,6 @@ void JNICALL MC_native_queueInputBuffer(JNIEnv* env,
   }
   if (ctx->dec == nullptr)
     return;
-  std::string err;
   if (ctx->async) {
     // Async: copy the packet for the driver + re-free the buffer (the driver
     // re-offers it). The decoder is only touched on the driver thread, so no
@@ -1356,25 +1401,23 @@ void JNICALL MC_native_queueInputBuffer(JNIEnv* env,
     ctx->acv.notify_one();
     return;
   }
-  if ((flags & BUFFER_FLAG_END_OF_STREAM) != 0 && size == 0) {
-    ctx->dec->send_packet(nullptr, 0, pts, &err);  // drain
-  } else if (index >= 0 &&
-             static_cast<std::size_t>(index) < ctx->inbufs.size()) {
-    const auto& b = ctx->inbufs[index];
+  // CODEC_CONFIG (SPS/PPS) buffers are sent too — avcodec parses in-band NAL
+  // units harmlessly.
+  CodecCtx::Waiting w;
+  w.pts = pts;
+  w.eos = (flags & BUFFER_FLAG_END_OF_STREAM) != 0;
+  if (index >= 0 && static_cast<std::size_t>(index) < ctx->inbufs.size()) {
+    w.index = index;
     if (offset >= 0 && size > 0 &&
         static_cast<std::size_t>(offset) + static_cast<std::size_t>(size) <=
-            b.mem.size()) {
-      // CODEC_CONFIG (SPS/PPS) buffers are sent too — avcodec parses in-band
-      // NAL units harmlessly.
-      const int r = ctx->dec->send_packet(
-          b.mem.data() + offset, static_cast<std::size_t>(size), pts, &err);
-      if (r < 0)
-        log::w(kTag, "queueInputBuffer: send_packet failed: {}", err);
+            ctx->inbufs[index].mem.size()) {
+      w.offset = static_cast<std::size_t>(offset);
+      w.size = static_cast<std::size_t>(size);
     }
   }
-  (void)BUFFER_FLAG_CODEC_CONFIG;
-  if (index >= 0 && static_cast<std::size_t>(index) < ctx->inbufs.size())
-    ctx->inbufs[index].free = true;
+  std::lock_guard<std::mutex> lk(ctx->dmu);
+  ctx->waiting.push_back(w);
+  feed(ctx);
 }
 
 jint JNICALL MC_native_dequeueOutputBuffer(JNIEnv* env,
@@ -1428,14 +1471,24 @@ jint JNICALL MC_native_dequeueOutputBuffer(JNIEnv* env,
     std::string err;
     const auto until = std::chrono::steady_clock::now() +
                        std::chrono::milliseconds(dequeue_wait_ms(timeoutUs));
-    int r = ctx->dec->receive_frame(&f, &pts, &err);
+    const auto receive = [&] {
+      std::lock_guard<std::mutex> lk(ctx->dmu);
+      int r = ctx->dec->receive_frame(&f, &pts, &err);
+      if (r == 0 && !ctx->waiting.empty()) {
+        feed(ctx);  // there is room now for what was not taken
+        r = ctx->dec->receive_frame(&f, &pts, &err);
+      }
+      return r;
+    };
+    int r = receive();
     while (r == 0 && std::chrono::steady_clock::now() < until) {
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
-      r = ctx->dec->receive_frame(&f, &pts, &err);
+      r = receive();
     }
+    if (r < 0)
+      log::w(kTag, "dequeueOutputBuffer: receive_frame failed: {}", err);
     if (r <= 0)
-      return INFO_TRY_AGAIN_LATER;  // 0 = feed more input; -1 handled as
-                                    // try-again (logged)
+      return INFO_TRY_AGAIN_LATER;  // 0: no frame until there is more input
     if (note_geometry(ctx, f)) {
       ctx->held = true;
       ctx->held_frame = std::move(f);
@@ -1601,6 +1654,7 @@ void teardown(CodecCtx* ctx) {
   ctx->outslots.clear();
   ctx->held = false;
   ctx->held_frame = {};
+  ctx->waiting.clear();
   ctx->dec.reset();
   ctx->started = false;
 }
@@ -1636,6 +1690,7 @@ void JNICALL MC_native_flush(JNIEnv* env, jobject thiz) {
     if (ctx->async)
       ctx->await_start = true;
     ctx->pending.clear();
+    ctx->waiting.clear();
     for (auto& b : ctx->inbufs)
       b.free = true;
     for (auto& s : ctx->outslots)
