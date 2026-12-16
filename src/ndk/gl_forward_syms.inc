@@ -511,4 +511,5 @@ static const char* const kGlesForwardSyms[] = {
     "glTexParameterxv",
     "glTranslatef",
     "glTranslatex",
+    "glEGLImageTargetRenderbufferStorageOES",
 };
