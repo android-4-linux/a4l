@@ -11,11 +11,14 @@
 // thread of its own through EGL10: green on the left half, blue on the right, and a light
 // band along the bottom of GL's coordinates, which must be the bottom of the screen. The
 // test reads the colors off a screenshot. With A4L_TEST_LAYER=1 Map's views are drawn into
-// a compositing layer, and the picture has to be the same.
+// a compositing layer, and the picture has to be the same. With A4L_TEST_TEXTURE=1 the map is
+// a TextureView (MapTexture), and its render thread makes the window surface again several
+// times first, as an app does for each size of a view that is being resized.
 package com.acl.glplane;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.SurfaceTexture;
 import android.opengl.GLES20;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -23,6 +26,7 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import android.widget.FrameLayout;
 
@@ -58,7 +62,9 @@ public class Main extends Activity {
         protected void onCreate(Bundle b) {
             super.onCreate(b);
             final FrameLayout root = new FrameLayout(this);
-            root.addView(new MapView(this), new FrameLayout.LayoutParams(
+            final View map = "1".equals(System.getenv("A4L_TEST_TEXTURE"))
+                    ? new MapTexture(this) : new MapView(this);
+            root.addView(map, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             final View banner = new View(this);
             banner.setBackgroundColor(0xFFC02020);
@@ -81,6 +87,34 @@ public class Main extends Activity {
         }
     }
 
+    /** The map on a TextureView: MapView's drawing, into a SurfaceTexture. */
+    public static class MapTexture extends TextureView
+            implements TextureView.SurfaceTextureListener {
+        private final MapView mEngine;
+
+        public MapTexture(Activity a) {
+            super(a);
+            mEngine = new MapView(a);
+            setSurfaceTextureListener(this);
+        }
+
+        @Override public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) {
+            mEngine.start(st, 12, w, h);
+        }
+
+        @Override public void onSurfaceTextureSizeChanged(SurfaceTexture st, int w, int h) {
+            mEngine.mWidth = w;
+            mEngine.mHeight = h;
+        }
+
+        @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
+            mEngine.stop();
+            return true;
+        }
+
+        @Override public void onSurfaceTextureUpdated(SurfaceTexture st) {}
+    }
+
     /**
      * What an engine's view is: a SurfaceView subclass that draws GL when it has a surface.
      * Public for the translucent Activity fixture, which lays one under its own views.
@@ -89,6 +123,8 @@ public class Main extends Activity {
         private volatile boolean mRunning;
         private volatile int mWidth, mHeight;
         private Thread mThread;
+        private Object mTarget;  // what the window surface is made on
+        private int mRemakes;    // how many times it is made again before the picture stays
 
         public MapView(Activity a) {
             super(a);
@@ -101,6 +137,12 @@ public class Main extends Activity {
 
         @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
             log("surfaceChanged " + w + "x" + h);
+            start(holder, 0, w, h);
+        }
+
+        void start(Object target, int remakes, int w, int h) {
+            mTarget = target;
+            mRemakes = remakes;
             mWidth = w;
             mHeight = h;
             if (mThread == null) {
@@ -112,6 +154,10 @@ public class Main extends Activity {
 
         @Override public void surfaceDestroyed(SurfaceHolder holder) {
             log("surfaceDestroyed");
+            stop();
+        }
+
+        void stop() {
             mRunning = false;
             // The surface is gone when this returns, so the thread must be done with it. The
             // next surface gets a thread of its own.
@@ -150,7 +196,7 @@ public class Main extends Activity {
                 log(fail(egl, "eglCreateContext"));
                 return;
             }
-            final EGLSurface s = egl.eglCreateWindowSurface(d, configs[0], getHolder(), null);
+            EGLSurface s = egl.eglCreateWindowSurface(d, configs[0], mTarget, null);
             if (s == null || s == EGL10.EGL_NO_SURFACE) {
                 log(fail(egl, "eglCreateWindowSurface"));
                 return;
@@ -176,7 +222,23 @@ public class Main extends Activity {
                     log(fail(egl, "eglSwapBuffers"));
                     return;
                 }
-                if (++frames == 120) {
+                ++frames;
+                if (mRemakes > 0 && frames % 3 == 0) {
+                    mRemakes--;
+                    egl.eglMakeCurrent(d, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE,
+                            EGL10.EGL_NO_CONTEXT);
+                    egl.eglDestroySurface(d, s);
+                    s = egl.eglCreateWindowSurface(d, configs[0], mTarget, null);
+                    if (s == null || s == EGL10.EGL_NO_SURFACE) {
+                        log(fail(egl, "eglCreateWindowSurface again"));
+                        return;
+                    }
+                    if (!egl.eglMakeCurrent(d, s, s, c)) {
+                        log(fail(egl, "eglMakeCurrent again"));
+                        return;
+                    }
+                }
+                if (frames == 120) {
                     // A window's swap waits for the display: 120 of them are about two
                     // seconds at 60 Hz, and no time at all if nothing holds the thread.
                     log("120 frames in " + (SystemClock.elapsedRealtime() - start) + " ms");

@@ -484,6 +484,21 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # A ViewGroup with a LayoutTransition finishes a change, in an Activity and
+    # in a Dialog: the window starts the transition when it draws. Needs Weston,
+    # a render node and the host ART; SKIPs otherwise, which includes CI.
+    test(
+      'layout-transition',
+      py3,
+      args : [
+        files('run_layout_transition_test.py'),
+        acl_exe,
+        framework_android_jar,
+      ],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # A screen that takes the app's links passes one on to the main screen with
     # FLAG_ACTIVITY_CLEAR_TOP from its onStart, then from its onResume: the main screen is
     # given each link, and the cleared screen gets no call after onDestroy and is not put on

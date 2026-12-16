@@ -257,6 +257,10 @@ struct StProducer {
 };
 std::mutex g_st_gl_mtx;
 std::map<void*, StProducer> g_st_gl_producers;  // EGLSurface -> producer
+// The producer whose surface the app destroyed last (st_surface_destroyed). Its
+// window and buffers are kept until the next one goes: the driver can hold a
+// destroyed surface while a context is still bound to it.
+std::map<void*, StProducer>::node_type g_st_gl_retired;
 // A SurfaceTexture's handle by the native object of a Surface made on it (new
 // Surface(surfaceTexture)): a GL window made on that Surface feeds the texture
 // by its handle. Under g_st_gl_mtx.
@@ -369,6 +373,19 @@ bool st_readback_and_swap(void* egl_surface) {
     log::w(kTag, "egl: SurfaceTexture readback failed: {}", err);
   }
   return true;
+}
+// The app is destroying `egl_surface`. If it is a producer's, the window gives
+// the handle up: the driver may give the same one to the next surface it makes,
+// and the window of the old one, going later, would destroy the new. A
+// TextureView that is being resized gets a new surface for each size.
+void st_surface_destroyed(void* egl_surface) {
+  std::map<void*, StProducer>::node_type before;  // destroyed with no lock held
+  std::lock_guard<std::mutex> lk(g_st_gl_mtx);
+  auto node = g_st_gl_producers.extract(egl_surface);
+  if (node.empty())
+    return;
+  node.mapped().window->surrender_egl_surface();
+  before = std::exchange(g_st_gl_retired, std::move(node));
 }
 // eglCreateWindowSurface on a SurfaceTexture, or on a Surface made on one.
 // `st` is the texture's handle. EGL_NO_SURFACE on failure.
@@ -9562,6 +9579,7 @@ class ArtVm final : public JniVm {
     // engine that sets up offscreen first), or a --split child's device.
     hooks.surface_destroyed = [](void* egl_surface, void*) {
       gl_plane_surface_destroyed(egl_surface);
+      st_surface_destroyed(egl_surface);
     };
     hooks.create_offscreen_surface = [](EGLDisplay display, EGLConfig config,
                                         int w, int h, void*) -> EGLSurface {
@@ -9754,6 +9772,7 @@ class ArtVm final : public JniVm {
     };
     nhooks.surface_destroyed = [](void* egl_surface, void*) {
       gl_plane_surface_destroyed(egl_surface);
+      st_surface_destroyed(egl_surface);
     };
     nhooks.order_configs = [](void*, void* dpy, void** configs, int count) {
       return gfx::order_window_configs(dpy, configs, count);
