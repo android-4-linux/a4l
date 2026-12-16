@@ -4,7 +4,8 @@
 // apps that predate NetworkCapabilities. No GPL-3.0 sources.
 package android.net;
 
-public class NetworkInfo {
+// Parcelable: CONNECTIVITY_ACTION carries one.
+public class NetworkInfo implements android.os.Parcelable {
     public enum State { CONNECTING, CONNECTED, SUSPENDED, DISCONNECTING, DISCONNECTED, UNKNOWN }
     public enum DetailedState {
         IDLE, SCANNING, CONNECTING, AUTHENTICATING, OBTAINING_IPADDR, CONNECTED, SUSPENDED,
@@ -18,6 +19,20 @@ public class NetworkInfo {
         this.connected = connected;
         this.type = type;
     }
+
+    @Override public int describeContents() { return 0; }
+    @Override public void writeToParcel(android.os.Parcel out, int flags) {
+        out.writeInt(connected ? 1 : 0);
+        out.writeInt(type);
+    }
+    public static final android.os.Parcelable.Creator<NetworkInfo> CREATOR =
+            new android.os.Parcelable.Creator<NetworkInfo>() {
+        @Override public NetworkInfo createFromParcel(android.os.Parcel in) {
+            final boolean connected = in.readInt() != 0;
+            return new NetworkInfo(connected, in.readInt());
+        }
+        @Override public NetworkInfo[] newArray(int n) { return new NetworkInfo[n]; }
+    };
 
     public boolean isConnected() { return connected; }
     public boolean isConnectedOrConnecting() { return connected; }

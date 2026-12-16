@@ -40,6 +40,13 @@ transport. It follows route changes until networkd answers. The log says so:
 networkd does not answer; using the routing table
 ```
 
+An app hears of changes while it runs. A registered `NetworkCallback` gets `onAvailable`,
+`onCapabilitiesChanged`, `onLinkPropertiesChanged` and `onLost` on the handler it was
+registered with, or on a thread of a4l's. A request for a kind of network is met when the host
+comes to have one. `CONNECTIVITY_ACTION` goes to the receivers the app has registered, when the
+network comes, goes or changes its kind; it is not sent again to a receiver registered later,
+as Android's sticky broadcast is.
+
 ## A wired network shown as Wi-Fi
 
 An app written for a phone may do its work on the local network only when it believes it

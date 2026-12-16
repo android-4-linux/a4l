@@ -293,6 +293,16 @@ public final class HostBootstrap {
         // WebViewFactory and other myUid()==SYSTEM_UID gates misfire. See AclOs.
         AclOs.install();
         BluetoothBridge.setBroadcaster(HostBootstrap::deliverBroadcast);
+        // Reflective: this file compiles against the framework's ConnectivityManager.
+        try {
+            final java.util.function.Consumer<android.content.Intent> b =
+                    HostBootstrap::deliverBroadcast;
+            Class.forName("android.net.ConnectivityManager")
+                    .getMethod("setBroadcaster", java.util.function.Consumer.class)
+                    .invoke(null, b);
+        } catch (ReflectiveOperationException e) {
+            android.util.Log.w("acl.net", "no CONNECTIVITY_ACTION broadcasts: " + e);
+        }
         BluetoothBridge.setPairingUi(new BluetoothPairingUi());
         // An exception no thread caught is logged as Android's runtime logs it ("FATAL
         // EXCEPTION: <thread>"), from a pre-handler and again from the default handler for a

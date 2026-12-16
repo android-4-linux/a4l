@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "log/log.h"
+#include "svc/jni_thread.h"
 #include "svc/net/net_backend.h"
 
 namespace acl::net {
@@ -21,6 +22,21 @@ constexpr std::string_view kTag = "svc.net";
 std::unique_ptr<INetBackend>& backend() {
   static std::unique_ptr<INetBackend> b;
   return b;
+}
+
+JavaVM* g_vm = nullptr;
+jclass g_manager = nullptr;        // global ref
+jmethodID g_on_changed = nullptr;  // static void onStateChanged()
+
+// The backend's sink, called on one of its threads with its locks held. The
+// Java method only posts to the callbacks' own threads.
+void state_changed(const AndroidNetState&) {
+  JNIEnv* env = svc::thread_env(g_vm);
+  if (env == nullptr)
+    return;
+  env->CallStaticVoidMethod(g_manager, g_on_changed);
+  if (env->ExceptionCheck() == JNI_TRUE)
+    env->ExceptionClear();
 }
 
 // android.net.ConnectivityManager.nGetState(): pack the current snapshot into
@@ -143,6 +159,14 @@ void register_connectivity_natives(JNIEnv* env) {
   } else {
     log::i(kTag, "connectivity natives registered (backend: {})",
            backend()->name());
+    if (g_on_changed == nullptr && env->GetJavaVM(&g_vm) == JNI_OK) {
+      g_manager = static_cast<jclass>(env->NewGlobalRef(cls));
+      g_on_changed = env->GetStaticMethodID(cls, "onStateChanged", "()V");
+      if (g_on_changed != nullptr)
+        backend()->set_sink(&state_changed);
+      else
+        env->ExceptionClear();
+    }
   }
   env->DeleteLocalRef(cls);
 }

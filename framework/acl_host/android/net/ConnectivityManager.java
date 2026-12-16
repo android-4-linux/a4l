@@ -5,6 +5,11 @@
 // (see src/svc/net/connectivity_jni.cpp). No GPL-3.0 sources.
 package android.net;
 
+import android.content.Intent;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+
 import java.util.concurrent.CopyOnWriteArrayList;
 
 // a4l connectivity manager: instead of transacting with a (missing) system
@@ -21,9 +26,118 @@ public class ConnectivityManager {
     public static final int RESTRICT_BACKGROUND_STATUS_WHITELISTED = 2;
     public static final int RESTRICT_BACKGROUND_STATUS_ENABLED = 3;
 
-    // Registered callbacks; a4l delivers the current state on registration and
-    // (future) live changes when the svc/net sink is wired to JNI dispatch.
-    private final CopyOnWriteArrayList<NetworkCallback> callbacks = new CopyOnWriteArrayList<>();
+    // The broadcast older apps listen for, and its extras.
+    public static final String CONNECTIVITY_ACTION = "android.net.conn.CONNECTIVITY_CHANGE";
+    public static final String EXTRA_NETWORK_INFO = "networkInfo";
+    public static final String EXTRA_NETWORK_TYPE = "networkType";
+    public static final String EXTRA_NO_CONNECTIVITY = "noConnectivity";
+
+    // A registered callback and what it was last told. An app gets a new ConnectivityManager
+    // from each getSystemService(), so the registrations are the process's, not the object's.
+    private static final class Registration {
+        final NetworkCallback cb;
+        final NetworkRequest request;  // null: whatever network the host has
+        final Handler handler;
+        volatile boolean live = true;
+        private boolean first = true;
+        private int told;  // the packed state, 0 for no network
+
+        Registration(NetworkCallback cb, NetworkRequest request, Handler handler) {
+            this.cb = cb;
+            this.request = request;
+            this.handler = handler;
+        }
+
+        // Bring the callback up to the state as it is now: on the registering thread at
+        // first, and on the handler's after a change. The lock, which nothing but this
+        // registration takes, keeps the two from running at once; the later one finds
+        // nothing new to tell.
+        synchronized void tell() {
+            if (!live) return;
+            final int now = matched(nGetState());
+            final int before = told;
+            final boolean was = first;
+            first = false;
+            told = now;
+            if (now == 0) {
+                // A request that is not met hears nothing until it is.
+                if (before != 0 || (was && request == null)) cb.onLost(Network.DEFAULT);
+                return;
+            }
+            if (now == before) return;
+            final boolean another = before == 0 || transport(before) != transport(now);
+            if (another) cb.onAvailable(Network.DEFAULT);
+            if (!live) return;
+            cb.onCapabilitiesChanged(Network.DEFAULT, NetworkCapabilities.fromPacked(now));
+            // The link's properties follow the capabilities, as on Android. An app takes its
+            // interface and its address on the network from here.
+            if (another && live) cb.onLinkPropertiesChanged(Network.DEFAULT, new LinkProperties());
+        }
+
+        // The request's time has run out.
+        synchronized void expire() {
+            if (told != 0 || !live) return;
+            live = false;
+            registrations.remove(this);
+            cb.onUnavailable();
+        }
+
+        private int matched(int st) {
+            if ((st & 0x1) == 0) return 0;
+            return request == null || matches(request, NetworkCapabilities.fromPacked(st)) ? st : 0;
+        }
+    }
+    private static final CopyOnWriteArrayList<Registration> registrations =
+            new CopyOnWriteArrayList<>();
+
+    // Where callbacks registered without a handler are told of changes: as on Android, a
+    // thread of the process's own.
+    private static Handler sDefaultHandler;
+    private static synchronized Handler defaultHandler() {
+        if (sDefaultHandler == null) {
+            final HandlerThread t = new HandlerThread("ConnectivityThread");
+            t.start();
+            sDefaultHandler = new Handler(t.getLooper());
+        }
+        return sDefaultHandler;
+    }
+
+    // Hands CONNECTIVITY_ACTION to the app's receivers. HostBootstrap, which is on the app's
+    // class path and cannot be named from here, gives it at startup.
+    private static volatile java.util.function.Consumer<Intent> sBroadcaster;
+    public static void setBroadcaster(java.util.function.Consumer<Intent> b) { sBroadcaster = b; }
+
+    // The host's network changed. svc/net calls this on its own thread, with the D-Bus
+    // connection's lock held: it only posts, and what is told is read when the post runs.
+    private static void onStateChanged() {
+        for (final Registration r : registrations) {
+            r.handler.post(new Runnable() { @Override public void run() { r.tell(); } });
+        }
+        if (sBroadcaster == null || Looper.getMainLooper() == null) return;
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override public void run() { broadcast(); }
+        });
+    }
+
+    // Main thread only. The legacy type last sent, -1 for no network, -2 before the first; and
+    // the type of the last network there was, which the broadcast names when it is gone.
+    private static int sSent = -2;
+    private static int sLastType = TYPE_ETHERNET;
+    private static void broadcast() {
+        final int st = nGetState();
+        final boolean connected = (st & 0x1) != 0;
+        if (connected) sLastType = legacyType(transport(st));
+        final int now = connected ? sLastType : -1;
+        if (now == sSent) return;
+        sSent = now;
+        final Intent i = new Intent(CONNECTIVITY_ACTION);
+        i.putExtra(EXTRA_NETWORK_INFO, new NetworkInfo(connected, sLastType));
+        i.putExtra(EXTRA_NETWORK_TYPE, sLastType);
+        if (!connected) i.putExtra(EXTRA_NO_CONNECTIVITY, true);
+        sBroadcaster.accept(i);
+    }
+
+    private static int transport(int packed) { return (packed >> 3) & 0x7; }
 
     public ConnectivityManager() {}
 
@@ -39,7 +153,7 @@ public class ConnectivityManager {
     public NetworkInfo getActiveNetworkInfo() {
         int st = nGetState();
         if ((st & 0x1) == 0) return null;
-        return new NetworkInfo(true, legacyType((st >> 3) & 0x7));
+        return new NetworkInfo(true, legacyType(transport(st)));
     }
 
     public boolean isActiveNetworkMetered() {
@@ -74,36 +188,48 @@ public class ConnectivityManager {
         return network != null ? new LinkProperties() : null;
     }
 
-    public void registerDefaultNetworkCallback(NetworkCallback cb) { register(cb); }
-    public void registerDefaultNetworkCallback(NetworkCallback cb, android.os.Handler h) { register(cb); }
-    public void registerNetworkCallback(NetworkRequest req, NetworkCallback cb) { register(cb); }
-    public void registerNetworkCallback(NetworkRequest req, NetworkCallback cb, android.os.Handler h) { register(cb); }
+    public void registerDefaultNetworkCallback(NetworkCallback cb) { register(null, cb, null); }
+    public void registerDefaultNetworkCallback(NetworkCallback cb, Handler h) {
+        register(null, cb, h);
+    }
+    public void registerNetworkCallback(NetworkRequest req, NetworkCallback cb) {
+        register(null, cb, null);
+    }
+    public void registerNetworkCallback(NetworkRequest req, NetworkCallback cb, Handler h) {
+        register(null, cb, h);
+    }
     // requestNetwork: the app asks for a network of a kind instead of watching the default
-    // one. a4l has the host's one network and brings up no other, so the request is met at
-    // once when that network is of a transport the request names (or it names none), and
-    // otherwise never: with a timeout the callback gets onUnavailable when it runs out.
+    // one. a4l has the host's one network and brings up no other, so the request is met when
+    // that network is of a transport the request names (or it names none), at once or when it
+    // becomes so. With a timeout the callback gets onUnavailable when it runs out first.
     public void requestNetwork(NetworkRequest req, NetworkCallback cb) {
         request(req, cb, null, 0);
     }
-    public void requestNetwork(NetworkRequest req, NetworkCallback cb, android.os.Handler h) {
+    public void requestNetwork(NetworkRequest req, NetworkCallback cb, Handler h) {
         request(req, cb, h, 0);
     }
     public void requestNetwork(NetworkRequest req, NetworkCallback cb, int timeoutMs) {
         request(req, cb, null, timeoutMs);
     }
-    public void requestNetwork(NetworkRequest req, NetworkCallback cb, android.os.Handler h,
+    public void requestNetwork(NetworkRequest req, NetworkCallback cb, Handler h,
             int timeoutMs) {
         request(req, cb, h, timeoutMs);
     }
     // The best network for a request: of a4l's one network, that one when it matches.
     public void registerBestMatchingNetworkCallback(NetworkRequest req, NetworkCallback cb,
-            android.os.Handler h) {
+            Handler h) {
         request(req, cb, h, 0);
     }
     // The app's own finding on whether a network reaches the internet. Android re-checks the
     // network on it; the host daemon does its own checking, so there is nothing to pass on.
     public void reportNetworkConnectivity(Network network, boolean hasConnectivity) {}
-    public void unregisterNetworkCallback(NetworkCallback cb) { callbacks.remove(cb); }
+    public void unregisterNetworkCallback(NetworkCallback cb) {
+        for (Registration r : registrations) {
+            if (r.cb != cb) continue;
+            r.live = false;  // a change already posted is not told
+            registrations.remove(r);
+        }
+    }
 
     // Default-network activity listener (chromium's NetworkActiveNotifier). a4l has one always-on
     // default network, so there is no idle/active transition to report — accept + drop.
@@ -112,42 +238,30 @@ public class ConnectivityManager {
     public void removeDefaultNetworkActiveListener(OnNetworkActiveListener l) {}
     public boolean isDefaultNetworkActive() { return getActiveNetwork() != null; }
 
-    private void register(NetworkCallback cb) {
-        callbacks.addIfAbsent(cb);
-        // Deliver the current state immediately — androidx WorkManager's tracker
-        // reads it here to seed its constraint state.
-        int st = nGetState();
-        if ((st & 0x1) != 0) {
-            cb.onAvailable(Network.DEFAULT);
-            cb.onCapabilitiesChanged(Network.DEFAULT, NetworkCapabilities.fromPacked(st));
-            // The link's properties follow the capabilities, as on Android. An app takes its
-            // interface and its address on the network from here.
-            cb.onLinkPropertiesChanged(Network.DEFAULT, new LinkProperties());
-        } else {
-            cb.onLost(Network.DEFAULT);
+    // The current state is told before this returns: androidx WorkManager's tracker reads it
+    // here to seed its constraint state.
+    private static Registration register(NetworkRequest req, NetworkCallback cb, Handler h) {
+        if (cb == null) throw new IllegalArgumentException("null callback");
+        final Registration r = new Registration(cb, req, h != null ? h : defaultHandler());
+        synchronized (registrations) {
+            for (Registration old : registrations) {
+                if (old.cb == cb) return old;
+            }
+            registrations.add(r);
         }
+        r.tell();
+        return r;
     }
 
-    private void request(NetworkRequest req, final NetworkCallback cb, android.os.Handler h,
-            int timeoutMs) {
+    private static void request(NetworkRequest req, NetworkCallback cb, Handler h, int timeoutMs) {
         if (req == null || cb == null) {
             throw new IllegalArgumentException("null request or callback");
         }
-        final int st = nGetState();
-        if ((st & 0x1) != 0 && matches(req, NetworkCapabilities.fromPacked(st))) {
-            register(cb);
-            return;
+        final Registration r = register(req, cb, h);
+        if (timeoutMs > 0) {
+            r.handler.postDelayed(
+                    new Runnable() { @Override public void run() { r.expire(); } }, timeoutMs);
         }
-        callbacks.addIfAbsent(cb);
-        if (timeoutMs <= 0) return;
-        final android.os.Handler on = h != null ? h
-                : new android.os.Handler(android.os.Looper.getMainLooper());
-        on.postDelayed(new Runnable() {
-            @Override public void run() {
-                // Still registered: the app has not given the request up.
-                if (callbacks.remove(cb)) cb.onUnavailable();
-            }
-        }, timeoutMs);
     }
 
     // A request that names transports is met by a network on any one of them.
