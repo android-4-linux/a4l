@@ -97,6 +97,8 @@ public class Main extends Activity {
     void add() throws Exception {
         check(getPackageManager().checkSignatures(FRIEND, OWNER)
                 == PackageManager.SIGNATURE_MATCH, "not signed alike");
+        check("user".contentEquals(getApplicationInfo().nonLocalizedLabel), "label "
+                + getApplicationInfo().nonLocalizedLabel);
         String of = null;
         for (AuthenticatorDescription d : am.getAuthenticatorTypes())
             if (TYPE.equals(d.type)) of = d.packageName;

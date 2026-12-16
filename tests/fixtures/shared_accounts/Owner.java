@@ -21,6 +21,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.MatrixCursor;
@@ -164,6 +165,13 @@ public class Owner {
             pm.setComponentEnabledSetting(late, PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                     PackageManager.DONT_KILL_APP);
             if (pm.resolveActivity(intent, 0) == null) Main.log("FAIL Late is not on");
+            // This app's label is a resource; the other apps' is text.
+            final ApplicationInfo app = c.getApplicationInfo();
+            if (app.labelRes == 0 || app.nonLocalizedLabel != null
+                    || !"The owner".equals(c.getString(app.labelRes))
+                    || !"The owner".contentEquals(app.loadLabel(pm))) {
+                Main.log("FAIL the label is " + app.labelRes + ", " + app.loadLabel(pm));
+            }
             return true;
         }
     }
