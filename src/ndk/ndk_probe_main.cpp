@@ -782,6 +782,43 @@ int main(int argc, char** argv) {
     return r == 66 ? 0 : 1;
   }
 
+  // --perfhint: the NDK performance hint calls, which an app links weakly and
+  // makes on the API level alone -- see Java_com_acl_ndktest_Main_perfHintTest
+  // in tools/build-ndk-repro.sh.
+  if (std::string(argv[2]) == "--perfhint") {
+    void* fn = rt->symbol(h, "Java_com_acl_ndktest_Main_perfHintTest");
+    if (!fn) {
+      std::fprintf(stderr, "perfHintTest not in the target\n");
+      return 1;
+    }
+    int r;
+    {
+      acl::ndk::BionicRuntime::RunScope scope(*rt);
+      r = reinterpret_cast<int (*)(void*, void*)>(fn)(nullptr, nullptr);
+    }
+    std::printf("acl-ndk-probe: NDK performance hint calls = %d %s\n", r,
+                r == 33 ? "(PASS)" : "(FAIL)");
+    return r == 33 ? 0 : 1;
+  }
+
+  // --window: the function pointers in the GL window's ANativeWindow -- see
+  // Java_com_acl_ndktest_Main_windowTest in tools/build-ndk-repro.sh.
+  if (std::string(argv[2]) == "--window") {
+    void* fn = rt->symbol(h, "Java_com_acl_ndktest_Main_windowTest");
+    if (!fn) {
+      std::fprintf(stderr, "windowTest not in the target\n");
+      return 1;
+    }
+    int r;
+    {
+      acl::ndk::BionicRuntime::RunScope scope(*rt);
+      r = reinterpret_cast<int (*)(void*, void*)>(fn)(nullptr, nullptr);
+    }
+    std::printf("acl-ndk-probe: ANativeWindow's own calls = %d %s\n", r,
+                r == 24 ? "(PASS)" : "(FAIL)");
+    return r == 24 ? 0 : 1;
+  }
+
   // Looper mode: drive a4l's libandroid.so (ALooper) from the bionic .so, the
   // way a real engine does — see Java_com_acl_ndktest_Main_looperTest in
   // tools/build-ndk-repro.sh for what 55 means.

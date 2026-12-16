@@ -28,6 +28,7 @@
 #include <errno.h>
 #include <fcntl.h>  // fcntl F_ADD_SEALS / F_SEAL_* (ASharedMemory_setProt)
 #include <pthread.h>
+#include <stddef.h>  // offsetof (struct ANativeWindow)
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -743,6 +744,55 @@ AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos(
   return d ? d->deadline_ns : 0;
 }
 
+// ── APerformanceHint (android/performance_hint.h, API 33)
+// An app tells the system how long its threads' work takes, and the system
+// sets the cores' speed by it. a4l has nothing to set, so there is no manager,
+// which the API allows: an app that gets none goes on without hints. The
+// functions have to be there all the same. An app links them weakly and calls
+// them on the API level alone, and a level of 33 without them was a call to
+// address 0: Google Maps crashed as its Filament renderer started.
+// Provenance: NDK android/performance_hint.h public contract
+// (developer.android.com, Apache-2.0). No GPL-3.0 sources.
+typedef struct APerformanceHintManager APerformanceHintManager;
+typedef struct APerformanceHintSession APerformanceHintSession;
+
+ACL_EXPORT APerformanceHintManager* APerformanceHint_getManager(void) {
+  return NULL;
+}
+ACL_EXPORT APerformanceHintSession* APerformanceHint_createSession(
+    APerformanceHintManager* manager,
+    const int32_t* thread_ids,
+    size_t size,
+    int64_t initial_target_ns) {
+  (void)manager;
+  (void)thread_ids;
+  (void)size;
+  (void)initial_target_ns;
+  return NULL;
+}
+ACL_EXPORT int64_t
+APerformanceHint_getPreferredUpdateRateNanos(APerformanceHintManager* manager) {
+  (void)manager;
+  return -1;
+}
+// No session exists to be given here. EPIPE: the system does not answer.
+ACL_EXPORT int APerformanceHint_updateTargetWorkDuration(
+    APerformanceHintSession* session,
+    int64_t target_ns) {
+  (void)session;
+  return target_ns <= 0 ? EINVAL : EPIPE;
+}
+ACL_EXPORT int APerformanceHint_reportActualWorkDuration(
+    APerformanceHintSession* session,
+    int64_t actual_ns) {
+  (void)session;
+  return actual_ns <= 0 ? EINVAL : EPIPE;
+}
+ACL_EXPORT void APerformanceHint_closeSession(
+    APerformanceHintSession* session) {
+  (void)session;
+}
+
 // ── Not implemented yet
 // ──────────────────────────────────────────────────────────────────────
 // Declared so that a library linking them still loads (RTLD_NOW resolves every
@@ -792,8 +842,6 @@ struct _jobject;
 // report a4l's live session size via a callback a4l installs after load
 // (acl_anw_size_hook; captureless + TLS-free, so it is safe to call from here
 // under bionic %fs).
-static int g_anw_token;  // a stable, non-null ANativeWindow handle (identity
-                         // only; the GL-window path)
 // ANativeWindow producer over an a4l ImageReader's BufferQueue. When a Surface
 // belongs to an a4l ImageReader (its mNativeObject is a live ReaderCtx),
 // fromSurface returns that ctx as the window and lock/unlockAndPost cycle it.
@@ -818,6 +866,120 @@ static void anw_size(int* w, int* h) {
       *h = 0;
   }
 }
+// The GL window's handle, laid out as Android's ANativeWindow, which an app
+// may look into. Filament asks a window for its next frame's number through
+// `perform` itself, and Google Maps, which draws with it, called whatever lay
+// 152 bytes into the 4-byte handle that was here. The size and the format are
+// answered; there is no buffer to take and no other operation, and each says
+// so. Provenance: AOSP system/window.h and nativebase.h (Apache-2.0). No
+// GPL-3.0 sources.
+struct ANativeWindow {
+  int magic;    // "_wnd"
+  int version;  // sizeof(ANativeWindow)
+  void* reserved[4];
+  void (*inc_ref)(void* base);
+  void (*dec_ref)(void* base);
+  uint32_t flags;
+  int min_swap_interval;
+  int max_swap_interval;
+  float xdpi;
+  float ydpi;
+  intptr_t oem[4];
+  int (*set_swap_interval)(ANativeWindow* w, int interval);
+  int (*dequeue_buffer_deprecated)(ANativeWindow* w, void** buffer);
+  int (*lock_buffer_deprecated)(ANativeWindow* w, void* buffer);
+  int (*queue_buffer_deprecated)(ANativeWindow* w, void* buffer);
+  int (*query)(const ANativeWindow* w, int what, int* value);
+  int (*perform)(ANativeWindow* w, int operation, ...);
+  int (*cancel_buffer_deprecated)(ANativeWindow* w, void* buffer);
+  int (*dequeue_buffer)(ANativeWindow* w, void** buffer, int* fence);
+  int (*queue_buffer)(ANativeWindow* w, void* buffer, int fence);
+  int (*cancel_buffer)(ANativeWindow* w, void* buffer, int fence);
+};
+_Static_assert(offsetof(struct ANativeWindow, perform) == 152,
+               "ANativeWindow::perform is where Android has it");
+_Static_assert(sizeof(struct ANativeWindow) == 192,
+               "ANativeWindow is the size Android's is");
+
+static void anw_ref(void* base) {
+  (void)base;  // the handle is static
+}
+static int anw_set_swap_interval(ANativeWindow* w, int interval) {
+  (void)w;
+  (void)interval;
+  return -ENOSYS;
+}
+static int anw_no_buffer(ANativeWindow* w, void* buffer) {
+  (void)w;
+  (void)buffer;
+  return -ENOSYS;
+}
+static int anw_no_buffer_fence(ANativeWindow* w, void* buffer, int fence) {
+  (void)w;
+  (void)buffer;
+  // The call takes the fence, whatever it answers.
+  if (fence >= 0)
+    close(fence);
+  return -ENOSYS;
+}
+static int anw_no_dequeue(ANativeWindow* w, void** buffer) {
+  (void)w;
+  if (buffer)
+    *buffer = NULL;
+  return -ENOSYS;
+}
+static int anw_no_dequeue_fence(ANativeWindow* w, void** buffer, int* fence) {
+  if (fence)
+    *fence = -1;
+  return anw_no_dequeue(w, buffer);
+}
+static int anw_query(const ANativeWindow* w, int what, int* value) {
+  (void)w;
+  if (value == NULL)
+    return -EINVAL;
+  int ww = 0, hh = 0;
+  anw_size(&ww, &hh);
+  switch (what) {
+    case 0:  // NATIVE_WINDOW_WIDTH
+    case 6:  // NATIVE_WINDOW_DEFAULT_WIDTH
+      *value = ww;
+      return 0;
+    case 1:  // NATIVE_WINDOW_HEIGHT
+    case 7:  // NATIVE_WINDOW_DEFAULT_HEIGHT
+      *value = hh;
+      return 0;
+    case 2:        // NATIVE_WINDOW_FORMAT
+      *value = 1;  // WINDOW_FORMAT_RGBA_8888
+      return 0;
+    case 17:  // NATIVE_WINDOW_IS_VALID
+      *value = 1;
+      return 0;
+    default:
+      return -EINVAL;
+  }
+}
+static int anw_perform(ANativeWindow* w, int operation, ...) {
+  (void)w;
+  (void)operation;
+  return -ENOSYS;
+}
+static ANativeWindow g_anw_token = {
+    .magic = ('_' << 24) | ('w' << 16) | ('n' << 8) | 'd',
+    .version = sizeof(ANativeWindow),
+    .inc_ref = anw_ref,
+    .dec_ref = anw_ref,
+    .set_swap_interval = anw_set_swap_interval,
+    .dequeue_buffer_deprecated = anw_no_dequeue,
+    .lock_buffer_deprecated = anw_no_buffer,
+    .queue_buffer_deprecated = anw_no_buffer,
+    .query = anw_query,
+    .perform = anw_perform,
+    .cancel_buffer_deprecated = anw_no_buffer,
+    .dequeue_buffer = anw_no_dequeue_fence,
+    .queue_buffer = anw_no_buffer_fence,
+    .cancel_buffer = anw_no_buffer_fence,
+};
+
 ACL_EXPORT ANativeWindow* ANativeWindow_fromSurface(struct _JNIEnv* env,
                                                     struct _jobject* surface) {
   (void)env;
@@ -831,15 +993,14 @@ ACL_EXPORT ANativeWindow* ANativeWindow_fromSurface(struct _JNIEnv* env,
     if (anw != NULL)
       return (ANativeWindow*)anw;
   }
-  return (ANativeWindow*)&g_anw_token;
+  return &g_anw_token;
 }
 // The Surface of a window that is an image reader (AImageReader_getWindow):
 // a codec is configured with it. Any other window has none to give.
 ACL_EXPORT struct _jobject* ANativeWindow_toSurface(struct _JNIEnv* env,
                                                     ANativeWindow* w) {
   (void)env;
-  if (w == NULL || w == (ANativeWindow*)&g_anw_token ||
-      acl_image_reader_ops == NULL)
+  if (w == NULL || w == &g_anw_token || acl_image_reader_ops == NULL)
     return NULL;
   return (struct _jobject*)acl_image_reader_ops->surface(w);
 }
@@ -871,7 +1032,7 @@ ACL_EXPORT int32_t ANativeWindow_lock(ANativeWindow* w,
   (void)dirty;
   if (w == NULL || b == NULL)
     return -EINVAL;
-  if (w == (ANativeWindow*)&g_anw_token || acl_anw_lock_hook == 0) {
+  if (w == &g_anw_token || acl_anw_lock_hook == 0) {
     ACL_TODO(
         "ANativeWindow_lock (non-ImageReader window)");  // GL-window path has
                                                          // no CPU producer
@@ -893,7 +1054,7 @@ ACL_EXPORT int32_t ANativeWindow_lock(ANativeWindow* w,
 ACL_EXPORT int32_t ANativeWindow_unlockAndPost(ANativeWindow* w) {
   if (w == NULL)
     return -EINVAL;
-  if (w == (ANativeWindow*)&g_anw_token || acl_anw_unlock_post_hook == 0) {
+  if (w == &g_anw_token || acl_anw_unlock_post_hook == 0) {
     ACL_TODO("ANativeWindow_unlockAndPost (non-ImageReader window)");
     return -EINVAL;
   }

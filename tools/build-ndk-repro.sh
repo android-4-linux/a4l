@@ -686,6 +686,54 @@ Java_com_acl_ndktest_Main_sensorTest(JNIEnv* e, jclass c) {
     return -6;
   return 66;
 }
+// The performance hint calls a renderer makes when it starts (Filament's, in Google Maps): weak,
+// as an app links them, so a missing one is a null address here as it is there. a4l has no
+// manager to give. Returns 33, or a negative number for the step that failed.
+typedef struct APerformanceHintManager APerformanceHintManager;
+typedef struct APerformanceHintSession APerformanceHintSession;
+#define WEAK __attribute__((weak))
+extern WEAK APerformanceHintManager* APerformanceHint_getManager(void);
+extern WEAK APerformanceHintSession* APerformanceHint_createSession(APerformanceHintManager* m,
+                                                                    const int* tids, size_t n,
+                                                                    long long target);
+extern WEAK long long APerformanceHint_getPreferredUpdateRateNanos(APerformanceHintManager* m);
+extern WEAK int APerformanceHint_updateTargetWorkDuration(APerformanceHintSession* s, long long ns);
+extern WEAK int APerformanceHint_reportActualWorkDuration(APerformanceHintSession* s, long long ns);
+extern WEAK void APerformanceHint_closeSession(APerformanceHintSession* s);
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_perfHintTest(JNIEnv* e, jclass c) {
+  if (!APerformanceHint_getManager || !APerformanceHint_createSession ||
+      !APerformanceHint_getPreferredUpdateRateNanos || !APerformanceHint_updateTargetWorkDuration ||
+      !APerformanceHint_reportActualWorkDuration || !APerformanceHint_closeSession)
+    return -1;
+  const int tid = gettid();
+  if (APerformanceHint_getManager() != NULL) return -2;
+  if (APerformanceHint_createSession(NULL, &tid, 1, 16666666) != NULL) return -3;
+  if (APerformanceHint_getPreferredUpdateRateNanos(NULL) > 0) return -4;
+  if (APerformanceHint_updateTargetWorkDuration(NULL, 16666666) == 0 ||
+      APerformanceHint_reportActualWorkDuration(NULL, 0) == 0)
+    return -5;
+  APerformanceHint_closeSession(NULL);
+  return 33;
+}
+// A window's own function pointers, which Filament calls (Google Maps): Android's ANativeWindow
+// has `query` 144 bytes in and `perform` 152. Returns 24, the operation Filament asks for (the next
+// frame's number), or a negative number for the step that failed.
+extern void* ANativeWindow_fromSurface(JNIEnv* env, jobject surface);
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_windowTest(JNIEnv* e, jclass c) {
+  char* w = (char*)ANativeWindow_fromSurface(e, NULL);
+  if (!w) return -1;
+  if (*(int*)w != (('_' << 24) | ('w' << 16) | ('n' << 8) | 'd') || ((int*)w)[1] != 192) return -2;
+  int (*query)(const void*, int, int*) = *(int (**)(const void*, int, int*))(w + 144);
+  int (*perform)(void*, int, ...) = *(int (**)(void*, int, ...))(w + 152);
+  if (!query || !perform) return -3;
+  int format = 0;
+  if (query(w, 2 /*NATIVE_WINDOW_FORMAT*/, &format) != 0 || format != 1) return -4;
+  unsigned long long frame = 7;
+  if (perform(w, 24 /*NATIVE_WINDOW_GET_NEXT_FRAME_ID*/, &frame) == 0 || frame != 7) return -5;
+  return 24;
+}
 // acl's AConfiguration, as SDL2 reads the user's locale: a new one is empty, and one filled from
 // the asset manager carries the host locale's language and country. Returns the four letters
 // packed into an int (language, then country), or a negative number for the step that failed.
