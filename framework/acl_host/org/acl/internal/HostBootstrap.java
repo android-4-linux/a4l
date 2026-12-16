@@ -52,9 +52,41 @@ public final class HostBootstrap {
             observer.dispatchOnGlobalLayout();
         }
         if (observer.dispatchOnPreDraw()) return true;
+        startLayoutTransitions(root);
         stampDrawingTime(root);
         observer.dispatchOnDraw();
         return false;
+    }
+
+    // A ViewGroup with a LayoutTransition (android:animateLayoutChanges) sets its animations up
+    // during layout and leaves them with the window's ViewRootImpl, which starts them when the
+    // frame is about to be drawn. Until they have run the group takes no layout at all. Nothing
+    // started them here: the group stayed as it was at its first change, such as a list that
+    // opens at a tap and showed nothing.
+    private static java.lang.reflect.Field sPendingTransitions;
+    private static java.lang.reflect.Method sStartTransition;
+    private static int sTransitionFailures;
+    private static void startLayoutTransitions(android.view.View root) {
+        try {
+            final Object vri = hollowRootOf(root);
+            if (vri == null) return;
+            if (sStartTransition == null) {
+                final java.lang.reflect.Field f = Class.forName("android.view.ViewRootImpl")
+                        .getDeclaredField("mPendingTransitions");
+                f.setAccessible(true);
+                sPendingTransitions = f;
+                sStartTransition = android.animation.LayoutTransition.class
+                        .getMethod("startChangingAnimations");
+            }
+            final java.util.List<?> pending = (java.util.List<?>) sPendingTransitions.get(vri);
+            if (pending == null || pending.isEmpty()) return;
+            final Object[] start = pending.toArray();
+            pending.clear();
+            for (Object t : start) sStartTransition.invoke(t);
+        } catch (Throwable t) {
+            if (sTransitionFailures++ < 3)
+                System.err.println("acl HostBootstrap: layout transitions: " + t);
+        }
     }
 
     // ViewRootImpl.draw sets AttachInfo.mDrawingTime for the frame, and a4l draws without it.
