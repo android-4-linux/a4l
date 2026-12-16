@@ -6723,6 +6723,10 @@ public final class HostBootstrap {
             // destroyed: its launch failed, and the link was dropped.
             final String[] steps = {"onCreate", "onStart", "onPostCreate", "onResume"};
             for (String step : steps) {
+                // One that finished in onCreate is not started, and one that finished in
+                // onStart is not resumed, as in ActivityThread. Play services' web page screen
+                // starts the page in onCreate and finishes, with no theme it could start with.
+                if (("onStart".equals(step) || "onResume".equals(step)) && a.isFinishing()) break;
                 if ("onStart".equals(step) && own) rec.created = true;
                 final boolean bundle = "onCreate".equals(step) || "onPostCreate".equals(step);
                 invokeActivityLifecycle(a, step, bundle ? android.os.Bundle.class : null, null);

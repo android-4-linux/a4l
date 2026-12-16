@@ -210,6 +210,11 @@ public class Owner {
             finish();
             if (getCallingPackage() != null) Main.log("FAIL ask: the result was not passed on");
         }
+
+        @Override protected void onStart() {
+            super.onStart();
+            Main.log("FAIL ask: started after it finished in onCreate");
+        }
     }
 
     public static class Told extends Main.Within {}
