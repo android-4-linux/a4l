@@ -282,6 +282,8 @@ struct NodeContent {
   // translucent Activity closed, or the window was resized (the frames a4l
   // records whole), the screen stopped following any change below the top.
   bool frozen_children = false;
+  // Whether this is a recording, which may hold nothing, or none was made.
+  bool recorded = false;
 };
 // Guards only the pointer swap in AclRenderNode::content()/set_content().
 inline std::mutex& node_content_mutex() {
@@ -349,7 +351,14 @@ struct AclRenderNode : public SkRefCnt {
     return content_ ? content_ : empty;
   }
   void set_content(std::vector<DisplayItem> items, sk_sp<SkPicture> picture) {
+    set_content(std::move(items), std::move(picture), true);
+  }
+  void discard_content() { set_content({}, nullptr, false); }
+  void set_content(std::vector<DisplayItem> items,
+                   sk_sp<SkPicture> picture,
+                   bool recorded) {
     auto next = std::make_shared<NodeContent>();
+    next->recorded = recorded;
     next->items = std::move(items);
     next->picture = std::move(picture);
     for (const DisplayItem& it : next->items)
@@ -3782,7 +3791,7 @@ extern "C" std::uint64_t acl_graphics_scene_generation() {
 // View.updateDisplayListIfDirty() re-records.
 void RenderNode_nDiscardDisplayList(jlong node) {
   if (auto* n = reinterpret_cast<AclRenderNode*>(node)) {
-    n->set_content({}, nullptr);
+    n->discard_content();
   }
 }
 // RenderNode.hasDisplayList() -> nIsValid. This MUST be false until the node
@@ -3950,8 +3959,11 @@ jboolean RenderNode_nIsValid(jlong node) {
   if (content->frozen_children &&
       !g_force_record.load(std::memory_order_relaxed))
     return JNI_FALSE;
-  return (!content->items.empty() || content->picture != nullptr) ? JNI_TRUE
-                                                                  : JNI_FALSE;
+  // A view that drew nothing has a display list all the same, as on Android.
+  // Told that it had none, View.draw drew the view into its parent's recording
+  // instead: nothing, and what the view drew later was not looked for there.
+  // YouTube's seek bar draws nothing until it is laid out, and never showed.
+  return content->recorded ? JNI_TRUE : JNI_FALSE;
 }
 // The node's own transform: translation, then rotation and scale about the
 // pivot. It leaves out the position (left/top), as RenderNode.getMatrix does,

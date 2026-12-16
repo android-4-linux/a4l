@@ -21,6 +21,10 @@
 //            side, then its right half erased. A layer is the node's size: nothing shows
 //            outside it.
 //
+// And one without a layer:
+//   Late:    draws nothing the first time, then green, as YouTube's seek bar does, which
+//            waits for its layout. Only the view is invalidated, not its parent.
+//
 // The test reads the colors off a screenshot.
 package com.acl.layer;
 
@@ -70,6 +74,29 @@ public class Main extends Activity {
 
         @Override protected void onDraw(Canvas canvas) {
             canvas.drawColor(RED);
+        }
+    }
+
+    /** Nothing, and half a second later green. */
+    static final class Late extends View {
+        private boolean mAsked, mReady;
+
+        Late(Context c) {
+            super(c);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (mReady) {
+                canvas.drawColor(GREEN);
+            } else if (!mAsked) {
+                mAsked = true;
+                postDelayed(new Runnable() {
+                    public void run() {
+                        mReady = true;
+                        invalidate();
+                    }
+                }, 500);
+            }
         }
     }
 
@@ -134,6 +161,7 @@ public class Main extends Activity {
         // 40 px wider than its node on each side, so that what the node draws outside
         // itself would land inside this view.
         root.addView(new Node(this), at(480, TOP, SIZE + 80));
+        root.addView(new Late(this), at(520, SECOND_ROW, SIZE));
         setContentView(root);
     }
 
