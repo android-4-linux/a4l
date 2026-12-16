@@ -2127,7 +2127,7 @@ int acl_density_dpi() {
 // crashed when Google Maps drew to a window 5120 wide. Asked of the driver
 // only for a window over 4096, as that takes a GL device and no GPU a4l runs
 // on has less. ACL_GL_MAX_WINDOW sets the limit, for tests.
-int gl_window_limit(int pixels) {
+int gl_window_limit([[maybe_unused]] int pixels) {
   static const int ov = [] {
     const char* e = std::getenv("ACL_GL_MAX_WINDOW");
     return e != nullptr ? std::max(std::atoi(e), 0) : 0;
