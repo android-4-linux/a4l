@@ -93,6 +93,7 @@
 #include "SkTileMode.h"
 #include "SkTypeface.h"
 #include "SkWebpEncoder.h"  // Bitmap.compress -> WEBP
+#include "client_utils/android/BitmapRegionDecoder.h"
 #include "codec/SkAndroidCodec.h"
 #include "codec/SkCodec.h"
 #include "effects/SkImageFilters.h"
@@ -7484,16 +7485,8 @@ jobject decode_encoded_to_bitmap(JNIEnv* env,
                         w->bitmap.height(), /*density=*/0,
                         /*requestPremultiplied=*/JNI_TRUE, np_chunk, np_insets);
 }
-// nativeDecodeStream(InputStream is, byte[] storage, Rect padding, Options
-// opts, long, long).
-jobject BitmapFactory_nativeDecodeStream(JNIEnv* env,
-                                         jclass,
-                                         jobject is,
-                                         jbyteArray storage,
-                                         jobject padding,
-                                         jobject options,
-                                         jlong,
-                                         jlong) {
+// The whole of an InputStream, read through `storage`; null when there is none.
+sk_sp<SkData> read_input_stream(JNIEnv* env, jobject is, jbyteArray storage) {
   if (is == nullptr)
     return nullptr;
   jclass isc = env->GetObjectClass(is);
@@ -7517,21 +7510,59 @@ jobject BitmapFactory_nativeDecodeStream(JNIEnv* env,
       env->ExceptionClear();
       break;
     }
-    if (nr <= 0)
+    if (nr <= 0 || nr > cap)
       break;
-    jbyte* p = env->GetByteArrayElements(buf, nullptr);
-    if (p == nullptr)
-      break;
-    all.insert(all.end(), reinterpret_cast<std::uint8_t*>(p),
-               reinterpret_cast<std::uint8_t*>(p) + nr);
-    env->ReleaseByteArrayElements(buf, p, JNI_ABORT);
+    const size_t at = all.size();
+    all.resize(at + static_cast<size_t>(nr));
+    env->GetByteArrayRegion(buf, 0, nr,
+                            reinterpret_cast<jbyte*>(all.data() + at));
   }
   if (localBuf)
     env->DeleteLocalRef(buf);
   if (all.empty())
     return nullptr;
-  return decode_encoded_to_bitmap(
-      env, SkData::MakeWithCopy(all.data(), all.size()), options, padding);
+  return SkData::MakeWithCopy(all.data(), all.size());
+}
+// `length` bytes of a Java array, from `offset`; null when they are not there.
+sk_sp<SkData> copy_byte_array(JNIEnv* env,
+                              jbyteArray data,
+                              jint offset,
+                              jint length) {
+  if (data == nullptr || offset < 0 || length <= 0 ||
+      offset > env->GetArrayLength(data) - length)
+    return nullptr;
+  sk_sp<SkData> out = SkData::MakeUninitialized(static_cast<size_t>(length));
+  env->GetByteArrayRegion(data, offset, length,
+                          static_cast<jbyte*>(out->writable_data()));
+  return out;
+}
+// The whole of an android::Asset. a4l uses the real libandroidfw AssetManager
+// (register_android_content_AssetManager), so the handle is one.
+sk_sp<SkData> copy_asset(jlong nativeAsset) {
+  auto* asset = reinterpret_cast<android::Asset*>(nativeAsset);
+  if (asset == nullptr)
+    return nullptr;
+  const off64_t len = asset->getLength();
+  if (len <= 0)
+    return nullptr;
+  const void* buf =
+      asset->getBuffer(false /*wordAligned*/);  // whole asset, mmap or heap
+  if (buf == nullptr)
+    return nullptr;
+  return SkData::MakeWithCopy(buf, static_cast<size_t>(len));
+}
+// nativeDecodeStream(InputStream is, byte[] storage, Rect padding, Options
+// opts, long, long).
+jobject BitmapFactory_nativeDecodeStream(JNIEnv* env,
+                                         jclass,
+                                         jobject is,
+                                         jbyteArray storage,
+                                         jobject padding,
+                                         jobject options,
+                                         jlong,
+                                         jlong) {
+  return decode_encoded_to_bitmap(env, read_input_stream(env, is, storage),
+                                  options, padding);
 }
 // nativeDecodeByteArray(byte[] data, int offset, int length, Options opts,
 // long, long).
@@ -7543,25 +7574,13 @@ jobject BitmapFactory_nativeDecodeByteArray(JNIEnv* env,
                                             jobject options,
                                             jlong,
                                             jlong) {
-  if (data == nullptr || length <= 0)
-    return nullptr;
-  const jsize len = env->GetArrayLength(data);
-  if (offset < 0 || offset + length > len)
-    return nullptr;
-  jbyte* p = env->GetByteArrayElements(data, nullptr);
-  if (p == nullptr)
-    return nullptr;
-  sk_sp<SkData> sk = SkData::MakeWithCopy(
-      reinterpret_cast<std::uint8_t*>(p) + offset, static_cast<size_t>(length));
-  env->ReleaseByteArrayElements(data, p, JNI_ABORT);
-  return decode_encoded_to_bitmap(env, sk, options, nullptr);
+  return decode_encoded_to_bitmap(
+      env, copy_byte_array(env, data, offset, length), options, nullptr);
 }
 // nativeDecodeAsset(long nativeAsset, Rect padding, Options opts, long
 // inBitmap, long colorSpace). BitmapFactory.decodeResourceStream / decodeStream
 // take the AssetManager fast path for an AssetInputStream, handing us the
-// native android::Asset* directly. a4l uses the real libandroidfw AssetManager
-// (register_android_content_AssetManager), so the pointer is a valid Asset —
-// read its whole buffer and decode. Telegram's sign-in screens (country flags,
+// native android::Asset* directly. Telegram's sign-in screens (country flags,
 // backgrounds) load images this way; without it every such image threw
 // UnsatisfiedLinkError.
 jobject BitmapFactory_nativeDecodeAsset(JNIEnv* env,
@@ -7571,19 +7590,137 @@ jobject BitmapFactory_nativeDecodeAsset(JNIEnv* env,
                                         jobject options,
                                         jlong,
                                         jlong) {
-  auto* asset = reinterpret_cast<android::Asset*>(nativeAsset);
-  if (asset == nullptr)
+  return decode_encoded_to_bitmap(env, copy_asset(nativeAsset), options,
+                                  padding);
+}
+
+// ── android.graphics.BitmapRegionDecoder (Skia's, over SkAndroidCodec)
+// ───────── One part of an encoded image, as a Bitmap: YouTube keeps its seek
+// previews as a sheet of small pictures and cuts one out. Java holds a lock
+// over each call and checks that the region touches the image. inBitmap is not
+// written to, as in BitmapFactory above: the Bitmap returned is a new one.
+// Options.inPreferredConfig counts for a grayscale image asked for as ALPHA_8;
+// any other comes back in 32 bits.
+jobject new_region_decoder(JNIEnv* env, sk_sp<SkData> data) {
+  auto brd = data != nullptr && !data->isEmpty()
+                 ? android::skia::BitmapRegionDecoder::Make(std::move(data))
+                 : nullptr;
+  if (brd == nullptr) {
+    if (jclass io = env->FindClass("java/io/IOException"))
+      env->ThrowNew(io, "Image format not supported");
     return nullptr;
-  const off64_t len = asset->getLength();
-  if (len <= 0)
+  }
+  jclass c = env->FindClass("android/graphics/BitmapRegionDecoder");
+  jmethodID ctor =
+      c != nullptr ? env->GetMethodID(c, "<init>", "(J)V") : nullptr;
+  if (ctor == nullptr)
+    return nullptr;  // the exception is the caller's
+  jobject o = env->NewObject(c, ctor, reinterpret_cast<jlong>(brd.get()));
+  if (o != nullptr)
+    brd.release();  // nativeClean's now
+  return o;
+}
+jobject RegionDecoder_fromBytes(JNIEnv* env,
+                                jclass,
+                                jbyteArray data,
+                                jint offset,
+                                jint length) {
+  return new_region_decoder(env, copy_byte_array(env, data, offset, length));
+}
+jobject RegionDecoder_fromStream(JNIEnv* env,
+                                 jclass,
+                                 jobject is,
+                                 jbyteArray storage) {
+  return new_region_decoder(env, read_input_stream(env, is, storage));
+}
+jobject RegionDecoder_fromFd(JNIEnv* env, jclass, jobject fd) {
+  if (fd == nullptr) {
+    if (jclass npe = env->FindClass("java/lang/NullPointerException"))
+      env->ThrowNew(npe, "fd");
     return nullptr;
-  const void* buf =
-      asset->getBuffer(false /*wordAligned*/);  // whole asset, mmap or heap
-  if (buf == nullptr)
+  }
+  jclass c = env->GetObjectClass(fd);
+  jfieldID f = env->GetFieldID(c, "descriptor", "I");
+  env->DeleteLocalRef(c);
+  if (f == nullptr)
+    return nullptr;  // the exception is the caller's
+  return new_region_decoder(env, SkData::MakeFromFD(env->GetIntField(fd, f)));
+}
+jobject RegionDecoder_fromAsset(JNIEnv* env, jclass, jlong asset) {
+  return new_region_decoder(env, copy_asset(asset));
+}
+jobject RegionDecoder_nativeDecodeRegion(JNIEnv* env,
+                                         jclass,
+                                         jlong handle,
+                                         jint x,
+                                         jint y,
+                                         jint width,
+                                         jint height,
+                                         jobject options,
+                                         jlong,
+                                         jlong) {
+  auto* brd = reinterpret_cast<android::skia::BitmapRegionDecoder*>(handle);
+  if (brd == nullptr || width <= 0 || height <= 0)
     return nullptr;
-  return decode_encoded_to_bitmap(
-      env, SkData::MakeWithCopy(buf, static_cast<size_t>(len)), options,
-      padding);
+  int sampleSize = 1;
+  bool wantMutable = false, premultiplied = true, wantAlpha8 = false;
+  jclass oc = options != nullptr ? env->GetObjectClass(options) : nullptr;
+  if (oc != nullptr) {
+    if (jfieldID f = env->GetFieldID(oc, "inSampleSize", "I"))
+      sampleSize = std::max(1, env->GetIntField(options, f));
+    if (jfieldID f = env->GetFieldID(oc, "inMutable", "Z"))
+      wantMutable = env->GetBooleanField(options, f) == JNI_TRUE;
+    if (jfieldID f = env->GetFieldID(oc, "inPremultiplied", "Z"))
+      premultiplied = env->GetBooleanField(options, f) == JNI_TRUE;
+    if (jfieldID f = env->GetFieldID(oc, "inPreferredConfig",
+                                     "Landroid/graphics/Bitmap$Config;")) {
+      if (jobject cfg = env->GetObjectField(options, f)) {
+        jclass cc = env->GetObjectClass(cfg);
+        if (jfieldID nf = env->GetFieldID(cc, "nativeInt", "I"))
+          wantAlpha8 = env->GetIntField(cfg, nf) == 1;  // Config.ALPHA_8
+        env->DeleteLocalRef(cc);
+        env->DeleteLocalRef(cfg);
+      }
+    }
+    env->ExceptionClear();
+  }
+  const bool gray =
+      wantAlpha8 &&
+      brd->computeOutputColorType(kAlpha_8_SkColorType) == kGray_8_SkColorType;
+  const SkColorType ct = gray ? kGray_8_SkColorType : kN32_SkColorType;
+  auto w = std::make_unique<AclBitmap>();
+  const bool ok = brd->decodeRegion(
+      &w->bitmap, nullptr, SkIRect::MakeXYWH(x, y, width, height), sampleSize,
+      ct, !premultiplied, brd->computeOutputColorSpace(ct));
+  if (oc != nullptr) {  // -1 when it failed, as Android reports it
+    if (jfieldID f = env->GetFieldID(oc, "outWidth", "I"))
+      env->SetIntField(options, f, ok ? w->bitmap.width() : -1);
+    if (jfieldID f = env->GetFieldID(oc, "outHeight", "I"))
+      env->SetIntField(options, f, ok ? w->bitmap.height() : -1);
+    env->ExceptionClear();
+    env->DeleteLocalRef(oc);
+  }
+  if (!ok)
+    return nullptr;
+  w->immutable = !wantMutable;
+  const int bw = w->bitmap.width(), bh = w->bitmap.height();
+  jobject o = env->NewObject(
+      g_bitmap_class, g_bitmap_ctor, reinterpret_cast<jlong>(w.get()), bw, bh,
+      /*density=*/0, static_cast<jboolean>(premultiplied),
+      static_cast<jbyteArray>(nullptr), static_cast<jobject>(nullptr));
+  if (o != nullptr)
+    w.release();  // the Bitmap's now
+  return o;
+}
+jint RegionDecoder_nativeGetWidth(JNIEnv*, jclass, jlong handle) {
+  return reinterpret_cast<android::skia::BitmapRegionDecoder*>(handle)->width();
+}
+jint RegionDecoder_nativeGetHeight(JNIEnv*, jclass, jlong handle) {
+  return reinterpret_cast<android::skia::BitmapRegionDecoder*>(handle)
+      ->height();
+}
+void RegionDecoder_nativeClean(JNIEnv*, jclass, jlong handle) {
+  delete reinterpret_cast<android::skia::BitmapRegionDecoder*>(handle);
 }
 
 // ── android.graphics.NinePatch (over the npTc chunk)
@@ -7868,6 +8005,28 @@ const JNINativeMethod kImageDecoder[] = {
      reinterpret_cast<void*>(ImageDecoder_nGetPadding)},
     {"nClose", "(J)V", reinterpret_cast<void*>(ImageDecoder_nClose)},
 };
+const JNINativeMethod kBitmapRegionDecoder[] = {
+    {"nativeNewInstance", "([BII)Landroid/graphics/BitmapRegionDecoder;",
+     reinterpret_cast<void*>(RegionDecoder_fromBytes)},
+    {"nativeNewInstance",
+     "(Ljava/io/InputStream;[B)Landroid/graphics/BitmapRegionDecoder;",
+     reinterpret_cast<void*>(RegionDecoder_fromStream)},
+    {"nativeNewInstance",
+     "(Ljava/io/FileDescriptor;)Landroid/graphics/BitmapRegionDecoder;",
+     reinterpret_cast<void*>(RegionDecoder_fromFd)},
+    {"nativeNewInstance", "(J)Landroid/graphics/BitmapRegionDecoder;",
+     reinterpret_cast<void*>(RegionDecoder_fromAsset)},
+    {"nativeDecodeRegion",
+     "(JIIIILandroid/graphics/BitmapFactory$Options;JJ)"
+     "Landroid/graphics/Bitmap;",
+     reinterpret_cast<void*>(RegionDecoder_nativeDecodeRegion)},
+    {"nativeGetWidth", "(J)I",
+     reinterpret_cast<void*>(RegionDecoder_nativeGetWidth)},
+    {"nativeGetHeight", "(J)I",
+     reinterpret_cast<void*>(RegionDecoder_nativeGetHeight)},
+    {"nativeClean", "(J)V", reinterpret_cast<void*>(RegionDecoder_nativeClean)},
+};
+
 const JNINativeMethod kBitmapFactory[] = {
     {"nativeDecodeStream",
      "(Ljava/io/InputStream;[BLandroid/graphics/Rect;Landroid/graphics/"
@@ -12210,6 +12369,8 @@ extern "C" jint register_acl_graphics(JNIEnv* env) {
   // Best-effort: absent -> downloaded images throw UnsatisfiedLinkError in
   // decode and never appear (F-Droid icons). Not gated on `ok`.
   reg(env, "android/graphics/BitmapFactory", kBitmapFactory, n(kBitmapFactory));
+  reg(env, "android/graphics/BitmapRegionDecoder", kBitmapRegionDecoder,
+      n(kBitmapRegionDecoder));
   // RenderNode record/replay (Compose). Best-effort: absent -> Compose layers
   // don't replay (blank); present -> Compose renders. Not gated on `ok` so a
   // signature drift never kills the whole floor. A RecordingCanvas draws
