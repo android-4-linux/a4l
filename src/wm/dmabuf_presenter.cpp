@@ -34,6 +34,7 @@
 #include <cstdlib>  // getenv/strtoul (ACL_WL_SHELL shell selection)
 #include <ctime>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string_view>
@@ -1216,6 +1217,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
 
   void setup_scale() noexcept {
     scale_120_ = display_scale();
+    wanted_120_ = scale_120_;
     // Hear of the scale the compositor wants from here on (take_scale).
     if (!frac_scale_mgr_.IsNull() && !viewporter_.IsNull()) {
       if (wl::SetupHandler(
@@ -1237,6 +1239,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
            "at scale {:.2f}",
            scale_120_ / 120.0);
     scale_120_ = 120;
+    wanted_120_ = 120;
   }
 
   // Damage the whole surface. In buffer pixels where the compositor has
@@ -1672,6 +1675,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // window moved to an output of another scale, or an output whose scale was
   // changed. The window keeps its size in the compositor's units and its
   // buffer changes: the next take_resize reports the buffer's new size.
+  // A window larger than may be drawn (window_limit) is drawn at a smaller
+  // scale than the compositor wants.
   bool take_scale(int* scale_120) noexcept override {
     int want = preferred_120_;
     // A compositor with no wp_fractional_scale_manager_v1 (cage) does not say.
@@ -1685,16 +1690,26 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       if (query_display(ow, oh, os))
         want = os;
     }
-    if (want < 60 || want > 1200 || want == scale_120_)
-      return false;
-    if (!make_surface_viewport()) {
-      preferred_120_ = 0;  // no viewporter: a scale cannot be said
-      return false;
-    }
+    if (want >= 60 && want <= 1200)
+      wanted_120_ = want;
     // The size in units is the compositor's latest, which comes with the
     // scale when it resizes the window for it; else the one drawn at.
     const int uw = asked_w_ > 0 ? asked_w_ : to_surface(w_);
     const int uh = asked_h_ > 0 ? asked_h_ : to_surface(h_);
+    const int limit = window_limit(static_cast<int>(std::min<long long>(
+        static_cast<long long>(std::max(uw, uh)) * wanted_120_ / 120,
+        std::numeric_limits<int>::max())));
+    want = scale_within(limit, wanted_120_, uw, uh);
+    if (want == scale_120_)
+      return false;
+    if (!make_surface_viewport()) {
+      preferred_120_ = 0;  // no viewporter: a scale cannot be said
+      wanted_120_ = scale_120_;
+      return false;
+    }
+    if (want != wanted_120_)
+      log::i(kTag, "dmabuf present: no more than {} pixels can be drawn",
+             limit);
     log::i(kTag, "dmabuf present: scale {:.2f} -> {:.2f} ({}x{} units)",
            scale_120_ / 120.0, want / 120.0, uw, uh);
     scale_120_ = want;
@@ -2716,6 +2731,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // told the surface's size through surface_viewport_. 120: one, and no
   // viewport.
   int scale_120_ = 120;
+  int wanted_120_ = 120;              // the same, were there no window_limit
   std::uint32_t comp_bound_ver_ = 0;  // wl_compositor, as bound
   wl::WlPtr<ViewportH> surface_viewport_;
   // The scale the compositor last said it wants, in 120ths; 0: not said.

@@ -124,6 +124,27 @@ def main() -> int:
                 sys.stderr.write(f"FAIL: at scale {tag}: {err}\n{note[-5000:]}\n")
                 return 1
             summary.append(f"{tag}: {note}")
+        # A driver that draws no more than 1024 pixels: the window is drawn at 0.8 and fills
+        # the output all the same.
+        os.makedirs(os.path.join(work, "limit"))
+        sway, display, ipc = start_sway(runtime_dir, os.path.join(work, "limit"))
+        if sway is None:
+            return skip(display)
+        try:
+            err, note = one_scale(acl, src_root, apk, work, keep, display, ipc,
+                                  "1", "0.80", 128, "1280x800", [], "limit", limit=1024)
+        finally:
+            try:
+                os.killpg(sway.pid, 15)
+                sway.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                sway.kill()
+        if err == SKIP:
+            return skip(note)
+        if err:
+            sys.stderr.write(f"FAIL: over the largest window: {err}\n{note[-6000:]}\n")
+            return 1
+        summary.append(f"no more than 1024 pixels: {note}")
         # The output's scale changed while the app is up: 1 to 1.5.
         os.makedirs(os.path.join(work, "moved"))
         sway, display, ipc = start_sway(runtime_dir, os.path.join(work, "moved"))
@@ -154,13 +175,15 @@ def main() -> int:
 
 
 def one_scale(acl, src_root, apk, work, keep, display, ipc, sway_scale, said, dpi, dp,
-              args, tag, then=None):
+              args, tag, then=None, limit=0):
     """(None, summary), or (what was wrong, the run's output), or (SKIP, why).
 
     `then`: a scale to give the output once the app's view has its size. The app is to
     be told the density of that scale, with its screen in dp of the output's new logical
     size, and its view is to stay as many pixels wide.
+    `limit`: the most pixels a window may have, 1024 of the output's 1280.
     """
+    wide, high = (limit, 640) if limit else (1280, 800)
     msg = [shutil.which("swaymsg"), "-s", ipc]
     subprocess.run(msg + ["output", "HEADLESS-1", "scale", sway_scale], capture_output=True,
                    check=True)
@@ -168,6 +191,8 @@ def one_scale(acl, src_root, apk, work, keep, display, ipc, sway_scale, said, dp
                ACL_PRESENT_GPU="1",
                XDG_CACHE_HOME=os.path.join(work, tag, "cache"),
                XDG_DATA_HOME=os.path.join(work, tag, "data"))
+    if limit:
+        env["ACL_GL_MAX_WINDOW"] = str(limit)
     p = subprocess.Popen([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
                           "--present"] + args, env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True)
@@ -206,7 +231,7 @@ def one_scale(acl, src_root, apk, work, keep, display, ipc, sway_scale, said, dp
         return SKIP, "no GPU present path here"
     if args and ("confinement is not available" in out or "cannot confine" in out):
         return SKIP, "the app process cannot be confined here"
-    if f"display from wl_output: 1280x800 scale {said} ({dpi} dpi)" not in out:
+    if f"display from wl_output: {wide}x{high} scale {said} ({dpi} dpi)" not in out:
         return f"a4l did not read the output's scale as {said} ({dpi} dpi)", out
     if then is not None:
         # 1280x800 pixels at 1.5 is 853x533 of the compositor's units, and 240 dpi.
@@ -225,13 +250,13 @@ def one_scale(acl, src_root, apk, work, keep, display, ipc, sway_scale, said, dp
         return None, "160 then 240 dpi, 853x533 dp, view 1280 pixels wide throughout"
     if f"dmabuf present: drawn at scale {said}" not in out and said != "1.00":
         return f"the window was not drawn at scale {said}", out
-    if not re.search(rf"VR: created resources {dp} metrics 1280x800 density {dpi}\b", out):
-        return f"the app was not told a {dp} dp screen of 1280x800 pixels at {dpi} dpi", out
+    if not re.search(rf"VR: created resources {dp} metrics {wide}x{high} density {dpi}\b", out):
+        return f"the app was not told a {dp} dp screen of {wide}x{high} pixels at {dpi} dpi", out
     sizes = [(int(w), int(h)) for w, h in re.findall(r"VR: size (\d+)x(\d+)", out)]
     if not sizes:
         return "the app's view never got a size", out
-    if any(w != 1280 for w, _ in sizes):
-        return f"the app's view was laid out at {sizes}, not 1280 pixels wide", out
+    if any(w != wide for w, _ in sizes):
+        return f"the app's view was laid out at {sizes}, not {wide} pixels wide", out
     note = f"{dpi} dpi, view {sizes[-1][0]}x{sizes[-1][1]}"
     at = state["at"]
     if at is None:
@@ -239,6 +264,11 @@ def one_scale(acl, src_root, apk, work, keep, display, ipc, sway_scale, said, dp
     # The output is 1280x800 pixels (799 at 1.5, as sway rounds), the window fills it, and
     # its bottom-right corner square is 40 of the app's pixels.
     h = 799 if sway_scale == "1.5" else 800
+    if limit:  # 40 pixels of the app's are 50 on the output
+        inside, outside = at(1279 - 45, h - 1 - 45), at(1279 - 55, h - 1 - 55)
+        if not near(inside, CORNER) or (not near(outside, FILL) and not near(outside, REFILL)):
+            return f"the corner square is not 50 pixels: {inside} inside, {outside} outside", out
+        return None, note + ", corner square 50 pixels on screen"
     inside, outside = at(1279 - 35, h - 1 - 35), at(1279 - 45, h - 1 - 45)
     if not near(inside, CORNER):
         return f"35 pixels in from the corner is {inside}, not the corner color", out

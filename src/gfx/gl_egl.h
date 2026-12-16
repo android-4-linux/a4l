@@ -176,6 +176,9 @@ class GlDevice {
     return renderer_;
   }  // GL_RENDERER string
 
+  // How many pixels wide or high a window GL draws to may be; 0: not known.
+  int max_window() const { return max_window_; }
+
   // EGL handles the JNI EGLImpl layer binds onto — its EGL10 display/context
   // are these, so an app GLThread's eglMakeCurrent lands on this device.
   void* egl_display() const { return dpy_; }
@@ -206,6 +209,7 @@ class GlDevice {
   explicit GlDevice(GlBackend backend) : backend_(backend) {}
   GlBackend backend_;
   std::string renderer_;
+  int max_window_ = 0;
   void* dpy_ = nullptr;  // EGLDisplay  (set by the subclass' bring-up)
   void* ctx_ = nullptr;  // EGLContext
   void* cfg_ = nullptr;  // EGLConfig

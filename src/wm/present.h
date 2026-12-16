@@ -132,6 +132,13 @@ bool query_display(int& width, int& height, int& scale_120) noexcept;
 void set_display_scale(int scale_120) noexcept;
 int display_scale() noexcept;
 
+// Says how many pixels wide or high a window may be, 0 for no limit, given the
+// larger of the two it would have. A window over the limit is drawn at a
+// smaller scale, and the compositor brings it to its size (take_scale).
+using WindowLimitFn = int (*)(int pixels);
+void set_window_limit(WindowLimitFn fn) noexcept;
+int window_limit(int pixels) noexcept;
+
 #if ACL_HAVE_VULKAN && ACL_HAVE_WCS
 // The GPU present path (P2.4/V2b): present a Ganesh-Vulkan-rendered frame to
 // the compositor as a Linux dma-buf via zwp_linux_dmabuf_v1 — the pixels reach

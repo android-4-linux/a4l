@@ -106,6 +106,7 @@
 #include "svc/svc.h"
 #include "wm/present.h"
 #include "wm/split_present.h"
+#include "wm/toplevel_bounds.h"
 #if ACL_PROFILE_AUTOMOTIVE
 #include "hosts/cal/cal.h"  // Gate G1.5b: Car App Library template host
 #include "hosts/media/media_bridge.h"  // Gate G1.5a: headless media bridge (automotive)
@@ -2119,6 +2120,49 @@ int acl_density_dpi() {
     return v > 0 ? v : 0;
   }();
   return ov != 0 ? ov : static_cast<int>(svc::window().density_dpi());
+}
+
+// wm::set_window_limit. An app's GL is drawn at the size of its window, and
+// the driver has a largest size: on a Raspberry Pi 5 it is 4096, and Mesa
+// crashed when Google Maps drew to a window 5120 wide. Asked of the driver
+// only for a window over 4096, as that takes a GL device and no GPU a4l runs
+// on has less. ACL_GL_MAX_WINDOW sets the limit, for tests.
+int gl_window_limit(int pixels) {
+  static const int ov = [] {
+    const char* e = std::getenv("ACL_GL_MAX_WINDOW");
+    return e != nullptr ? std::max(std::atoi(e), 0) : 0;
+  }();
+  if (ov > 0)
+    return ov;
+#if ACL_HAVE_GL
+  if (pixels > 4096) {
+    if (const gfx::GlDevice* dev = acl_fallback_gbm_device())
+      return dev->max_window();
+  }
+#endif
+  return 0;
+}
+
+// The display as the app is told of it at start: at the scale a window that
+// fills it is drawn at.
+void fit_display(int* w, int* h, int* scale_120) {
+  wm::set_window_limit(gl_window_limit);
+  if (*w <= 0 || *h <= 0 || *scale_120 <= 0)
+    return;
+  const double units = 120.0 / *scale_120;
+  const int scale =
+      wm::scale_within(wm::window_limit(std::max(*w, *h)), *scale_120,
+                       static_cast<int>(std::lround(*w * units)),
+                       static_cast<int>(std::lround(*h * units)));
+  if (scale == *scale_120)
+    return;
+  log::i(kTag,
+         "the display is drawn at scale {:.2f}, not {:.2f}: GL draws no "
+         "more than {} pixels",
+         scale / 120.0, *scale_120 / 120.0, wm::window_limit(std::max(*w, *h)));
+  *w = static_cast<int>(std::lround(*w * units * scale / 120.0));
+  *h = static_cast<int>(std::lround(*h * units * scale / 120.0));
+  *scale_120 = scale;
 }
 
 #if ACL_HAVE_VULKAN && ACL_HAVE_WCS
@@ -5351,6 +5395,7 @@ class JniVm : public Vm {
     if (config_.present) {
       int dw = 0, dh = 0, dscale = 120;
       if (wm::query_display(dw, dh, dscale)) {
+        fit_display(&dw, &dh, &dscale);
         svc::window().set_display(dw, dh, dscale);
         // The window is drawn at the same scale the density says.
         wm::set_display_scale(svc::window().scale_120());
@@ -5759,6 +5804,7 @@ class JniVm : public Vm {
     // when no compositor is reachable.
     int dw = 0, dh = 0, dscale = 120;
     if (wm::query_display(dw, dh, dscale)) {
+      fit_display(&dw, &dh, &dscale);
       svc::window().set_display(dw, dh, dscale);
       wm::set_display_scale(svc::window().scale_120());
       log::i(kTag, "display from wl_output: {}x{} scale {:.2f} ({} dpi)", dw,
