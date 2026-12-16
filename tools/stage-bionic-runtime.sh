@@ -125,7 +125,7 @@ if [ "${ACL_BIONIC_ARCH:-x86_64}" = "arm64" ]; then
       "libGLESv3.so:acl_gles_fwd.c:$SYS/libEGL.so" \
       "libGLESv1_CM.so:acl_gles_fwd.c:$SYS/libEGL.so" \
       "$VK_LIB" \
-      "libjnigraphics.so:acl_libjnigraphics.c:" \
+      "libjnigraphics.so:acl_libjnigraphics.c:$HERE/../src/ndk/bionic/acl_image_decoder.c $SYS/libandroid.so" \
       "libmediandk.so:acl_libmediandk.c:$SYS/libandroid.so" \
       "libnativewindow.so:acl_libnativewindow.c:$SYS/libandroid.so" \
       "libaaudio.so:acl_libaaudio.c:$SYS/libandroid.so" \
@@ -259,16 +259,17 @@ GLCRTE="$INT/bionic/libc/crtend_so/android_x86_64/obj/bionic/libc/arch-common/bi
 for pair in "libEGL.so:acl_egl_fwd.c:" "libGLESv2.so:acl_gles_fwd.c:$SYS/libEGL.so" \
             "libGLESv3.so:acl_gles_fwd.c:$SYS/libEGL.so" \
             "libGLESv1_CM.so:acl_gles_fwd.c:$SYS/libEGL.so" \
-            "libjnigraphics.so:acl_libjnigraphics.c:" \
+            "libjnigraphics.so:acl_libjnigraphics.c:$HERE/../src/ndk/bionic/acl_image_decoder.c $SYS/libandroid.so" \
             "libmediandk.so:acl_libmediandk.c:$SYS/libandroid.so" \
             "libnativewindow.so:acl_libnativewindow.c:$SYS/libandroid.so" \
             "libaaudio.so:acl_libaaudio.c:$SYS/libandroid.so" \
             "libwebviewchromium_plat_support.so:acl_libwebviewchromium_plat_support.c:" \
             "$VK_LIB"; do
   gso="${pair%%:*}"; rest="${pair#*:}"; gsrc="${rest%%:*}"; gextra="${rest#*:}"
+  # shellcheck disable=SC2086  # $gextra is a list
   "$CLANG" --target=x86_64-linux-android31 -fPIC -shared -nostdlib -fno-emulated-tls -mfsgsbase \
     -O2 -Wl,-soname,"$gso" -Wl,-z,now "${BIONIC_INC[@]}" -o "$SYS/$gso" \
-    "$GLCRTB" "$HERE/../src/ndk/bionic/$gsrc" "$GLCRTE" "$BLIBC" ${gextra:+"$gextra"} -fuse-ld=lld
+    "$GLCRTB" "$HERE/../src/ndk/bionic/$gsrc" "$GLCRTE" "$BLIBC" $gextra -fuse-ld=lld
 done
 say "   libEGL.so / libGLESv2.so: host-Mesa forwarders (per-thread donors); libjnigraphics.so: shim"
 

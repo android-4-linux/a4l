@@ -9295,6 +9295,10 @@ class ArtVm final : public JniVm {
            "acl graphics: android.graphics natives registered on Android host "
            "Skia "
            "(Bitmap/Canvas/Paint)");
+    // The NDK's AImageDecoder, for an app's native code.
+    if (auto codec = reinterpret_cast<const acl_image_codec_ops* (*)()>(
+            ::dlsym(h, "acl_graphics_image_codec")))
+      ndk::set_image_codec_ops(codec());
 #if ACL_HAVE_GL
     // A SurfaceTexture's frame in the app's own GL (updateTexImage binds it
     // to the app's external texture): graphics_jni holds the frame, a4l has

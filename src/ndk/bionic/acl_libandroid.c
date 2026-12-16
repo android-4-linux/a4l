@@ -41,6 +41,7 @@
 #include <time.h>  // clock_gettime (ASurfaceTransactionStats_getLatchTime)
 #include <unistd.h>
 
+#include "../../../tools/aosp/graphics_jni/image_codec.h"  // acl_image_codec_ops
 #include "acl_audio_in.h"      // acl_audio_in_ops, for libOpenSLES.so
 #include "acl_audio_out.h"     // acl_audio_out_ops, for libaaudio.so
 #include "acl_image_reader.h"  // acl_image_reader_ops, for libmediandk.so
@@ -174,6 +175,10 @@ ACL_EXPORT const struct acl_audio_out_ops* acl_audio_out_ops = NULL;
 // libmediandk.so's image readers. NULL where the runtime gave none, and
 // AImageReader_new then fails.
 ACL_EXPORT const struct acl_image_reader_ops* acl_image_reader_ops = NULL;
+
+// libjnigraphics.so's AImageDecoder. NULL where the runtime gave none, and
+// every picture is then of an unsupported format.
+ACL_EXPORT const struct acl_image_codec_ops* acl_image_codec_ops = NULL;
 
 // PCM input for a4l's libOpenSLES.so, set the same way (see acl_audio_in.h).
 ACL_EXPORT const struct acl_audio_in_ops* acl_audio_in_ops = NULL;
@@ -2104,50 +2109,6 @@ ACL_EXPORT void AAssetDir_rewind(AAssetDir* dir) {
 }
 ACL_EXPORT void AAssetDir_close(AAssetDir* dir) {
   free(dir);
-}
-
-// ── AImageDecoder (android/imagedecoder.h) ─ not backed: return "unsupported",
-// keep symbols present. a4l decodes images via the Java/graphics_jni path; the
-// NDK AImageDecoder is not wired. Return the unsupported-format result so
-// callers fall back instead of crashing; the symbols must exist so a lib that
-// references them (YouTube's libgoogle3.so) loads.
-// ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT=-6.
-typedef struct AImageDecoder AImageDecoder;
-ACL_EXPORT int AImageDecoder_createFromBuffer(const void* data,
-                                              size_t size,
-                                              AImageDecoder** out) {
-  (void)data;
-  (void)size;
-  if (out != NULL)
-    *out = NULL;
-  return -6;
-}
-ACL_EXPORT int AImageDecoder_decodeImage(AImageDecoder* dec,
-                                         void* px,
-                                         size_t stride,
-                                         size_t size) {
-  (void)dec;
-  (void)px;
-  (void)stride;
-  (void)size;
-  return -1;
-}
-ACL_EXPORT int AImageDecoder_setAndroidBitmapFormat(AImageDecoder* dec,
-                                                    int format) {
-  (void)dec;
-  (void)format;
-  return -1;
-}
-ACL_EXPORT int AImageDecoder_setTargetSize(AImageDecoder* dec,
-                                           int width,
-                                           int height) {
-  (void)dec;
-  (void)width;
-  (void)height;
-  return -1;
-}
-ACL_EXPORT void AImageDecoder_delete(AImageDecoder* dec) {
-  (void)dec;
 }
 
 // AHardwareBuffer_lockPlanes: delegate to the single-plane lock (the planes

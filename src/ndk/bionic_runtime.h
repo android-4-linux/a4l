@@ -14,6 +14,7 @@
 #include <jni.h>
 #include <type_traits>
 
+#include "../../tools/aosp/graphics_jni/image_codec.h"
 #include "ndk/bionic/acl_audio_in.h"
 #include "ndk/bionic/acl_audio_out.h"
 #include "ndk/bionic/acl_image_reader.h"
@@ -201,6 +202,10 @@ void set_audio_in_ops(const acl_audio_in_ops* ops);
 // Image readers for the staged libmediandk.so (see
 // ndk/bionic/acl_image_reader.h), on the same terms.
 void set_image_reader_ops(const acl_image_reader_ops* ops);
+
+// Image decoding for the staged libjnigraphics.so (see
+// tools/aosp/graphics_jni/image_codec.h), on the same terms.
+void set_image_codec_ops(const acl_image_codec_ops* ops);
 
 // `used` is called on a thread whose NDK ALooper was just given its first fd,
 // with the looper's epoll fd. The runtime uses it to have that thread's Java

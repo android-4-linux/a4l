@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l test fixture; the NDK calls as
+// <android/imagedecoder.h> and <android/choreographer.h> document them. No
+// GPL-3.0 sources.
+//
+// AImageDecoder and AChoreographer's refresh rate callbacks, as an app's
+// native code uses them. Main.java describes the pictures. Each case logs
+// "NC: <case> ok" or "NC: <case> FAIL <why>".
+#include <android/bitmap.h>
+#include <android/choreographer.h>
+#include <android/data_space.h>
+#include <android/imagedecoder.h>
+#include <android/log.h>
+#include <android/looper.h>
+#include <fcntl.h>
+#include <jni.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#define LOG(...) \
+  __android_log_print(ANDROID_LOG_INFO, "acl", "NC: " __VA_ARGS__)
+// Ends the case, with what was wrong.
+#define CHECK(ok, ...)                         \
+  do {                                         \
+    if (!(ok)) {                               \
+      char why[160];                           \
+      snprintf(why, sizeof(why), __VA_ARGS__); \
+      LOG("%s FAIL %s", name, why);            \
+      AImageDecoder_delete(d);                 \
+      return;                                  \
+    }                                          \
+  } while (0)
+
+enum { W = 16, H = 8 };
+static const uint8_t kRed[4] = {255, 0, 0, 255}, kBlue[4] = {0, 0, 255, 255};
+
+// Within what JPEG and a blend lose.
+static int is(const uint8_t* p, const uint8_t* want, int slack) {
+  for (int i = 0; i < 4; ++i) {
+    const int off = p[i] - want[i];
+    if (off > slack || off < -slack)
+      return 0;
+  }
+  return 1;
+}
+#define RGBA(p) (p)[0], (p)[1], (p)[2], (p)[3]
+
+static void header(const uint8_t* png, size_t n) {
+  const char* name = "header";
+  AImageDecoder* d = NULL;
+  int r = AImageDecoder_createFromBuffer(png, n, &d);
+  CHECK(r == 0 && d != NULL, "create = %d", r);
+  const AImageDecoderHeaderInfo* h = AImageDecoder_getHeaderInfo(d);
+  const int w = AImageDecoderHeaderInfo_getWidth(h),
+            t = AImageDecoderHeaderInfo_getHeight(h);
+  CHECK(w == W && t == H, "size %dx%d", w, t);
+  const char* mime = AImageDecoderHeaderInfo_getMimeType(h);
+  CHECK(mime != NULL && strcmp(mime, "image/png") == 0, "type %s", mime);
+  r = AImageDecoderHeaderInfo_getAndroidBitmapFormat(h);
+  CHECK(r == ANDROID_BITMAP_FORMAT_RGBA_8888, "format %d", r);
+  r = AImageDecoderHeaderInfo_getAlphaFlags(h);
+  CHECK(r == ANDROID_BITMAP_FLAGS_ALPHA_PREMUL, "alpha %d", r);
+  r = AImageDecoderHeaderInfo_getDataSpace(h);
+  CHECK(r == ADATASPACE_SRGB, "data space 0x%x", r);
+  const size_t stride = AImageDecoder_getMinimumStride(d);
+  CHECK(stride == W * 4, "stride %zu", stride);
+  LOG("%s ok", name);
+  AImageDecoder_delete(d);
+}
+
+static void decode(const uint8_t* png, size_t n) {
+  const char* name = "decode";
+  AImageDecoder* d = NULL;
+  static uint8_t px[H][W + 2][4];
+  int r = AImageDecoder_createFromBuffer(png, n, &d);
+  CHECK(r == 0, "create = %d", r);
+  r = AImageDecoder_decodeImage(d, px, sizeof(px[0]), sizeof(px) - 4 * 2 - 1);
+  CHECK(r == ANDROID_IMAGE_DECODER_BAD_PARAMETER, "a short buffer = %d", r);
+  r = AImageDecoder_decodeImage(d, px, sizeof(px[0]), sizeof(px));
+  CHECK(r == 0, "decode = %d", r);
+  const uint8_t premul[4] = {0, 0, 128, 128};
+  CHECK(is(px[0][0], kRed, 0), "left %d,%d,%d,%d", RGBA(px[0][0]));
+  CHECK(is(px[0][15], kBlue, 0), "right %d,%d,%d,%d", RGBA(px[0][15]));
+  CHECK(is(px[7][15], premul, 1), "alpha %d,%d,%d,%d", RGBA(px[7][15]));
+  r = AImageDecoder_setUnpremultipliedRequired(d, true);
+  CHECK(r == 0, "unpremultiplied = %d", r);
+  r = AImageDecoder_decodeImage(d, px, sizeof(px[0]), sizeof(px));
+  const uint8_t plain[4] = {0, 0, 255, 128};
+  CHECK(r == 0 && is(px[7][15], plain, 1), "a second time = %d: %d,%d,%d,%d", r,
+        RGBA(px[7][15]));
+  r = AImageDecoder_setAndroidBitmapFormat(d, ANDROID_BITMAP_FORMAT_RGB_565);
+  CHECK(r == ANDROID_IMAGE_DECODER_INVALID_CONVERSION, "565 with alpha = %d",
+        r);
+  LOG("%s ok", name);
+  AImageDecoder_delete(d);
+}
+
+static void scale_and_crop(const uint8_t* png, size_t n) {
+  const char* name = "scale-crop";
+  AImageDecoder* d = NULL;
+  static uint8_t px[12][20][4];
+  int r = AImageDecoder_createFromBuffer(png, n, &d);
+  CHECK(r == 0, "create = %d", r);
+  r = AImageDecoder_setTargetSize(d, 32, 16);
+  CHECK(r == 0, "target size = %d", r);
+  r = AImageDecoder_setCrop(d, (ARect){6, 2, 26, 33});
+  CHECK(r == ANDROID_IMAGE_DECODER_BAD_PARAMETER, "a crop too tall = %d", r);
+  r = AImageDecoder_setCrop(d, (ARect){6, 0, 26, 12});
+  CHECK(r == 0, "crop = %d", r);
+  const size_t stride = AImageDecoder_getMinimumStride(d);
+  CHECK(stride == sizeof(px[0]), "stride %zu", stride);
+  r = AImageDecoder_decodeImage(d, px, stride, sizeof(px));
+  CHECK(r == 0, "decode = %d", r);
+  // The colors meet at 16 of 32, which is 10 of the 20 left by the crop.
+  CHECK(is(px[0][7], kRed, 0), "left of the edge %d,%d,%d,%d", RGBA(px[0][7]));
+  CHECK(is(px[0][12], kBlue, 0), "right of it %d,%d,%d,%d", RGBA(px[0][12]));
+  int32_t w = 0, h = 0;
+  r = AImageDecoder_computeSampledSize(d, 2, &w, &h);
+  CHECK(r == 0 && w == W / 2 && h == H / 2, "sampled %d: %dx%d", r, w, h);
+  LOG("%s ok", name);
+  AImageDecoder_delete(d);
+}
+
+// Turned a quarter clockwise: 8 wide and 16 high, red above blue.
+static void turned(const uint8_t* jpeg, size_t n) {
+  const char* name = "orientation";
+  AImageDecoder* d = NULL;
+  static uint8_t px[W][H][4];
+  int r = AImageDecoder_createFromBuffer(jpeg, n, &d);
+  CHECK(r == 0, "create = %d", r);
+  const AImageDecoderHeaderInfo* h = AImageDecoder_getHeaderInfo(d);
+  const int w = AImageDecoderHeaderInfo_getWidth(h),
+            t = AImageDecoderHeaderInfo_getHeight(h);
+  CHECK(w == H && t == W, "size %dx%d", w, t);
+  r = AImageDecoderHeaderInfo_getAlphaFlags(h);
+  CHECK(r == ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE, "alpha %d", r);
+  r = AImageDecoder_decodeImage(d, px, sizeof(px[0]), sizeof(px));
+  CHECK(r == 0, "decode = %d", r);
+  CHECK(is(px[2][4], kRed, 12), "top %d,%d,%d,%d", RGBA(px[2][4]));
+  CHECK(is(px[13][4], kBlue, 12), "bottom %d,%d,%d,%d", RGBA(px[13][4]));
+  LOG("%s ok", name);
+  AImageDecoder_delete(d);
+}
+
+static void from_file(const char* path) {
+  const char* name = "file";
+  AImageDecoder* d = NULL;
+  static uint8_t px[H][W][4];
+  const int fd = open(path, O_RDONLY | O_CLOEXEC);
+  CHECK(fd > 0 && lseek(fd, 7, SEEK_SET) == 7, "no file");
+  int r = AImageDecoder_createFromFd(fd, &d);
+  const long at = (long)lseek(fd, 0, SEEK_CUR);
+  close(fd);  // the decoder does not need it
+  CHECK(r == 0, "create = %d", r);
+  CHECK(at == 7, "the descriptor moved to %ld", at);
+  r = AImageDecoder_decodeImage(d, px, sizeof(px[0]), sizeof(px));
+  CHECK(r == 0 && is(px[0][0], kRed, 0), "decode = %d", r);
+  LOG("%s ok", name);
+  AImageDecoder_delete(d);
+}
+
+static void bad(const uint8_t* png, size_t n) {
+  const char* name = "bad-input";
+  AImageDecoder* d = NULL;
+  static const char kText[] = "this is no picture, and never was one";
+  static uint8_t px[H][W][4];
+  int r = AImageDecoder_createFromBuffer(kText, sizeof(kText), &d);
+  CHECK(r == ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT && d == NULL, "text = %s",
+        AImageDecoder_resultToString(r));
+  r = AImageDecoder_createFromBuffer(png, n - 24, &d);
+  CHECK(r == 0, "a cut picture = %d", r);
+  r = AImageDecoder_decodeImage(d, px, sizeof(px[0]), sizeof(px));
+  CHECK(
+      r == ANDROID_IMAGE_DECODER_INCOMPLETE || r == ANDROID_IMAGE_DECODER_ERROR,
+      "decoding it = %s", AImageDecoder_resultToString(r));
+  LOG("%s ok", name);
+  AImageDecoder_delete(d);
+}
+
+// Each of two callbacks hears the rate once. The first takes the third off
+// before its turn comes.
+struct rates {
+  AChoreographer* c;
+  int calls[3];
+  int64_t period;
+};
+static void third(int64_t period, void* data) {
+  (void)period;
+  ((struct rates*)data)->calls[2]++;
+}
+static void first(int64_t period, void* data) {
+  struct rates* s = (struct rates*)data;
+  s->calls[0]++;
+  s->period = period;
+  AChoreographer_unregisterRefreshRateCallback(s->c, third, s);
+}
+static void second(int64_t period, void* data) {
+  (void)period;
+  ((struct rates*)data)->calls[1]++;
+}
+static void* rate_thread(void* out) {
+  struct rates* s = (struct rates*)out;
+  ALooper_prepare(0);
+  s->c = AChoreographer_getInstance();
+  if (s->c == NULL)
+    return NULL;
+  AChoreographer_registerRefreshRateCallback(s->c, first, s);
+  AChoreographer_registerRefreshRateCallback(s->c, first, s);  // no second one
+  AChoreographer_registerRefreshRateCallback(s->c, second, s);
+  AChoreographer_registerRefreshRateCallback(s->c, third, s);
+  for (int i = 0; i < 10; ++i)
+    ALooper_pollOnce(30, NULL, NULL, NULL);
+  return NULL;
+}
+static void rate(void) {
+  const char* name = "refresh-rate";
+  AImageDecoder* d = NULL;
+  struct rates s = {0};
+  pthread_t t;
+  CHECK(pthread_create(&t, NULL, rate_thread, &s) == 0, "no thread");
+  pthread_join(t, NULL);
+  CHECK(s.calls[0] == 1 && s.calls[1] == 1 && s.calls[2] == 0,
+        "called %d, %d and %d times", s.calls[0], s.calls[1], s.calls[2]);
+  CHECK(s.period > 1000000 && s.period < 100000000, "period %lld ns",
+        (long long)s.period);
+  LOG("%s ok", name);
+}
+
+// The pictures are decoded on a thread Java knows nothing of, as a renderer's
+// own threads do.
+struct pictures {
+  const uint8_t *png, *jpeg;
+  size_t png_size, jpeg_size;
+  const char* file;
+};
+static void* picture_thread(void* data) {
+  const struct pictures* p = (const struct pictures*)data;
+  header(p->png, p->png_size);
+  decode(p->png, p->png_size);
+  scale_and_crop(p->png, p->png_size);
+  turned(p->jpeg, p->jpeg_size);
+  from_file(p->file);
+  bad(p->png, p->png_size);
+  return NULL;
+}
+
+JNIEXPORT void JNICALL Java_com_acl_ndkcalls_Main_run(JNIEnv* env,
+                                                      jclass c,
+                                                      jbyteArray png,
+                                                      jbyteArray jpeg,
+                                                      jstring file) {
+  (void)c;
+  jbyte* a = (*env)->GetByteArrayElements(env, png, NULL);
+  jbyte* b = (*env)->GetByteArrayElements(env, jpeg, NULL);
+  const char* path = (*env)->GetStringUTFChars(env, file, NULL);
+  struct pictures p = {(const uint8_t*)a, (const uint8_t*)b,
+                       (size_t)(*env)->GetArrayLength(env, png),
+                       (size_t)(*env)->GetArrayLength(env, jpeg), path};
+  pthread_t t;
+  if (pthread_create(&t, NULL, picture_thread, &p) == 0)
+    pthread_join(t, NULL);
+  // And on one of Java's.
+  header(p.png, p.png_size);
+  rate();
+  (*env)->ReleaseStringUTFChars(env, file, path);
+  (*env)->ReleaseByteArrayElements(env, jpeg, b, JNI_ABORT);
+  (*env)->ReleaseByteArrayElements(env, png, a, JNI_ABORT);
+}
