@@ -232,6 +232,20 @@ public class Main extends Activity {
         check(am.setAccountVisibility(a, STRANGER, AccountManager.VISIBILITY_VISIBLE), "not set");
         check(am.getAccountVisibility(a, STRANGER) == AccountManager.VISIBILITY_VISIBLE,
                 "set to " + am.getAccountVisibility(a, STRANGER));
+        screens();
+    }
+
+    // Activities of the owner's, found by their action with only its package named. Late is off
+    // in the manifest and the owner turned it on in an earlier run; it sends what it is given.
+    // Never is off, and Hidden is not exported: either logs a failure if it is started.
+    void screens() throws Exception {
+        for (String no : new String[] {"NEVER", "HIDDEN"})
+            startActivity(new Intent("com.acl.accts." + no).setPackage(OWNER));
+        startActivity(new Intent("com.acl.accts.LATE").setPackage(OWNER).putExtra("then",
+                PendingIntent.getActivity(this, 0, new Intent(this, Private.class),
+                        PendingIntent.FLAG_IMMUTABLE)));
+        for (int i = 0; i < 100 && !sPrivate; i++) Thread.sleep(200);
+        check(sPrivate, "the screen the owner turned on was not started");
     }
 
     // Shown one of the two accounts, and nothing that is in it.

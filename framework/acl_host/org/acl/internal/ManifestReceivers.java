@@ -182,7 +182,7 @@ final class ManifestReceivers {
 
     private static boolean enabled(String name) {
         final HostBootstrap.Declared d = HostBootstrap.sDeclared.get(name);
-        return d == null || d.enabled;
+        return d == null || d.enabled();
     }
 
     /**
