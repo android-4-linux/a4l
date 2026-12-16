@@ -5,11 +5,20 @@
 //
 // Run on any target to see which daemon a4l picks and how its state maps to
 // android.net.ConnectivityManager: `acl-net-probe` (honors $ACL_NET_BACKEND).
+// `acl-net-probe --watch=<seconds>` then prints each change for that long.
 #include "svc/net/net_backend.h"
 
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <string_view>
+#include <thread>
 
-int main() {
+int main(int argc, char** argv) {
+  constexpr std::string_view kWatch = "--watch=";
+  int watch_s = 0;
+  if (argc == 2 && std::string_view{argv[1]}.starts_with(kWatch))
+    watch_s = std::atoi(argv[1] + kWatch.size());
   auto backend = acl::net::make_net_backend();
   const acl::net::AndroidNetState s = backend->snapshot();
 
@@ -44,5 +53,16 @@ int main() {
   std::printf("rssi      : %d dBm\n", w.rssi_dbm);
   std::printf("linkSpeed : %d Mbps\n", w.link_speed_mbps);
   std::printf("frequency : %d MHz\n", w.frequency_mhz);
+  if (watch_s > 0) {
+    backend->set_sink([&](const acl::net::AndroidNetState& c) {
+      std::printf("changed   : connected=%s transport=%s\n",
+                  c.connected ? "yes" : "no", transport(c.transport));
+      std::fflush(stdout);
+    });
+    std::printf("watching\n");
+    std::fflush(stdout);
+    std::this_thread::sleep_for(std::chrono::seconds(watch_s));
+    backend->set_sink({});
+  }
   return 0;
 }

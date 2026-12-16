@@ -8,6 +8,7 @@
 
 #include "acl_config.h"
 #include "log/log.h"
+#include "svc/net/default_route.h"
 #include "svc/net/wired_as_wifi.h"
 
 #include <chrono>
@@ -69,8 +70,9 @@ class DbusBackend : public INetBackend {
  protected:
   // Starts the event loop, then reads the daemon's state on a thread of its
   // own, waiting for it at most kFirstReadWait. A derived backend's destructor
-  // calls finish_first_read() before the object the read uses is gone.
-  void start(std::function<void()> refresh) {
+  // calls finish_first_read() before the object the read uses is gone. False
+  // when the wait ran out.
+  bool start(std::function<void()> refresh) {
     conn_->enterEventLoopAsync();
     first_read_ = std::thread([this, refresh = std::move(refresh)] {
       refresh();
@@ -79,10 +81,11 @@ class DbusBackend : public INetBackend {
       first_cv_.notify_all();
     });
     std::unique_lock<std::mutex> lk(first_m_);
-    if (!first_cv_.wait_for(lk, kFirstReadWait, [this] { return first_done_; }))
-      acl::log::i(kTag,
-                  "{}: no answer in {} ms; its state follows when it comes",
-                  name(), kFirstReadWait.count());
+    if (first_cv_.wait_for(lk, kFirstReadWait, [this] { return first_done_; }))
+      return true;
+    acl::log::i(kTag, "{}: no answer in {} ms; its state follows when it comes",
+                name(), kFirstReadWait.count());
+    return false;
   }
   void finish_first_read() {
     if (first_read_.joinable())
@@ -261,6 +264,10 @@ class NetworkManagerBackend final : public DbusBackend {
 // gives reachability; there is no portal check (validated≈routable) and no
 // metered notion (both documented fidelity gaps). Transport is classified from
 // the link name.
+//
+// A networkd that does not answer sends no change signals either. From then on
+// the kernel's routing table gives the state, at once and as it changes, until
+// the daemon does answer.
 class NetworkdBackend final : public DbusBackend {
  public:
   explicit NetworkdBackend(std::unique_ptr<sdbus::IConnection> conn)
@@ -269,9 +276,15 @@ class NetworkdBackend final : public DbusBackend {
                                 sdbus::ServiceName{"org.freedesktop.network1"},
                                 sdbus::ObjectPath{"/org/freedesktop/network1"});
     watch_properties([this] { refresh(); });
-    start([this] { refresh(); });
+    if (!start([this] { refresh(); }))
+      use_routes();
   }
-  ~NetworkdBackend() override { finish_first_read(); }
+  ~NetworkdBackend() override {
+    // Nothing may call refresh() or make a watch once the watch is gone.
+    conn_->leaveEventLoop();
+    finish_first_read();
+    watch_.reset();
+  }
   const char* name() const noexcept override { return "networkd"; }
 
  private:
@@ -296,8 +309,29 @@ class NetworkdBackend final : public DbusBackend {
       s.transport = active_transport(i);
     } catch (const sdbus::Error& e) {
       acl::log::w(kTag, "networkd refresh failed: {}", e.getMessage());
+      const std::lock_guard<std::mutex> lk(source_m_);
+      answers_ = false;
+      publish_routes();
+      return;
     }
+    const std::lock_guard<std::mutex> lk(source_m_);
+    answers_ = true;
     publish(s);
+  }
+  // The state by the routing table, unless the daemon has answered meanwhile.
+  void use_routes() {
+    const std::lock_guard<std::mutex> lk(source_m_);
+    if (!answers_)
+      publish_routes();
+  }
+  // With source_m_ held.
+  void publish_routes() {
+    // Watch first, then read: a change in between is then seen.
+    if (!watch_) {
+      acl::log::i(kTag, "networkd does not answer; using the routing table");
+      watch_ = std::make_unique<RouteWatch>([this] { use_routes(); });
+    }
+    publish(kernel_net_state());
   }
   // ListLinks() → a(iso); classify the first non-loopback link by its
   // (predictable) interface name. Heuristic — a documented non-optimal bucket;
@@ -321,6 +355,10 @@ class NetworkdBackend final : public DbusBackend {
     }
     return Transport::kNone;
   }
+
+  std::mutex source_m_;  // orders what the daemon and the kernel publish
+  bool answers_ = false;
+  std::unique_ptr<RouteWatch> watch_;
 };
 #endif  // ACL_NET_NETWORKD
 

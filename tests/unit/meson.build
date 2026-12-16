@@ -29,6 +29,7 @@ unit_test_sources = files(
   'location_sources_test.cpp',
   'location_kalman_test.cpp',
   'wired_as_wifi_test.cpp',
+  'default_route_test.cpp',
   'split_validate_test.cpp',
   'gl_hold_test.cpp',
   'vsync_cap_test.cpp',

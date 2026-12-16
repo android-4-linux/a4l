@@ -31,6 +31,15 @@ What the app is told is the host's state:
 Only the NetworkManager backend has the Wi-Fi rows. Under the others the app is told Wi-Fi
 is off.
 
+A systemd-networkd can own its bus name and answer nothing, as the SA8155P's does. After
+200 ms without an answer a4l takes the state from the kernel's routing table: connected when a
+default route leaves through an interface that is up and has a carrier, with that interface's
+transport. It follows route changes until networkd answers. The log says so:
+
+```
+networkd does not answer; using the routing table
+```
+
 ## A wired network shown as Wi-Fi
 
 An app written for a phone may do its work on the local network only when it believes it
