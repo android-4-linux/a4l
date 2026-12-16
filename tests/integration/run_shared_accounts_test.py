@@ -9,7 +9,9 @@
 #              one through Settings' "Add account", each through the owner's own screen; reads
 #              the password, the user data and a token; and is not made to start a screen of
 #              its own that other apps may not. Later, with the owner no longer running, it
-#              still has its accounts at once, shows one to the stranger, and removes it.
+#              still has its accounts at once, shows one to the stranger, and removes it. It
+#              opens a screen of the owner's by its action, which the owner has turned on
+#              (setComponentEnabledSetting) in an earlier run.
 #   stranger   signed with another key: sees no account, then the one it is shown, and may
 #              read or change nothing in either case.
 #

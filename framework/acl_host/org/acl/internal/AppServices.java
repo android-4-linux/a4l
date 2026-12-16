@@ -321,15 +321,16 @@ final class AppServices {
     }
 
     /**
-     * startActivity to an Activity of another app that {@code intent} names: sent to that app,
-     * which the broker starts when it is not running, and which opens its own window for it.
+     * startActivity to another app, whose Activity or only whose package {@code intent} names:
+     * sent to that app, which finds the Activity by its filters where there is none named. The
+     * broker starts the app when it is not running, and it opens its own window.
      * False when there is no such app; whether the Activity may be started is the other app's
      * to say ({@link #serveStartActivity}), and is logged here, as this has returned by then.
      */
     static boolean startActivityOf(Context ctx, Intent intent) {
-        final ComponentName cmp = intent.getComponent();
-        if (cmp == null || appPackage(ctx).equals(cmp.getPackageName())) return false;
-        return sendTo(cmp.getPackageName(), new Intent(intent), BinderLink.ROOT_START_ACTIVITY,
+        final String to = intent == null ? null : targetPackage(intent);
+        if (to == null || appPackage(ctx).equals(to)) return false;
+        return sendTo(to, new Intent(intent), BinderLink.ROOT_START_ACTIVITY,
                 "starting the Activity");
     }
 
@@ -340,7 +341,8 @@ final class AppServices {
      * reached at all.
      */
     private static boolean sendTo(String proc, Intent sent, int code, String what) {
-        final String name = sent.getComponent().getClassName();
+        final String name = sent.getComponent() != null ? sent.getComponent().getClassName()
+                : String.valueOf(sent.getAction());
         final BinderLink.AppLink app = BinderLink.appLink(proc);
         if (app == null) {
             android.util.Log.w(TAG, "services: " + name + " runs in " + proc
@@ -390,16 +392,25 @@ final class AppServices {
         final Context ctx = awaitApplication() ? HostBootstrap.sAppContext : null;
         // The extras are read with the app's classes, which hold its Parcelables.
         if (ctx != null) intent.setExtrasClassLoader(ctx.getClassLoader());
-        final ComponentName cmp = intent.getComponent();
+        final boolean sameApp = link.peerUid() == android.os.Process.myUid();
+        HostBootstrap.DeclaredActivity d = null;
+        ComponentName cmp = intent.getComponent();
+        if (ctx != null && cmp == null && !sameApp
+                && appPackage(ctx).equals(intent.getPackage())) {
+            d = HostBootstrap.ownActivityForOthers(intent);
+            if (d != null) {
+                cmp = new ComponentName(appPackage(ctx), d.target != null ? d.target : d.name);
+                intent.setComponent(cmp);
+            }
+        }
         if (ctx == null || cmp == null || !appPackage(ctx).equals(cmp.getPackageName())) {
             reply.writeInt(START_NONE);
             return;
         }
         final String name = cmp.getClassName();
-        final boolean sameApp = link.peerUid() == android.os.Process.myUid();
         if (!sameApp) {
-            final HostBootstrap.DeclaredActivity d = HostBootstrap.sActivities.get(name);
-            if (d == null || !d.enabled) {
+            if (d == null) d = HostBootstrap.sActivities.get(name);
+            if (d == null || !d.enabled()) {
                 reply.writeInt(START_NONE);
                 return;
             }
@@ -460,7 +471,7 @@ final class AppServices {
         // Another process of this app has its uid, and may use what is not exported.
         if (link.peerUid() != android.os.Process.myUid()) {
             final HostBootstrap.Declared d = HostBootstrap.sDeclared.get(name);
-            if (d == null || !d.enabled || !d.exportedToOthers()) {
+            if (d == null || !d.enabled() || !d.exportedToOthers()) {
                 android.util.Log.w(TAG, "services: " + name + " is not exported; uid "
                         + link.peerUid() + " may not " + (start ? "start" : "stop") + " it");
                 reply.writeInt(START_NOT_EXPORTED);
@@ -842,7 +853,7 @@ final class AppServices {
         final HostBootstrap.Declared d = HostBootstrap.sDeclared.get(name);
         // Another process of this app has its uid, and may bind what is not exported.
         final boolean sameApp = link.peerUid() == android.os.Process.myUid();
-        if (d == null || !d.enabled || (!sameApp && !d.exportedToOthers())) {
+        if (d == null || !d.enabled() || (!sameApp && !d.exportedToOthers())) {
             android.util.Log.w(TAG, "services: " + name + " is not exported; uid "
                     + Binder.getCallingUid() + " may not bind it");
             reply.writeInt(BIND_NOT_EXPORTED);

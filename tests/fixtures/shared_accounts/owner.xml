@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- The app with the authenticator. Only its Door is exported. -->
+<!-- The app with the authenticator. Late is turned on when it runs; Never is not. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.acl.accts.owner" android:versionCode="1" android:versionName="1">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="33" />
@@ -18,6 +18,26 @@
             </intent-filter>
         </activity>
         <activity android:name="com.acl.accts.Owner$Room" android:exported="false" />
+        <activity android:name="com.acl.accts.Owner$Late" android:exported="true"
+            android:enabled="false">
+            <intent-filter>
+                <action android:name="com.acl.accts.LATE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.acl.accts.Owner$Never" android:exported="true"
+            android:enabled="false">
+            <intent-filter>
+                <action android:name="com.acl.accts.NEVER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.acl.accts.Owner$Hidden" android:exported="false">
+            <intent-filter>
+                <action android:name="com.acl.accts.HIDDEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <provider android:name="com.acl.accts.Owner$Open" android:exported="true"
             android:authorities="com.acl.accts.open" />
         <provider android:name="com.acl.accts.Owner$Guarded" android:exported="true"

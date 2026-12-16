@@ -203,7 +203,7 @@ final class AppAccounts {
             final Bundle meta = HostBootstrap.sServiceMeta.get(name);
             final int xml = meta == null ? 0
                     : meta.getInt(AccountManager.AUTHENTICATOR_META_DATA_NAME);
-            if (d == null || !d.enabled || xml == 0) continue;
+            if (d == null || !d.enabled() || xml == 0) continue;
             final AuthenticatorDescription a = describe(xml);
             if (a != null && !found.containsKey(a.type))
                 found.put(a.type, new Authenticator(new ComponentName(mPackage, name), a));

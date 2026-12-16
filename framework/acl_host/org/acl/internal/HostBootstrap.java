@@ -1519,6 +1519,8 @@ public final class HostBootstrap {
                 openWebLink(intent);
                 return;
             }
+            // For another app, whichever of its Activities takes it.
+            if (AppServices.startActivityOf(this, intent)) return;
             System.out.println("acl HostBootstrap: Context.startActivity suppressed (no external host): " + intent);
         }
         @Override public boolean canLoadUnsafeResources() { return true; }  // same, @hide
@@ -3039,18 +3041,23 @@ public final class HostBootstrap {
     // A <service> or <receiver> the manifest declares, as PackageManager's intent queries report it.
     static final class Declared {
         final boolean service;
+        final String name;
         final String permission;
-        final boolean enabled;
+        private final boolean enabled;  // as the manifest says
         final boolean exported;
         final boolean exportedSaid;  // the manifest gives android:exported
         final java.util.List<String> actions = new java.util.ArrayList<String>();
-        Declared(boolean service, String permission, boolean enabled, boolean exported,
-                boolean exportedSaid) {
+        Declared(String name, boolean service, String permission, boolean enabled,
+                boolean exported, boolean exportedSaid) {
+            this.name = name;
             this.service = service;
             this.permission = permission;
             this.enabled = enabled;
             this.exported = exported;
             this.exportedSaid = exportedSaid;
+        }
+        boolean enabled() {
+            return ComponentStates.enabled(name, enabled);
         }
         /**
          * Whether other apps may use it: android:exported, or where the manifest says nothing,
@@ -3067,21 +3074,26 @@ public final class HostBootstrap {
     // An <activity> or <activity-alias> the manifest declares, as PackageManager reports it.
     // Not exported unless it says so, or, saying nothing, has an <intent-filter>.
     static final class DeclaredActivity {
+        final String name;
         final String permission;
-        final boolean enabled;
+        private final boolean enabled;  // as the manifest says
         final String target;  // an alias's targetActivity; null for an <activity>
         final boolean exportedSaid;
         volatile boolean exported;  // set again on an <intent-filter> while the scan runs
         // Its <meta-data>, or null where it has none. NativeActivity reads android.app.lib_name
         // here to find the app's library; without it, it looked for libmain.so.
         volatile android.os.Bundle metaData;
-        DeclaredActivity(String permission, boolean enabled, String target,
+        DeclaredActivity(String name, String permission, boolean enabled, String target,
                 boolean exportedSaid, boolean exported) {
+            this.name = name;
             this.permission = permission;
             this.enabled = enabled;
             this.target = target;
             this.exportedSaid = exportedSaid;
             this.exported = exported;
+        }
+        boolean enabled() {
+            return ComponentStates.enabled(name, enabled);
         }
     }
     // Fully-qualified name (an alias's own) -> the declaration. Written with sDeclared.
@@ -3855,7 +3867,7 @@ public final class HostBootstrap {
             if (name == null) return out;
             final DeclaredActivity d = sActivities.get(name);
             if (d == null && sManifestRead) return out;
-            if (d != null && !d.enabled
+            if (d != null && !d.enabled()
                     && (flags & android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS) == 0) {
                 return out;
             }
@@ -3870,7 +3882,7 @@ public final class HostBootstrap {
             ai.name = name;
             ai.applicationInfo = getApplicationInfo(pkg, 0);
             if (d != null) {
-                ai.enabled = d.enabled;
+                ai.enabled = d.enabled();
                 ai.exported = d.exported;
                 ai.permission = d.permission;
                 ai.targetActivity = d.target;
@@ -4354,6 +4366,20 @@ public final class HostBootstrap {
         }
         // Non-null ServiceInfo carrying the service's manifest <meta-data> (parsed into sServiceMeta).
         // StubPackageManager returned null here, which NPEs a caller that reads serviceInfo.metaData:
+        @Override public void setComponentEnabledSetting(
+                android.content.ComponentName component, int state, int flags) {
+            ComponentStates.set(component, state, pkg);
+        }
+        @Override public void setComponentEnabledSettings(java.util.List<
+                android.content.pm.PackageManager.ComponentEnabledSetting> settings) {
+            for (android.content.pm.PackageManager.ComponentEnabledSetting e : settings)
+                ComponentStates.set(e.getComponentName(), e.getEnabledState(), pkg);
+        }
+        @Override public int getComponentEnabledSetting(android.content.ComponentName component) {
+            return component == null || !pkg.equals(component.getPackageName())
+                    ? COMPONENT_ENABLED_STATE_DEFAULT
+                    : ComponentStates.get(component.getClassName());
+        }
         // Firebase's ComponentDiscovery reads getServiceInfo(ComponentDiscoveryService, GET_META_DATA)
         // .metaData to enumerate its ComponentRegistrars (firebase-messaging, installations, ...), and
         // a null service left FirebaseMessaging.getInstance() throwing "Firebase Messaging component is
@@ -4378,7 +4404,7 @@ public final class HostBootstrap {
             }
             if (d != null && d.service) {
                 si.permission = d.permission;
-                si.enabled = d.enabled;
+                si.enabled = d.enabled();
                 si.exported = d.exported;
             }
             return si;
@@ -4401,9 +4427,10 @@ public final class HostBootstrap {
             synchronized (sDeclared) {
                 for (java.util.Map.Entry<String, Declared> e : sDeclared.entrySet()) {
                     Declared d = e.getValue();
-                    if (d.service != service || (!d.enabled && !disabledToo)) continue;
+                    if (d.service != service) continue;
                     if (cn != null ? !e.getKey().equals(cn.getClassName())
                                    : !d.actions.contains(action)) continue;
+                    if (!disabledToo && !d.enabled()) continue;
                     out.add(resolveInfoFor(e.getKey(), d, flags));
                 }
             }
@@ -4414,7 +4441,7 @@ public final class HostBootstrap {
                     ? new android.content.pm.ServiceInfo() : new android.content.pm.ActivityInfo();
             ci.packageName = pkg;
             ci.name = name;
-            ci.enabled = d.enabled;
+            ci.enabled = d.enabled();
             ci.exported = d.exported;
             ci.applicationInfo = getApplicationInfo(pkg, 0);
             android.content.pm.ResolveInfo ri = new android.content.pm.ResolveInfo();
@@ -4937,7 +4964,7 @@ public final class HostBootstrap {
     // failing onCreate is logged and skipped so one bad provider doesn't sink app startup.
     private static Declared declare(android.content.res.XmlResourceParser xml, String ns,
             String name, boolean service) {
-        Declared d = new Declared(service, xml.getAttributeValue(ns, "permission"),
+        Declared d = new Declared(name, service, xml.getAttributeValue(ns, "permission"),
                 xml.getAttributeBooleanValue(ns, "enabled", true),
                 xml.getAttributeBooleanValue(ns, "exported", false),
                 xml.getAttributeValue(ns, "exported") != null);
@@ -5095,7 +5122,8 @@ public final class HostBootstrap {
                         if (name != null) {
                             if ("activity".equals(tag)) recordProcess(xml, NS, name, pkg);
                             final String said = xml.getAttributeValue(NS, "exported");
-                            curAct = new DeclaredActivity(xml.getAttributeValue(NS, "permission"),
+                            curAct = new DeclaredActivity(name,
+                                    xml.getAttributeValue(NS, "permission"),
                                     xml.getAttributeBooleanValue(NS, "enabled", true),
                                     "activity-alias".equals(tag) ? normalizeClass(
                                             xml.getAttributeValue(NS, "targetActivity"), pkg)
@@ -6258,12 +6286,16 @@ public final class HostBootstrap {
     // An <intent-filter> of one of the app's Activities. One that names data takes addresses,
     // from the app itself or from a browser.
     private static final class ActivityFilter {
+        final String name;      // the component: an alias's own
         final String activity;  // the class to start: an alias's target
+        final boolean enabled;  // as the manifest says
         final boolean exported;
         final boolean data;
         final android.content.IntentFilter filter;
-        ActivityFilter(String activity, boolean exported, boolean data,
-                android.content.IntentFilter filter) {
+        ActivityFilter(String name, String activity, boolean enabled, boolean exported,
+                boolean data, android.content.IntentFilter filter) {
+            this.name = name;
+            this.enabled = enabled;
             this.activity = activity;
             this.exported = exported;
             this.data = data;
@@ -6284,8 +6316,8 @@ public final class HostBootstrap {
             final android.content.res.Resources res = c.getResources();
             xml = openBaseManifest(res.getAssets(),
                     c.getApplicationInfo() != null ? c.getApplicationInfo().sourceDir : null);
-            String current = null;
-            boolean exported = false;
+            String name = null, current = null;
+            boolean enabled = true, exported = false;
             android.content.IntentFilter filter = null;
             boolean data = false;
             for (int ev = xml.getEventType();
@@ -6294,7 +6326,8 @@ public final class HostBootstrap {
                 if (ev == android.content.res.XmlResourceParser.END_TAG) {
                     if ("intent-filter".equals(tag)) {
                         if (filter != null && current != null) {
-                            out.add(new ActivityFilter(current, exported, data, filter));
+                            out.add(new ActivityFilter(name, current, enabled, exported, data,
+                                    filter));
                         }
                         filter = null;
                     } else if ("activity".equals(tag) || "activity-alias".equals(tag)) {
@@ -6304,10 +6337,10 @@ public final class HostBootstrap {
                 }
                 if (ev != android.content.res.XmlResourceParser.START_TAG) continue;
                 if ("activity".equals(tag) || "activity-alias".equals(tag)) {
-                    current = xml.getAttributeBooleanValue(NS, "enabled", true)
-                            ? normalizeClass(xml.getAttributeValue(NS, "activity".equals(tag)
-                                    ? "name" : "targetActivity"), p)
-                            : null;
+                    name = normalizeClass(xml.getAttributeValue(NS, "name"), p);
+                    current = "activity".equals(tag) ? name : normalizeClass(
+                            xml.getAttributeValue(NS, "targetActivity"), p);
+                    enabled = xml.getAttributeBooleanValue(NS, "enabled", true);
                     // An Activity with a filter is exported unless it says it is not: the
                     // rule before Android 12, from which a manifest has to say.
                     exported = xml.getAttributeBooleanValue(NS, "exported", true);
@@ -6320,11 +6353,11 @@ public final class HostBootstrap {
                 } else if (filter == null) {
                     continue;
                 } else if ("action".equals(tag)) {
-                    final String name = xml.getAttributeValue(NS, "name");
-                    if (name != null) filter.addAction(name);
+                    final String action = xml.getAttributeValue(NS, "name");
+                    if (action != null) filter.addAction(action);
                 } else if ("category".equals(tag)) {
-                    final String name = xml.getAttributeValue(NS, "name");
-                    if (name != null) filter.addCategory(name);
+                    final String category = xml.getAttributeValue(NS, "name");
+                    if (category != null) filter.addCategory(category);
                 } else if ("data".equals(tag)) {
                     final String scheme = manifestString(xml, res, NS, "scheme");
                     final String host = manifestString(xml, res, NS, "host");
@@ -6393,6 +6426,21 @@ public final class HostBootstrap {
     // MATCH_DEFAULT_ONLY.
     static android.content.ComponentName ownActivityFor(android.content.Intent intent,
             boolean fromBrowser, boolean needDefault) {
+        final ActivityFilter f = ownFilterFor(intent, fromBrowser, fromBrowser, needDefault);
+        return f == null ? null : new android.content.ComponentName(
+                sAppContext.getPackageName(), f.activity);
+    }
+
+    // The one another app's Intent goes to, which names this app's package and no Activity. An
+    // Activity that other apps may not start does not answer; one behind a permission does, and
+    // AppServices checks that.
+    static DeclaredActivity ownActivityForOthers(android.content.Intent intent) {
+        final ActivityFilter f = ownFilterFor(intent, false, true, true);
+        return f == null ? null : sActivities.get(f.name);
+    }
+
+    private static ActivityFilter ownFilterFor(android.content.Intent intent,
+            boolean fromBrowser, boolean exportedOnly, boolean needDefault) {
         final AppContext c = sAppContext;
         if (intent == null || c == null || intent.getComponent() != null) return null;
         final String pkg = c.getPackageName();
@@ -6421,13 +6469,15 @@ public final class HostBootstrap {
         if (fromBrowser) categories.add(android.content.Intent.CATEGORY_BROWSABLE);
         ActivityFilter best = null;
         for (ActivityFilter f : activityFilters()) {
-            if (fromBrowser && !f.exported) continue;
+            if (exportedOnly && !f.exported) continue;
             if (address && !f.data) continue;
             if (best != null && f.filter.getPriority() <= best.filter.getPriority()) continue;
-            if (f.filter.match(action, intent.getType(), scheme, d, categories, "acl") >= 0)
+            if (f.filter.match(action, intent.getType(), scheme, d, categories, "acl") >= 0
+                    && ComponentStates.enabled(f.name, f.enabled)) {
                 best = f;
+            }
         }
-        return best == null ? null : new android.content.ComponentName(pkg, best.activity);
+        return best;
     }
 
     static void startOwnActivity(final android.content.Intent intent) {
@@ -6973,6 +7023,12 @@ public final class HostBootstrap {
             }
             if (android.provider.Settings.ACTION_ADD_ACCOUNT.equals(intent.getAction())
                     && addAccount(intent, callerToken, requestCode)) return null;
+            // For another app, whichever of its Activities takes it.
+            if (sAppContext != null && AppServices.startActivityOf(sAppContext, intent)) {
+                if (requestCode >= 0) android.util.Log.w("acl", "startActivityForResult: "
+                        + intent.getPackage() + " is another app; its result is not returned");
+                return null;
+            }
             System.out.println("acl HostBootstrap: startActivity suppressed (no external-activity host): " + intent);
             return null;
         }

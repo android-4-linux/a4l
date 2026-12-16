@@ -21,6 +21,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -147,7 +148,47 @@ public class Owner {
         }
     }
 
-    public static class Guarded extends Open {}
+    /** Runs as the app starts: the first run turns Late on, and later ones find it so. */
+    public static class Guarded extends Open {
+        @Override public boolean onCreate() {
+            final Context c = getContext();
+            final PackageManager pm = c.getPackageManager();
+            final ComponentName late = new ComponentName(c, Late.class);
+            final boolean first = new java.io.File(c.getFilesDir(), "ran").mkdir();
+            final int want = first ? PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                    : PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+            final int state = pm.getComponentEnabledSetting(late);
+            if (state != want) Main.log("FAIL Late is " + state + ", not " + want);
+            final Intent intent = new Intent().setComponent(late);
+            if (first && pm.resolveActivity(intent, 0) != null) Main.log("FAIL Late is on");
+            pm.setComponentEnabledSetting(late, PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP);
+            if (pm.resolveActivity(intent, 0) == null) Main.log("FAIL Late is not on");
+            return true;
+        }
+    }
+
+    public static class Late extends Activity {
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            try {
+                ((PendingIntent) getIntent().getParcelableExtra("then")).send();
+            } catch (PendingIntent.CanceledException | RuntimeException e) {
+                Main.log("FAIL late: " + e);
+            }
+            finish();
+        }
+    }
+
+    public static class Never extends Activity {
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            Main.log("FAIL " + getIntent().getAction() + " was started");
+            finish();
+        }
+    }
+
+    public static class Hidden extends Never {}
 
     public static class Closed extends Open {}
 
