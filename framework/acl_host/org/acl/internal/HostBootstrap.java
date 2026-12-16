@@ -10298,6 +10298,40 @@ public final class HostBootstrap {
         }
     }
 
+    // The SurfaceView the plane goes to. A window may hold several: YouTube keeps its watch
+    // page's, with no size, ahead of the one its Shorts play in. The first one found was taken,
+    // whatever it was, so a Short had sound and no picture. Now the first on screen is. With
+    // none, the one that has the plane keeps it, or the first with a size gets it: an app may
+    // hide its view until the first frame is up.
+    private static android.view.SurfaceView planeSurfaceView(android.view.View decor) {
+        final android.view.SurfaceView[] sized = new android.view.SurfaceView[1];
+        final android.view.SurfaceView shown =
+                firstShownSurfaceView(decor, new android.graphics.Rect(), sized);
+        if (shown != null) return shown;
+        final android.view.SurfaceView held = sVideoSv != null ? sVideoSv.get() : null;
+        return held != null && held.getRootView() == decor && held.getWidth() > 0
+                && held.getHeight() > 0 ? held : sized[0];
+    }
+
+    private static android.view.SurfaceView firstShownSurfaceView(android.view.View v,
+            android.graphics.Rect seen, android.view.SurfaceView[] sized) {
+        if (v instanceof android.view.SurfaceView) {
+            if (v.getWidth() <= 0 || v.getHeight() <= 0) return null;
+            if (sized[0] == null) sized[0] = (android.view.SurfaceView) v;
+            return v.isShown() && v.getGlobalVisibleRect(seen)
+                    ? (android.view.SurfaceView) v : null;
+        }
+        if (v instanceof android.view.ViewGroup) {
+            final android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0, n = g.getChildCount(); i < n; i++) {
+                final android.view.SurfaceView sv =
+                        firstShownSurfaceView(g.getChildAt(i), seen, sized);
+                if (sv != null) return sv;
+            }
+        }
+        return null;
+    }
+
     // Back a video SurfaceView (media3 PlayerView's content SurfaceView) with a REAL,
     // MediaCodec-decodable Surface in the Skia/Compose present path, and fire surfaceCreated so the
     // app calls player.setVideoSurface(it). Without this, ExoPlayer keeps rendering to a 64x64
@@ -10308,7 +10342,7 @@ public final class HostBootstrap {
     // lazily via AndroidView after navigation); injects once, then just refreshes the plane bounds.
     // Returns whether the window has a SurfaceView that the plane now backs.
     public static boolean maybeInjectVideoSurface(android.view.View decor) {
-        final android.view.SurfaceView sv = findSurfaceView(decor);
+        final android.view.SurfaceView sv = planeSurfaceView(decor);
         if (sv == null) return false;
         injectVideoSurface(sv);
         return (sVideoSv != null && sVideoSv.get() == sv)
@@ -10356,6 +10390,7 @@ public final class HostBootstrap {
                 }
                 android.util.Log.i("acl.mc", "video view chain:" + chain);
             }
+            releaseVideoSurface();  // another view's, which is not the one shown now
             final long handle = PresentDriver.makeVideoSurface(w, h);
             if (handle == 0L) return;
             Class<?> c = android.view.SurfaceView.class;

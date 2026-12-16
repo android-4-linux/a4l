@@ -71,10 +71,29 @@ public class Main extends Activity {
                 lp.topMargin = TOP;
                 sv.getHolder().addCallback(new Callback(sv));
                 root.addView(sv, 0, lp);
+                if (addLate()) addOthers(root);
             }
         };
         if (addLate()) new Handler(getMainLooper()).postDelayed(add, 500);
         else add.run();
+    }
+
+    // Two more SurfaceViews, ahead of the one that plays: one with no size and one that is not
+    // shown, as an app keeps for a player it is not using. Neither is to get a surface.
+    private void addOthers(FrameLayout root) {
+        for (int size : new int[] {0, 200}) {
+            SurfaceView other = new SurfaceView(this);
+            if (size != 0) other.setVisibility(android.view.View.INVISIBLE);
+            other.getHolder().addCallback(new SurfaceHolder.Callback() {
+                public void surfaceCreated(SurfaceHolder h) {
+                    Log.i(TAG, "VIDEO: FAILED a view not shown got the surface");
+                    System.exit(3);
+                }
+                public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {}
+                public void surfaceDestroyed(SurfaceHolder h) {}
+            });
+            root.addView(other, 0, new FrameLayout.LayoutParams(size, size));
+        }
     }
 
     /** Whether the SurfaceView joins the window after launch. */
