@@ -116,7 +116,8 @@ public final class BinderLink {
     private static final long DRAIN_MS = 2000;
 
     // ACL_BINDER_TRACE=1: each call a link brings in is logged, by the interface it is for
-    // and its code, to see what an app's processes ask of each other.
+    // and its code, to see what an app's processes ask of each other, and so is what it threw:
+    // the caller gets the exception without the stack it came from.
     static final boolean TRACE = "1".equals(System.getenv("ACL_BINDER_TRACE"));
 
     private void trace(IBinder target, int code, boolean oneway) {
@@ -1185,6 +1186,7 @@ public final class BinderLink {
                     if (oneway) {
                         android.util.Log.w(TAG, "oneway call " + in.code + " threw", e);
                     } else {
+                        if (TRACE) android.util.Log.w(TAG, "call " + in.code + " threw", e);
                         reply.setDataSize(0);
                         reply.setDataPosition(0);
                         try {

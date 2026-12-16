@@ -7,7 +7,8 @@
 # RTLD_GLOBAL alone, the library's jpeg_* calls went to the host's, which Skia's decoder was
 # not built for: the first scaled decode (inSampleSize 2, as Glide decodes Pandora's station
 # art) crashed in jpeg_calc_output_dimensions. The fixture encodes a JPEG and decodes it at
-# full size and at 1/2 and 1/4.
+# full size and at 1/2 and 1/4. It then decodes parts of it with BitmapRegionDecoder: from an
+# array, a stream and a file, at half size, and past the image's edge.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, Weston with its kiosk shell,
 # and a render node. Exits 77 (skip) where any of these is missing.
@@ -24,7 +25,9 @@ import time
 from run_gl_surfaceview_test import first, start_weston
 from run_video_plane_test import skip
 
-STEPS = ("encode", "decode at 1/1", "decode at 1/2", "decode at 1/4")
+STEPS = ("encode", "decode at 1/1", "decode at 1/2", "decode at 1/4", "region from bytes",
+         "region at 1/2", "region past the edge", "region from stream", "region from file",
+         "region of no image")
 
 
 def main() -> int:
@@ -111,7 +114,7 @@ def main() -> int:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed)
                              + f"\nThe fixture's log:\n{own}\n{out[-6000:]}\n")
             return 1
-        sys.stdout.write("OK: a JPEG encoded, and decoded at full size, 1/2 and 1/4\n")
+        sys.stdout.write("OK: a JPEG encoded, and decoded at full size, 1/2 and 1/4, and in parts\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

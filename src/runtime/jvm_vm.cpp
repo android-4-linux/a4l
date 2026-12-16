@@ -4216,26 +4216,30 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
                    : s->frames >= static_cast<std::uint64_t>(p);
   };
   run_test_taps(s, reached, elapsed_ms, test_ms);
-  // DIAG: env-gated synthetic drag (ACL_TEST_DRAG="x1,y1,x2,y2[,frame]") — Down
-  // at (x1,y1) once the loop reaches frame N, interpolated Moves to (x2,y2)
-  // over the next frames, then Up. Touch-drawing apps (S.N.A.K.E's
-  // fading-stroke canvas) only produce content from a drag gesture, not a tap.
+  // DIAG: env-gated synthetic drag
+  // (ACL_TEST_DRAG="x1,y1,x2,y2[,frame[,steps]]") — Down at (x1,y1) once the
+  // loop reaches frame N, interpolated Moves to (x2,y2) over the next `steps`
+  // frames (12), then Up. Touch-drawing apps (S.N.A.K.E's fading-stroke canvas)
+  // only produce content from a drag gesture, not a tap.
   static float drg[4] = {-1.f, 0.f, 0.f, 0.f};
   static long drag_frame = 120;
   static int drag_step = -1;  // -1 = not started; 0..kSteps = in progress
   static bool drag_parsed = false;
-  constexpr int kDragSteps = 12;
+  static int drag_steps = 12;
   if (!drag_parsed) {
     drag_parsed = true;
     if (const char* d = std::getenv("ACL_TEST_DRAG")) {
       float a = 0, b = 0, c = 0, e = 0;
       long fr = 120;
-      if (std::sscanf(d, "%f,%f,%f,%f,%ld", &a, &b, &c, &e, &fr) >= 4) {
+      int steps = drag_steps;
+      if (std::sscanf(d, "%f,%f,%f,%f,%ld,%d", &a, &b, &c, &e, &fr, &steps) >=
+          4) {
         drg[0] = a;
         drg[1] = b;
         drg[2] = c;
         drg[3] = e;
         drag_frame = fr;
+        drag_steps = std::max(1, steps);
       }
     }
   }
@@ -4245,15 +4249,15 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
           s, wm::PointerInput{wm::PointerInput::Action::Down, drg[0], drg[1]});
       log::i(kTag, "input: synthetic DRAG down at ({},{})", drg[0], drg[1]);
       drag_step = 0;
-    } else if (drag_step >= 0 && drag_step < kDragSteps) {
+    } else if (drag_step >= 0 && drag_step < drag_steps) {
       ++drag_step;
       const float t =
-          static_cast<float>(drag_step) / static_cast<float>(kDragSteps);
+          static_cast<float>(drag_step) / static_cast<float>(drag_steps);
       const float x = drg[0] + (drg[2] - drg[0]) * t;
       const float y = drg[1] + (drg[3] - drg[1]) * t;
       present_deliver_input(
           s, wm::PointerInput{wm::PointerInput::Action::Move, x, y});
-      if (drag_step == kDragSteps) {
+      if (drag_step == drag_steps) {
         present_deliver_input(
             s, wm::PointerInput{wm::PointerInput::Action::Up, drg[2], drg[3]});
         log::i(kTag, "input: synthetic DRAG up at ({},{})", drg[2], drg[3]);

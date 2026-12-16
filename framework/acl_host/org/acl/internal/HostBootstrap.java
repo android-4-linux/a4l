@@ -3951,7 +3951,8 @@ public final class HostBootstrap {
 
         // Other apps, as the broker knows them (BinderLink.findPackage): a package is
         // installed once it has registered with the broker. Found ones are kept for the run;
-        // one not found is asked for again, since it may register later.
+        // one not found is asked for again, since it may register later. A found one's APK
+        // stays open for the run: its ApplicationInfo.sourceDir is that file.
         static final class Other {
             final BinderLink.Package p;
             final android.content.pm.SigningDetails signing;  // null: none could be read
@@ -3979,14 +3980,18 @@ public final class HostBootstrap {
             }
             final android.content.pm.SigningDetails d;
             try {
-                d = readSigning("/proc/self/fd/" + found.apkFd, p);
-            } finally {
+                d = readSigning(apkPathOf(found), p);
+            } catch (Throwable t) {
                 found.closeApk();
+                throw t;
             }
             final Other other = new Other(found, d);
             synchronized (sOthers) {
                 final Other raced = sOthers.putIfAbsent(p, other);
-                if (raced != null) return raced;
+                if (raced != null) {
+                    found.closeApk();
+                    return raced;
+                }
             }
             android.util.Log.i("acl", "package " + p + ": installed, uid " + found.uid
                     + ", version " + found.versionCode + ", "
@@ -3994,6 +3999,10 @@ public final class HostBootstrap {
                             + (d.getPastSigningCertificates() != null ? ", rotated" : "")
                             : "no signers"));
             return other;
+        }
+        // Where this process can read the APK: the name holds in no other.
+        private static String apkPathOf(BinderLink.Package other) {
+            return other.apkFd < 0 ? null : "/proc/self/fd/" + other.apkFd;
         }
         private static android.content.pm.ApplicationInfo otherApplicationInfo(String p,
                 Other o) {
@@ -4014,6 +4023,9 @@ public final class HostBootstrap {
                         | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
             ai.minSdkVersion = other.minSdk;
             ai.targetSdkVersion = other.targetSdk;
+            // Play services checks an app's signature itself, in this file, before it answers
+            // the app's calls: with no path it threw, and YouTube asked again for ever.
+            ai.sourceDir = ai.publicSourceDir = apkPathOf(other);
             return ai;
         }
         private static android.content.pm.PackageInfo otherPackageInfo(String p, Other o,

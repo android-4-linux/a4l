@@ -16,7 +16,9 @@
 #   - a red view whose layer's paint has the blend mode ADD: red plus blue;
 #   - a red view whose layer's paint has a color filter: the filter's green;
 #   - a RenderNode that is a layer and does not clip, with yellow drawn wider than itself
-#     and its right half erased: blue outside the node on both sides, yellow, then blue.
+#     and its right half erased: blue outside the node on both sides, yellow, then blue;
+#   - a view with no layer that draws nothing at first and green later: green. a4l took its
+#     empty display list for none, and what it drew later never showed.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, Weston with its kiosk shell and
 # weston-screenshooter, and a render node. Exits 77 (skip) where any of these is missing.
@@ -51,6 +53,7 @@ WANT = {
     "right of the node": ((740, ROW), BLUE),
     "view with a layer paint that adds": ((140, SECOND_ROW), SUM),
     "view with a layer paint that has a color filter": ((380, SECOND_ROW), GREEN),
+    "view that drew nothing at first": ((620, SECOND_ROW), GREEN),
 }
 
 
