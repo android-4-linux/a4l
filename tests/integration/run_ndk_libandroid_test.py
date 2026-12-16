@@ -17,6 +17,10 @@
 # list, each sensor's name, vendor, type and resolution, and a queue's events. a4l has no sensors
 # on this path, and libunity.so did not load for want of getSensorList and the rest.
 #
+# And the performance hint calls a renderer makes on the API level alone (--perfhint): Google Maps
+# crashed on the first of them, as a4l had none. --window: the function pointers in the window
+# itself, which the same renderer calls.
+#
 # Needs a staged bionic runtime + the repro .so ($AOSP). SKIPs (exit 77) when absent.
 #
 # Usage: run_ndk_libandroid_test.py <acl-ndk-probe> <source_root>
@@ -70,7 +74,7 @@ def main() -> int:
             "ACL_BIONIC_STUB": os.path.join(stage, "stub"),
         })
         runs = {}
-        for mode in ("--looper", "--sensor", "--config"):
+        for mode in ("--looper", "--sensor", "--perfhint", "--window", "--config"):
             # --config: the host locale, as glibc reads it, is what AConfiguration carries.
             menv = dict(env, LANG="de_AT.UTF-8") if mode == "--config" else env
             if mode == "--config":
@@ -102,7 +106,9 @@ def main() -> int:
             return 1
     sys.stdout.write("OK: acl's libandroid.so ALooper drives a real epoll round trip "
                      "(prepare/addFd/wake/pollOnce) from a bionic .so, and its NDK sensor calls "
-                     "(the list, each sensor, a queue's events) answer as having no sensors, and its "
+                     "(the list, each sensor, a queue's events) answer as having no sensors, its "
+                     "performance hint calls answer as having no manager, the GL "
+                     "window's own calls answer, and its "
                      "AConfiguration carries the host locale (LANG=de_AT.UTF-8 is de-AT) and works out "
                      "the screen in dp, its size class and orientation from the display\n")
     return 0
