@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l test fixture; Android SDK docs (AccountManager, Settings). No
+// GPL-3.0 sources.
+//
+// An app that uses another's accounts. Which part it plays is in ACCTS_PART, and what it finds
+// is logged: "ACCTS: <part> ok", or "ACCTS: FAIL <what>".
+package com.acl.accts;
+
+import android.accounts.Account;
+import android.accounts.AccountManager;
+import android.accounts.AuthenticatorDescription;
+import android.accounts.AuthenticatorException;
+import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.util.Log;
+
+import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+public class Main extends Activity {
+    static final String TYPE = Owner.TYPE, OWNER = "com.acl.accts.owner",
+            FRIEND = "com.acl.accts.friend", STRANGER = "com.acl.accts.stranger";
+    static volatile boolean sPrivate;
+    final LinkedBlockingQueue<Integer> results = new LinkedBlockingQueue<>();
+    AccountManager am;
+
+    static void log(String s) {
+        Log.i("acl", "ACCTS: " + s);
+    }
+
+    public static class Private extends Activity {
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            sPrivate = true;
+            finish();
+        }
+    }
+
+    public static class Answer extends Activity {
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            setResult(RESULT_FIRST_USER);
+            finish();
+        }
+    }
+
+    static void check(boolean ok, String what) {
+        if (!ok) throw new AssertionError(what);
+    }
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        setContentView(new android.view.View(this));
+        am = AccountManager.get(this);
+        final String part = System.getenv("ACCTS_PART");
+        if (part == null) return;
+        new Thread(() -> {
+            try {
+                switch (part) {
+                    case "add": add(); break;
+                    case "hidden": hidden(); break;
+                    case "show": show(); break;
+                    case "shown": shown(); break;
+                    case "remove": remove(); break;
+                    default: throw new AssertionError("no part " + part);
+                }
+                log(part + " ok");
+            } catch (Throwable t) {
+                log("FAIL " + part + ": " + Log.getStackTraceString(t).replace('\n', ' '));
+            }
+            System.exit(0);
+        }).start();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        results.add(result);
+    }
+
+    String names() {
+        return names(am.getAccountsByType(TYPE));
+    }
+
+    static String names(Account[] accounts) {
+        final StringBuilder s = new StringBuilder();
+        for (Account a : accounts) s.append(a.name).append(' ');
+        return s.toString().trim();
+    }
+
+    // Signed as the owner is. Adds one account with AccountManager, and one through Settings'
+    // screen.
+    void add() throws Exception {
+        check(getPackageManager().checkSignatures(FRIEND, OWNER)
+                == PackageManager.SIGNATURE_MATCH, "not signed alike");
+        String of = null;
+        for (AuthenticatorDescription d : am.getAuthenticatorTypes())
+            if (TYPE.equals(d.type)) of = d.packageName;
+        check(OWNER.equals(of), "authenticator of " + of);
+        check(names().isEmpty(), "before: " + names());
+        final CountDownLatch told = new CountDownLatch(1);
+        am.addOnAccountsUpdatedListener(all -> {
+            if (names(all).contains("user1")) told.countDown();
+        }, new android.os.Handler(getMainLooper()), false);
+        final Bundle r = am.addAccount(TYPE, null, null, null, this, null, null)
+                .getResult(40, TimeUnit.SECONDS);
+        check("user1".equals(r.getString(AccountManager.KEY_ACCOUNT_NAME)), "added " + r);
+        check(told.await(10, TimeUnit.SECONDS), "the listener was not told");
+        startActivityForResult(new Intent(Settings.ACTION_ADD_ACCOUNT)
+                .putExtra(Settings.EXTRA_ACCOUNT_TYPES, new String[] {"com.acl.none", TYPE}), 5);
+        final Integer result = results.poll(40, TimeUnit.SECONDS);
+        check(result != null && result == RESULT_OK, "Settings' result " + result);
+        check(names().equals("user1 user2"), "after: " + names());
+        check(am.getAccounts().length == 2, "all: " + names(am.getAccounts()));
+        final Account a = new Account("user1", TYPE);
+        check("secret".equals(am.getPassword(a)), "password " + am.getPassword(a));
+        check(FRIEND.equals(am.getUserData(a, "from")), "from " + am.getUserData(a, "from"));
+        check(FRIEND.equals(am.getUserData(a, "uid of")), "uid " + am.getUserData(a, "uid of"));
+        final String token = am.blockingGetAuthToken(a, "api", true);
+        check(("api of user1 for " + FRIEND).equals(token), "token " + token);
+        check(token.equals(am.peekAuthToken(a, "api")), "kept " + am.peekAuthToken(a, "api"));
+        am.invalidateAuthToken(TYPE, token);
+        check(am.peekAuthToken(a, "api") == null, "token kept");
+        check(am.hasFeatures(a, new String[] {"user1"}, null, null).getResult(), "no feature");
+        final Account[] two = am.getAccountsByTypeAndFeatures(TYPE, new String[] {"user2"}, null,
+                null).getResult();
+        check("user2".equals(names(two)), "with the feature: " + names(two));
+        providers(FRIEND, "user1 user2");
+        // A PendingIntent for an Activity, sent for its result.
+        startIntentSenderForResult(PendingIntent.getActivity(this, 0, new Intent(this,
+                Answer.class), PendingIntent.FLAG_IMMUTABLE).getIntentSender(), 6, null, 0, 0, 0);
+        final Integer answer = results.poll(20, TimeUnit.SECONDS);
+        check(answer != null && answer == RESULT_FIRST_USER, "the PendingIntent's " + answer);
+        // An authenticator that answers with a screen of this app's own.
+        final Bundle astray = new Bundle();
+        astray.putBoolean("astray", true);
+        try {
+            final Bundle got = am.addAccount(TYPE, null, null, astray, this, null, null)
+                    .getResult(20, TimeUnit.SECONDS);
+            throw new AssertionError("a screen of this app's: " + got);
+        } catch (AuthenticatorException e) {
+            Thread.sleep(500);
+            check(!sPrivate, "this app's private screen was started");
+        }
+    }
+
+    // Not signed as the owner is, and shown nothing.
+    void hidden() throws Exception {
+        check(getPackageManager().checkSignatures(STRANGER, OWNER)
+                == PackageManager.SIGNATURE_NO_MATCH, "signed alike");
+        check(getPackageManager().checkSignatures(STRANGER, "com.acl.none")
+                == PackageManager.SIGNATURE_UNKNOWN_PACKAGE, "a package that is not there");
+        Thread.sleep(3000);  // past what is answered while the owner starts
+        check(names().isEmpty(), "sees " + names());
+        refused();
+        providers(STRANGER, "user1 user2");
+        final Account a = new Account("user1", TYPE);
+        check(am.getAccountVisibility(a, FRIEND) == AccountManager.VISIBILITY_USER_MANAGED_NOT_VISIBLE,
+                "told of another app: " + am.getAccountVisibility(a, FRIEND));
+        try {
+            am.hasFeatures(a, new String[] {"user1"}, null, null).getResult();
+            throw new AssertionError("an account it does not see was asked about");
+        } catch (AuthenticatorException | SecurityException
+                | android.accounts.OperationCanceledException e) {
+            // As it should be.
+        }
+    }
+
+    // The owner's ContentProviders: the one that is open answers, and knows who calls; the one
+    // with a permission this app does not ask for, and the one not exported, do not.
+    void providers(String self, String names) {
+        final android.content.ContentResolver cr = getContentResolver();
+        final Bundle b = cr.call("com.acl.accts.open", "who", null, null);
+        check(b != null, "the open provider did not answer");
+        b.setClassLoader(getClassLoader());
+        check(self.equals(b.getString("from")) && self.equals(b.getString("package")),
+                "called by " + b.getString("from") + ", " + b.getString("package"));
+        final android.os.Parcelable[] got = b.getParcelableArray("accounts");
+        final Account[] accounts = Arrays.copyOf(got, got.length, Account[].class);
+        check(names.equals(names(accounts)), "the provider's " + names(accounts));
+        try (android.database.Cursor c = cr.query(
+                android.net.Uri.parse("content://com.acl.accts.open/row"), null, null, null)) {
+            check(c != null && c.moveToFirst() && "/row".equals(c.getString(0)), "no row");
+        }
+        for (String not : new String[] {"guarded", "closed"}) {
+            Bundle no = null;
+            try {
+                no = cr.call("com.acl.accts." + not, "who", null, null);
+            } catch (SecurityException | IllegalArgumentException e) {
+                // As it should be.
+            }
+            check(no == null || no.getString("from") == null, "the " + not + " provider answered");
+        }
+    }
+
+    void refused() throws Exception {
+        final Account a = new Account("user1", TYPE);
+        final Runnable[] no = {
+            () -> am.getPassword(a),
+            () -> am.getUserData(a, "from"),
+            () -> am.setPassword(a, "mine"),
+            () -> am.peekAuthToken(a, "api"),
+            () -> am.setAccountVisibility(a, STRANGER, AccountManager.VISIBILITY_VISIBLE),
+            () -> am.removeAccountExplicitly(a),
+            () -> am.addAccountExplicitly(new Account("mine", TYPE), "", null),
+        };
+        for (int i = 0; i < no.length; i++) {
+            try {
+                no[i].run();
+            } catch (SecurityException e) {
+                continue;
+            }
+            throw new AssertionError("call " + i + " was not refused");
+        }
+        String token = null;
+        try {
+            token = am.blockingGetAuthToken(a, "api", false);
+        } catch (Exception e) {
+            // As it should be.
+        }
+        check(token == null, "got a token");
+    }
+
+    // The owner has ended by now, and is started again for this.
+    void show() throws Exception {
+        check(names().equals("user1 user2"), "at the start: " + names());
+        final Account a = new Account("user1", TYPE);
+        check(am.setAccountVisibility(a, STRANGER, AccountManager.VISIBILITY_VISIBLE), "not set");
+        check(am.getAccountVisibility(a, STRANGER) == AccountManager.VISIBILITY_VISIBLE,
+                "set to " + am.getAccountVisibility(a, STRANGER));
+    }
+
+    // Shown one of the two accounts, and nothing that is in it.
+    void shown() throws Exception {
+        for (int i = 0; i < 100 && names().isEmpty(); i++) Thread.sleep(200);
+        check(names().equals("user1"), "sees " + names());
+        refused();
+        check(am.hasFeatures(new Account("user1", TYPE), new String[] {"user1"}, null, null)
+                .getResult(), "no feature");
+    }
+
+    void remove() throws Exception {
+        final Bundle r = am.removeAccount(new Account("user1", TYPE), this, null, null)
+                .getResult(40, TimeUnit.SECONDS);
+        check(r.getBoolean(AccountManager.KEY_BOOLEAN_RESULT), "removed " + r);
+        check(names().equals("user2"), "after: " + names());
+    }
+}

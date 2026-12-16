@@ -2121,7 +2121,8 @@ public final class HostBootstrap {
                     Object svc = java.lang.reflect.Proxy.newProxyInstance(ium.getClassLoader(),
                             new Class<?>[]{ium}, (p, m, a) -> {
                                 String mn = m.getName();
-                                if (mn.endsWith("Restrictions") && m.getReturnType() == android.os.Bundle.class)
+                                // getUserRestrictions, getApplicationRestrictionsForUser, ...
+                                if (mn.contains("Restrictions") && m.getReturnType() == android.os.Bundle.class)
                                     return new android.os.Bundle();
                                 // The host user is past first-unlock and running. Default here is false,
                                 // which reads as Direct Boot Mode: FirebaseApp then POSTPONES init
@@ -3094,6 +3095,35 @@ public final class HostBootstrap {
                     + " cannot be reached");
             return null;
         }
+        return providerOver(link, authority, where);
+    }
+
+    // Authorities no running app had when last asked for, and when that was: an app that
+    // looks one up over and over asks the broker once a second at most.
+    private static final java.util.Map<String, Long> sNoProviderAt =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * The provider of {@code authority} in another app, or null: no running app has it for
+     * others, or it does not let this one use it.
+     */
+    static android.content.IContentProvider otherAppsProvider(String authority) {
+        final android.content.IContentProvider had = sRemoteProviders.get(authority);
+        if (had != null && had.asBinder().isBinderAlive()) return had;
+        final long now = android.os.SystemClock.uptimeMillis();
+        final Long at = sNoProviderAt.get(authority);
+        if (at != null && now - at < 1000) return null;
+        final BinderLink link = BinderLink.providerLink(authority);
+        final android.content.IContentProvider p = link == null ? null
+                : providerOver(link, authority, "uid " + link.peerUid());
+        if (p == null) sNoProviderAt.put(authority, now);
+        else sNoProviderAt.remove(authority);
+        return p;
+    }
+
+    // The provider's transport, asked for over the link to the process that has it.
+    private static android.content.IContentProvider providerOver(BinderLink link,
+            String authority, String where) {
         final android.os.Parcel d = android.os.Parcel.obtain();
         final android.os.Parcel r = android.os.Parcel.obtain();
         try {
@@ -3102,7 +3132,7 @@ public final class HostBootstrap {
             final android.os.IBinder b = r.readStrongBinder();
             if (b == null) {
                 android.util.Log.w("acl", "provider " + authority + ": " + where
-                        + " has none");
+                        + " gave none");
                 return null;
             }
             final android.content.IContentProvider p =
@@ -3186,16 +3216,20 @@ public final class HostBootstrap {
     }
 
     /**
-     * ROOT_GET_PROVIDER: a provider of this process, for another process of the app. Its
-     * transport, or null: for another app's uid, which does not reach providers this way, or
-     * for an authority this process does not have.
+     * ROOT_GET_PROVIDER: a provider of this process, for another process of the app or for
+     * another app. Its transport, or null: for an authority this process does not have, or
+     * one that other app may not use. It may use one that is exported and whose permissions
+     * it asks for. Android also gives it one it has a single one of the two permissions for,
+     * and the transport then refuses the other half; checkPermission here grants everything
+     * (ADR-3), so both are asked for.
      */
     static void serveProvider(BinderLink link, android.os.Parcel data,
             android.os.Parcel reply) {
         final String authority = data.readString();
         android.content.ContentProvider cp = null;
-        if (link.peerUid() == android.os.Process.myUid() && authority != null
-                && AppServices.awaitApplication()) {
+        if (authority != null && AppServices.awaitApplication()
+                && (link.peerUid() == android.os.Process.myUid()
+                        || providerOpenTo(link, authority))) {
             // Installed before the Application was made, which awaitApplication waited for.
             cp = sProviderByAuthority.get(authority);
         }
@@ -3208,6 +3242,23 @@ public final class HostBootstrap {
             }
         }
         reply.writeStrongBinder(b);
+    }
+
+    // Whether the other app on the link may use the provider of the authority.
+    private static boolean providerOpenTo(BinderLink link, String authority) {
+        final android.content.pm.ProviderInfo info = sProviderInfo.get(authority);
+        if (info == null || !info.exported) {
+            android.util.Log.w("acl", "provider " + authority + ": not exported; uid "
+                    + link.peerUid() + " may not use it");
+            return false;
+        }
+        for (String perm : new String[] {info.readPermission, info.writePermission}) {
+            if (perm == null || AppServices.requests(link, perm)) continue;
+            android.util.Log.w("acl", "provider " + authority + ": uid " + link.peerUid()
+                    + " does not ask for " + perm + "; it may not use it");
+            return false;
+        }
+        return true;
     }
 
     // full activity class -> full parentActivityName, parsed once from AndroidManifest.xml. Backs
@@ -4009,6 +4060,36 @@ public final class HostBootstrap {
             return pi;
         }
 
+        // Whether two packages are signed alike, as PackageManagerService tells it: the same
+        // signers, or one's key a past key of the other's. The stub said that any two are.
+        @Override public int checkSignatures(String p1, String p2) {
+            final android.content.pm.SigningDetails[] d =
+                    new android.content.pm.SigningDetails[2];
+            for (int i = 0; i < 2; i++) {
+                final String p = i == 0 ? p1 : p2;
+                final Other other = pkg.equals(p) ? null : otherPackage(p);
+                if (!pkg.equals(p) && other == null)
+                    return android.content.pm.PackageManager.SIGNATURE_UNKNOWN_PACKAGE;
+                d[i] = other != null ? other.signing : signing();
+            }
+            if (pkg.equals(p1) && pkg.equals(p2))
+                return android.content.pm.PackageManager.SIGNATURE_MATCH;
+            if (d[0] == null || d[1] == null)
+                return d[0] == d[1] ? android.content.pm.PackageManager.SIGNATURE_NEITHER_SIGNED
+                        : d[0] == null ? android.content.pm.PackageManager.SIGNATURE_FIRST_NOT_SIGNED
+                        : android.content.pm.PackageManager.SIGNATURE_SECOND_NOT_SIGNED;
+            return d[0].signaturesMatchExactly(d[1]) || d[0].hasAncestor(d[1])
+                    || d[1].hasAncestor(d[0])
+                    ? android.content.pm.PackageManager.SIGNATURE_MATCH
+                    : android.content.pm.PackageManager.SIGNATURE_NO_MATCH;
+        }
+        @Override public int checkSignatures(int uid1, int uid2) {
+            final String[] p1 = getPackagesForUid(uid1), p2 = getPackagesForUid(uid2);
+            return p1 == null || p2 == null || p1.length == 0 || p2.length == 0
+                    ? android.content.pm.PackageManager.SIGNATURE_UNKNOWN_PACKAGE
+                    : checkSignatures(p1[0], p2[0]);
+        }
+
         // Whether the app is signed with this certificate, given whole or as its SHA-256.
         // Only the app's own package has certificates here; no other package is installed.
         @Override public boolean hasSigningCertificate(String packageName, byte[] certificate,
@@ -4485,6 +4566,10 @@ public final class HostBootstrap {
                 if (remote != null) return remote;
             }
             if ("settings".equals(authority)) return settingsProvider();
+            if (authority != null && where == null) {
+                final android.content.IContentProvider other = otherAppsProvider(authority);
+                if (other != null) return other;
+            }
             if (authority != null && sStubbed.add(authority))
                 android.util.Log.i("acl", "provider " + authority
                         + ": none here; answered by the empty stub");
@@ -4807,6 +4892,7 @@ public final class HostBootstrap {
             }
         } catch (Throwable ignored) {}
         AppServices.applicationCreated();
+        AppAccounts.applicationCreated();
         ManifestReceivers.bootCompletedOnce();
         return app;  // never null → Activity.getApplication() works even if app init failed
     }
@@ -5082,7 +5168,9 @@ public final class HostBootstrap {
                 // android:authorities is a ';'-separated list; register each so the resolver routes.
                 if (auth != null) {
                     for (String a : auth.split(";")) {
-                        if (!a.isEmpty()) sProviderByAuthority.put(a, cp);
+                        if (a.isEmpty()) continue;
+                        sProviderByAuthority.put(a, cp);
+                        if (infos.get(p).exported) BinderLink.publishProvider(a);
                     }
                 }
                 System.out.println("acl HostBootstrap: ContentProvider installed: " + cls
@@ -5299,14 +5387,15 @@ public final class HostBootstrap {
 
     /**
      * An Activity another process of the app, or another app, started here
-     * (AppServices.serveStartActivity),
+     * (AppServices.serveStartActivity), {@code from} its package, or null when not known,
      * on the main thread. A run in the background has no window: it opens one, which shows
      * the task's top from then on.
      */
-    static void startRoutedActivity(android.content.Intent intent, boolean forOtherApp) {
+    static void startRoutedActivity(android.content.Intent intent, boolean forOtherApp,
+            String from) {
         // Before the launch: an Activity that only starts another finishes during it.
         sForOtherApp = forOtherApp || (sForOtherApp && PresentDriver.presenting());
-        if (!launchInternalActivity(intent)) {
+        if (!launchInternalActivity(intent, from)) {
             android.util.Log.w("acl", "startRoutedActivity: " + intent + " was not launched");
             return;
         }
@@ -6344,6 +6433,14 @@ public final class HostBootstrap {
     // OWN-package component: instantiate -> attach -> onCreate/onStart/onResume -> attach the decor
     // and swap it into the present window. Returns true if it launched and presented.
     static boolean launchInternalActivity(android.content.Intent intent) {
+        return launchInternalActivity(intent,
+                sAppContext == null ? null : sAppContext.getPackageName());
+    }
+
+    // from: the package that started it, which Activity.getReferrer reads. An Activity that a
+    // PendingIntent starts is started by the app that made it. Play services' sign-in screen
+    // drops what it was given, where to answer included, when this is not a Google app.
+    private static boolean launchInternalActivity(android.content.Intent intent, String from) {
         android.content.ComponentName cmp = intent != null ? intent.getComponent() : null;
         if (cmp == null || sAppContext == null) return false;
         // An Activity the manifest puts in another process, with the processes apart: it is
@@ -6447,6 +6544,7 @@ public final class HostBootstrap {
                     a instanceof BrowserActivity || a instanceof FilesActivity
                             ? hostApplication() : sApplication);  // pushes record
             try { setField(android.app.Activity.class, a, "mIntent", intent); } catch (Throwable ignored) {}
+            setField(android.app.Activity.class, a, "mReferrer", from);
             final ActivityRecord rec = sTask.peek();
             final boolean own = rec != null && rec.activity == a;
             if (own) rec.created = false;
@@ -6841,8 +6939,44 @@ public final class HostBootstrap {
                         + "every app is exempt");
                 return null;
             }
+            if (android.provider.Settings.ACTION_ADD_ACCOUNT.equals(intent.getAction())
+                    && addAccount(intent, callerToken, requestCode)) return null;
             System.out.println("acl HostBootstrap: startActivity suppressed (no external-activity host): " + intent);
             return null;
+        }
+
+        // Settings' "Add account" screen, asked for with the account types it may offer: there is
+        // no choice to show where one of them is known, and its authenticator is run. The screen
+        // that asked has its result when that is done.
+        private boolean addAccount(android.content.Intent intent,
+                android.os.IBinder callerToken, int requestCode) {
+            final ActivityRecord caller = callerToken != null ? sByToken.get(callerToken) : null;
+            final String[] asked = intent.getStringArrayExtra(
+                    android.provider.Settings.EXTRA_ACCOUNT_TYPES);
+            final android.accounts.AccountManager am =
+                    android.accounts.AccountManager.get(sAppContext);
+            if (caller == null || asked == null || am == null) return false;
+            final java.util.Set<String> known = new java.util.HashSet<>();
+            for (android.accounts.AuthenticatorDescription d : am.getAuthenticatorTypes())
+                known.add(d.type);
+            for (String type : asked) {
+                if (!known.contains(type)) continue;
+                android.util.Log.i("acl", "adding an account of " + type);
+                am.addAccount(type, null, null, null, caller.activity, future -> {
+                    int code = android.app.Activity.RESULT_CANCELED;
+                    try {
+                        if (future.getResult().containsKey(
+                                android.accounts.AccountManager.KEY_ACCOUNT_NAME))
+                            code = android.app.Activity.RESULT_OK;
+                    } catch (Exception e) {
+                        android.util.Log.i("acl", "no account of " + type + " added: " + e);
+                    }
+                    if (requestCode >= 0 && sByToken.get(callerToken) == caller)
+                        deliverActivityResult(caller.activity, requestCode, code, null);
+                }, new android.os.Handler(android.os.Looper.getMainLooper()));
+                return true;
+            }
+            return false;
         }
 
         // Pull the shared text from a Share intent: EXTRA_TEXT of an ACTION_SEND, or of the wrapped
@@ -8308,11 +8442,21 @@ public final class HostBootstrap {
     // sent by that app. Returns false for a sender that is unknown or cancelled, or whose app
     // has ended. What is sent with one that is immutable (`fillIn`) is left out, as on Android.
     private static boolean sendIntentSender(Object sender, android.content.Intent fillIn) {
+        return sendIntentSender(sender, fillIn, 0, 0, null, -1);
+    }
+
+    // The flags in `flagsMask` are set as `flagsValues` has them (Activity.startIntentSender).
+    // `resultTo`, where `requestCode` is not negative, is the Activity that waits for a result:
+    // it gets that of an Activity of this app.
+    private static boolean sendIntentSender(Object sender, android.content.Intent fillIn,
+            int flagsMask, int flagsValues, android.os.IBinder resultTo, int requestCode) {
         final IntentSenderRecord r = intentSenderFor(sender);
         if (r == null && remoteSender(sender) != null) {
             try {
                 ((android.content.IIntentSender) sender).send(0, fillIn, null, null, null, null,
                         null);
+                if (requestCode >= 0) android.util.Log.w("acl", "startIntentSenderForResult: "
+                        + "another app's; its result is not returned");
                 return true;
             } catch (android.os.RemoteException e) {
                 return false;
@@ -8331,6 +8475,10 @@ public final class HostBootstrap {
             fillIn.setExtrasClassLoader(ctx.getClassLoader());
             intent.fillIn(fillIn, 0);
         }
+        if (!r.immutable) {
+            final int mask = flagsMask & ~android.content.Intent.IMMUTABLE_FLAGS;
+            intent.setFlags((intent.getFlags() & ~mask) | (flagsValues & mask));
+        }
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             try {
                 switch (type) {
@@ -8338,6 +8486,10 @@ public final class HostBootstrap {
                         ctx.sendBroadcast(intent);
                         break;
                     case INTENT_SENDER_ACTIVITY:
+                        if (requestCode >= 0 && sByToken.containsKey(resultTo)) {
+                            new NoopInstrumentation().suppress(intent, resultTo, requestCode);
+                            break;
+                        }
                         intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                         ctx.startActivity(intent);
                         break;
@@ -8576,6 +8728,14 @@ public final class HostBootstrap {
                     }
                     if ("getDeviceConfigurationInfo".equals(method.getName())) {
                         return deviceConfigurationInfo();
+                    }
+                    // Activity.startIntentSender, and startIntentSenderForResult: (caller,
+                    // target, whitelistToken, fillIn, resolvedType, resultTo, resultWho,
+                    // requestCode, flagsMask, flagsValues, options).
+                    if ("startActivityIntentSender".equals(method.getName())) {
+                        return sendIntentSender(a[1], (android.content.Intent) a[3],
+                                (Integer) a[8], (Integer) a[9], (android.os.IBinder) a[5],
+                                (Integer) a[7]) ? 0 : -96;  // START_SUCCESS, START_CANCELED
                     }
                     return defaultValue(method.getReturnType());
                 });

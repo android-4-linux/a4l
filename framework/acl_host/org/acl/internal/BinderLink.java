@@ -94,8 +94,8 @@ public final class BinderLink {
     // startActivity to an Activity of this app, from another process of it or from another
     // app (AppServices.serveStartActivity): intent -> int status.
     static final int ROOT_START_ACTIVITY = 8;
-    // A ContentProvider of this process, for another process of the same app
-    // (HostBootstrap.serveProvider): string authority -> binder (its transport) or null.
+    // A ContentProvider of this process, for another process of the same app or for another
+    // app (HostBootstrap.serveProvider): string authority -> binder (its transport) or null.
     static final int ROOT_GET_PROVIDER = 9;
     // A broadcast another process of the same app sent (HostBootstrap.serveBroadcast):
     // intent -> nothing.
@@ -104,6 +104,12 @@ public final class BinderLink {
     // string permission, int code, string data, bundle extras -> int receivers, then for an
     // ordered one the result: int code, string data, bundle extras.
     static final int ROOT_APP_BROADCAST = 11;
+    // A call on the accounts this app keeps, from another app or another process of this one
+    // (AppAccounts.serve): string IAccountManager method, its arguments -> int status, result.
+    static final int ROOT_ACCOUNTS = 12;
+    // This app's accounts of a type are others now (AppAccounts.othersChanged): string type ->
+    // nothing.
+    static final int ROOT_ACCOUNTS_CHANGED = 13;
 
     private static final int MAX_FDS_IN = 65;
 
@@ -266,6 +272,54 @@ public final class BinderLink {
         return b == null || pkg == null ? null : b.findPackage(pkg);
     }
 
+    static boolean hasBroker() {
+        return sBroker != null;
+    }
+
+    /** Tells the broker that this app has the authenticator for an account type. */
+    static void ownAccountType(String type) {
+        Broker b = sBroker;
+        if (b != null) b.ownAccountType(type);
+    }
+
+    /**
+     * The account types apps have an authenticator for, and the package that has each; empty
+     * with no broker, or when it does not answer.
+     */
+    static Map<String, String> accountTypes() {
+        Broker b = sBroker;
+        Object[] list = b == null ? null : b.accountTypes();
+        if (list == null) return java.util.Collections.emptyMap();
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        for (int i = 0; i + 1 < list.length; i += 2)
+            out.put((String) list[i], (String) list[i + 1]);
+        return out;
+    }
+
+    /**
+     * Makes the root call {@code code} with {@code text} to every app this one has a link to,
+     * from a thread of its own, and leaves the answers.
+     */
+    static void tellAll(int code, String text) {
+        List<BinderLink> to = links();
+        if (to.isEmpty()) return;
+        daemon(() -> {
+            for (BinderLink l : to) {
+                Parcel data = Parcel.obtain();
+                Parcel reply = Parcel.obtain();
+                try {
+                    data.writeString(text);
+                    l.rootCall(code, data, reply);
+                } catch (android.os.RemoteException e) {
+                    // That app has ended.
+                } finally {
+                    data.recycle();
+                    reply.recycle();
+                }
+            }
+        }, "a4l-tell-all").start();
+    }
+
     /** The uid of the app on the other side, or -1 before it is known. */
     int peerUid() {
         return mPeerUid;
@@ -284,6 +338,21 @@ public final class BinderLink {
         }
         Broker b = sBroker;
         if (b != null) b.publish(name);
+    }
+
+    /**
+     * Tells the broker that this process has the ContentProvider of {@code authority} for other
+     * apps. They are given it by ROOT_GET_PROVIDER, which checks the caller.
+     */
+    static void publishProvider(String authority) {
+        Broker b = sBroker;
+        if (b != null) b.publish(Broker.PROVIDER_PREFIX + authority);
+    }
+
+    /** The link to the running app that has the provider of {@code authority}, or null. */
+    static BinderLink providerLink(String authority) {
+        Broker b = sBroker;
+        return b == null ? null : b.linkFor(Broker.PROVIDER_PREFIX + authority);
     }
 
     /** The live links: the direct one and the broker's. */
@@ -432,6 +501,7 @@ public final class BinderLink {
         static final int PUBLISH = 3, LOOKUP = 4, LOOKED_UP = 5, CONNECT = 6;
         static final int LIST_PROCESSES = 7, PROCESSES = 8;
         static final int FIND_PACKAGE = 9, PACKAGE = 10, FOUND = 0;
+        static final int OWN_ACCOUNT_TYPE = 11, LIST_ACCOUNT_TYPES = 12, ACCOUNT_TYPES = 13;
         static final int MAX_VERSION_NAME = 1024;
         // What a PACKAGE answer of "not found" puts on its queue.
         static final Package NO_PACKAGE = new Package(0, 0, "", 0, 0, -1);
@@ -440,13 +510,15 @@ public final class BinderLink {
         static final BinderLink[] STARTING_MARK = new BinderLink[0];
         static final int MAX_NAME = 255;
         static final String APP_PREFIX = "a4l.app:";  // + package: that app (broker.h)
+        static final String PROVIDER_PREFIX = "a4l.provider:";  // + authority (broker.h)
 
         final int sock;
         final Object sendLock = new Object();
         final AtomicLong nextRequest = new AtomicLong(1);
         // Answers waited for, by request; guarded by itself.
         final Map<Long, LinkedBlockingQueue<BinderLink[]>> pending = new HashMap<>();
-        // Process lists waited for, by request; guarded by pending. An empty array: none.
+        // Process and account type lists waited for, by request; guarded by pending. An empty
+        // array: none.
         final Map<Long, LinkedBlockingQueue<Object[]>> pendingLists = new HashMap<>();
         // Package answers waited for, by request; guarded by pending.
         final Map<Long, LinkedBlockingQueue<Package>> pendingPackages = new HashMap<>();
@@ -514,13 +586,30 @@ public final class BinderLink {
          * Integer}), its own among them; null when the broker does not answer.
          */
         Object[] processes() {
+            return list(LIST_PROCESSES);
+        }
+
+        void ownAccountType(String type) {
+            byte[] n = type.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (n.length == 0 || n.length > MAX_NAME) return;
+            ByteBuffer m = message(OWN_ACCOUNT_TYPE, 4 + n.length);
+            m.putInt(n.length).put(n);
+            send(array(m));
+        }
+
+        /** {type, package} pairs (Strings); null when there are none or no answer. */
+        Object[] accountTypes() {
+            return list(LIST_ACCOUNT_TYPES);
+        }
+
+        private Object[] list(int what) {
             long request = nextRequest.getAndIncrement();
             LinkedBlockingQueue<Object[]> answer = new LinkedBlockingQueue<>();
             synchronized (pending) {
                 pendingLists.put(request, answer);
             }
             try {
-                ByteBuffer m = message(LIST_PROCESSES, 8);
+                ByteBuffer m = message(what, 8);
                 m.putLong(request);
                 if (!send(array(m))) return null;
                 Object[] got = answer.poll(5, TimeUnit.SECONDS);
@@ -608,18 +697,22 @@ public final class BinderLink {
                     adopt(fds[0], app, uid, pid);
                     return true;
                 }
-                if (type == PROCESSES) {
+                if (type == PROCESSES || type == ACCOUNT_TYPES) {
                     long request = b.getLong();
                     int count = b.getInt();
                     if (count < 0 || count > 1024 || fds.length != 0) return false;
                     Object[] list = new Object[2 * count];
                     for (int i = 0; i < count; i++) {
-                        int n = b.getInt();
-                        if (n < 0 || n > MAX_NAME || n > b.remaining()) return false;
-                        byte[] s = new byte[n];
-                        b.get(s);
+                        byte[] s = bytes(b, MAX_NAME);
+                        if (s == null) return false;
                         list[2 * i] = new String(s, java.nio.charset.StandardCharsets.UTF_8);
-                        list[2 * i + 1] = b.getInt();
+                        if (type == PROCESSES) {
+                            list[2 * i + 1] = b.getInt();
+                            continue;
+                        }
+                        byte[] of = bytes(b, MAX_NAME);
+                        if (of == null) return false;
+                        list[2 * i + 1] = new String(of, java.nio.charset.StandardCharsets.UTF_8);
                     }
                     if (b.hasRemaining()) return false;
                     LinkedBlockingQueue<Object[]> q;
@@ -1160,6 +1253,14 @@ public final class BinderLink {
         }
         if (code == ROOT_START_ACTIVITY) {
             AppServices.serveStartActivity(this, data, reply);
+            return OK;
+        }
+        if (code == ROOT_ACCOUNTS) {
+            AppAccounts.serve(this, data, reply);
+            return OK;
+        }
+        if (code == ROOT_ACCOUNTS_CHANGED) {
+            AppAccounts.othersChanged(data.readString());
             return OK;
         }
         if (code == ROOT_REQUESTS) {

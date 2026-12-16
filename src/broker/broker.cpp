@@ -24,6 +24,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "broker/account_owners.h"
 #include "broker/launch.h"
 #include "broker/uid_registry.h"
 #include "log/log.h"
@@ -166,10 +167,12 @@ class Broker {
  public:
   Broker(int listen_fd,
          UidRegistry& uids,
+         AccountOwners& owners,
          const LaunchRecords& records,
          std::string socket_path)
       : listen_(listen_fd),
         uids_(uids),
+        owners_(owners),
         records_(records),
         socket_path_(std::move(socket_path)),
         buf_(kMaxDatagram) {}
@@ -350,8 +353,16 @@ class Broker {
         return false;
       // As ServiceManager.addService: the last to add a name has it.
       if (auto it = names_.find(name);
-          it != names_.end() && it->second != app.id)
-        apps_.at(it->second).names.erase(name);
+          it != names_.end() && it->second != app.id) {
+        App& holder = apps_.at(it->second);
+        if (name.rfind(kProviderPrefix, 0) == 0 &&
+            holder.package != app.package) {
+          log::w(kTag, "app {}: may not publish '{}', which {} has", app.id,
+                 name, holder.package);
+          return true;
+        }
+        holder.names.erase(name);
+      }
       names_[name] = app.id;
       app.names.insert(name);
       return true;
@@ -370,7 +381,63 @@ class Broker {
         return false;
       return find_package(app, request, package);
     }
+    if (type == OwnAccountType) {
+      std::string account_type;
+      if (!r.str(account_type, kMaxName) || r.n != 0)
+        return false;
+      own_account_type(app, account_type);
+      return true;
+    }
+    if (type == ListAccountTypes) {
+      std::uint64_t request;
+      if (!r.u64(request) || r.n != 0)
+        return false;
+      return list_account_types(app, request);
+    }
     return false;
+  }
+
+  // ── Account types ────────────────────────────────────────────────────────
+
+  // As on Android, where the authenticator installed first keeps the type. An
+  // owner whose APK is gone, or is another package now, is not installed.
+  void own_account_type(const App& app, const std::string& type) {
+    const std::string owner = owners_.owner(type);
+    if (owner == app.package)
+      return;
+    if (app.process != app.package || !valid_account_type(type)) {
+      log::w(kTag, "app {}: may not own an account type", app.id);
+      return;
+    }
+    if (!owner.empty()) {
+      std::string apk;
+      const PackageFacts* f = facts_for(owner, apk);
+      if (f != nullptr && f->is_package) {
+        log::w(kTag, "app {}: account type {} is {}'s, not {}'s", app.id, type,
+               owner, app.package);
+        return;
+      }
+    }
+    if (owners_.set(type, app.package))
+      log::i(kTag, "app {}: account type {} is {}'s", app.id, type,
+             app.package);
+  }
+
+  bool list_account_types(const App& app, std::uint64_t request) {
+    Writer w;
+    w.u32(AccountTypes).u64(request);
+    std::vector<std::pair<std::string_view, std::string_view>> list;
+    std::size_t size = 4 + 4 + 8 + 4;  // frame, type, request, count
+    for (const auto& [type, package] : owners_.all()) {
+      size += 4 + type.size() + 4 + package.size();
+      if (size > kMaxDatagram)
+        break;
+      list.emplace_back(type, package);
+    }
+    w.u32(static_cast<std::uint32_t>(list.size()));
+    for (const auto& [type, package] : list)
+      w.str(type).str(package);
+    return send_to(app.fd, w);
   }
 
   // ── Packages ─────────────────────────────────────────────────────────────
@@ -699,6 +766,7 @@ class Broker {
 
   int listen_;
   UidRegistry& uids_;
+  AccountOwners& owners_;
   const LaunchRecords& records_;
   std::string socket_path_;
   std::vector<std::uint8_t> buf_;
@@ -823,6 +891,10 @@ int run(int argc, const char* const* argv) {
   UidRegistry uids(uids_path);
   if (!uids.load())
     return 1;
+  AccountOwners owners(std::filesystem::path(uids_path).parent_path() /
+                       "accounts");
+  if (!owners.load())
+    return 1;
 
   // A socket left by a broker that ended is removed; one a broker answers on
   // is not taken over.
@@ -858,7 +930,7 @@ int run(int argc, const char* const* argv) {
   log::i(kTag, "listening on {} (uids in {}, launch records in {})",
          socket_path, uids_path, launch_dir);
   const LaunchRecords records(launch_dir);
-  Broker(listen_fd, uids, records, socket_path).loop();
+  Broker(listen_fd, uids, owners, records, socket_path).loop();
   return 1;
 }
 

@@ -10,15 +10,18 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "broker/account_owners.h"
 #include "broker/broker.h"
 #include "broker/launch.h"
 #include "broker/uid_registry.h"
 
+using acl::broker::AccountOwners;
 using acl::broker::Launch;
 using acl::broker::launch_arg_kept;
 using acl::broker::launch_env_kept;
 using acl::broker::LaunchRecords;
 using acl::broker::UidRegistry;
+using acl::broker::valid_account_type;
 using acl::broker::valid_launch;
 using acl::broker::valid_package;
 
@@ -94,6 +97,38 @@ TEST_CASE("broker: lines that do not parse are skipped", "[broker]") {
   CHECK(r.uid_for("com.example.a") == 10005);
   // A new uid comes after the highest kept, never one that was given.
   CHECK(r.uid_for("com.example.b") == 10006);
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("broker: an account type keeps its owner", "[broker]") {
+  const auto dir = scratch();
+  std::filesystem::create_directories(dir);
+  const auto file = dir / "accounts";
+  {
+    AccountOwners o(file.string());
+    REQUIRE(o.load());  // no file yet
+    CHECK(o.owner("com.example").empty());
+    CHECK(o.set("com.example", "com.example.a"));
+    CHECK(o.set("com.example/work", "com.example.b"));
+    CHECK_FALSE(o.set("two words", "com.example.a"));
+    CHECK_FALSE(o.set("", "com.example.a"));
+    CHECK_FALSE(o.set("line\nbreak", "com.example.a"));
+    CHECK_FALSE(o.set("com.other", "bad name"));
+  }
+  struct stat st{};
+  REQUIRE(::stat(file.c_str(), &st) == 0);
+  CHECK((st.st_mode & 077) == 0);
+  CHECK(read_all(file) ==
+        "com.example com.example.a\ncom.example/work com.example.b\n");
+  std::ofstream(file, std::ios::app)
+      << "com.example com.example.c\nalone\na b c\n";
+  AccountOwners again(file.string());
+  REQUIRE(again.load());
+  CHECK(again.all().size() == 2);
+  CHECK(again.owner("com.example") == "com.example.a");
+  CHECK(again.set("com.example", "com.example.c"));
+  CHECK(again.owner("com.example") == "com.example.c");
+  CHECK_FALSE(valid_account_type(std::string(256, 'a')));
   std::filesystem::remove_all(dir);
 }
 

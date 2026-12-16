@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The app with the authenticator. Only its Door is exported. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.acl.accts.owner" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="33" />
+    <application android:label="owner">
+        <activity android:name="com.acl.accts.Main" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.acl.accts.Owner$Door" android:exported="true">
+            <intent-filter>
+                <action android:name="com.acl.accts.DOOR" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.acl.accts.Owner$Room" android:exported="false" />
+        <provider android:name="com.acl.accts.Owner$Open" android:exported="true"
+            android:authorities="com.acl.accts.open" />
+        <provider android:name="com.acl.accts.Owner$Guarded" android:exported="true"
+            android:authorities="com.acl.accts.guarded"
+            android:readPermission="com.acl.accts.READ" />
+        <provider android:name="com.acl.accts.Owner$Closed" android:exported="false"
+            android:authorities="com.acl.accts.closed" />
+        <service android:name="com.acl.accts.Owner$Keeper" android:exported="false">
+            <intent-filter>
+                <action android:name="android.accounts.AccountAuthenticator" />
+            </intent-filter>
+            <meta-data android:name="android.accounts.AccountAuthenticator"
+                android:resource="@xml/authenticator" />
+        </service>
+    </application>
+</manifest>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- An app that uses the accounts; the harness gives it its package name. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.acl.accts.user" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="33" />
+    <application android:label="user">
+        <activity android:name="com.acl.accts.Main" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.acl.accts.Main$Answer" android:exported="false" />
+        <activity android:name="com.acl.accts.Main$Private" android:exported="false" />
+    </application>
+</manifest>

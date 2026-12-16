@@ -1133,6 +1133,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # AccountManager between apps: accounts added through another app's authenticator, which the
+    # app broker starts, and what an app signed with another key may see of them. The fixture is
+    # built with aapt2. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'shared-accounts',
+      py3,
+      args : [files('run_shared_accounts_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 600,
+      is_parallel : false,
+    )
     # tools/run-apk.sh on an APKPure .xapk, whose base is named after the package and whose
     # splits manifest.json lists. Needs host ART; SKIPs otherwise, which includes CI.
     test(
