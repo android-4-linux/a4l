@@ -5367,8 +5367,11 @@ public final class HostBootstrap {
     static final class ActivityRecord {
         final android.app.Activity activity;
         final android.os.IBinder token;
-        final android.os.IBinder callerToken;  // the record that startActivityForResult'd us, or null
-        final int requestCode;                 // -1 unless started for a result
+        // The record that startActivityForResult'd us, or null, and its request code, or -1. Both
+        // go to an Activity this one starts with FLAG_ACTIVITY_FORWARD_RESULT.
+        android.os.IBinder callerToken;
+        int requestCode;
+        AppServices.Caller caller;  // the same, where it is in another process
         int resultCode = android.app.Activity.RESULT_CANCELED;
         android.content.Intent resultData;
         // Its theme has windowIsTranslucent or windowIsFloating: the Activity under it stays
@@ -5403,6 +5406,10 @@ public final class HostBootstrap {
     // (in attachActivity) can remember who to return a result to. Consumed once, then cleared.
     static android.os.IBinder sPendingCallerToken = null;
     static int sPendingRequestCode = -1;
+    // The same for an Activity in another process that waits for the result.
+    private static AppServices.Caller sPendingCaller;
+    // The record whose result the new Activity gives in its place (FLAG_ACTIVITY_FORWARD_RESULT).
+    private static ActivityRecord sPendingForward;
 
     // The current top-of-stack activity's decor view (null if none). The runtime presents this at
     // nOpen instead of the entry activity's own decor: a launcher/trampoline Activity (e.g. Pandora's
@@ -5474,10 +5481,19 @@ public final class HostBootstrap {
      * the task's top from then on.
      */
     static void startRoutedActivity(android.content.Intent intent, boolean forOtherApp,
-            String from) {
+            String from, AppServices.Caller caller) {
         // Before the launch: an Activity that only starts another finishes during it.
         sForOtherApp = forOtherApp || (sForOtherApp && PresentDriver.presenting());
-        if (!launchInternalActivity(intent, from)) {
+        sPendingCallerToken = null;
+        sPendingRequestCode = -1;
+        sPendingForward = null;
+        sPendingCaller = caller;
+        final boolean launched = launchInternalActivity(intent, from);
+        // No new Activity took it: there is none, or one that was there took the Intent.
+        if (caller != null && !caller.taken)
+            caller.result(android.app.Activity.RESULT_CANCELED, null);
+        sPendingCaller = null;
+        if (!launched) {
             android.util.Log.w("acl", "startRoutedActivity: " + intent + " was not launched");
             return;
         }
@@ -5676,6 +5692,19 @@ public final class HostBootstrap {
             final int rc = sPendingRequestCode;
             sPendingCallerToken = null; sPendingRequestCode = -1;
             ActivityRecord rec = new ActivityRecord(a, token, caller, rc);
+            rec.caller = sPendingCaller;
+            sPendingCaller = null;
+            if (rec.caller != null) rec.caller.taken = true;
+            final ActivityRecord forward = sPendingForward;
+            sPendingForward = null;
+            if (forward != null && rc < 0) {
+                rec.callerToken = forward.callerToken;
+                rec.requestCode = forward.requestCode;
+                rec.caller = forward.caller;
+                forward.callerToken = null;
+                forward.requestCode = -1;
+                forward.caller = null;
+            }
             sTask.push(rec);
             sByToken.put(token, rec);
             seedBackFallback(a);  // so onBackPressed()/the Up arrow finish when the app doesn't handle back
@@ -5740,6 +5769,37 @@ public final class HostBootstrap {
     private static ActivityRecord recordOf(Object activity) {
         for (ActivityRecord r : sByToken.values()) if (r.activity == activity) return r;
         return null;
+    }
+    // Gives the result to the Activity in another process that waits for it, if there is one.
+    private static void resultElsewhere(ActivityRecord r) {
+        final AppServices.Caller caller = r.caller;
+        r.caller = null;
+        if (caller != null) caller.result(r.resultCode, r.resultData);
+    }
+    // The result of an Activity another process ran (AppServices.ResultTo). Main thread.
+    static void resultFromElsewhere(android.os.IBinder token, int requestCode, int resultCode,
+                                    android.content.Intent data) {
+        final ActivityRecord r = sByToken.get(token);
+        if (r == null) return;  // finished meanwhile
+        if (data != null) data.setExtrasClassLoader(sAppContext.getClassLoader());
+        deliverActivityResult(r.activity, requestCode, resultCode, data);
+    }
+    // The Activity of this process that waits for a result from one in another, or null.
+    private static AppServices.Caller callerFor(android.os.IBinder token, int requestCode) {
+        final ActivityRecord r = token == null || requestCode < 0 ? null : sByToken.get(token);
+        return r == null ? null : new AppServices.Caller(
+                new AppServices.ResultTo(token, requestCode), sAppContext.getPackageName(),
+                r.activity.getClass().getName());
+    }
+    // Activity.getCallingActivity: the Activity that waits for this one's result, or null.
+    private static android.content.ComponentName callingActivity(android.os.IBinder token) {
+        final ActivityRecord r = token == null ? null : sByToken.get(token);
+        if (r == null) return null;
+        if (r.caller != null) return r.caller.pkg == null || r.caller.cls == null ? null
+                : new android.content.ComponentName(r.caller.pkg, r.caller.cls);
+        final ActivityRecord by = r.requestCode < 0 ? null : sByToken.get(r.callerToken);
+        return by == null ? null : new android.content.ComponentName(
+                sAppContext.getPackageName(), by.activity.getClass().getName());
     }
     // Deliver a for-result callback to the caller being returned to (Activity.onActivityResult is protected).
     private static void deliverActivityResult(android.app.Activity a, int requestCode, int resultCode,
@@ -5915,6 +5975,7 @@ public final class HostBootstrap {
             safeLifecycle(rec.activity, "onDestroy");
             sTask.remove(rec);
             sByToken.remove(rec.token);
+            resultElsewhere(rec);
             if (!wasTop) {  // a below-top finish: no foreground change
                 // Unless it was on screen under a translucent top one: then what is under
                 // the top one has changed, and a plane it had goes with it.
@@ -6510,6 +6571,8 @@ public final class HostBootstrap {
         }
         sPendingCallerToken = null;
         sPendingRequestCode = -1;
+        sPendingForward = null;
+        sPendingCaller = null;
         if (!launchInternalActivity(intent)) {
             System.out.println("acl HostBootstrap: Context.startActivity did not launch " + intent);
         }
@@ -6548,16 +6611,15 @@ public final class HostBootstrap {
         android.content.ComponentName cmp = intent != null ? intent.getComponent() : null;
         if (cmp == null || sAppContext == null) return false;
         // An Activity the manifest puts in another process, with the processes apart: it is
-        // started there. A result it sets does not come back yet.
+        // started there, and sends its result back.
         final String elsewhere = otherProcess(cmp.getClassName(), sAppContext.getPackageName());
         if (elsewhere != null) {
-            if (sPendingRequestCode >= 0)
-                android.util.Log.w("acl", "launchInternalActivity: " + cmp.getClassName()
-                        + " runs in " + elsewhere + "; its result is not returned");
+            final AppServices.Caller waits = callerFor(sPendingCallerToken, sPendingRequestCode);
             sPendingCallerToken = null;
             sPendingRequestCode = -1;
+            sPendingForward = null;
             final boolean sent = AppServices.startActivityIn(sAppContext, intent,
-                    cmp.getClassName(), elsewhere);
+                    cmp.getClassName(), elsewhere, waits);
             if (sent) sStartedElsewhere = true;
             return sent;
         }
@@ -6605,6 +6667,7 @@ public final class HostBootstrap {
                             stop(r);
                         }
                         safeLifecycle(r.activity, "onDestroy");
+                        resultElsewhere(r);
                     }
                     try { setField(android.app.Activity.class, existing.activity, "mIntent", intent); } catch (Throwable ignored) {}
                     invokeActivityLifecycle(existing.activity, "onNewIntent", android.content.Intent.class, intent);
@@ -6700,6 +6763,7 @@ public final class HostBootstrap {
             // pop it and resume the previous top so the stack + presented screen stay consistent.
             if (a != null && sTask.peek() != null && sTask.peek().activity == a) {
                 ActivityRecord bad = sTask.pop(); sByToken.remove(bad.token);
+                resultElsewhere(bad);
                 if (prev != null) {
                     try {
                         invokeActivityLifecycle(prev.activity, "onResume", null, null);
@@ -6999,6 +7063,10 @@ public final class HostBootstrap {
             }
             sPendingCallerToken = callerToken;
             sPendingRequestCode = requestCode;
+            sPendingCaller = null;
+            sPendingForward = intent != null && callerToken != null && (intent.getFlags()
+                    & android.content.Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0
+                    ? sByToken.get(callerToken) : null;
             if (routeInternal(intent)) return null;  // internal transition handled
             // The Files app, asked to open a documents provider of the app's own: a4l's. Made
             // whether or not it can be shown yet (before the app's first frame it cannot);
@@ -7008,15 +7076,12 @@ public final class HostBootstrap {
                         sAppContext.getPackageName(), FilesActivity.CLASS));
                 return null;
             }
-            sPendingCallerToken = null; sPendingRequestCode = -1;  // not launched; don't leak to the next
+            // not launched; don't leak to the next
+            sPendingCallerToken = null; sPendingRequestCode = -1; sPendingForward = null;
             // An Activity of another app, named: that app's to start.
             if (intent != null && intent.getComponent() != null && sAppContext != null
-                    && AppServices.startActivityOf(sAppContext, intent)) {
-                if (requestCode >= 0) android.util.Log.w("acl", "startActivityForResult: "
-                        + intent.getComponent().flattenToShortString()
-                        + " is another app's; its result is not returned");
-                return null;
-            }
+                    && AppServices.startActivityOf(sAppContext, intent,
+                            callerFor(callerToken, requestCode))) return null;
             // An email launch (ACTION_SENDTO mailto:, or a SEND with recipients) -> the host's default
             // mail client via the xdg Email portal. Checked before Share so an email-share isn't
             // mistaken for a plain text share. Consumes the intent whether or not the portal succeeds.
@@ -7046,11 +7111,8 @@ public final class HostBootstrap {
             if (android.provider.Settings.ACTION_ADD_ACCOUNT.equals(intent.getAction())
                     && addAccount(intent, callerToken, requestCode)) return null;
             // For another app, whichever of its Activities takes it.
-            if (sAppContext != null && AppServices.startActivityOf(sAppContext, intent)) {
-                if (requestCode >= 0) android.util.Log.w("acl", "startActivityForResult: "
-                        + intent.getPackage() + " is another app; its result is not returned");
-                return null;
-            }
+            if (sAppContext != null && AppServices.startActivityOf(sAppContext, intent,
+                    callerFor(callerToken, requestCode))) return null;
             System.out.println("acl HostBootstrap: startActivity suppressed (no external-activity host): " + intent);
             return null;
         }
@@ -8832,6 +8894,15 @@ public final class HostBootstrap {
                                                 ? (android.content.Intent) ca[2] : null;
                                         boolean handled = finishActivityByToken((android.os.IBinder) ca[0], code, data);
                                         return cm.getReturnType() == boolean.class ? handled : defaultValue(cm.getReturnType());
+                                    }
+                                    if (("getCallingActivity".equals(cm.getName())
+                                            || "getCallingPackage".equals(cm.getName()))
+                                            && ca != null && ca.length == 1
+                                            && ca[0] instanceof android.os.IBinder) {
+                                        final android.content.ComponentName by =
+                                                callingActivity((android.os.IBinder) ca[0]);
+                                        return by == null || cm.getReturnType() != String.class
+                                                ? by : by.getPackageName();
                                     }
                                     return defaultValue(cm.getReturnType());
                                 });

@@ -198,6 +198,22 @@ public class Owner {
 
     public static class Hidden extends Never {}
 
+    // Passes what it was asked on, as Play services' settings screen does.
+    public static class Ask extends Activity {
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            if (getCallingPackage() == null) Main.log("FAIL ask: no calling package");
+            if ("end".equals(getIntent().getStringExtra("then")))
+                android.os.Process.killProcess(android.os.Process.myPid());
+            startActivity(new Intent(this, Told.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT));
+            finish();
+            if (getCallingPackage() != null) Main.log("FAIL ask: the result was not passed on");
+        }
+    }
+
+    public static class Told extends Main.Within {}
+
     public static class Closed extends Open {}
 
     // Started by another app, which it is told of; the Room it starts is started by this one.

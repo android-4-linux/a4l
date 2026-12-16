@@ -13,5 +13,6 @@
         </activity>
         <activity android:name="com.acl.accts.Main$Answer" android:exported="false" />
         <activity android:name="com.acl.accts.Main$Private" android:exported="false" />
+        <activity android:name="com.acl.accts.Main$Within" android:exported="false" />
     </application>
 </manifest>
