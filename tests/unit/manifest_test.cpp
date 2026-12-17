@@ -53,6 +53,34 @@ void check_known_manifest(const Manifest& m) {
 
 }  // namespace
 
+TEST_CASE("process_of names the process an activity runs in",
+          "[pkg][manifest]") {
+  Manifest m;
+  m.package = "com.x";
+  m.activities.resize(5);
+  m.activities[0].name = "com.x.Plain";
+  m.activities[1].name = "com.x.Own";
+  m.activities[1].process = ":own";
+  m.activities[2].name = "com.x.Main";
+  m.activities[2].process = "com.x";
+  m.activities[3].name = "com.x.Alias";
+  m.activities[3].target_activity = "com.x.Own";
+  m.activities[4].name = "com.x.Global";
+  m.activities[4].process = "org.y";
+  CHECK(m.process_of("com.x.Plain").empty());
+  CHECK(m.process_of("").empty());
+  CHECK(m.process_of("com.x.Own") == "com.x:own");
+  CHECK(m.process_of("com.x.Alias") == "com.x:own");
+  CHECK(m.process_of("com.x.Global") == "org.y");
+
+  // <application android:process> is for those that name none.
+  m.application_process = ":app";
+  CHECK(m.process_of("com.x.Plain") == "com.x:app");
+  CHECK(m.process_of("") == "com.x:app");
+  CHECK(m.process_of("com.x.Own") == "com.x:own");
+  CHECK(m.process_of("com.x.Main").empty());
+}
+
 TEST_CASE("resolve_class_name applies Android shorthand rules",
           "[pkg][manifest]") {
   CHECK(resolve_class_name("com.x", ".Main") == "com.x.Main");
