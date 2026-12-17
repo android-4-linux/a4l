@@ -440,6 +440,7 @@ if [ "$BOOTIMG" = 1 ]; then
     die "dex2oat failed"
   }
   [ -f "$R/fw/$ISA/boot.art" ] || die "dex2oat wrote no boot.art"
+  [ "$ISA" != x86_64 ] || "$A4L/tools/check-boot-image.py" "$R/fw/$ISA"/boot*.oat || true
   printf '%s\n' "$BCP_LOCS" > "$R/fw/$ISA/boot.bcp"
 fi
 

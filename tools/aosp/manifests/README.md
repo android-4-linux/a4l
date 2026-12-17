@@ -38,13 +38,14 @@ relative *to*.
 
 ## The manifest alone does not reproduce a4l's build tree
 
-Two projects are **modified in the working tree**, deliberately, and those edits
+Three projects are **modified in the working tree**, deliberately, and those edits
 are not commits, so no manifest can carry them. Apply them after syncing:
 
 | Project | Patch |
 |---|---|
 | `libcore` | `tools/aosp/patches/libcore-host-musl-sigrtmin.patch` |
 | `external/skia` | `tools/aosp/patches/external-skia-host-vulkan.patch` |
+| `art` | `tools/aosp/patches/art-x86_64-class-root.patch` (added 2026-12-17) |
 
 This is the same hazard the libcore patch itself was in before it was adopted:
 an uncommitted edit in a tree where `repo sync` discards it without comment.
