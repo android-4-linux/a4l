@@ -21,6 +21,11 @@
 # an Activity of ":two" the main process starts. With no compositor, ":two" cannot open a
 # window for it, and ends.
 #
+# Without --process and with the processes apart, a run takes its name from the manifest: the
+# Activity's android:process, or the application's for a run with no Activity. Android Auto
+# has every component in ":projection" and ends a run under another name. Its launch record
+# starts the other processes, the main one too. Not apart, such a run stays the main process.
+#
 # The runs are in the background (--background), so no compositor is needed.
 #
 # Needs: a host ART build (ACL_ART_HOME) and the AOSP toolchain. Exits 77 (skip) where either
@@ -118,21 +123,30 @@ def main() -> int:
         run([d8, "--min-api", "24", "--lib", android_jar, "--output", dexdir]
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
         run(["cp", os.path.join(dexdir, "classes.dex"), appdir])
-        with open(os.path.join(appdir, "AndroidManifest.xml"), "wb") as fh:
-            fh.write(build_axml(
-                utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
-                application=f"{PACKAGE}.Main$App",
+
+        def make_apk(name, **manifest):
+            with open(os.path.join(appdir, "AndroidManifest.xml"), "wb") as fh:
+                fh.write(build_axml(utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
+                                    application=f"{PACKAGE}.Main$App", **manifest))
+            unaligned = os.path.join(work, "u-" + name)
+            out = os.path.join(work, name)
+            run(["zip", "-X", "-0", "-j", "-q", unaligned,
+                 os.path.join(appdir, "AndroidManifest.xml"),
+                 os.path.join(appdir, "classes.dex")])
+            run([zipalign, "-f", "4", unaligned, out])
+            return out
+
+        apk = make_apk(
+                "proc.apk",
                 providers=[(f"{PACKAGE}.Main$MainProvider", f"{PACKAGE}.main"),
                            (f"{PACKAGE}.Main$TwoProvider", f"{PACKAGE}.two",
                             {"process": ":two"})],
                 services=[(f"{PACKAGE}.Main$TwoService", [], {"process": ":two"}),
                           (f"{PACKAGE}.Main$StartedService", [], {"process": ":two"})],
-                activities=[(f"{PACKAGE}.Main$TwoActivity", None, {"process": ":two"})]))
-        unaligned = os.path.join(work, "u.apk")
-        apk = os.path.join(work, "proc.apk")
-        run(["zip", "-X", "-0", "-j", "-q", unaligned,
-             os.path.join(appdir, "AndroidManifest.xml"), os.path.join(appdir, "classes.dex")])
-        run([zipalign, "-f", "4", unaligned, apk])
+                activities=[(f"{PACKAGE}.Main$TwoActivity", None, {"process": ":two"})])
+        # Every component in ":all".
+        all_apk = make_apk("all.apk", application_process=":all",
+                           providers=[(f"{PACKAGE}.Main$MainProvider", f"{PACKAGE}.main")])
 
         # No compositor: the runs are in the background, and ":two", asked to start an
         # Activity, must not open a window on the desktop the tests run from.
@@ -148,9 +162,10 @@ def main() -> int:
             env.update(more)
             return env
 
-        def run_app(extra):
-            proc = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk,
-                                   "--verify=off", "--background"] + extra, env=app_env(),
+        def run_app(extra, which=None, **more):
+            proc = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), which or apk,
+                                   "--verify=off", "--background"] + extra,
+                                  env=app_env(**more),
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                   errors="replace", timeout=120)
             return proc.returncode, proc.stdout
@@ -358,11 +373,55 @@ def main() -> int:
             if gone in main_lines:
                 return fail(f"split: the main process logged \"{gone}\"", read(mlog2))
 
+        # 5. The process named by the manifest. Not apart, the run is the main process.
+        rc, out = run_app([], all_apk)
+        if main_name not in own(out) or "provider main" not in own(out) or rc != 0:
+            return fail(f"not split, the run of \":all\" was not the main process ({rc})", out)
+        for n, (what, args, proc) in enumerate((
+                (all_apk, [], f"{PACKAGE}:all"),
+                (apk, [f"--main={PACKAGE}.Main$TwoActivity"], f"{PACKAGE}:two"))):
+            sock3 = os.path.join(work, f"run3{n}", "broker.sock")
+            os.mkdir(os.path.dirname(sock3), 0o700)
+            blog3 = open(os.path.join(work, f"broker3{n}.log"), "w+", errors="replace")
+            files.append(blog3)
+            benv3 = dict(os.environ, **no_display,
+                         XDG_DATA_HOME=os.path.join(work, f"broker3{n}", "data"),
+                         XDG_CACHE_HOME=os.path.join(work, f"broker3{n}", "cache"))
+            procs.append(subprocess.Popen(
+                [acl, "broker", "--socket=" + sock3,
+                 "--uids=" + os.path.join(work, f"uids3{n}")],
+                stdout=blog3, stderr=subprocess.STDOUT, env=benv3, start_new_session=True))
+            for _ in range(100):
+                if os.path.exists(sock3):
+                    break
+                time.sleep(0.05)
+            rc, out = run_app(args, what, ACL_BROKER=sock3, ACL_PROCESSES="split")
+            want = f"app process={proc} argv0={proc} info={proc}"
+            if want not in own(out) or rc != 0:
+                return fail(f"split, the run did not report \"{want}\" ({rc})", out)
+            # Its record starts the main process, by name.
+            probe = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            sockets.append(probe)
+            probe.connect(sock3)
+            probe.sendall(wire(REGISTER, BROKER_VERSION, b"com.acl.probe", b"", b"", 0, 0))
+            if receive(probe, 10) is None:
+                return fail("the broker did not register the probe", read(blog3))
+            probe.sendall(wire(LOOKUP, ("q", 7), f"a4l.app:{PACKAGE}".encode()))
+            ok = wait_for(blog3, f"PROC: {main_name}", 60)
+            started = re.search(rf"asked for {re.escape(PACKAGE)}: started it, pid (\d+)",
+                                read(blog3))
+            if started:
+                children.append(int(started.group(1)))
+            if not ok:
+                return fail(f"the record of {proc} did not start the main process",
+                            read(blog3))
+
         sys.stdout.write("OK: --process named the process, and its run made only its own "
                          "provider; the main run made both; the broker started :two on a "
                          "lookup, and it listed both processes; split, the bind, the Service "
                          "start, the Activity start, the provider call and a broadcast went to :two, "
-                         "and ACL_BINDER_TRACE logged the calls it took\n")
+                         "and ACL_BINDER_TRACE logged the calls it took; a split run with no "
+                         "--process took the manifest's\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

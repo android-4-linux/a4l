@@ -148,7 +148,8 @@ def end_elem(pool, name):
 def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                permissions=None, services=None, launcher_theme=None, activities=None,
                receivers=None, label="Example", providers=None, application=None,
-               component_factory=None, launcher_meta=None, uses_libraries=None):
+               component_factory=None, launcher_meta=None, uses_libraries=None,
+               application_process=None):
     pool = Pool()
     uri = lambda: pool.sid(ANDROID_URI)          # noqa: E731
     a = lambda name, val: _attribute(pool, uri(), pool.sid(name), val)  # noqa: E731
@@ -179,6 +180,8 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
         app_attrs.append(a("name", ("str", application)))
     if component_factory is not None:  # <application android:appComponentFactory="...">
         app_attrs.append(a("appComponentFactory", ("str", component_factory)))
+    if application_process is not None:  # <application android:process="...">
+        app_attrs.append(a("process", ("str", application_process)))
     body += start_elem(pool, "application", app_attrs)
     # <uses-library android:name="..." android:required="...">: (name, required) pairs.
     for name, required in (uses_libraries or []):
