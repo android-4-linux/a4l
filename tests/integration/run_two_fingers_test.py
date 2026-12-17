@@ -18,10 +18,10 @@ import tempfile
 from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
-CASES = ["activity", "dialog", "two-views"]
-# Spread about the middle of the window (Weston's is 1024 wide), again and again: each case
+CASES = ["features", "activity", "dialog", "two-views"]
+# Spread and turn about the middle of the window (Weston's is 1024 wide), again and again: each case
 # takes the first it sees.
-PINCHES = ";".join(f"512,300,100,400,{2000 + i * 1500}" for i in range(20))
+PINCHES = ";".join(f"512,300,100,400,{2000 + i * 1500},30" for i in range(20))
 
 
 def main() -> int:

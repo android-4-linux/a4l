@@ -29,11 +29,13 @@
 #include <vector>
 
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <numbers>
 #include <system_error>
 
 #include <dlfcn.h>
@@ -4207,14 +4209,16 @@ std::atomic<bool> g_view_invalidated{false};
 void JNICALL PresentDriver_nViewInvalidated(JNIEnv*, jclass) {
   g_view_invalidated.store(true, std::memory_order_relaxed);
 }
-// Two fingers spreading or closing (ACL_TEST_PINCH="cx,cy,from,to,at[;...]"):
-// `at` counts as ACL_TEST_TAP's does. The fingers go through TouchPointers, as
-// the compositor's do, one step a call.
+// Two fingers spreading, closing or turning
+// (ACL_TEST_PINCH="cx,cy,from,to,at[,degrees][;...]"): `at` counts as
+// ACL_TEST_TAP's does, `degrees` is clockwise. The fingers go through
+// TouchPointers, as the compositor's do, one step a call.
 void run_test_pinch(PresentSession* s,
                     const std::function<bool(long)>& reached) {
   struct Pinch {
     float cx, cy, from, to;
     long at;
+    float degrees;
     int step;
   };
   static std::vector<Pinch> pinches;
@@ -4224,30 +4228,32 @@ void run_test_pinch(PresentSession* s,
     const char* p = std::getenv("ACL_TEST_PINCH");
     while (p != nullptr && *p != 0) {
       Pinch t{};
-      if (std::sscanf(p, "%f,%f,%f,%f,%ld", &t.cx, &t.cy, &t.from, &t.to,
-                      &t.at) == 5)
+      if (std::sscanf(p, "%f,%f,%f,%f,%ld,%f", &t.cx, &t.cy, &t.from, &t.to,
+                      &t.at, &t.degrees) >= 5)
         pinches.push_back(t);
       const char* semi = std::strchr(p, ';');
       p = semi != nullptr ? semi + 1 : nullptr;
     }
   }
-  constexpr int kSteps = 12;
+  constexpr int kSteps = 30;
   static wm::TouchPointers fingers;
   for (auto& t : pinches) {
     if (t.step > kSteps || !reached(t.at))
       continue;
-    const float half =
-        (t.from + (t.to - t.from) * static_cast<float>(t.step) / kSteps) / 2;
+    const float done = static_cast<float>(t.step) / kSteps;
+    const float half = (t.from + (t.to - t.from) * done) / 2;
+    const float turn = t.degrees * done * std::numbers::pi_v<float> / 180;
+    const float dx = half * std::cos(turn), dy = half * std::sin(turn);
     const auto send = [&](const std::optional<wm::PointerInput>& ev) {
       if (ev)
         present_deliver_input(s, *ev);
     };
     if (t.step == 0) {
-      send(fingers.down(1, t.cx - half, t.cy, false));
-      send(fingers.down(2, t.cx + half, t.cy, false));
+      send(fingers.down(1, t.cx - dx, t.cy - dy, false));
+      send(fingers.down(2, t.cx + dx, t.cy + dy, false));
     } else {
-      fingers.motion(1, t.cx - half, t.cy);
-      fingers.motion(2, t.cx + half, t.cy);
+      fingers.motion(1, t.cx - dx, t.cy - dy);
+      fingers.motion(2, t.cx + dx, t.cy + dy);
       send(fingers.frame());
     }
     if (t.step++ == kSteps) {

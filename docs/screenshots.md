@@ -70,7 +70,8 @@ ACL_TEST_MS=1 ACL_TEST_TAP="685,805,25000;1152,722,31000"
 ```
 
 Two fingers that spread or close are `ACL_TEST_PINCH=x,y,from,to,frame`: either side of `x,y`,
-`from` pixels apart at first and `to` at the end.
+`from` pixels apart at first and `to` at the end. A sixth number turns them by that many
+degrees.
 
 Both are test aids, set at launch, and go through the same input path as a touch from the
 compositor.

@@ -4624,6 +4624,13 @@ public final class HostBootstrap {
             switch (name) {
                 case android.content.pm.PackageManager.FEATURE_WEBVIEW:
                     return System.getenv("ACL_WEBVIEW_APK") != null;
+                // Touches come as a touchscreen's, up to ten fingers, each followed by itself.
+                // Google Maps turns its map with two fingers only where they are told apart.
+                case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN:
+                case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH:
+                case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_DISTINCT:
+                case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND:
+                    return true;
                 // The host has a Bluetooth adapter (BlueZ gives its address). BlueZ does
                 // not say whether the controller does LE; one made since 2010 does.
                 case android.content.pm.PackageManager.FEATURE_BLUETOOTH:

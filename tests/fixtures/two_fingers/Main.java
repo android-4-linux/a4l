@@ -4,13 +4,16 @@
 //
 // Gestures of two fingers, which the test makes with ACL_TEST_PINCH, one after the other: a
 // pinch over the Activity's view, one over a Dialog, and one whose fingers are on two views
-// side by side, each of which gets its own finger. Logs "TF: <case> ok" or "TF: <case> FAIL
+// side by side, each of which gets its own finger. The fingers turn by 30 degrees as they
+// spread. And the device is one that tells fingers apart: Google Maps turns its map only on
+// such a one. Logs "TF: <case> ok" or "TF: <case> FAIL
 // <why>" for each, then "TF: done".
 package com.acl.twofingers;
 
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.util.Log;
@@ -33,6 +36,7 @@ public class Main extends Activity {
         final StringBuilder actions = new StringBuilder();
         final ScaleGestureDetector detector;
         float scale = 1;
+        double from, turned;
         boolean touchscreen = true, ids = true;
 
         Pinched(Context c, String name, Runnable next) {
@@ -63,12 +67,18 @@ public class Main extends Activity {
                     ? e.getPointerId(0) == 0 && e.getPointerId(1) == 1
                     : e.getPointerId(0) == (action == MotionEvent.ACTION_UP ? 1 : 0);
             detector.onTouchEvent(e);
+            if (e.getPointerCount() == 2) {
+                final double angle = Math.toDegrees(Math.atan2(e.getY(1) - e.getY(0),
+                        e.getX(1) - e.getX(0)));
+                if (action == MotionEvent.ACTION_POINTER_DOWN) from = angle;
+                turned = angle - from;
+            }
             if (action != MotionEvent.ACTION_UP) return true;
             // Down, a second finger, the first one up, and the last.
             final boolean ok = actions.toString().equals("0/0/1 5/1/2 6/0/2 1/0/1 ")
-                    && scale > 1.5f && touchscreen && ids;
+                    && scale > 1.5f && Math.abs(turned - 30) < 1 && touchscreen && ids;
             log(name + (ok ? " ok" : " FAIL actions=" + actions + "scale=" + scale
-                    + " touchscreen=" + touchscreen + " ids=" + ids));
+                    + " turned=" + turned + " touchscreen=" + touchscreen + " ids=" + ids));
             post(next);
             return true;
         }
@@ -130,6 +140,12 @@ public class Main extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        final PackageManager pm = getPackageManager();
+        final boolean apart = pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+                && pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH)
+                && pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_DISTINCT)
+                && pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND);
+        log("features" + (apart ? " ok" : " FAIL the fingers are not told apart"));
         setContentView(new Pinched(this, "activity", this::overDialog));
     }
 }
