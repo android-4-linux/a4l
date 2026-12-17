@@ -99,6 +99,8 @@ public class WifiManager {
     }
 
     public boolean is5GHzBandSupported() { return true; }
+    // The host's network daemon does not say, so no.
+    public boolean is6GHzBandSupported() { return false; }
     public boolean isScanAlwaysAvailable() { return false; }
     public boolean isP2pSupported() { return false; }
 
