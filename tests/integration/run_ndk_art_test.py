@@ -130,9 +130,11 @@ OPENSLES_CHECKS = [
     "in time=true",
 ]
 
-# --storm: eight threads call RegisterNatives 500 times each, and the last binding works.
+# --storm: eight threads call RegisterNatives 500 times each, and the last binding works. Then
+# a thread watches JNI's function tables while the library is loaded 200 times.
 STORM_CHECKS = [
     "STORM: registered=4000 target=7",
+    "STORM: watch=0 changed=0",
 ]
 
 CHECKS = [

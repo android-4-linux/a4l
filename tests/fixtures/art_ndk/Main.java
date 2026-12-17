@@ -131,6 +131,10 @@ public class Main extends Activity {
     public static native int registerStorm();
     public static native int stormTarget();
 
+    // Bound by name. Watches the functions native code calls Java through; see
+    // Java_com_acl_ndktest_Main_watchTables in tools/build-ndk-repro.sh.
+    public static native int watchTables(boolean on);
+
     // Bound by name. An OpenSL ES recorder with a buffer queue, run for 300 ms; see
     // Java_com_acl_ndktest_Main_openslesRecord in tools/build-ndk-repro.sh.
     public static native int openslesRecord();
@@ -247,6 +251,10 @@ public class Main extends Activity {
         if (System.getenv("ACL_NDK_TEST_STORM") != null) {
             final int made = registerStorm();
             Log.i("acl", "STORM: registered=" + made + " target=" + stormTarget());
+            // Each load goes to a4l's loader, also of a library that is there already.
+            final int began = watchTables(true);
+            for (int i = 0; i < 200; i++) System.loadLibrary("ndktest");
+            Log.i("acl", "STORM: watch=" + began + " changed=" + watchTables(false));
         }
 
         // Opt-in (run_ndk_art_test.py --aaudio): the library plays through libaaudio.so.
