@@ -58,6 +58,12 @@ needs and how to call it in the comment at its top; this file says which one to 
   split-process path (`art-host/`), a4l's `android.graphics` and GLES natives (`graphics_jni/`,
   `gles_jni/`), and the pinned manifest (`manifests/`).
 
+## App data
+
+- **`split-app-storage.sh`** - gives an app whose data is from an older a4l the second,
+  device-protected storage that a new app has (`user_de` in its data directory). It copies; close
+  the app first.
+
 ## Generators
 
 Each writes a file that is checked in. Run one when its input changes, and commit the result.
