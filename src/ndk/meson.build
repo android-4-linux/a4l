@@ -90,7 +90,7 @@ endif
 
 acl_ndk = static_library(
   'acl_ndk',
-  files('ndk.cpp', 'bionic_runtime.cpp', 'native_bind.cpp', 'webview_functor_vk.cpp') + [bionic_offsets_h],
+  files('ndk.cpp', 'bionic_runtime.cpp', 'lib_image.cpp', 'native_bind.cpp', 'webview_functor_vk.cpp') + [bionic_offsets_h],
   include_directories : [config_inc, core_inc],
   dependencies : ndk_deps,
   cpp_args : ['-fno-stack-protector'],
@@ -108,7 +108,7 @@ ndk_probe_exe = executable(
   'acl-ndk-probe',
   files('ndk_probe_main.cpp'),
   include_directories : [config_inc, core_inc],
-  link_with : [acl_ndk, acl_log],
+  link_with : [acl_ndk, acl_pkg, acl_log],
   dependencies : ndk_deps + (have_jni ? [jvm_link_dep] : []),
   cpp_args : have_libjvm ? ['-DACL_NDK_PROBE_REALVM=1'] : [],
   install : false,

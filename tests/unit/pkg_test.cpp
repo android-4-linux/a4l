@@ -67,6 +67,26 @@ TEST_CASE("Apk inflates DEFLATE and copies STORED entries", "[pkg]") {
   CHECK(out.size() == dex2->uncomp_size);
 }
 
+TEST_CASE("Apk gives a STORED entry's bytes where they lie", "[pkg]") {
+  const std::string path = fixture_path();
+  if (path.empty())
+    SKIP("ACL_FIXTURE_APK not set");
+
+  ZipError err;
+  auto apk = Apk::open(path, err);
+  REQUIRE(apk.has_value());
+  const auto bytes = apk->stored(*apk->find("META-INF/MANIFEST.MF"), err);
+  REQUIRE(bytes.has_value());
+  CHECK(std::string(bytes->begin(), bytes->end()) == "Manifest-Version: 1.0\n");
+  CHECK(bytes->data() > apk->bytes().data());
+  CHECK(bytes->data() + bytes->size() <
+        apk->bytes().data() + apk->bytes().size());
+
+  // A compressed one has none to give.
+  CHECK_FALSE(apk->stored(*apk->find("assets/hello.txt"), err).has_value());
+  CHECK(err.status == ZipStatus::Unsupported);
+}
+
 TEST_CASE("Apk reads the head of an entry without the rest", "[pkg]") {
   const std::string path = fixture_path();
   if (path.empty())

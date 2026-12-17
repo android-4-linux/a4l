@@ -1466,6 +1466,15 @@ if py3.found() and have_jni
         depends : [acl_exe, ndk_apk],
         timeout : 300,
       )
+      # The same libraries loaded by path from inside the APK, stored and page-aligned there.
+      test(
+        'run-apk-ndk-art-in-apk',
+        py3,
+        args : [files('run_ndk_art_test.py'), acl_exe,
+                meson.project_source_root(), framework_android_jar, ndk_apk, '--in-apk'],
+        depends : [acl_exe, ndk_apk],
+        timeout : 300,
+      )
       # The multi-thread boundary: only the thread that bootstrapped the bionic linker has a
       # bionic TCB, so a native called off the main thread must be refused BY NAME rather than
       # run on another thread's TCB and return with its glibc %fs (which detaches the caller from

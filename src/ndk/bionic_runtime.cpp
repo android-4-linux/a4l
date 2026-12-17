@@ -45,6 +45,7 @@
 #include <filesystem>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -75,6 +76,7 @@
 
 #include "gfx/egl_attribs.h"
 #include "log/log.h"
+#include "ndk/lib_image.h"
 #include "ndk/thread_pointer.h"
 
 namespace acl::ndk {
@@ -135,20 +137,11 @@ __attribute__((constructor)) void enable_tagged_addresses() {
 // DT_NEEDED library. Reads the section headers, each offset checked against
 // the file's size: an app's library is data from the APK.
 static bool elf_needs_any(const char* path, const char* const* names, int n) {
-  int fd = ::open(path, O_RDONLY | O_CLOEXEC);
-  if (fd < 0)
+  const std::optional<LibImage> image = LibImage::open(path);
+  if (!image || image->size() < sizeof(Elf64_Ehdr))
     return false;
-  const off_t sz = ::lseek(fd, 0, SEEK_END);
-  if (sz < static_cast<off_t>(sizeof(Elf64_Ehdr))) {
-    ::close(fd);
-    return false;
-  }
-  void* m = ::mmap(nullptr, sz, PROT_READ, MAP_PRIVATE, fd, 0);
-  ::close(fd);
-  if (m == MAP_FAILED)
-    return false;
-  const auto* f = static_cast<const std::uint8_t*>(m);
-  const auto size = static_cast<std::uint64_t>(sz);
+  const std::uint8_t* f = image->data();
+  const std::uint64_t size = image->size();
   const auto& eh = *reinterpret_cast<const Elf64_Ehdr*>(f);
   bool found = false;
   if (std::memcmp(f, ELFMAG, SELFMAG) == 0 &&
@@ -178,7 +171,6 @@ static bool elf_needs_any(const char* path, const char* const* names, int n) {
       }
     }
   }
-  ::munmap(m, sz);
   return found;
 }
 
