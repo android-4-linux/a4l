@@ -1076,6 +1076,16 @@ public final class HostBootstrap {
         // to give it to, and no base under this context to pass it on to.
         @Override public void setAutofillClient(
                 android.view.autofill.AutofillManager.AutofillClient client) {}
+        // What Context answers where no one overrides these; ContextWrapper would ask the base.
+        @Override public android.content.AutofillOptions getAutofillOptions() { return null; }
+        @Override public void setAutofillOptions(android.content.AutofillOptions options) {}
+        @Override public android.content.ContentCaptureOptions getContentCaptureOptions() {
+            return null;
+        }
+        @Override public void setContentCaptureOptions(
+                android.content.ContentCaptureOptions options) {}
+        @Override public boolean canStartActivityForResult() { return false; }
+        @Override public android.os.IBinder getWindowContextToken() { return null; }
         // The app's own package, as audio_service (agersant.polaris) asks for to make its
         // notification, and the two that are part of the runtime: this Context. Another app's:
         // PackageContext.
@@ -1222,10 +1232,10 @@ public final class HostBootstrap {
                 ai.splitNames = names;
             }
             ai.dataDir = ensure(dataRoot()).getAbsolutePath();
-            // One data directory serves as both storages (createDeviceProtectedStorageContext
-            // is this context). Play services fixes the modes under the device-protected one
-            // after a boot and reads the field unguarded.
-            ai.deviceProtectedDataDir = ai.dataDir;
+            // Play services fixes the modes under the device-protected directory after a boot
+            // and reads the field unguarded.
+            final java.io.File device = deviceRoot();
+            ai.deviceProtectedDataDir = device != null ? device.getAbsolutePath() : ai.dataDir;
             ai.credentialProtectedDataDir = ai.dataDir;
             ai.nativeLibraryDir = new java.io.File(cacheRoot(), "lib").getAbsolutePath();
             // FLAG_EXTRACT_NATIVE_LIBS: the app's libraries are files in nativeLibraryDir, not
@@ -1356,17 +1366,21 @@ public final class HostBootstrap {
             else b.putInt(name, x.getAttributeIntValue(vi, 0));
         }
         // AppContext has a null base (super(null)), so Context methods not overridden here
-        // would NPE. Device-protected (direct-boot) storage isn't modeled → plain storage.
+        // would NPE. This is the app's ordinary storage, which Android calls credential
+        // protected; the device-protected one is StorageContext's. Where an app has one
+        // directory for both (deviceRoot), both are this context.
         @Override public boolean isDeviceProtectedStorage() { return false; }
-        // Direct-boot / device-protected storage is a separate encrypted data dir on a device; a4l
-        // (a desktop host) has a single storage root, so hand back THIS context — its files/prefs land
-        // in the normal app dir. The default ContextWrapper delegates to a null base and returns null,
-        // which NPEs callers that immediately dereference it (Firebase's DataCollectionConfigStorage
-        // and GMS measurement do createDeviceProtectedStorageContext().getSharedPreferences(...) on the
-        // androidx.startup init thread, aborting that InitializationProvider).
-        @Override public android.content.Context createDeviceProtectedStorageContext() { return this; }
-        @Override public boolean moveSharedPreferencesFrom(android.content.Context src, String name) { return true; }
-        @Override public boolean moveDatabaseFrom(android.content.Context src, String name) { return true; }
+        @Override public android.content.Context createDeviceProtectedStorageContext() {
+            final java.io.File device = deviceRoot();
+            return device == null ? this : StorageContext.device(this, device,
+                    new java.io.File(cacheRoot(), DEVICE_DIR));
+        }
+        @Override public boolean moveSharedPreferencesFrom(android.content.Context src, String name) {
+            return StorageContext.movePreferences(src, this, name);
+        }
+        @Override public boolean moveDatabaseFrom(android.content.Context src, String name) {
+            return StorageContext.moveDatabase(src, this, name);
+        }
         @Override public boolean isRestricted() { return false; }  // TextView.readTextAppearance
         // Cross-app URI grants are meaningless on a4l (one app, no other package to grant to) — and
         // the default ContextWrapper would NPE on the null base. No-op: an email/share intent carrying
@@ -1408,10 +1422,11 @@ public final class HostBootstrap {
                 throws android.content.pm.PackageManager.NameNotFoundException {
             return createPackageContext(packageName, flags);
         }
-        // One storage root, as for device-protected storage above.
         @Override public android.content.Context createCredentialProtectedStorageContext() {
-            return this;
+            return deviceRoot() == null ? this
+                    : StorageContext.credential(this, dataRoot(), cacheRoot());
         }
+        // As Android, true only of a context made by the call above.
         @Override public boolean isCredentialProtectedStorage() { return false; }
         // An Application's context is not a UI context on Android either.
         @Override public boolean isUiContext() { return false; }
@@ -2910,11 +2925,40 @@ public final class HostBootstrap {
             }
             return new java.io.File(base);
         }
+        private java.io.File dataPath() {
+            return new java.io.File(xdgHome("XDG_DATA_HOME", ".local/share"), "a4l/" + pkg);
+        }
         private java.io.File dataRoot() {
-            return ensurePrivate(new java.io.File(xdgHome("XDG_DATA_HOME", ".local/share"), "a4l/" + pkg));
+            final java.io.File d = dataPath();
+            decideDevice(d);
+            return ensurePrivate(d);
         }
         private java.io.File cacheRoot() {
             return ensurePrivate(new java.io.File(xdgHome("XDG_CACHE_HOME", ".cache"), "a4l/" + pkg));
+        }
+        private static final String DEVICE_DIR = "user_de";
+        private java.io.File deviceDir;
+        private boolean deviceDecided;
+        // The device-protected storage: a directory in the data directory, so that one directory
+        // is still all of an app's data. Null for an app whose data is from before a4l had it: it
+        // has both storages' files in the one place, and nothing tells which are which. Such an
+        // app keeps one directory until tools/split-app-storage.sh gives it two.
+        //
+        // An empty data directory is a new one (the launcher makes it before the app starts), and
+        // so is one with nothing but expansion files put there for the app (external/obb).
+        // Every path below it comes from dataRoot(), which decides first, so a second process
+        // of the app never finds a file there and no DEVICE_DIR.
+        private synchronized java.io.File deviceRoot() {
+            if (!deviceDecided) decideDevice(dataPath());
+            return deviceDir;
+        }
+        private synchronized void decideDevice(java.io.File data) {
+            if (deviceDecided) return;
+            final java.io.File d = new java.io.File(ensurePrivate(data), DEVICE_DIR);
+            final String[] there = data.list((in, name) -> !"external".equals(name));
+            if (there != null && there.length == 0) mkdirPrivate(d);
+            deviceDir = d.isDirectory() ? d : null;
+            deviceDecided = true;
         }
         // The roots, and the a4l directory above them, are made 0700 whatever the umask, as
         // /data/data/<pkg> is the app's own on Android. mkdirs() follows the umask, and under 002
@@ -2939,6 +2983,13 @@ public final class HostBootstrap {
             }
         }
         private static java.io.File ensure(java.io.File d) { d.mkdirs(); return d; }
+        // SharedPreferencesImpl reads its file again once it is not the cached one.
+        static void forgetPreferences(java.io.File a, java.io.File b) {
+            synchronized (sPrefs) {
+                sPrefs.remove(a);
+                sPrefs.remove(b);
+            }
+        }
 
         @Override public java.io.File getDataDir() { return ensure(dataRoot()); }
         @Override public java.io.File getFilesDir() { return ensure(new java.io.File(dataRoot(), "files")); }

@@ -26,7 +26,7 @@ from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
 SAMPLES = ("moved", "shared", "written", "deleted", "separator", "browser",
-           "browserpkg", "appcontext")
+           "browserpkg", "appcontext", "storage")
 PKG = "com.acl.prefs"
 STORE = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
@@ -126,8 +126,51 @@ def main() -> int:
         if failed:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n")
             return 1
+        # The data directory was new, so the app has two storages.
+        if "PREFS: storages 2, kept null" not in out:
+            sys.stderr.write("FAIL: a new app does not have two storages\n")
+            return 1
+
+        # 3. An app whose data is from before a4l had the second storage: one directory, until
+        # the script gives it two, and then both have what was there.
+        def again(want):
+            q = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
+                                "--present"], env=env, capture_output=True, text=True,
+                               timeout=180)
+            said = [ln[ln.index("PREFS: "):] for ln in (q.stdout + q.stderr).splitlines()
+                    if "PREFS: storage" in ln]
+            if said != [want, "PREFS: storage ok"]:
+                sys.stderr.write(f"FAIL: want '{want}' and ok, got {said}\n")
+                return False
+            return True
+
+        split = [os.path.join(src_root, "tools/split-app-storage.sh"), PKG]
+        data = os.path.join(work, "data", "a4l", PKG)
+        shutil.rmtree(data)
+        os.makedirs(os.path.join(data, "files"), mode=0o700)
+        with open(os.path.join(data, "files", "old"), "w") as fh:
+            fh.write("old")
+        if not again("PREFS: storages 1, kept null"):
+            return 1
+        with open(os.path.join(data, "files", "old")):
+            q = subprocess.run(split, env=env, capture_output=True, text=True)
+        if q.returncode == 0 or "is running" not in q.stderr:
+            sys.stderr.write(f"FAIL: split while a file is open: {q}\n")
+            return 1
+        run(split, env=env)
+        de = os.path.join(data, "user_de")
+        if (not os.path.isfile(os.path.join(de, "files", "old"))
+                or not os.path.isfile(os.path.join(data, "files", "old"))
+                or os.path.exists(os.path.join(de, "android_id"))
+                or os.stat(de).st_mode & 0o77
+                or [n for n in os.listdir(data) if n.startswith("user_de.")]):
+            sys.stderr.write(f"FAIL: after the split: {os.listdir(data)} {os.listdir(de)}\n")
+            return 1
+        if not again("PREFS: storages 2, kept yes"):
+            return 1
         sys.stdout.write("OK: stores in shared_prefs, one per file, moved from the old place, "
-                         "deleted; a web link resolves to a browser's filter and package\n")
+                         "deleted; a web link resolves to a browser's filter and package; two "
+                         "storages for a new app, one for an old app until it is split\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

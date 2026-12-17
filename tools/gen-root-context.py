@@ -3,8 +3,10 @@
 # Provenance: original a4l tooling. No GPL-3.0 sources.
 #
 # Writes framework/acl_host/org/acl/internal/RootContext.java: a Context that is not a
-# ContextWrapper and hands every abstract method of android.content.Context to another
-# Context. It is the end of an app's base-context chain; see the class comment it writes.
+# ContextWrapper and hands every call to another Context: the abstract methods of
+# android.content.Context, and those of its others that ContextWrapper hands on too (most
+# throw "Not implemented" in Context itself). It is the end of an app's base-context chain;
+# see the class comment it writes.
 #
 # The method list is read with javap from the framework classes the host layer compiles
 # against, so the file is regenerated when the AOSP tree moves to another release.
@@ -38,19 +40,34 @@ final class RootContext extends Context {
 '''
 
 
+# Not in ContextWrapper, and Context's own throws.
+ALSO = {("getAssociatedDisplayId", "")}
+
+
 def main():
     javap, jar = sys.argv[1], sys.argv[2]
-    out = subprocess.run([javap, "-cp", jar, "android.content.Context"], check=True,
-                         capture_output=True, text=True).stdout
+
+    def declared(cls):
+        return subprocess.run([javap, "-cp", jar, cls], check=True, capture_output=True,
+                              text=True).stdout.splitlines()
+
+    method = re.compile(r"\s+public (abstract )?(?:<[^>]+> )?(\S+) (\w+)\((.*)\)"
+                        r"(?: throws (.*))?;")
+    wrapped = set(ALSO)
+    for line in declared("android.content.ContextWrapper"):
+        m = method.match(line)
+        if m:
+            wrapped.add((m[3], m[4]))
     methods = []
-    for line in out.splitlines():
-        m = re.match(r"\s+public abstract (?:<[^>]+> )?(\S+) (\w+)\((.*)\)"
-                     r"(?: throws (.*))?;", line)
+    for line in declared("android.content.Context"):
+        m = method.match(line)
         if not m:
             if " abstract " in line and "class" not in line:
                 raise SystemExit(f"unparsed: {line}")
             continue
-        ret, name, args, throws = m.groups()
+        abstract, ret, name, args, throws = m.groups()
+        if not abstract and (name, args) not in wrapped:
+            continue
         methods.append((ret.replace("$", "."), name,
                         [a.strip().replace("$", ".") for a in args.split(",") if a.strip()],
                         (throws or "").replace("$", ".")))

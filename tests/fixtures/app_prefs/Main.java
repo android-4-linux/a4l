@@ -18,6 +18,10 @@
 //              createAttributionContext and createContext (Play services' Application calls
 //              the first in attachBaseContext), isUiContext, getParams, the bulk URI
 //              permission checks and startActivities
+//   storage    device-protected storage. "PREFS: storages <1|2>, kept <value>" says whether it
+//              is a place of its own and what its store "kept" holds. With two: files,
+//              preferences and databases are apart, the two move...From calls move, and
+//              contexts made from one keep its storage. With one: it is the app's context
 package com.acl.prefs;
 
 import android.app.Activity;
@@ -105,6 +109,70 @@ public class Main extends Activity {
         }
         report("browserpkg", pkgFailure);
         report("appcontext", appContextFailure(getApplicationContext()));
+        String failure;
+        try {
+            failure = storageFailure();
+        } catch (ReflectiveOperationException e) {
+            failure = String.valueOf(e);
+        }
+        report("storage", failure);
+    }
+
+    // Hidden, and used by Play services.
+    private static Object hidden(Context c, String method) throws ReflectiveOperationException {
+        return Context.class.getMethod(method).invoke(c);
+    }
+
+    private String storageFailure() throws ReflectiveOperationException {
+        final Context de = createDeviceProtectedStorageContext();
+        final boolean two = de.isDeviceProtectedStorage();
+        Log.i("acl", "PREFS: storages " + (two ? 2 : 1) + ", kept "
+                + de.getSharedPreferences("kept", MODE_PRIVATE).getString("k", null));
+        getSharedPreferences("kept", MODE_PRIVATE).edit().putString("k", "yes").commit();
+        final Context ce = (Context) hidden(de, "createCredentialProtectedStorageContext");
+        if (isDeviceProtectedStorage()) return "the app's own context is device protected";
+        if (!ce.getDataDir().equals(getDataDir())) return "credential storage " + ce.getDataDir();
+        if (!two) {
+            return de.getDataDir().equals(getDataDir()) ? null : "one, at " + de.getDataDir();
+        }
+        if (!Boolean.TRUE.equals(hidden(ce, "isCredentialProtectedStorage")))
+            return "not credential protected";
+        if (de.getDataDir().equals(getDataDir())) return "two in one directory";
+        if (de.getFilesDir().equals(getFilesDir()) || de.getCacheDir().equals(getCacheDir())
+                || de.getDir("d", 0).equals(getDir("d", 0))) return "a directory is shared";
+        Context end = de;
+        while (end instanceof android.content.ContextWrapper)
+            end = ((android.content.ContextWrapper) end).getBaseContext();
+        if (!end.isDeviceProtectedStorage()) return "unwrapped, it is the other storage";
+        if (!de.createAttributionContext("t").isDeviceProtectedStorage())
+            return "a context made from it has the other storage";
+        if (!de.createDeviceProtectedStorageContext().getDataDir().equals(de.getDataDir()))
+            return "asked twice, another directory";
+
+        getSharedPreferences("mv", MODE_PRIVATE).edit().putString("k", "ce").commit();
+        if (de.getSharedPreferences("mv", MODE_PRIVATE).contains("k")) return "a store is shared";
+        if (!de.moveSharedPreferencesFrom(this, "mv")) return "moveSharedPreferencesFrom";
+        if (!"ce".equals(de.getSharedPreferences("mv", MODE_PRIVATE).getString("k", null)))
+            return "the moved store reads "
+                    + de.getSharedPreferences("mv", MODE_PRIVATE).getAll();
+        if (getSharedPreferences("mv", MODE_PRIVATE).contains("k")) return "the store is left";
+        if (!de.moveSharedPreferencesFrom(this, "never")) return "moving no store";
+
+        android.database.sqlite.SQLiteDatabase d = openOrCreateDatabase("mv.db",
+                MODE_ENABLE_WRITE_AHEAD_LOGGING, null);
+        d.execSQL("create table if not exists t(x)");
+        d.execSQL("insert into t values(7)");
+        d.close();
+        if (!de.moveDatabaseFrom(this, "mv.db")) return "moveDatabaseFrom";
+        if (getDatabasePath("mv.db").exists()) return "the database is left";
+        d = de.openOrCreateDatabase("mv.db", 0, null);
+        final long rows = android.database.DatabaseUtils.longForQuery(d,
+                "select count(*) from t where x=7", null);
+        d.close();
+        if (rows < 1) return "the moved database has " + rows + " rows";
+        if (!java.util.Arrays.asList(de.databaseList()).contains("mv.db")) return "databaseList";
+        return de.deleteDatabase("mv.db") && !de.getDatabasePath("mv.db").exists()
+                ? null : "deleteDatabase";
     }
 
     private static String appContextFailure(Context app) {

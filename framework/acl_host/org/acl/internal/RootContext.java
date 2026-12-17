@@ -40,12 +40,32 @@ final class RootContext extends Context {
         return d.getMainLooper();
     }
 
+    @Override public java.util.concurrent.Executor getMainExecutor() {
+        return d.getMainExecutor();
+    }
+
     @Override public android.content.Context getApplicationContext() {
         return d.getApplicationContext();
     }
 
+    @Override public int getNextAutofillId() {
+        return d.getNextAutofillId();
+    }
+
+    @Override public void registerComponentCallbacks(android.content.ComponentCallbacks a0) {
+        d.registerComponentCallbacks(a0);
+    }
+
+    @Override public void unregisterComponentCallbacks(android.content.ComponentCallbacks a0) {
+        d.unregisterComponentCallbacks(a0);
+    }
+
     @Override public void setTheme(int a0) {
         d.setTheme(a0);
+    }
+
+    @Override public int getThemeResId() {
+        return d.getThemeResId();
     }
 
     @Override public android.content.res.Resources.Theme getTheme() {
@@ -62,6 +82,22 @@ final class RootContext extends Context {
 
     @Override public java.lang.String getBasePackageName() {
         return d.getBasePackageName();
+    }
+
+    @Override public java.lang.String getOpPackageName() {
+        return d.getOpPackageName();
+    }
+
+    @Override public java.lang.String getAttributionTag() {
+        return d.getAttributionTag();
+    }
+
+    @Override public android.content.AttributionSource getAttributionSource() {
+        return d.getAttributionSource();
+    }
+
+    @Override public android.content.ContextParams getParams() {
+        return d.getParams();
     }
 
     @Override public android.content.pm.ApplicationInfo getApplicationInfo() {
@@ -133,6 +169,10 @@ final class RootContext extends Context {
 
     @Override public java.io.File getFilesDir() {
         return d.getFilesDir();
+    }
+
+    @Override public java.io.File getCrateDir(java.lang.String a0) {
+        return d.getCrateDir(a0);
     }
 
     @Override public java.io.File getNoBackupFilesDir() {
@@ -250,8 +290,31 @@ final class RootContext extends Context {
         d.startActivity(a0);
     }
 
+    @Override public void startActivityAsUser(android.content.Intent a0, android.os.UserHandle a1) {
+        d.startActivityAsUser(a0, a1);
+    }
+
     @Override public void startActivity(android.content.Intent a0, android.os.Bundle a1) {
         d.startActivity(a0, a1);
+    }
+
+    @Override public void startActivityAsUser(
+            android.content.Intent a0,
+            android.os.Bundle a1,
+            android.os.UserHandle a2) {
+        d.startActivityAsUser(a0, a1, a2);
+    }
+
+    @Override public void startActivityForResult(
+            java.lang.String a0,
+            android.content.Intent a1,
+            int a2,
+            android.os.Bundle a3) {
+        d.startActivityForResult(a0, a1, a2, a3);
+    }
+
+    @Override public boolean canStartActivityForResult() {
+        return d.canStartActivityForResult();
     }
 
     @Override public void startActivities(android.content.Intent[] a0) {
@@ -260,6 +323,13 @@ final class RootContext extends Context {
 
     @Override public void startActivities(android.content.Intent[] a0, android.os.Bundle a1) {
         d.startActivities(a0, a1);
+    }
+
+    @Override public int startActivitiesAsUser(
+            android.content.Intent[] a0,
+            android.os.Bundle a1,
+            android.os.UserHandle a2) {
+        return d.startActivitiesAsUser(a0, a1, a2);
     }
 
     @Override public void startIntentSender(
@@ -289,6 +359,27 @@ final class RootContext extends Context {
 
     @Override public void sendBroadcast(android.content.Intent a0, java.lang.String a1) {
         d.sendBroadcast(a0, a1);
+    }
+
+    @Override public void sendBroadcastMultiplePermissions(
+            android.content.Intent a0,
+            java.lang.String[] a1) {
+        d.sendBroadcastMultiplePermissions(a0, a1);
+    }
+
+    @Override public void sendBroadcastMultiplePermissions(
+            android.content.Intent a0,
+            java.lang.String[] a1,
+            java.lang.String[] a2,
+            java.lang.String[] a3) {
+        d.sendBroadcastMultiplePermissions(a0, a1, a2, a3);
+    }
+
+    @Override public void sendBroadcastMultiplePermissions(
+            android.content.Intent a0,
+            java.lang.String[] a1,
+            android.os.Bundle a2) {
+        d.sendBroadcastMultiplePermissions(a0, a1, a2);
     }
 
     @Override public void sendBroadcastAsUserMultiplePermissions(
@@ -414,8 +505,37 @@ final class RootContext extends Context {
         d.sendOrderedBroadcastAsUser(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
     }
 
+    @Override public void sendOrderedBroadcast(
+            android.content.Intent a0,
+            java.lang.String a1,
+            java.lang.String a2,
+            android.content.BroadcastReceiver a3,
+            android.os.Handler a4,
+            int a5,
+            java.lang.String a6,
+            android.os.Bundle a7) {
+        d.sendOrderedBroadcast(a0, a1, a2, a3, a4, a5, a6, a7);
+    }
+
+    @Override public void sendOrderedBroadcast(
+            android.content.Intent a0,
+            int a1,
+            java.lang.String a2,
+            java.lang.String a3,
+            android.content.BroadcastReceiver a4,
+            android.os.Handler a5,
+            java.lang.String a6,
+            android.os.Bundle a7,
+            android.os.Bundle a8) {
+        d.sendOrderedBroadcast(a0, a1, a2, a3, a4, a5, a6, a7, a8);
+    }
+
     @Override public void sendStickyBroadcast(android.content.Intent a0) {
         d.sendStickyBroadcast(a0);
+    }
+
+    @Override public void sendStickyBroadcast(android.content.Intent a0, android.os.Bundle a1) {
+        d.sendStickyBroadcast(a0, a1);
     }
 
     @Override public void sendStickyOrderedBroadcast(
@@ -492,6 +612,23 @@ final class RootContext extends Context {
         return d.registerReceiver(a0, a1, a2, a3, a4);
     }
 
+    @Override public android.content.Intent registerReceiverForAllUsers(
+            android.content.BroadcastReceiver a0,
+            android.content.IntentFilter a1,
+            java.lang.String a2,
+            android.os.Handler a3) {
+        return d.registerReceiverForAllUsers(a0, a1, a2, a3);
+    }
+
+    @Override public android.content.Intent registerReceiverForAllUsers(
+            android.content.BroadcastReceiver a0,
+            android.content.IntentFilter a1,
+            java.lang.String a2,
+            android.os.Handler a3,
+            int a4) {
+        return d.registerReceiverForAllUsers(a0, a1, a2, a3, a4);
+    }
+
     @Override public android.content.Intent registerReceiverAsUser(
             android.content.BroadcastReceiver a0,
             android.os.UserHandle a1,
@@ -551,6 +688,44 @@ final class RootContext extends Context {
             android.content.ServiceConnection a1,
             int a2) {
         return d.bindService(a0, a1, a2);
+    }
+
+    @Override public boolean bindService(
+            android.content.Intent a0,
+            int a1,
+            java.util.concurrent.Executor a2,
+            android.content.ServiceConnection a3) {
+        return d.bindService(a0, a1, a2, a3);
+    }
+
+    @Override public boolean bindIsolatedService(
+            android.content.Intent a0,
+            int a1,
+            java.lang.String a2,
+            java.util.concurrent.Executor a3,
+            android.content.ServiceConnection a4) {
+        return d.bindIsolatedService(a0, a1, a2, a3, a4);
+    }
+
+    @Override public boolean bindServiceAsUser(
+            android.content.Intent a0,
+            android.content.ServiceConnection a1,
+            int a2,
+            android.os.UserHandle a3) {
+        return d.bindServiceAsUser(a0, a1, a2, a3);
+    }
+
+    @Override public boolean bindServiceAsUser(
+            android.content.Intent a0,
+            android.content.ServiceConnection a1,
+            int a2,
+            android.os.Handler a3,
+            android.os.UserHandle a4) {
+        return d.bindServiceAsUser(a0, a1, a2, a3, a4);
+    }
+
+    @Override public void updateServiceGroup(android.content.ServiceConnection a0, int a1, int a2) {
+        d.updateServiceGroup(a0, a1, a2);
     }
 
     @Override public void unbindService(android.content.ServiceConnection a0) {
@@ -628,6 +803,14 @@ final class RootContext extends Context {
         return d.checkUriPermission(a0, a1, a2, a3);
     }
 
+    @Override public int[] checkUriPermissions(
+            java.util.List<android.net.Uri> a0,
+            int a1,
+            int a2,
+            int a3) {
+        return d.checkUriPermissions(a0, a1, a2, a3);
+    }
+
     @Override public int checkUriPermission(
             android.net.Uri a0,
             int a1,
@@ -641,8 +824,18 @@ final class RootContext extends Context {
         return d.checkCallingUriPermission(a0, a1);
     }
 
+    @Override public int[] checkCallingUriPermissions(java.util.List<android.net.Uri> a0, int a1) {
+        return d.checkCallingUriPermissions(a0, a1);
+    }
+
     @Override public int checkCallingOrSelfUriPermission(android.net.Uri a0, int a1) {
         return d.checkCallingOrSelfUriPermission(a0, a1);
+    }
+
+    @Override public int[] checkCallingOrSelfUriPermissions(
+            java.util.List<android.net.Uri> a0,
+            int a1) {
+        return d.checkCallingOrSelfUriPermissions(a0, a1);
     }
 
     @Override public int checkUriPermission(
@@ -689,11 +882,27 @@ final class RootContext extends Context {
         d.enforceUriPermission(a0, a1, a2, a3, a4, a5, a6);
     }
 
+    @Override public void revokeSelfPermissionsOnKill(java.util.Collection<java.lang.String> a0) {
+        d.revokeSelfPermissionsOnKill(a0);
+    }
+
     @Override public android.content.Context createPackageContext(
             java.lang.String a0,
             int a1)
             throws android.content.pm.PackageManager.NameNotFoundException {
         return d.createPackageContext(a0, a1);
+    }
+
+    @Override public android.content.Context createPackageContextAsUser(
+            java.lang.String a0,
+            int a1,
+            android.os.UserHandle a2)
+            throws android.content.pm.PackageManager.NameNotFoundException {
+        return d.createPackageContextAsUser(a0, a1, a2);
+    }
+
+    @Override public android.content.Context createContextAsUser(android.os.UserHandle a0, int a1) {
+        return d.createContextAsUser(a0, a1);
     }
 
     @Override public android.content.Context createApplicationContext(
@@ -709,6 +918,14 @@ final class RootContext extends Context {
         return d.createContextForSplit(a0);
     }
 
+    @Override public android.os.UserHandle getUser() {
+        return d.getUser();
+    }
+
+    @Override public int getUserId() {
+        return d.getUserId();
+    }
+
     @Override public android.content.Context createConfigurationContext(
             android.content.res.Configuration a0) {
         return d.createConfigurationContext(a0);
@@ -716,6 +933,25 @@ final class RootContext extends Context {
 
     @Override public android.content.Context createDisplayContext(android.view.Display a0) {
         return d.createDisplayContext(a0);
+    }
+
+    @Override public android.content.Context createWindowContext(int a0, android.os.Bundle a1) {
+        return d.createWindowContext(a0, a1);
+    }
+
+    @Override public android.content.Context createWindowContext(
+            android.view.Display a0,
+            int a1,
+            android.os.Bundle a2) {
+        return d.createWindowContext(a0, a1, a2);
+    }
+
+    @Override public android.content.Context createContext(android.content.ContextParams a0) {
+        return d.createContext(a0);
+    }
+
+    @Override public android.content.Context createAttributionContext(java.lang.String a0) {
+        return d.createAttributionContext(a0);
     }
 
     @Override public android.content.Context createDeviceProtectedStorageContext() {
@@ -726,22 +962,38 @@ final class RootContext extends Context {
         return d.createCredentialProtectedStorageContext();
     }
 
+    @Override public android.content.Context createTokenContext(
+            android.os.IBinder a0,
+            android.view.Display a1) {
+        return d.createTokenContext(a0, a1);
+    }
+
     @Override public android.view.DisplayAdjustments getDisplayAdjustments(int a0) {
         return d.getDisplayAdjustments(a0);
+    }
+
+    @Override public android.view.Display getDisplay() {
+        return d.getDisplay();
+    }
+
+    @Override public android.view.Display getDisplayNoVerify() {
+        return d.getDisplayNoVerify();
     }
 
     @Override public int getDisplayId() {
         return d.getDisplayId();
     }
 
-    // Context's own throws "Not implemented. Must override in a subclass." KeyguardManager asks
-    // for it in isDeviceLocked(). There is one display, so it is the display the context is on.
     @Override public int getAssociatedDisplayId() {
-        return d.getDisplayId();
+        return d.getAssociatedDisplayId();
     }
 
     @Override public void updateDisplay(int a0) {
         d.updateDisplay(a0);
+    }
+
+    @Override public boolean isRestricted() {
+        return d.isRestricted();
     }
 
     @Override public boolean isDeviceProtectedStorage() {
@@ -754,6 +1006,62 @@ final class RootContext extends Context {
 
     @Override public boolean canLoadUnsafeResources() {
         return d.canLoadUnsafeResources();
+    }
+
+    @Override public android.os.IBinder getActivityToken() {
+        return d.getActivityToken();
+    }
+
+    @Override public android.os.IBinder getWindowContextToken() {
+        return d.getWindowContextToken();
+    }
+
+    @Override public android.app.IServiceConnection getServiceDispatcher(
+            android.content.ServiceConnection a0,
+            android.os.Handler a1,
+            int a2) {
+        return d.getServiceDispatcher(a0, a1, a2);
+    }
+
+    @Override public android.app.IApplicationThread getIApplicationThread() {
+        return d.getIApplicationThread();
+    }
+
+    @Override public android.os.Handler getMainThreadHandler() {
+        return d.getMainThreadHandler();
+    }
+
+    @Override public android.view.autofill.AutofillManager.AutofillClient getAutofillClient() {
+        return d.getAutofillClient();
+    }
+
+    @Override public void setAutofillClient(
+            android.view.autofill.AutofillManager.AutofillClient a0) {
+        d.setAutofillClient(a0);
+    }
+
+    @Override public android.content.AutofillOptions getAutofillOptions() {
+        return d.getAutofillOptions();
+    }
+
+    @Override public void setAutofillOptions(android.content.AutofillOptions a0) {
+        d.setAutofillOptions(a0);
+    }
+
+    @Override public android.content.ContentCaptureOptions getContentCaptureOptions() {
+        return d.getContentCaptureOptions();
+    }
+
+    @Override public void setContentCaptureOptions(android.content.ContentCaptureOptions a0) {
+        d.setContentCaptureOptions(a0);
+    }
+
+    @Override public boolean isUiContext() {
+        return d.isUiContext();
+    }
+
+    @Override public boolean isConfigurationContext() {
+        return d.isConfigurationContext();
     }
 
 }
