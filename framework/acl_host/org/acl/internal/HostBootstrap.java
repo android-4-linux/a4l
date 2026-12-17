@@ -4973,7 +4973,8 @@ public final class HostBootstrap {
         if (f == null) return (android.app.Activity) cls.getConstructor().newInstance();
         if (intent == null) {
             intent = new android.content.Intent(android.content.Intent.ACTION_MAIN)
-                    .addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+                    .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
             if (sAppContext != null) intent.setClassName(sAppContext.getPackageName(), cls.getName());
         }
         return f.instantiateActivity(cls.getClassLoader(), cls.getName(), intent);
@@ -6264,6 +6265,9 @@ public final class HostBootstrap {
                 launch = new android.content.Intent(android.content.Intent.ACTION_MAIN)
                         .addCategory(android.content.Intent.CATEGORY_LAUNCHER);
             }
+            // A launcher, or a browser with a link, starts the app in a task of its own, and the
+            // Activity can read that. Chrome starts itself again from onCreate without it.
+            launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
             if (cn != null) launch.setComponent(cn);
             setField(android.app.Activity.class, a, "mIntent", launch);
         } catch (Throwable ignored) {
@@ -7063,6 +7067,17 @@ public final class HostBootstrap {
         return 60_000L;
     }
 
+    /**
+     * Whether the first Activity, launched from jvm_vm.cpp, gets its next lifecycle step. One
+     * that finished in onCreate is not started, and one that finished in onStart is not resumed,
+     * as in ActivityThread. One that was cleared from the task inside a step was destroyed there
+     * and gets nothing more. launchInternalActivity does the same for the others.
+     */
+    public static boolean launchGoesOn(Object activity) {
+        if (!(activity instanceof android.app.Activity)) return true;
+        return !((android.app.Activity) activity).isFinishing() && !sDestroyed.contains(activity);
+    }
+
     public static void ensureResumed(Object activity) {
         if (activity == null) return;
         // An app that renames androidx.lifecycle keeps neither
@@ -7095,7 +7110,7 @@ public final class HostBootstrap {
             // State ordinals: DESTROYED, INITIALIZED, CREATED, STARTED, RESUMED.
             int at = ((Enum<?>) cur).ordinal();
             if (at == 0 || at == 4) return;
-            Object[] events = handle.getParameterTypes()[0].getEnumConstants();
+            Object[] events = enumConstants(handle.getParameterTypes()[0]);
             // Event ordinals: ON_CREATE=0, ON_START=1, ON_RESUME=2. Send only the ones still owed.
             for (int i = at - 1; i <= 2; i++) {
                 try { handle.invoke(reg, events[i]); } catch (Throwable ignored) {}
@@ -7104,6 +7119,31 @@ public final class HostBootstrap {
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: ensureResumed skipped: " + t);
         }
+    }
+
+    // The constants of the enum `cls`, in order. Class.getEnumConstants calls the enum's values()
+    // and throws where a code shrinker removed it because the app never calls it. They are then
+    // read from the fields that hold them.
+    private static Object[] enumConstants(Class<?> cls) {
+        try {
+            final Object[] all = cls.getEnumConstants();
+            if (all != null) return all;
+        } catch (RuntimeException | LinkageError noValues) {
+            // Read from the fields.
+        }
+        final java.util.TreeMap<Integer, Object> byOrdinal = new java.util.TreeMap<>();
+        try {
+            for (java.lang.reflect.Field f : cls.getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                        || f.getType() != cls) continue;
+                f.setAccessible(true);
+                final Object v = f.get(null);
+                if (v != null) byOrdinal.put(((Enum<?>) v).ordinal(), v);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return new Object[0];  // an enum that cannot be read is not the one looked for
+        }
+        return byOrdinal.values().toArray();
     }
 
     private static boolean isLifecycleRegistry(Object o) {
@@ -7127,7 +7167,7 @@ public final class HostBootstrap {
         for (java.lang.reflect.Method m : publicMethods(cls)) {
             if (m.getParameterCount() != 0) continue;
             Class<?> rt = m.getReturnType();
-            if (rt.isEnum() && rt.getEnumConstants() != null && rt.getEnumConstants().length == 5) return m;
+            if (rt.isEnum() && enumConstants(rt).length == 5) return m;
         }
         return null;
     }
@@ -7138,8 +7178,7 @@ public final class HostBootstrap {
         for (java.lang.reflect.Method m : publicMethods(cls)) {
             Class<?>[] p = m.getParameterTypes();
             if (p.length == 1 && p[0].isEnum()) {
-                Object[] consts = p[0].getEnumConstants();
-                if (consts != null && consts.length == 7) return m;
+                if (enumConstants(p[0]).length == 7) return m;
             }
         }
         return null;
@@ -9432,6 +9471,11 @@ public final class HostBootstrap {
         try {
             Class<?> wmg = Class.forName("android.view.WindowManagerGlobal");
             setStaticField(wmg, "sWindowSession", makeWindowSession());
+            // a4l draws every window itself, so none has a renderer of its own. Without this, a
+            // window with FLAG_HARDWARE_ACCELERATED makes one in ViewRootImpl.setView, whose
+            // natives are not here, and addView throws.
+            setStaticField(Class.forName("android.view.ThreadedRenderer"), "sRendererEnabled",
+                    false);
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: seedWindowManagerGlobal failed: " + t);
         }

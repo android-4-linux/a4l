@@ -35,9 +35,10 @@ public class ProxyInfo {
     public int getPort() { return port; }
 
     /** Hosts that bypass the proxy, comma-separated (the platform's encoding). */
-    public String getExclusionList() { return exclusionList; }
+    public String getExclusionListAsString() { return exclusionList; }
 
-    public String[] getExclusionListAsStringArray() {
+    /** The same hosts, one to an element; empty where there are none. */
+    public String[] getExclusionList() {
         if (exclusionList == null || exclusionList.isEmpty()) return new String[0];
         return exclusionList.split(",");
     }

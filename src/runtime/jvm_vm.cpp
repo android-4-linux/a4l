@@ -5578,29 +5578,34 @@ class JniVm : public Vm {
         activity_callbacks(activity, "onCreate", true);
         probe_managers(activity);
       }
-      if (result.is_ok()) {
+      // A screen that only starts another and finishes goes no further than
+      // that (HostBootstrap.launchGoesOn). What it started is put on screen
+      // below.
+      const bool start = result.is_ok() && launch_goes_on(activity);
+      if (start) {
         activity_callbacks(activity, "onStart", false);
         result = call_lifecycle(cls, activity, "onStart", "()V", false);
       }
-      if (result.is_ok()) {
+      if (start && result.is_ok()) {
         activity_callbacks(activity, "onStart", true);
         result = call_lifecycle(cls, activity, "onPostCreate",
                                 "(Landroid/os/Bundle;)V", true);
       }
-      if (result.is_ok()) {
+      const bool resume = start && result.is_ok() && launch_goes_on(activity);
+      if (resume) {
         activity_callbacks(activity, "onResume", false);
         result = call_lifecycle(cls, activity, "onResume", "()V", false);
       }
-      if (result.is_ok())
+      if (resume && result.is_ok())
         result = call_lifecycle(cls, activity, "onPostResume", "()V", false);
-      if (result.is_ok())
+      if (resume && result.is_ok())
         activity_callbacks(activity, "onResume", true);
       // An androidx ComponentActivity's Lifecycle reaches RESUMED on those
       // callbacks. One they did not move is moved here, so that Compose content
       // waiting on it (LaunchedEffect / collectAsStateWithLifecycle /
       // ViewModels) composes. Best-effort; ignore if HostBootstrap/androidx is
       // absent.
-      if (result.is_ok()) {
+      if (resume && result.is_ok()) {
         if (jclass boot = env_->FindClass("org/acl/internal/HostBootstrap")) {
           if (jmethodID er = env_->GetStaticMethodID(boot, "ensureResumed",
                                                      "(Ljava/lang/Object;)V"))
@@ -7800,6 +7805,22 @@ class JniVm : public Vm {
       env_->DeleteLocalRef(boot);
     }
     clear_exception();
+  }
+
+  // HostBootstrap.launchGoesOn: false once `activity` has finished or was
+  // destroyed inside a lifecycle step. True where HostBootstrap is absent.
+  bool launch_goes_on(jobject activity) {
+    bool on = true;
+    if (jclass boot = env_->FindClass("org/acl/internal/HostBootstrap")) {
+      if (jmethodID m = env_->GetStaticMethodID(boot, "launchGoesOn",
+                                                "(Ljava/lang/Object;)Z")) {
+        const jboolean r = env_->CallStaticBooleanMethod(boot, m, activity);
+        on = env_->ExceptionCheck() == JNI_TRUE || r == JNI_TRUE;
+      }
+      env_->DeleteLocalRef(boot);
+    }
+    clear_exception();
+    return on;
   }
 
   // Invoke one lifecycle callback (found on `cls` or a superclass).
