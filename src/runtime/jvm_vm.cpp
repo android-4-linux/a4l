@@ -29,11 +29,13 @@
 #include <vector>
 
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <numbers>
 #include <system_error>
 
 #include <dlfcn.h>
@@ -107,6 +109,7 @@
 #include "wm/present.h"
 #include "wm/split_present.h"
 #include "wm/toplevel_bounds.h"
+#include "wm/touch_pointer.h"
 #if ACL_PROFILE_AUTOMOTIVE
 #include "hosts/cal/cal.h"  // Gate G1.5b: Car App Library template host
 #include "hosts/media/media_bridge.h"  // Gate G1.5a: headless media bridge (automotive)
@@ -2172,6 +2175,69 @@ void fit_display(int* w, int* h, int* scale_120) {
   *scale_120 = scale;
 }
 
+// MotionEvent's action for a pointer input, with the finger it is about.
+jint motion_action(const wm::PointerInput& p) {
+  const jint index = static_cast<jint>(p.index) << 8;
+  switch (p.action) {
+    case wm::PointerInput::Action::Down:
+      return 0;
+    case wm::PointerInput::Action::Up:
+      return 1;
+    case wm::PointerInput::Action::Move:
+      return 2;
+    case wm::PointerInput::Action::Cancel:
+      return 3;
+    case wm::PointerInput::Action::PointerDown:
+      return 5 | index;
+    case wm::PointerInput::Action::PointerUp:
+      return 6 | index;
+  }
+  return 2;
+}
+
+// The MotionEvent of a pointer input; null, with no exception left, if none
+// could be made. obtain() of `cls` makes an event of one pointer whose id is 0;
+// anything else takes HostBootstrap.touchEvent, also the one finger left of
+// two, which keeps its id.
+jobject obtain_motion(JNIEnv* env,
+                      jclass cls,
+                      jmethodID obtain,
+                      const wm::PointerInput& p,
+                      jlong down_time,
+                      jlong now) {
+  jobject me = nullptr;
+  if (p.count == 0 || (p.count == 1 && p.contacts[0].id == 0)) {
+    me = env->CallStaticObjectMethod(cls, obtain, down_time, now,
+                                     motion_action(p), static_cast<jfloat>(p.x),
+                                     static_cast<jfloat>(p.y), 0);
+  } else if (jclass hb = env->FindClass("org/acl/internal/HostBootstrap")) {
+    const jsize n = p.count;
+    jmethodID make = env->GetStaticMethodID(
+        hb, "touchEvent", "(JJI[I[F)Landroid/view/MotionEvent;");
+    jintArray ids = make != nullptr ? env->NewIntArray(n) : nullptr;
+    jfloatArray xy = ids != nullptr ? env->NewFloatArray(2 * n) : nullptr;
+    if (xy != nullptr) {
+      for (jsize i = 0; i < n; ++i) {
+        const auto& c = p.contacts[static_cast<std::size_t>(i)];
+        const jint id = c.id;
+        const jfloat at[2] = {c.x, c.y};
+        env->SetIntArrayRegion(ids, i, 1, &id);
+        env->SetFloatArrayRegion(xy, 2 * i, 2, at);
+      }
+      me = env->CallStaticObjectMethod(hb, make, down_time, now,
+                                       motion_action(p), ids, xy);
+    }
+    env->DeleteLocalRef(xy);
+    env->DeleteLocalRef(ids);
+    env->DeleteLocalRef(hb);
+  }
+  if (env->ExceptionCheck() == JNI_TRUE) {
+    env->ExceptionClear();
+    return nullptr;
+  }
+  return me;
+}
+
 #if ACL_HAVE_VULKAN && ACL_HAVE_WCS
 // ── Looper-driven present (approach A): native seam for
 // org.acl.internal.PresentDriver ── The Java driver owns Looper.loop() and the
@@ -2828,9 +2894,7 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
     if (s->motionevent_cls == nullptr || s->me_obtain == nullptr ||
         s->dispatch_touch == nullptr)
       return;
-    const jint action = p->action == wm::PointerInput::Action::Down ? 0
-                        : p->action == wm::PointerInput::Action::Up ? 1
-                                                                    : 2;
+    const jint action = motion_action(*p);
     if (action == 0) {
       s->down_time = input_now_ms();
       s->sel_anchor = -1;
@@ -2843,10 +2907,9 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
       s->in_frame = s->frames;
       s->in_pending = true;
     }
-    jobject me = env->CallStaticObjectMethod(
-        s->motionevent_cls, s->me_obtain, static_cast<jlong>(s->down_time),
-        static_cast<jlong>(input_now_ms()), action, static_cast<jfloat>(p->x),
-        static_cast<jfloat>(p->y), 0);
+    jobject me = obtain_motion(env, s->motionevent_cls, s->me_obtain, *p,
+                               static_cast<jlong>(s->down_time),
+                               static_cast<jlong>(input_now_ms()));
     if (me != nullptr && s->me_set_source != nullptr) {
       // A touch, as Android's touchscreen reports it. obtain() leaves the
       // source SOURCE_CLASS_POINTER, which no device reports: views do not
@@ -4146,6 +4209,61 @@ std::atomic<bool> g_view_invalidated{false};
 void JNICALL PresentDriver_nViewInvalidated(JNIEnv*, jclass) {
   g_view_invalidated.store(true, std::memory_order_relaxed);
 }
+// Two fingers spreading, closing or turning
+// (ACL_TEST_PINCH="cx,cy,from,to,at[,degrees][;...]"): `at` counts as
+// ACL_TEST_TAP's does, `degrees` is clockwise. The fingers go through
+// TouchPointers, as the compositor's do, one step a call.
+void run_test_pinch(PresentSession* s,
+                    const std::function<bool(long)>& reached) {
+  struct Pinch {
+    float cx, cy, from, to;
+    long at;
+    float degrees;
+    int step;
+  };
+  static std::vector<Pinch> pinches;
+  static bool parsed = false;
+  if (!parsed) {
+    parsed = true;
+    const char* p = std::getenv("ACL_TEST_PINCH");
+    while (p != nullptr && *p != 0) {
+      Pinch t{};
+      if (std::sscanf(p, "%f,%f,%f,%f,%ld,%f", &t.cx, &t.cy, &t.from, &t.to,
+                      &t.at, &t.degrees) >= 5)
+        pinches.push_back(t);
+      const char* semi = std::strchr(p, ';');
+      p = semi != nullptr ? semi + 1 : nullptr;
+    }
+  }
+  constexpr int kSteps = 30;
+  static wm::TouchPointers fingers;
+  for (auto& t : pinches) {
+    if (t.step > kSteps || !reached(t.at))
+      continue;
+    const float done = static_cast<float>(t.step) / kSteps;
+    const float half = (t.from + (t.to - t.from) * done) / 2;
+    const float turn = t.degrees * done * std::numbers::pi_v<float> / 180;
+    const float dx = half * std::cos(turn), dy = half * std::sin(turn);
+    const auto send = [&](const std::optional<wm::PointerInput>& ev) {
+      if (ev)
+        present_deliver_input(s, *ev);
+    };
+    if (t.step == 0) {
+      send(fingers.down(1, t.cx - dx, t.cy - dy, false));
+      send(fingers.down(2, t.cx + dx, t.cy + dy, false));
+    } else {
+      fingers.motion(1, t.cx - dx, t.cy - dy);
+      fingers.motion(2, t.cx + dx, t.cy + dy);
+      send(fingers.frame());
+    }
+    if (t.step++ == kSteps) {
+      send(fingers.up(1));
+      send(fingers.up(2));
+    }
+    return;  // one pinch at a time
+  }
+}
+
 // DIAG: env-gated synthetic tap(s) (ACL_TEST_TAP="x,y[,frame]" — or a
 // ';'-separated LIST "x,y,t;x,y,t;…" to script a navigation flow, e.g. tap a
 // card then its back arrow). Each tap injects Down then Up (2 frames later,
@@ -4223,6 +4341,7 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
                    : s->frames >= static_cast<std::uint64_t>(p);
   };
   run_test_taps(s, reached, elapsed_ms, test_ms);
+  run_test_pinch(s, reached);
   // DIAG: env-gated synthetic drag
   // (ACL_TEST_DRAG="x1,y1,x2,y2[,frame[,steps]]") — Down at (x1,y1) once the
   // loop reaches frame N, interpolated Moves to (x2,y2) over the next `steps`
@@ -6239,15 +6358,12 @@ class JniVm : public Vm {
       if (const auto* p = std::get_if<wm::PointerInput>(&ev)) {
         if (me_obtain == nullptr || dispatch_touch == nullptr)
           return;
-        const jint action = p->action == wm::PointerInput::Action::Down ? 0
-                            : p->action == wm::PointerInput::Action::Up ? 1
-                                                                        : 2;
+        const jint action = motion_action(*p);
         if (action == 0)
           *down_time = input_now_ms();
-        jobject me = env_->CallStaticObjectMethod(
-            mecls, me_obtain, static_cast<jlong>(*down_time),
-            static_cast<jlong>(input_now_ms()), action,
-            static_cast<jfloat>(p->x), static_cast<jfloat>(p->y), 0);
+        jobject me = obtain_motion(env_, mecls, me_obtain, *p,
+                                   static_cast<jlong>(*down_time),
+                                   static_cast<jlong>(input_now_ms()));
         if (me != nullptr) {
           const jboolean handled =
               env_->CallBooleanMethod(gview, dispatch_touch, me);
@@ -6669,17 +6785,13 @@ class JniVm : public Vm {
       if (motionevent_cls == nullptr || me_obtain == nullptr ||
           dispatch_touch == nullptr)
         return;
-      const jint action = ev.action == wm::PointerInput::Action::Down ? 0
-                          : ev.action == wm::PointerInput::Action::Up
-                              ? 1
-                              : 2;  // DOWN/UP/MOVE
+      const jint action = motion_action(ev);
       if (action == 0)
         down_time = frame_index_now();
       const jlong t = static_cast<jlong>(frame_index_now());
-      jobject me = env_->CallStaticObjectMethod(
-          static_cast<jclass>(motionevent_cls), me_obtain,
-          static_cast<jlong>(down_time), t, action, static_cast<jfloat>(ev.x),
-          static_cast<jfloat>(ev.y), 0);
+      jobject me =
+          obtain_motion(env_, static_cast<jclass>(motionevent_cls), me_obtain,
+                        ev, static_cast<jlong>(down_time), t);
       if (me != nullptr) {
         env_->CallBooleanMethod(view, dispatch_touch, me);
         if (me_recycle != nullptr)
@@ -6930,16 +7042,12 @@ class JniVm : public Vm {
         if (motionevent_cls == nullptr || me_obtain == nullptr ||
             dispatch_touch == nullptr)
           return;
-        const jint action = p->action == wm::PointerInput::Action::Down ? 0
-                            : p->action == wm::PointerInput::Action::Up ? 1
-                                                                        : 2;
+        const jint action = motion_action(*p);
         if (action == 0)
           down_time = frame_index_now();
-        jobject me = env_->CallStaticObjectMethod(
-            static_cast<jclass>(motionevent_cls), me_obtain,
-            static_cast<jlong>(down_time),
-            static_cast<jlong>(frame_index_now()), action,
-            static_cast<jfloat>(p->x), static_cast<jfloat>(p->y), 0);
+        jobject me = obtain_motion(env_, static_cast<jclass>(motionevent_cls),
+                                   me_obtain, *p, static_cast<jlong>(down_time),
+                                   static_cast<jlong>(frame_index_now()));
         if (me != nullptr) {
           env_->CallBooleanMethod(view, dispatch_touch, me);
           if (me_recycle != nullptr)

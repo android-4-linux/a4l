@@ -4624,6 +4624,13 @@ public final class HostBootstrap {
             switch (name) {
                 case android.content.pm.PackageManager.FEATURE_WEBVIEW:
                     return System.getenv("ACL_WEBVIEW_APK") != null;
+                // Touches come as a touchscreen's, up to ten fingers, each followed by itself.
+                // Google Maps turns its map with two fingers only where they are told apart.
+                case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN:
+                case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH:
+                case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_DISTINCT:
+                case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND:
+                    return true;
                 // The host has a Bluetooth adapter (BlueZ gives its address). BlueZ does
                 // not say whether the controller does LE; one made since 2010 does.
                 case android.content.pm.PackageManager.FEATURE_BLUETOOTH:
@@ -7531,7 +7538,7 @@ public final class HostBootstrap {
             }
             // A window that went away mid-gesture: the rest of the gesture is dropped.
             for (ShownOverlay s : shown) {
-                if (s.view == target) { sendOverlayTouch(s, me, action); break; }
+                if (s.view == target) { sendOverlayTouch(s, me, me.getAction()); break; }
             }
             return true;
         }
@@ -7554,6 +7561,29 @@ public final class HostBootstrap {
         sTouchTarget = s.view;
         sendOverlayTouch(s, me, action);
         return true;
+    }
+
+    // The MotionEvent of several fingers on a touchscreen: each one's pointer id, and x and y.
+    // Native code calls it.
+    static android.view.MotionEvent touchEvent(long downTime, long eventTime, int action,
+            int[] ids, float[] xy) {
+        final int n = ids.length;
+        final android.view.MotionEvent.PointerProperties[] fingers =
+                new android.view.MotionEvent.PointerProperties[n];
+        final android.view.MotionEvent.PointerCoords[] at =
+                new android.view.MotionEvent.PointerCoords[n];
+        for (int i = 0; i < n; i++) {
+            fingers[i] = new android.view.MotionEvent.PointerProperties();
+            fingers[i].id = ids[i];
+            fingers[i].toolType = android.view.MotionEvent.TOOL_TYPE_FINGER;
+            at[i] = new android.view.MotionEvent.PointerCoords();
+            at[i].x = xy[2 * i];
+            at[i].y = xy[2 * i + 1];
+            at[i].pressure = 1;
+            at[i].size = 1;
+        }
+        return android.view.MotionEvent.obtain(downTime, eventTime, action, n, fingers, at,
+                0, 0, 1, 1, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
     }
 
     private static void sendOverlayTouch(ShownOverlay s, android.view.MotionEvent me, int action) {

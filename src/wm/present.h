@@ -13,6 +13,8 @@
 // reports the gap via the stub. Continuous presentation (Choreographer on
 // wp_presentation, damage, multi-buffering) builds on this one-frame primitive.
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -44,15 +46,28 @@ using FrameCallback = std::function<bool(gfx::Surface& surface,
                                          std::uint64_t frame_time_ns,
                                          std::uint64_t frame_index)>;
 
-// A pointer/touch input from the compositor (wl_pointer), delivered to the app
-// as the native side of an android.view.MotionEvent. Coordinates are
+// A pointer/touch input from the compositor (wl_pointer, wl_touch), delivered
+// to the app as the native side of an android.view.MotionEvent. Coordinates are
 // surface-local logical pixels. Down = button pressed, Up = released, Move =
-// motion while down.
+// motion while down. A second finger comes with PointerDown and goes with
+// PointerUp; Cancel ends a gesture the compositor took.
 struct PointerInput {
-  enum class Action { Down, Move, Up };
+  enum class Action { Down, Move, Up, PointerDown, PointerUp, Cancel };
+  struct Contact {
+    std::int32_t id;  // the pointer id the app sees
+    float x;
+    float y;
+  };
+  static constexpr std::size_t kMaxContacts = 10;
+
   Action action;
-  float x;
+  float x;  // of the finger that came, went or is first
   float y;
+  // A touchscreen's fingers: how many are down (with the one that goes), which
+  // of them `action` is about, and each. A mouse has none.
+  std::uint8_t count = 0;
+  std::uint8_t index = 0;
+  std::array<Contact, kMaxContacts> contacts{};
 };
 // A key from the compositor (wl_keyboard), delivered as the native side of an
 // android.view.KeyEvent. `keycode` is the Linux evdev scancode; `keysym` is the
