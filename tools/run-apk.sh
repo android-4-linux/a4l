@@ -210,15 +210,16 @@ BOOT="$BOOT:$ACLSHIMS"
 
 # A boot image built for exactly this bootclasspath (tools/build-boot-image.sh) lets ART run the
 # framework compiled ahead of time, where without one it is interpreted until the JIT gets to the
-# parts that run hot. It is built here when there is none or a bootclasspath jar is newer, under a
-# lock, as tests run this script in parallel; it takes seconds. ACL_USE_BOOT_IMAGE=0 runs
-# imageless.
+# parts that run hot. It is built here when there is none or a bootclasspath jar or dex2oat is
+# newer, under a lock, as tests run this script in parallel; it takes seconds.
+# ACL_USE_BOOT_IMAGE=0 runs imageless.
 if [ "${ACL_USE_BOOT_IMAGE:-1}" != "0" ] && [ -z "${ACL_ART_BOOT_IMAGE:-}" ]; then
   IMG="$JARDIR/x86_64/boot.art"
   image_stale() {
     [ -f "$IMG" ] && [ -f "$JARDIR/x86_64/boot.bcp" ] || return 0
     local j
-    for j in ${BOOT//:/ } "$ACL_ART_HOME"/apex/com.android.{art,i18n,conscrypt}/javalib/*.jar; do
+    for j in ${BOOT//:/ } "$ACL_ART_HOME"/apex/com.android.{art,i18n,conscrypt}/javalib/*.jar \
+             "$ACL_ART_HOME"/bin/dex2oat64; do
       [ "$j" -nt "$IMG" ] && return 0
     done
     return 1
@@ -229,6 +230,7 @@ if [ "${ACL_USE_BOOT_IMAGE:-1}" != "0" ] && [ -z "${ACL_ART_BOOT_IMAGE:-}" ]; th
       if image_stale; then
         echo "run-apk: building the boot image for this bootclasspath" >&2
         "$ACLROOT/tools/build-boot-image.sh" "$JARDIR" > "$JARDIR/boot-image.log" 2>&1 || true
+        grep '^warning: ' "$JARDIR/boot-image.log" >&2 || true
       fi
     ) 9> "$JARDIR/.boot-image.lock"
   fi

@@ -202,3 +202,29 @@ git -C $ACL_AOSP_ROOT/libcore apply .../libcore-host-musl-sigrtmin.patch
 
 Pinned against `libcore` at `android-13.0.0_r84` (`df86e79006a`). See
 `tools/aosp/b2-musl-arm64/README.md` for the musl host ART bring-up this belongs to.
+
+## `art-x86_64-class-root.patch` (x86_64 boot images)
+
+Without it, apps on x86_64 crash now and then inside Java's own atomic arrays.
+
+`CodeGeneratorX86_64::LoadClassRootForIntrinsic` records where a class's address goes in a boot
+image, and does not emit the instruction that holds it. dex2oat then writes the address over the
+instruction before, in VarHandle code the jump back from a read barrier. The jump goes into the
+image's data.
+
+The read barrier runs only during a garbage collection, so the crash comes and goes: SIGSEGV
+with `rip` in `boot-core-libart.art`, in a method such as `AtomicIntegerArray.compareAndSet`.
+Instagram and Facebook met it on their first screens. A boot image of a4l's has 72 such jumps
+without the patch and none with it.
+
+The patch adds the instruction, as the functions beside it have it. arm64 and the JIT are not
+affected. ART's `main` branch had the same code on 2026-12-17.
+
+```sh
+git -C $ACL_AOSP_ROOT/art apply .../art-x86_64-class-root.patch
+lunch aosp_x86_64-eng && m dex2oat libart-compiler
+```
+
+`run-apk.sh` then builds the boot image again; a staged runtime has to be staged again.
+`tools/check-boot-image.py` looks for the jumps, and both warn where they find one. Against `art`
+at `android-13.0.0_r84` (`aeeafbd45929`).

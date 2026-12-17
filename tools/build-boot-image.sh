@@ -133,6 +133,7 @@ fi
 # The bootclasspath it was built for, which dex2oat needs to compile an app against it
 # (run-apk.sh, ACL_AOT).
 printf '%s\n' "$BCP_JOINED" > "$IMGDIR/boot.bcp"
+"$ACLROOT/tools/check-boot-image.py" "$IMGDIR"/boot*.oat || true
 printf 'boot image built:\n' >&2
 ls -la "$IMGDIR"/boot.art "$IMGDIR"/boot.oat 2>/dev/null >&2
 printf '\nrun-apk.sh uses it (ACL_ART_BOOT_IMAGE=%s)\n' "$OUT/boot.art" >&2

@@ -1,0 +1,14 @@
+diff --git a/compiler/optimizing/code_generator_x86_64.cc b/compiler/optimizing/code_generator_x86_64.cc
+index 511917a735..b79a1dbbdf 100644
+--- a/compiler/optimizing/code_generator_x86_64.cc
++++ b/compiler/optimizing/code_generator_x86_64.cc
+@@ -1348,6 +1348,9 @@ void CodeGeneratorX86_64::LoadClassRootForIntrinsic(CpuRegister reg, ClassRoot c
+   if (GetCompilerOptions().IsBootImage()) {
+     ScopedObjectAccess soa(Thread::Current());
+     ObjPtr<mirror::Class> klass = GetClassRoot(class_root);
++    // Load the class the same way as for HLoadClass::LoadKind::kBootImageLinkTimePcRelative.
++    __ leal(reg,
++            Address::Absolute(CodeGeneratorX86_64::kPlaceholder32BitOffset, /* no_rip= */ false));
+     boot_image_type_patches_.emplace_back(&klass->GetDexFile(), klass->GetDexTypeIndex().index_);
+     __ Bind(&boot_image_type_patches_.back().label);
+   } else {
