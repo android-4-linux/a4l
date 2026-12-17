@@ -4513,13 +4513,18 @@ void maybe_start_callprof_logger() {
 // <args>): the first 6 INTEGER/pointer args go in registers, the first 8
 // FLOAT/DOUBLE in xmm; the rest spill to the stack in declaration order. Arrays
 // and objects are one pointer (integer) arg; long is one integer slot. Returns
-// an EVEN count (16-byte call alignment) capped at kDowncallMaxSlots. A
-// null/garbage sig falls back to the cap (safe: over-copying is harmless, it
-// just reads the caller's own mapped stack).
-constexpr int kDowncallMaxSlots = 32;
+// an EVEN count (16-byte call alignment). Without a signature it is
+// kDowncallUnknownSlots: more than most natives have, and copying too many is
+// harmless, as they are read from the caller's own stack.
+//
+// A Java method has at most 255 argument slots (JVMS 4.3.3), so
+// kDowncallMaxSlots holds any signature. Facebook's HTTPClient has a native
+// with 73 arguments.
+constexpr int kDowncallUnknownSlots = 32;
+constexpr int kDowncallMaxSlots = 254;
 int downcall_stack_slots(const char* sig) {
   if (sig == nullptr)
-    return kDowncallMaxSlots;
+    return kDowncallUnknownSlots;
   int int_args = 2;  // JNIEnv*, jclass/jobject
   int flt_args = 0;
   const char* p = sig;
@@ -4633,13 +4638,12 @@ void* make_downcall(void* real_native, int stack_slots, bool critical) {
   // (harmless reads of the caller's own stack, always mapped — it is ART's
   // frame). The caller passes the exact even slot count from the JNI signature
   // (downcall_stack_slots) — 0 for the register-only norm, so a per-pixel
-  // getPixel/setPixel loop pays no copy — falling back to the 32-slot cap (the
-  // 24-stack-arg worst case above, with margin) for the by-name path that has
-  // no signature. Must be EVEN and <= kDowncallMaxSlots (downcall_stack_slots
-  // guarantees both).
+  // getPixel/setPixel loop pays no copy — and kDowncallUnknownSlots for the
+  // by-name path that has no signature. Must be EVEN and <= kDowncallMaxSlots
+  // (downcall_stack_slots guarantees both).
   const int kStackSlots =
       (stack_slots < 0 || stack_slots > kDowncallMaxSlots || (stack_slots & 1))
-          ? kDowncallMaxSlots
+          ? kDowncallUnknownSlots
           : stack_slots;
   emit({0x55});              // push %rbp        (save ART's rbp; rsp ≡ 0)
   emit({0x48, 0x89, 0xE5});  // mov %rsp,%rbp    ([rbp+8]=ret, [rbp+16+8k]=args)

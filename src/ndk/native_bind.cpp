@@ -198,8 +198,12 @@ int bind_class_natives(BionicRuntime& rt,
     return fail("Class/Method");
   jmethodID cls_get_name =
       env->GetMethodID(class_cls, "getName", "()Ljava/lang/String;");
-  jmethodID cls_get_methods = env->GetMethodID(class_cls, "getDeclaredMethods",
-                                               "()[Ljava/lang/reflect/Method;");
+  // Not getDeclaredMethods: that resolves the types of every method, and throws
+  // where one names a class that is not here. JNA's Native has methods that
+  // take a java.awt.Component, and all its natives were left unbound.
+  jmethodID cls_get_methods =
+      env->GetMethodID(class_cls, "getDeclaredMethodsUnchecked",
+                       "(Z)[Ljava/lang/reflect/Method;");
   jmethodID m_get_name =
       env->GetMethodID(method_cls, "getName", "()Ljava/lang/String;");
   jmethodID m_get_mods = env->GetMethodID(method_cls, "getModifiers", "()I");
@@ -226,9 +230,9 @@ int bind_class_natives(BionicRuntime& rt,
     return fail("class name");
 
   auto methods = reinterpret_cast<jobjectArray>(
-      env->CallObjectMethod(klass, cls_get_methods));
+      env->CallObjectMethod(klass, cls_get_methods, JNI_FALSE));
   if (methods == nullptr)
-    return fail("getDeclaredMethods");
+    return fail("getDeclaredMethodsUnchecked");
 
   int bound = 0;
   const jsize n = env->GetArrayLength(methods);
@@ -251,6 +255,11 @@ int bind_class_natives(BionicRuntime& rt,
     // Signature: "(" + each parameter descriptor + ")" + the return descriptor.
     auto params =
         reinterpret_cast<jobjectArray>(env->CallObjectMethod(m, m_get_params));
+    if (env->ExceptionCheck()) {  // a type that is not here: cannot be called
+      env->ExceptionClear();
+      env->DeleteLocalRef(m);
+      continue;
+    }
     std::string args;
     if (params != nullptr) {
       const jsize np = env->GetArrayLength(params);
@@ -262,6 +271,11 @@ int bind_class_natives(BionicRuntime& rt,
       env->DeleteLocalRef(params);
     }
     jobject ret = env->CallObjectMethod(m, m_get_ret);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      env->DeleteLocalRef(m);
+      continue;
+    }
     const std::string sig =
         "(" + args + ")" + descriptor_of(env, class_cls, cls_get_name, ret);
     if (ret)
