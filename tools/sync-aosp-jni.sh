@@ -41,7 +41,7 @@ SRC="$HERE/aosp"
 DEST="$AOSP/vendor/acl"
 
 # The glgen files gles_jni compiles that are the tree's, not a4l's.
-GLGEN="android_opengl_GLES20.cpp android_opengl_GLES30.cpp com_google_android_gles_jni_GLImpl.cpp"
+GLGEN="android_opengl_GLES10.cpp android_opengl_GLES11.cpp android_opengl_GLES20.cpp android_opengl_GLES30.cpp com_google_android_gles_jni_GLImpl.cpp"
 
 run() {
   if [ "$DRY" = 1 ]; then
@@ -64,7 +64,7 @@ for lib in graphics_jni gles_jni; do
   fi
   run mkdir -p "$to"
 
-  # What the directory is to hold: a4l's files, and for gles_jni the three glgen files.
+  # What the directory is to hold: a4l's files, and for gles_jni the five glgen files.
   want="$(cd "$from" && find . -type f ! -name '.*' ! -name '*~' | LC_ALL=C sort)"
   if [ "$lib" = gles_jni ]; then
     for g in $GLGEN; do want="$want"$'\n'"./$g"; done
@@ -84,6 +84,7 @@ for lib in graphics_jni gles_jni; do
     [ -n "$f" ] || continue
     rel="${f#./}"
     case "$rel" in
+      android_opengl_GLES10.cpp|android_opengl_GLES11.cpp|\
       android_opengl_GLES20.cpp|android_opengl_GLES30.cpp|com_google_android_gles_jni_GLImpl.cpp)
         [ "$lib" = gles_jni ] || continue
         src="$AOSP/frameworks/base/core/jni/$rel"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: a4l GLSurfaceView Stage 2b. Bundles AOSP's glgen android_opengl_GLES20.cpp /
-// GLES30.cpp (frameworks/base/core/jni, Apache-2.0, copied verbatim — pure passthrough to
+// Provenance: a4l GLSurfaceView Stage 2b. Bundles AOSP's glgen android_opengl_GLES10.cpp /
+// GLES11.cpp / GLES20.cpp / GLES30.cpp (frameworks/base/core/jni, Apache-2.0, copied verbatim — pure passthrough to
 // host libGLESv2) with three tiny a4l shims (AndroidRuntime::registerNativeMethods, NELEM,
 // register_acl_gles). Mirrors libacl_graphics_jni: a4l dlopens it and calls register_acl_gles.
 // Host-only. No GPL-3.0 sources.
@@ -8,7 +8,7 @@
 // The stamp of the sources this library is compiled from, which a4l compares with the
 // stamp of the sources it was built beside (tools/stamp_jni.py has the definition, and
 // reads this list). Every a4l file of this directory but the README
-// is named, and a test fails when one is not. The three glgen files copied in from AOSP
+// is named, and a test fails when one is not. The five glgen files copied in from AOSP
 // are not a4l's; the AOSP tag pins them.
 // It is made here, from what Soong compiles, so that a copy of this directory edited or
 // refreshed by hand cannot keep an older stamp.
@@ -34,6 +34,8 @@ cc_library_shared {
     device_supported: false,
     compile_multilib: "64",  // ART host runs 64-bit
     srcs: [
+        "android_opengl_GLES10.cpp",             // verbatim AOSP glgen
+        "android_opengl_GLES11.cpp",             // verbatim AOSP glgen
         "android_opengl_GLES20.cpp",             // verbatim AOSP glgen
         "android_opengl_GLES30.cpp",             // verbatim AOSP glgen
         "com_google_android_gles_jni_GLImpl.cpp", // verbatim AOSP glgen (GL10/GL11, GLES1)
