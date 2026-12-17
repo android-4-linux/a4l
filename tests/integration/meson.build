@@ -1097,7 +1097,8 @@ if py3.found() and have_gl and have_ffmpeg
       is_parallel : false,
     )
     # NDK calls Google Maps and YouTube link, from an app's own library: AImageDecoder on a
-    # thread Java does not know, and AChoreographer's refresh rate callbacks. Needs host ART and
+    # thread Java does not know, AndroidBitmap_lockPixels of each kind of Bitmap, and
+    # AChoreographer's refresh rate callbacks. Needs host ART and
     # a built bionic; SKIPs otherwise, which includes CI.
     test(
       'ndk-calls',

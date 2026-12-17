@@ -22,7 +22,8 @@ import tempfile
 from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
-CASES = ["header", "decode", "scale-crop", "orientation", "file", "bad-input", "refresh-rate"]
+CASES = ["header", "decode", "scale-crop", "orientation", "file", "bad-input", "refresh-rate",
+         "bitmap-ARGB_8888", "bitmap-RGB_565", "bitmap-ALPHA_8"]
 
 
 def main() -> int:

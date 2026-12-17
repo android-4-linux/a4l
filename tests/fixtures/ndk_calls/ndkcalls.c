@@ -246,6 +246,56 @@ static void* picture_thread(void* data) {
   return NULL;
 }
 
+// The PNG's red half is written with AImageDecoder into a Bitmap of `format`,
+// through AndroidBitmap_lockPixels, as YouTube does its thumbnails. The Bitmap
+// has `first` as the bytes of each pixel; Java looks at it afterwards.
+JNIEXPORT void JNICALL Java_com_acl_ndkcalls_Main_draw(JNIEnv* env,
+                                                       jclass c,
+                                                       jobject bitmap,
+                                                       jstring label,
+                                                       jint format,
+                                                       jint pixel_bytes,
+                                                       jbyteArray first,
+                                                       jbyteArray png) {
+  (void)c;
+  char name[32] = "";
+  (*env)->GetStringUTFRegion(env, label, 0,
+                             (*env)->GetStringUTFLength(env, label), name);
+  AImageDecoder* d = NULL;
+  jbyte want[4];
+  (*env)->GetByteArrayRegion(env, first, 0, pixel_bytes, want);
+  AndroidBitmapInfo info;
+  int r = AndroidBitmap_getInfo(env, bitmap, &info);
+  CHECK(r == 0 && info.width == W && info.height == H && info.format == format,
+        "info: result %d, %ux%u, format %d", r, info.width, info.height,
+        info.format);
+  CHECK(info.stride == (uint32_t)(W * pixel_bytes), "stride %u", info.stride);
+  uint8_t* px = NULL;
+  r = AndroidBitmap_lockPixels(env, bitmap, (void**)&px);
+  CHECK(r == 0 && px != NULL, "lock %d", r);
+  for (int i = 0; i < W * H; ++i)
+    CHECK(memcmp(px + i * pixel_bytes, want, (size_t)pixel_bytes) == 0,
+          "pixel %d is not what Java filled it with", i);
+  if (format == ANDROID_BITMAP_FORMAT_A_8) {
+    for (int i = 0; i < W * H; ++i)
+      px[i] = (uint8_t)i;
+  } else {
+    jbyte* bytes = (*env)->GetByteArrayElements(env, png, NULL);
+    r = AImageDecoder_createFromBuffer(
+        bytes, (size_t)(*env)->GetArrayLength(env, png), &d);
+    if (r == 0)
+      r = AImageDecoder_setAndroidBitmapFormat(d, format);
+    if (r == 0)
+      r = AImageDecoder_decodeImage(d, px, info.stride, info.stride * H);
+    AImageDecoder_delete(d);
+    d = NULL;
+    (*env)->ReleaseByteArrayElements(env, png, bytes, JNI_ABORT);
+    CHECK(r == 0, "decode %d", r);
+  }
+  r = AndroidBitmap_unlockPixels(env, bitmap);
+  CHECK(r == 0, "unlock %d", r);
+}
+
 JNIEXPORT void JNICALL Java_com_acl_ndkcalls_Main_run(JNIEnv* env,
                                                       jclass c,
                                                       jbyteArray png,

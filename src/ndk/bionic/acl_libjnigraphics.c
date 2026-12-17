@@ -13,23 +13,16 @@
 // The pixels live in a4l's host-side SkBitmap (a different linker namespace /
 // %fs from this bionic shim), so rather than reach across the boundary we go
 // through the app's real JNIEnv (already bridged by the NDK loader): lockPixels
-// copies the pixels OUT via Bitmap.getPixels into a heap buffer the caller
-// mutates; unlockPixels copies them BACK via Bitmap.setPixels (a4l's
-// nativeSetPixels). getInfo reports width/height/rowBytes so the caller strides
-// correctly. This is a copy-emulated lock (fine for the small downsampled
-// bitmaps these paths use).
-//
-// Bitmap.getPixels and setPixels deal in Color ints, and a caller of
-// AndroidBitmap_lockPixels in RGBA_8888 bytes (acl_bitmap_pixels.h). The buffer
-// is converted on the way out and on the way back. Left as Color ints, red and
-// blue changed places for a caller that reads or writes colors: a blur did not
-// show it, and a WebView that draws its page into a Bitmap did.
+// copies the pixels OUT via Bitmap.copyPixelsToBuffer into a heap buffer the
+// caller mutates; unlockPixels copies them BACK via copyPixelsFromBuffer. Both
+// give the pixels in the Bitmap's own format, rows getRowBytes() apart, as
+// getInfo describes them: RGBA bytes, RGB_565 or ALPHA_8. Lent as 32 bits
+// whatever the format, an RGB_565 Bitmap YouTube decoded a thumbnail into
+// came out twice side by side in its upper half, in false colors.
 #include <jni.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
-
-#include "acl_bitmap_pixels.h"
 
 // Mirrors <android/bitmap.h> so callers link cleanly.
 typedef struct {
@@ -55,8 +48,7 @@ typedef struct {
 typedef struct LockEntry {
   jlong key;
   void* buf;
-  int w, h;
-  int premul;  // the buffer's colors are premultiplied
+  size_t size;
   struct LockEntry* next;
 } LockEntry;
 static LockEntry* g_locks = 0;
@@ -78,22 +70,26 @@ static int bmp_int(JNIEnv* env, jobject b, const char* name) {
   return v;
 }
 
-// Bitmap.isPremultiplied(): true for a Bitmap with alpha unless the app turned
-// it off. A Bitmap that cannot say is taken to be premultiplied, the default.
-static int bmp_premul(JNIEnv* env, jobject b) {
+// Calls Bitmap.`name`(buffer over `buf`): copyPixelsToBuffer or
+// copyPixelsFromBuffer. Whether it went through.
+static int bmp_copy(JNIEnv* env,
+                    jobject b,
+                    const char* name,
+                    void* buf,
+                    size_t size) {
   jclass c = (*env)->GetObjectClass(env, b);
-  jmethodID m = (*env)->GetMethodID(env, c, "isPremultiplied", "()Z");
+  jmethodID m = (*env)->GetMethodID(env, c, name, "(Ljava/nio/Buffer;)V");
   (*env)->DeleteLocalRef(env, c);
-  if (!m) {
+  jobject bytes =
+      m ? (*env)->NewDirectByteBuffer(env, buf, (jlong)size) : (jobject)0;
+  if (bytes)
+    (*env)->CallVoidMethod(env, b, m, bytes);
+  const int ok = bytes != 0 && !(*env)->ExceptionCheck(env);
+  if (!ok)
     (*env)->ExceptionClear(env);
-    return 1;
-  }
-  const jboolean v = (*env)->CallBooleanMethod(env, b, m);
-  if ((*env)->ExceptionCheck(env)) {
-    (*env)->ExceptionClear(env);
-    return 1;
-  }
-  return v != JNI_FALSE;
+  if (bytes)
+    (*env)->DeleteLocalRef(env, bytes);
+  return ok;
 }
 
 static jlong bmp_native_ptr(JNIEnv* env, jobject b) {
@@ -133,49 +129,21 @@ EXPORT int AndroidBitmap_lockPixels(JNIEnv* env, jobject bmp, void** addr) {
   if (!env || !bmp || !addr)
     return ANDROID_BITMAP_RESULT_BAD_PARAMETER;
   *addr = 0;
-  int w = bmp_int(env, bmp, "getWidth");
-  int h = bmp_int(env, bmp, "getHeight");
-  if (w <= 0 || h <= 0)
+  const int h = bmp_int(env, bmp, "getHeight");
+  const int rb = bmp_int(env, bmp, "getRowBytes");
+  if (h <= 0 || rb <= 0)
     return ANDROID_BITMAP_RESULT_BAD_PARAMETER;
-  const jsize n = (jsize)((size_t)w * (size_t)h);
-  jintArray arr = (*env)->NewIntArray(env, n);
-  if (!arr) {
-    (*env)->ExceptionClear(env);
-    return ANDROID_BITMAP_RESULT_BAD_PARAMETER;
-  }
-  jclass c = (*env)->GetObjectClass(env, bmp);
-  jmethodID mGet = (*env)->GetMethodID(env, c, "getPixels", "([IIIIIII)V");
-  (*env)->DeleteLocalRef(env, c);
-  if (!mGet) {
-    (*env)->ExceptionClear(env);
-    (*env)->DeleteLocalRef(env, arr);
-    return ANDROID_BITMAP_RESULT_BAD_PARAMETER;
-  }
-  (*env)->CallVoidMethod(env, bmp, mGet, arr, 0, w, 0, 0, w,
-                         h);  // getPixels(arr,0,w,0,0,w,h)
-  if ((*env)->ExceptionCheck(env)) {
-    (*env)->ExceptionClear(env);
-    (*env)->DeleteLocalRef(env, arr);
-    return ANDROID_BITMAP_RESULT_BAD_PARAMETER;
-  }
-  void* buf = malloc((size_t)n * 4u);
-  if (!buf) {
-    (*env)->DeleteLocalRef(env, arr);
-    return ANDROID_BITMAP_RESULT_BAD_PARAMETER;
-  }
-  (*env)->GetIntArrayRegion(env, arr, 0, n, (jint*)buf);
-  (*env)->DeleteLocalRef(env, arr);
+  const size_t size = (size_t)rb * (size_t)h;
+  void* buf = calloc(1, size);
   LockEntry* e = (LockEntry*)malloc(sizeof(LockEntry));
-  if (!e) {
+  if (!buf || !e || !bmp_copy(env, bmp, "copyPixelsToBuffer", buf, size)) {
     free(buf);
+    free(e);
     return ANDROID_BITMAP_RESULT_BAD_PARAMETER;
   }
   e->key = bmp_native_ptr(env, bmp);
   e->buf = buf;
-  e->w = w;
-  e->h = h;
-  e->premul = bmp_premul(env, bmp);
-  acl_colors_to_rgba((uint8_t*)buf, (size_t)n, e->premul);
+  e->size = size;
   pthread_mutex_lock(&g_mu);
   e->next = g_locks;
   g_locks = e;
@@ -202,22 +170,7 @@ EXPORT int AndroidBitmap_unlockPixels(JNIEnv* env, jobject bmp) {
   if (!e)
     return ANDROID_BITMAP_RESULT_SUCCESS;  // never locked (or already
                                            // committed)
-  const jsize n = (jsize)((size_t)e->w * (size_t)e->h);
-  acl_rgba_to_colors((uint8_t*)e->buf, (size_t)n, e->premul);
-  jintArray arr = (*env)->NewIntArray(env, n);
-  if (arr) {
-    (*env)->SetIntArrayRegion(env, arr, 0, n, (const jint*)e->buf);
-    jclass c = (*env)->GetObjectClass(env, bmp);
-    jmethodID mSet = (*env)->GetMethodID(env, c, "setPixels", "([IIIIIII)V");
-    if (mSet) {
-      (*env)->CallVoidMethod(env, bmp, mSet, arr, 0, e->w, 0, 0, e->w,
-                             e->h);  // setPixels(arr,0,w,0,0,w,h)
-      if ((*env)->ExceptionCheck(env))
-        (*env)->ExceptionClear(env);  // immutable bitmap -> drop the write
-    }
-    (*env)->DeleteLocalRef(env, c);
-    (*env)->DeleteLocalRef(env, arr);
-  }
+  bmp_copy(env, bmp, "copyPixelsFromBuffer", e->buf, e->size);
   free(e->buf);
   free(e);
   return ANDROID_BITMAP_RESULT_SUCCESS;
