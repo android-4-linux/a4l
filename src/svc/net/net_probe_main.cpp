@@ -7,6 +7,7 @@
 // android.net.ConnectivityManager: `acl-net-probe` (honors $ACL_NET_BACKEND).
 // `acl-net-probe --watch=<seconds>` then prints each change for that long.
 #include "svc/net/net_backend.h"
+#include "svc/net/wifi_bands.h"
 
 #include <chrono>
 #include <cstdio>
@@ -53,6 +54,11 @@ int main(int argc, char** argv) {
   std::printf("rssi      : %d dBm\n", w.rssi_dbm);
   std::printf("linkSpeed : %d Mbps\n", w.link_speed_mbps);
   std::printf("frequency : %d MHz\n", w.frequency_mhz);
+  const acl::net::WifiBands bands = acl::net::wifi_bands();
+  std::printf("5 GHz     : %s   (is5GHzBandSupported())\n",
+              bands.ghz5 ? "yes" : "no");
+  std::printf("6 GHz     : %s   (is6GHzBandSupported())\n",
+              bands.ghz6 ? "yes" : "no");
   if (watch_s > 0) {
     backend->set_sink([&](const acl::net::AndroidNetState& c) {
       std::printf("changed   : connected=%s transport=%s\n",

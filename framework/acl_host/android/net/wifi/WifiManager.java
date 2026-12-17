@@ -47,6 +47,8 @@ public class WifiManager {
     private static native int[] nWifiSnapshot();
     private static native String nSsid();
     private static native String nBssid();
+    // Bit 0: 5 GHz. Bit 1: 6 GHz.
+    private static native int nBands();
 
     public WifiManager() {}
 
@@ -56,6 +58,11 @@ public class WifiManager {
             if (s != null && s.length >= 5) return s;
         } catch (Throwable ignored) { /* natives absent */ }
         return new int[]{0, 0, -127, -1, 0};  // no wireless device visible
+    }
+
+    private static int bands() {
+        try { return nBands(); }
+        catch (Throwable ignored) { return 0; }
     }
 
     private static String ssid() {
@@ -98,8 +105,11 @@ public class WifiManager {
         return java.util.Collections.emptyList();
     }
 
-    public boolean is5GHzBandSupported() { return true; }
+    /** Whether the host's Wi-Fi hardware has a channel it may use there, as the kernel says. */
+    public boolean is5GHzBandSupported() { return (bands() & 1) != 0; }
+    public boolean is6GHzBandSupported() { return (bands() & 2) != 0; }
     public boolean isScanAlwaysAvailable() { return false; }
+    /** No: a4l has no Wi-Fi Direct (WifiP2pManager), whatever the hardware can do. */
     public boolean isP2pSupported() { return false; }
 
     /**

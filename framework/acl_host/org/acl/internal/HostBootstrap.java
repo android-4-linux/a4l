@@ -2205,6 +2205,23 @@ public final class HostBootstrap {
                     return null;
                 }
             }
+            if ("stats".equals(name)) return new android.app.StatsManager(this);
+            if ("crossprofileapps".equals(name)) {
+                // CrossProfileApps(Context, ICrossProfileApps). One user with no work profile:
+                // getTargetUserProfiles() is an empty list, and nothing can be started in
+                // another profile. Play services looks for a work profile and does not expect
+                // null.
+                return new android.content.pm.CrossProfileApps(this,
+                        (android.content.pm.ICrossProfileApps)
+                                noop(android.content.pm.ICrossProfileApps.class));
+            }
+            if ("domain_verification".equals(name)) {
+                // DomainVerificationManager: the web links an app has proven to be its own. a4l
+                // checks none, so no app has any: the queries answer an empty list or null.
+                return new android.content.pm.verify.domain.DomainVerificationManager(this,
+                        (android.content.pm.verify.domain.IDomainVerificationManager) noop(
+                                android.content.pm.verify.domain.IDomainVerificationManager.class));
+            }
             if ("appops".equals(name)) {
                 // AppOpsManager(Context, IAppOpsService). Settings.canDrawOverlays() ->
                 // AppOpsManager.checkOpNoThrow -> IAppOpsService.checkOperation; a null service NPEs
@@ -2373,6 +2390,10 @@ public final class HostBootstrap {
             if (serviceClass == android.os.storage.StorageManager.class) return "storage";
             if (serviceClass == android.os.UserManager.class) return "user";
             if (serviceClass == android.app.AppOpsManager.class) return "appops";
+            if (serviceClass == android.app.StatsManager.class) return "stats";
+            if (serviceClass == android.content.pm.CrossProfileApps.class) return "crossprofileapps";
+            if (serviceClass == android.content.pm.verify.domain.DomainVerificationManager.class)
+                return "domain_verification";
             if (serviceClass == android.hardware.SensorManager.class) return "sensor";
             if (serviceClass == android.location.LocationManager.class) return "location";
             if (serviceClass == android.view.accessibility.CaptioningManager.class) return "captioning";
@@ -4733,6 +4754,18 @@ public final class HostBootstrap {
                                         .getUriFor(android.provider.Settings.System
                                                 .SCREEN_BRIGHTNESS));
                                 return null;
+                            }
+                            // DeviceConfig.setProperties, the flags of Android's own services. a4l
+                            // has none of them and keeps no flags, so the answer is Android's for
+                            // a device where setting them is turned off: setProperties returns
+                            // false. No answer at all was a NullPointerException in it.
+                            if ("call".equals(method.getName()) && a != null && a.length == 5
+                                    && android.provider.Settings.CALL_METHOD_SET_ALL_CONFIG
+                                            .equals(a[2])) {
+                                final android.os.Bundle b = new android.os.Bundle();
+                                b.putInt(android.provider.Settings.KEY_CONFIG_SET_ALL_RETURN,
+                                        android.provider.Settings.SET_ALL_RESULT_DISABLED);
+                                return b;
                             }
                             if ("call".equals(method.getName()) && a != null && a.length == 5
                                     && "GET_secure".equals(a[2])) {

@@ -5,7 +5,8 @@
 // Offscreen GL through android.opengl.EGL14 on the default display, the way a player's
 // placeholder surface (media3's PlaceholderSurface) sets it up before it has a view to draw in:
 // initialize, choose a pbuffer config, make a context current on a pbuffer, clear it and read the
-// pixel back. Then the same through EGL10 (see run10). Logs a line for each, "EGL14: OK ..."
+// pixel back. Then the same through EGL10 (see run10), and a triangle through GLES1 (see
+// gles1). Logs a line for each, "EGL14: OK ..."
 // or "EGL14: FAILED at <step> ...", and exits.
 package com.acl.egl14;
 
@@ -15,11 +16,14 @@ import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
 import android.opengl.EGLDisplay;
 import android.opengl.EGLSurface;
+import android.opengl.GLES10;
+import android.opengl.GLES11;
 import android.opengl.GLES20;
 import android.os.Bundle;
 import android.util.Log;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 public class Main extends Activity {
     static final String TAG = "acl";
@@ -29,6 +33,7 @@ public class Main extends Activity {
         super.onCreate(b);
         Log.i(TAG, run());
         Log.i(TAG, run10());
+        Log.i(TAG, gles1());
         System.exit(0);
     }
 
@@ -98,6 +103,53 @@ public class Main extends Activity {
         egl.eglDestroySurface(d, s);
         egl.eglDestroyContext(d, c);
         return "EGL10: OK EGL " + ver[0] + "." + ver[1] + ", cleared pixel " + got;
+    }
+
+    // OpenGL ES 1 through android.opengl.GLES10 and GLES11: the version string, then a
+    // triangle over the whole pbuffer from a vertex array and a color array, read back. A Mesa
+    // built without GLES1 has no config for it.
+    static String gles1() {
+        final EGLDisplay d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        final int[] ver = new int[2];
+        if (!EGL14.eglInitialize(d, ver, 0, ver, 1)) return "GLES1: FAILED at eglInitialize";
+        final int[] attrs = {EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES_BIT,
+                EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE};
+        final EGLConfig[] configs = new EGLConfig[1];
+        final int[] n = new int[1];
+        if (!EGL14.eglChooseConfig(d, attrs, 0, configs, 0, 1, n, 0) || n[0] < 1)
+            return "GLES1: NONE";
+        final EGLContext c = EGL14.eglCreateContext(d, configs[0], EGL14.EGL_NO_CONTEXT,
+                new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 1, EGL14.EGL_NONE}, 0);
+        final EGLSurface s = EGL14.eglCreatePbufferSurface(d, configs[0],
+                new int[]{EGL14.EGL_WIDTH, 4, EGL14.EGL_HEIGHT, 4, EGL14.EGL_NONE}, 0);
+        if (!EGL14.eglMakeCurrent(d, s, s, c)) return "GLES1: FAILED at eglMakeCurrent";
+        try {
+            final String version = GLES10.glGetString(GLES10.GL_VERSION);
+            if (version == null || !version.contains("ES-CM"))
+                return "GLES1: FAILED version " + version;
+            final ByteBuffer at = ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder());
+            at.asFloatBuffer().put(new float[]{-1, -1, 3, -1, -1, 3});
+            final ByteBuffer color = ByteBuffer.allocateDirect(12);
+            for (int i = 0; i < 3; i++) color.put(new byte[]{0, 0, -1, -1});
+            color.position(0);
+            GLES10.glEnableClientState(GLES10.GL_VERTEX_ARRAY);
+            GLES10.glEnableClientState(GLES10.GL_COLOR_ARRAY);
+            GLES10.glVertexPointer(2, GLES10.GL_FLOAT, 0, at);
+            GLES10.glColorPointer(4, GLES10.GL_UNSIGNED_BYTE, 0, color);
+            GLES10.glDrawArrays(GLES10.GL_TRIANGLES, 0, 3);
+            final ByteBuffer px = ByteBuffer.allocateDirect(4);
+            GLES10.glReadPixels(1, 1, 1, 1, GLES10.GL_RGBA, GLES10.GL_UNSIGNED_BYTE, px);
+            return "GLES1: OK buffer " + GLES11.glIsBuffer(1) + ", drawn pixel "
+                    + (px.get(0) & 0xff) + "," + (px.get(1) & 0xff) + "," + (px.get(2) & 0xff);
+        } catch (Throwable t) {
+            return "GLES1: FAILED " + t;
+        } finally {
+            EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_CONTEXT);
+            EGL14.eglDestroySurface(d, s);
+            EGL14.eglDestroyContext(d, c);
+        }
     }
 
     static String run() {

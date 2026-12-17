@@ -2,7 +2,7 @@
 <!-- Provenance: a4l GLSurfaceView Stage 2b build tooling; bundles AOSP glgen
      android_opengl_GLES*.cpp (frameworks/base, Apache-2.0). No GPL-3.0 sources. -->
 
-# libacl_gles_jni — a4l's android.opengl.GLES20/GLES30 natives (GLSurfaceView Stage 2b)
+# libacl_gles_jni — a4l's android.opengl.GLES10/11/20/30 natives (GLSurfaceView Stage 2b)
 
 The native underside of `android.opengl.GLES20` / `GLES30`. libGDX (and every `GLSurfaceView`
 app) issues its GL calls through these Java classes (`AndroidGL20`/`AndroidGL30` →
@@ -11,7 +11,7 @@ app) issues its GL calls through these Java classes (`AndroidGL20`/`AndroidGL30`
 
 ## What is a4l-authored vs vendored AOSP
 
-AOSP's `android_opengl_GLES20.cpp` / `GLES30.cpp` are **glgen-generated** (thousands of lines of
+AOSP's `android_opengl_GLES10.cpp` / `GLES11.cpp` / `GLES20.cpp` / `GLES30.cpp` are **glgen-generated** (thousands of lines of
 pure `glXxx(...)` passthrough). They are Apache-2.0 and used **verbatim** — not worth re-authoring,
 and not checked into a4l's repo (size). This directory holds only the a4l-authored glue:
 
@@ -28,7 +28,7 @@ and not checked into a4l's repo (size). This directory holds only the a4l-author
 ## Build (Soong), mirroring libacl_graphics_jni
 
 ```sh
-# 1. copy this directory and graphics_jni into the tree's vendor/acl, with the three
+# 1. copy this directory and graphics_jni into the tree's vendor/acl, with the five
 #    glgen files of the tree's own frameworks/base (not vendored into a4l's repo)
 tools/sync-aosp-jni.sh
 # 2. build (2-part lunch on this branch)

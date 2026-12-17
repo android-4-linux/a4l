@@ -9486,7 +9486,7 @@ class ArtVm final : public JniVm {
     graphics_view_demo(env);
   }
 
-  // GLSurfaceView Stage 2b: load a4l's android.opengl.GLES20/GLES30 natives
+  // GLSurfaceView Stage 2b: load a4l's android.opengl.GLES10/11/20/30 natives
   // (libacl_gles_jni, AOSP's glgen passthrough built by Soong) and register
   // them onto the framework classes. The gl* calls bind to the host Mesa
   // libGLESv2 a4l already loads (RTLD_GLOBAL via gfx/gl_egl) — the same GL
@@ -9506,7 +9506,7 @@ class ArtVm final : public JniVm {
     ::dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
     void* mesa_gles = ::dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_GLOBAL);
     ::dlopen("libGLESv1_CM.so.1",
-             RTLD_NOW | RTLD_GLOBAL);  // GLImpl's GLES1 (GL10) symbols
+             RTLD_NOW | RTLD_GLOBAL);  // for GLES10, GLES11 and GL10
     // RTLD_LAZY (not NOW): GLImpl's glgen table references the full GLES1 OES
     // surface (glDrawTexfOES, glColorPointerBounds, …) that desktop Mesa
     // doesn't export, but a GL20 app never calls them — lazy binding leaves
@@ -9531,9 +9531,10 @@ class ArtVm final : public JniVm {
       log::w(kTag, "acl gles: registration failed (rc={})", rc);
       return;
     }
-    log::i(kTag,
-           "acl gles: android.opengl.GLES20/GLES30 natives registered on host "
-           "Mesa libGLESv2");
+    log::i(
+        kTag,
+        "acl gles: android.opengl.GLES10/11/20/30 natives registered on host "
+        "Mesa");
     // GL-context %fs-bridging: fill the gles lib's routing bridge with the REAL
     // host Mesa gl* pointers from the Mesa handle (a plain dlsym would find the
     // RTLD_GLOBAL wrappers and recurse). The wrappers (acl_gles_route.c) route

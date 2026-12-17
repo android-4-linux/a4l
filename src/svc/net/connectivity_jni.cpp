@@ -10,6 +10,7 @@
 #include "log/log.h"
 #include "svc/jni_thread.h"
 #include "svc/net/net_backend.h"
+#include "svc/net/wifi_bands.h"
 
 namespace acl::net {
 namespace {
@@ -101,6 +102,11 @@ jstring JNICALL n_wifi_bssid(JNIEnv* env, jclass) {
     w = b->wifi_snapshot();
   return env->NewStringUTF(w.bssid.c_str());
 }
+// The bands the Wi-Fi hardware can use: bit0 5 GHz, bit1 6 GHz.
+jint JNICALL n_wifi_bands(JNIEnv*, jclass) {
+  const WifiBands b = wifi_bands();
+  return (b.ghz5 ? 0x1 : 0) | (b.ghz6 ? 0x2 : 0);
+}
 
 }  // namespace
 
@@ -123,8 +129,10 @@ void register_wifi_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&n_wifi_ssid)},
       {const_cast<char*>("nBssid"), const_cast<char*>("()Ljava/lang/String;"),
        reinterpret_cast<void*>(&n_wifi_bssid)},
+      {const_cast<char*>("nBands"), const_cast<char*>("()I"),
+       reinterpret_cast<void*>(&n_wifi_bands)},
   };
-  if (env->RegisterNatives(cls, m, 3) != JNI_OK) {
+  if (env->RegisterNatives(cls, m, 4) != JNI_OK) {
     env->ExceptionClear();
     log::w(kTag, "RegisterNatives(WifiManager) failed");
   } else {

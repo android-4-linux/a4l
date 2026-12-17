@@ -319,6 +319,17 @@ def main():
         if p.returncode != 137 or "killProcess returned" in out:
             sys.stderr.write(f"FAIL: killProcess: exit {p.returncode}\n{out[-3000:]}\n")
             return 1
+        # The Wi-Fi bands are those the kernel gives this host, which the probe reads too.
+        probe = os.path.join(os.path.dirname(os.path.abspath(acl)), "../svc/net/acl-net-probe")
+        if os.path.exists(probe):
+            host = subprocess.run([probe], capture_output=True, text=True, timeout=30).stdout
+            has = {b: f"{b} GHz     : yes" in host for b in (5, 6)}
+            want = "SERVICE: wifi bands 5 GHz={} 6 GHz={}".format(
+                *("true" if has[b] else "false" for b in (5, 6)))
+            if want not in out:
+                line = [ln for ln in out.splitlines() if "wifi bands" in ln]
+                sys.stderr.write(f"FAIL: missing '{want}'; got {line}\n")
+                return 1
         # The data directory is in the data directory this run was given.
         where = ("SERVICE: data directory measured=true at "
                  + os.path.join(work, "data", "a4l", "android-data"))

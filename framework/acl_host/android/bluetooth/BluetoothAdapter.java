@@ -119,6 +119,13 @@ public final class BluetoothAdapter {
     public boolean isOffloadedFilteringSupported() { return false; }
     public boolean isOffloadedScanBatchingSupported() { return false; }
 
+    // LE for scans while Bluetooth is off, which the host's daemon does not have: LE is on
+    // when Bluetooth is, and an app cannot turn it on or off by itself.
+    public boolean isBleScanAlwaysAvailable() { return false; }
+    public boolean isLeEnabled() { return getState() == STATE_ON; }
+    public boolean enableBLE() { return false; }
+    public boolean disableBLE() { return false; }
+
     // The LE scanner, over the host's Bluetooth daemon (see BluetoothLeScanner). Null while
     // Bluetooth is off, as on Android.
     public android.bluetooth.le.BluetoothLeScanner getBluetoothLeScanner() {

@@ -238,6 +238,10 @@ public class ConnectivityManager {
     public void removeDefaultNetworkActiveListener(OnNetworkActiveListener l) {}
     public boolean isDefaultNetworkActive() { return getActiveNetwork() != null; }
 
+    // a4l does not share the host's connection, so there is never tethering to stop.
+    public boolean isTetheringSupported() { return false; }
+    public void stopTethering(int type) {}
+
     // The current state is told before this returns: androidx WorkManager's tracker reads it
     // here to seed its constraint state.
     private static Registration register(NetworkRequest req, NetworkCallback cb, Handler h) {

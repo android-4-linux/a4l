@@ -637,6 +637,10 @@ public class Main extends Activity {
         }
         log("media and obb dirs, display context=" + dirs);
         expect(dirs, "getExternalMediaDirs, getObbDir or createDisplayContext");
+        final android.net.wifi.WifiManager wlan = (android.net.wifi.WifiManager)
+                getApplicationContext().getSystemService(WIFI_SERVICE);
+        log("wifi bands 5 GHz=" + wlan.is5GHzBandSupported() + " 6 GHz="
+                + wlan.is6GHzBandSupported());
         // What a call's network probe reads of the Wi-Fi link. The host reports one rate and
         // no standard, security type or beacon, and each getter says so instead of missing.
         final android.net.wifi.WifiInfo wifi = ((android.net.wifi.WifiManager)
@@ -684,6 +688,55 @@ public class Main extends Activity {
                 + radio + ")");
         expect("wifi true bluetooth true le true nfc false none false".equals(has),
                 "hasSystemFeature: " + has);
+        // What Play services asks of the system: a Wi-Fi scanner, distances by Wi-Fi, a safety
+        // center, a work profile and apps with verified links (none),
+        // the metrics daemon (not running), scans with Bluetooth off and tethering (not here),
+        // and to store flags of Android's services (turned off). By reflection where the SDK
+        // has no such method.
+        String system;
+        try {
+            final Class<?> scanner = Class.forName("android.net.wifi.WifiScanner");
+            final Class<?> stats = Class.forName("android.app.StatsManager");
+            String daemon = "answered";
+            try {
+                stats.getMethod("removeConfig", long.class)
+                        .invoke(getSystemService(stats), 1L);
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                daemon = e.getCause().getClass().getSimpleName();
+            }
+            final Class<?> builder =
+                    Class.forName("android.provider.DeviceConfig$Properties$Builder");
+            final Object flags = builder.getMethod("build").invoke(
+                    builder.getMethod("setString", String.class, String.class).invoke(
+                            builder.getConstructor(String.class).newInstance("a4l_test"),
+                            "flag", "1"));
+            final android.net.ConnectivityManager net = (android.net.ConnectivityManager)
+                    getSystemService(CONNECTIVITY_SERVICE);
+            final Object links = getSystemService(Class.forName(
+                    "android.content.pm.verify.domain.DomainVerificationManager"));
+            system = "scanner " + getSystemService(scanner) + " rtt "
+                    + getSystemService(Class.forName("android.net.wifi.rtt.WifiRttManager"))
+                    + " safety " + getSystemService(
+                            Class.forName("android.safetycenter.SafetyCenterManager"))
+                    + " links " + links.getClass()
+                            .getMethod("queryValidVerificationPackageNames").invoke(links)
+                    + " profiles "
+                    + getSystemService(android.content.pm.CrossProfileApps.class)
+                            .getTargetUserProfiles()
+                    + " stats " + daemon + " ble "
+                    + android.bluetooth.BluetoothAdapter.class
+                            .getMethod("isBleScanAlwaysAvailable").invoke(adapter)
+                    + " tethering "
+                    + net.getClass().getMethod("isTetheringSupported").invoke(net) + " flags "
+                    + Class.forName("android.provider.DeviceConfig")
+                            .getMethod("setProperties", flags.getClass()).invoke(null, flags);
+        } catch (Throwable t) {
+            system = t + " " + t.getCause();
+        }
+        log("system services: " + system);
+        expect(("scanner null rtt null safety null links [] profiles [] "
+                + "stats StatsUnavailableException ble false tethering false flags false")
+                        .equals(system), "system services: " + system);
         // ColorMatrixColorFilter: red drawn through a matrix that moves red into blue and
         // adds 51 to green comes out (0, 51, 255). The 51 is the matrix's fifth column, which
         // Android gives on the 0..255 scale.
