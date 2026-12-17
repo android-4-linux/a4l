@@ -7,6 +7,10 @@
 # AImageDecoder's calls, which refused every picture, and none of the rest. The refresh rate
 # case's thread then ends, which crashed: its frame clock used the looper already freed.
 #
+# And how natives are called, as Facebook and Firefox need it: one with 73 arguments, those of
+# a class that names a class the app does not have, and a thread that ends with a signal stack
+# the app set.
+#
 # Needs: a host ART build (ACL_ART_HOME), a built bionic and the AOSP toolchain
 # (ACL_AOSP_ROOT), and a render node. Exits 77 (skip) where any is missing.
 #
@@ -23,7 +27,8 @@ from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
 CASES = ["header", "decode", "scale-crop", "orientation", "file", "bad-input", "refresh-rate",
-         "bitmap-ARGB_8888", "bitmap-RGB_565", "bitmap-ALPHA_8"]
+         "bitmap-ARGB_8888", "bitmap-RGB_565", "bitmap-ALPHA_8",
+         "many-arguments", "missing-type", "signal-stack"]
 
 
 def main() -> int:
@@ -97,7 +102,9 @@ def main() -> int:
         for d in (cls, dexdir, app):
             os.makedirs(d, exist_ok=True)
         run([javac, "--release", "8", "-nowarn", "-cp", android_jar, "-d", cls,
-             os.path.join(fixtures, "ndk_calls/Main.java")])
+             os.path.join(fixtures, "ndk_calls/Main.java"),
+             os.path.join(fixtures, "ndk_calls/Gone.java")])
+        os.remove(os.path.join(cls, "com/acl/ndkcalls/Gone.class"))
         run([d8, "--min-api", "28", "--lib", android_jar, "--output", dexdir]
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
         shutil.copy(os.path.join(dexdir, "classes.dex"), app)

@@ -48,7 +48,7 @@ if have_jni
   runtime_sources += files('jvm_vm.cpp', 'framework_natives.cpp', 'audio_track_jni.cpp',
                            'binder_link_jni.cpp',
                            'ndk_audio.cpp', 'process_proc_jni.cpp',
-                           'tone_generator_jni.cpp', 'debug_heap_jni.cpp',
+                           'tone_generator_jni.cpp', 'host_altstack.cpp', 'debug_heap_jni.cpp',
                            'audio_record_jni.cpp')
   # android.renderscript: a4l's own natives for ScriptIntrinsicBlur.
   runtime_sources += files('renderscript_jni.cpp', 'rs_blur.cpp')

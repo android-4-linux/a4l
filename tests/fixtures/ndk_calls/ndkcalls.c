@@ -15,8 +15,10 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #define LOG(...) \
@@ -317,4 +319,120 @@ JNIEXPORT void JNICALL Java_com_acl_ndkcalls_Main_run(JNIEnv* env,
   (*env)->ReleaseStringUTFChars(env, file, path);
   (*env)->ReleaseByteArrayElements(env, jpeg, b, JNI_ABORT);
   (*env)->ReleaseByteArrayElements(env, png, a, JNI_ABORT);
+}
+
+JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_many(JNIEnv* env,
+                                                       jclass c,
+                                                       jint i0,
+                                                       jint i1,
+                                                       jint i2,
+                                                       jint i3,
+                                                       jint i4,
+                                                       jint i5,
+                                                       jint i6,
+                                                       jint i7,
+                                                       jint i8,
+                                                       jint i9,
+                                                       jint i10,
+                                                       jint i11,
+                                                       jint i12,
+                                                       jint i13,
+                                                       jint i14,
+                                                       jint i15,
+                                                       jint i16,
+                                                       jint i17,
+                                                       jint i18,
+                                                       jint i19,
+                                                       jint i20,
+                                                       jint i21,
+                                                       jint i22,
+                                                       jint i23,
+                                                       jint i24,
+                                                       jint i25,
+                                                       jint i26,
+                                                       jint i27,
+                                                       jint i28,
+                                                       jint i29,
+                                                       jint i30,
+                                                       jint i31,
+                                                       jint i32,
+                                                       jint i33,
+                                                       jint i34,
+                                                       jint i35,
+                                                       jint i36,
+                                                       jint i37,
+                                                       jint i38,
+                                                       jint i39,
+                                                       jlong l0,
+                                                       jlong l1,
+                                                       jlong l2,
+                                                       jlong l3,
+                                                       jlong l4,
+                                                       jlong l5,
+                                                       jlong l6,
+                                                       jlong l7,
+                                                       jlong l8,
+                                                       jlong l9,
+                                                       jlong l10,
+                                                       jlong l11,
+                                                       jlong l12,
+                                                       jlong l13,
+                                                       jlong l14,
+                                                       jlong l15,
+                                                       jlong l16,
+                                                       jlong l17,
+                                                       jlong l18,
+                                                       jlong l19,
+                                                       jfloat f0,
+                                                       jfloat f1,
+                                                       jfloat f2,
+                                                       jfloat f3,
+                                                       jfloat f4,
+                                                       jfloat f5,
+                                                       jfloat f6,
+                                                       jfloat f7,
+                                                       jfloat f8,
+                                                       jfloat f9,
+                                                       jfloat f10,
+                                                       jfloat f11,
+                                                       jbyteArray last) {
+  (void)c;
+  const jint i[] = {i0,  i1,  i2,  i3,  i4,  i5,  i6,  i7,  i8,  i9,
+                    i10, i11, i12, i13, i14, i15, i16, i17, i18, i19,
+                    i20, i21, i22, i23, i24, i25, i26, i27, i28, i29,
+                    i30, i31, i32, i33, i34, i35, i36, i37, i38, i39};
+  const jlong l[] = {l0,  l1,  l2,  l3,  l4,  l5,  l6,  l7,  l8,  l9,
+                     l10, l11, l12, l13, l14, l15, l16, l17, l18, l19};
+  const jfloat f[] = {f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11};
+  for (int k = 0; k < 40; ++k)
+    if (i[k] != k)
+      return k;
+  for (int k = 0; k < 20; ++k)
+    if (l[k] != (jlong)k << 33)
+      return 40 + k;
+  for (int k = 0; k < 12; ++k)
+    if (f[k] != (float)k + 0.5f)
+      return 60 + k;
+  return (*env)->GetArrayLength(env, last) == 7 ? -1 : 72;
+}
+
+JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_00024Odd_answer(JNIEnv* env,
+                                                                  jclass c) {
+  (void)env;
+  (void)c;
+  return 42;
+}
+
+// Mapped, with a page before it that cannot be read: whoever frees it crashes.
+JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_signalStack(JNIEnv* env,
+                                                              jclass c) {
+  (void)env;
+  (void)c;
+  enum { GUARD = 4096, SIZE = 64 * 1024 };
+  char* p =
+      mmap(NULL, GUARD + SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (p == MAP_FAILED || mprotect(p + GUARD, SIZE, PROT_READ | PROT_WRITE) != 0)
+    return -1;
+  const stack_t s = {.ss_sp = p + GUARD, .ss_size = SIZE};
+  return sigaltstack(&s, NULL) == 0 ? gettid() : -1;
 }

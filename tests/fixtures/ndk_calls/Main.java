@@ -21,6 +21,52 @@ public class Main extends Activity {
     static native void draw(Bitmap b, String name, int format, int pixelBytes, byte[] first,
                             byte[] png);
 
+    // 73 arguments, most of them on the stack. The first whose value is not its own, or -1.
+    static native int many(
+            int i0, int i1, int i2, int i3, int i4, int i5, int i6, int i7, int i8, int i9, int i10,
+            int i11, int i12, int i13, int i14, int i15, int i16, int i17, int i18, int i19,
+            int i20, int i21, int i22, int i23, int i24, int i25, int i26, int i27, int i28,
+            int i29, int i30, int i31, int i32, int i33, int i34, int i35, int i36, int i37,
+            int i38, int i39, long l0, long l1, long l2, long l3, long l4, long l5, long l6,
+            long l7, long l8, long l9, long l10, long l11, long l12, long l13, long l14, long l15,
+            long l16, long l17, long l18, long l19, float f0, float f1, float f2, float f3,
+            float f4, float f5, float f6, float f7, float f8, float f9, float f10, float f11,
+            byte[] last);
+
+    // A class with a method that names a class the app does not have (Gone, left out of the
+    // dex file). Its natives are to be found all the same.
+    static class Odd {
+        static native int answer();
+        static Gone gone(Gone g) { return g; }
+    }
+
+    // Gives the thread a signal stack of its own, as a crash handler does. The thread's id.
+    static native int signalStack();
+
+    static void natives() throws InterruptedException {
+        final int wrong = many(
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+                23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 0L << 33,
+                1L << 33, 2L << 33, 3L << 33, 4L << 33, 5L << 33, 6L << 33, 7L << 33, 8L << 33,
+                9L << 33, 10L << 33, 11L << 33, 12L << 33, 13L << 33, 14L << 33, 15L << 33,
+                16L << 33, 17L << 33, 18L << 33, 19L << 33, 0.5f, 1.5f, 2.5f, 3.5f, 4.5f, 5.5f,
+                6.5f, 7.5f, 8.5f, 9.5f, 10.5f, 11.5f, new byte[7]);
+        Log.i("acl", "NC: many-arguments " + (wrong == -1 ? "ok" : "FAIL argument " + wrong));
+        try {
+            Log.i("acl", "NC: missing-type " + (Odd.answer() == 42 ? "ok" : "FAIL"));
+        } catch (UnsatisfiedLinkError e) {
+            Log.i("acl", "NC: missing-type FAIL " + e);
+        }
+        final int[] tid = new int[1];
+        final Thread t = new Thread(() -> tid[0] = signalStack());
+        t.start();
+        t.join();
+        // The runtime is done with it only when the kernel no longer has it.
+        final File task = new File("/proc/self/task/" + tid[0]);
+        for (int i = 0; i < 500 && task.exists(); i++) Thread.sleep(10);
+        Log.i("acl", "NC: signal-stack " + (tid[0] > 0 && !task.exists() ? "ok" : "FAIL"));
+    }
+
     // Native code reads and writes a Bitmap's pixels in the Bitmap's own format.
     static void draw(Bitmap.Config config, int format, byte[] first, byte[] png) {
         String name = "bitmap-" + config;
@@ -81,6 +127,7 @@ public class Main extends Activity {
             }
             System.loadLibrary("ndkcalls");
             run(png, jpeg, f.getPath());
+            natives();
             // Green, in each format's bytes; the numbers are ANDROID_BITMAP_FORMAT_*.
             byte[] opaque = picture(false, Bitmap.CompressFormat.PNG);
             draw(Bitmap.Config.ARGB_8888, 1, new byte[] {0, -1, 0, -1}, opaque);
