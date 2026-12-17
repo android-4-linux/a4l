@@ -41,7 +41,18 @@ public class Main extends Activity {
         } catch (ErrnoException e) {
             Log.e("acl", "ENV: setenv failed: " + e);
         }
-        System.loadLibrary("ndktest");   // -> Runtime.nativeLoad -> a4l's bionic loader
+        load("ndktest");   // -> Runtime.nativeLoad -> a4l's bionic loader
+    }
+
+    // Opt-in (run_ndk_art_test.py --in-apk): straight from the APK, where the library lies
+    // stored on a page, as an app with extractNativeLibs="false" has its libraries loaded.
+    private static void load(String name) {
+        final String dir = System.getenv("ACL_NDK_TEST_IN_APK");
+        if (dir == null) {
+            System.loadLibrary(name);
+        } else {
+            System.load(dir + "/lib" + name + ".so");
+        }
     }
 
     // Bound by the bionic .so's JNI_OnLoad via RegisterNatives.
@@ -197,8 +208,8 @@ public class Main extends Activity {
         Log.i("acl", "Main.onCreate: bionic native answer()=" + answer()
                      + " nativeAnswer()=" + nativeAnswer());
 
-        System.loadLibrary("ndkvia1");
-        System.loadLibrary("ndkvia2");
+        load("ndkvia1");
+        load("ndkvia2");
         Log.i("acl", "LINKED: Main$Linked.linkedAnswer()=" + Linked.linkedAnswer());
 
         Log.i("acl", "CRITICAL: " + Critical.check());

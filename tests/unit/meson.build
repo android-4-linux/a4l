@@ -20,7 +20,6 @@ unit_test_sources = files(
   'split_present_test.cpp',
   'touch_pointer_test.cpp',
   'thread_pointer_test.cpp',
-  'bitmap_pixels_test.cpp',
   'egl_attribs_test.cpp',
   'rs_blur_test.cpp',
   'backlight_test.cpp',

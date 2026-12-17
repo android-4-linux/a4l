@@ -4,7 +4,7 @@
 # pkg/ — APK (zip) reader + manifest/resources. Phase 1 uses a zlib-backed zip
 # reader (apk.cpp) as a placeholder for AOSP libziparchive; resources.arsc and
 # binary-XML manifest parsing move to libandroidfw when it is vendored.
-module_libs += static_library(
+acl_pkg = static_library(
   'acl_pkg',
   files('pkg.cpp', 'apk.cpp', 'apk_stage.cpp', 'apk_verify.cpp', 'art_profile.cpp', 'crypto_dl.cpp',
         'manifest.cpp'),
@@ -15,3 +15,4 @@ module_libs += static_library(
                   crypto_dep.partial_dependency(compile_args : true, includes : true),
                   meson.get_compiler('cpp').find_library('dl', required : false)],
 )
+module_libs += acl_pkg

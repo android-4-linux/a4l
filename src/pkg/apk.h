@@ -75,6 +75,12 @@ class Apk {
   std::optional<std::vector<std::uint8_t>> read(std::string_view name,
                                                 ZipError& out_error) const;
 
+  // The bytes of a stored entry where they lie in the mapped file, or nullopt
+  // if it is compressed. Valid for the lifetime of this Apk.
+  std::optional<std::span<const std::uint8_t>> stored(
+      const Entry& entry,
+      ZipError& out_error) const;
+
   // Distinct ABI directory names found under lib/ (e.g. "arm64-v8a"), sorted.
   std::vector<std::string> native_abis() const;
 

@@ -1097,7 +1097,8 @@ if py3.found() and have_gl and have_ffmpeg
       is_parallel : false,
     )
     # NDK calls Google Maps and YouTube link, from an app's own library: AImageDecoder on a
-    # thread Java does not know, and AChoreographer's refresh rate callbacks. Needs host ART and
+    # thread Java does not know, AndroidBitmap_lockPixels of each kind of Bitmap, and
+    # AChoreographer's refresh rate callbacks. Needs host ART and
     # a built bionic; SKIPs otherwise, which includes CI.
     test(
       'ndk-calls',
@@ -1462,6 +1463,15 @@ if py3.found() and have_jni
         py3,
         args : [files('run_ndk_art_test.py'), acl_exe,
                 meson.project_source_root(), framework_android_jar, ndk_apk, '--split'],
+        depends : [acl_exe, ndk_apk],
+        timeout : 300,
+      )
+      # The same libraries loaded by path from inside the APK, stored and page-aligned there.
+      test(
+        'run-apk-ndk-art-in-apk',
+        py3,
+        args : [files('run_ndk_art_test.py'), acl_exe,
+                meson.project_source_root(), framework_android_jar, ndk_apk, '--in-apk'],
         depends : [acl_exe, ndk_apk],
         timeout : 300,
       )

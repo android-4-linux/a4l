@@ -9,14 +9,12 @@
 
 #if ACL_HAVE_JNI
 #include <elf.h>
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -25,6 +23,7 @@
 
 #include "log/log.h"
 #include "ndk/bionic_runtime.h"
+#include "ndk/lib_image.h"
 
 namespace acl::ndk {
 namespace {
@@ -383,29 +382,17 @@ std::string class_binary_name(const char* tail) {
 void read_so(const char* so_path,
              std::set<std::string>& classes,
              std::vector<std::string>& needed) {
-  const int fd = ::open(so_path, O_RDONLY | O_CLOEXEC);
-  if (fd < 0)
+  const std::optional<LibImage> image = LibImage::open(so_path);
+  if (!image || image->size() < sizeof(Elf64_Ehdr))
     return;
-  struct stat st{};
-  if (::fstat(fd, &st) != 0 ||
-      st.st_size < static_cast<off_t>(sizeof(Elf64_Ehdr))) {
-    ::close(fd);
-    return;
-  }
-  const std::size_t size = static_cast<std::size_t>(st.st_size);
-  void* map = ::mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
-  ::close(fd);
-  if (map == MAP_FAILED)
-    return;
-  const char* base = static_cast<const char*>(map);
+  const std::size_t size = image->size();
+  const char* base = reinterpret_cast<const char*>(image->data());
   const auto& eh = *reinterpret_cast<const Elf64_Ehdr*>(base);
   if (std::memcmp(eh.e_ident, ELFMAG, SELFMAG) != 0 ||
       eh.e_ident[EI_CLASS] != ELFCLASS64 || eh.e_shoff == 0 ||
       eh.e_shoff + static_cast<std::uint64_t>(eh.e_shnum) * sizeof(Elf64_Shdr) >
-          size) {
-    ::munmap(map, size);
+          size)
     return;
-  }
   const auto* sh = reinterpret_cast<const Elf64_Shdr*>(base + eh.e_shoff);
   for (int i = 0; i < eh.e_shnum; ++i) {
     const bool dynamic = sh[i].sh_type == SHT_DYNAMIC;
@@ -449,7 +436,6 @@ void read_so(const char* so_path,
         classes.insert(std::move(cls));
     }
   }
-  ::munmap(map, size);
 }
 
 // The dependencies whose natives are bound already. Several of an app's
@@ -478,7 +464,9 @@ std::set<std::string> java_native_classes(const std::string& so_path,
       if (dir.empty() || name.empty() || name.find('/') != std::string::npos)
         continue;
       const std::string dep = dir + name;
-      if (dep == so_path || ::access(dep.c_str(), R_OK) != 0)
+      if (dep == so_path ||
+          (is_archive_path(dep) ? !LibImage::open(dep)
+                                : ::access(dep.c_str(), R_OK) != 0))
         continue;  // a system library
       {
         std::lock_guard<std::mutex> lk(g_bound_deps_mtx);

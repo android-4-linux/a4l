@@ -204,11 +204,16 @@ def main() -> int:
     split = "--split" in argv
     if split:
         argv.remove("--split")
+    # The libraries loaded by path from inside the APK ("<apk>!/lib/<abi>/libx.so"). a4l took the
+    # path for a file's and answered that there was none.
+    in_apk = "--in-apk" in argv
+    if in_apk:
+        argv.remove("--in-apk")
     if len(argv) != 4:
         sys.stderr.write(
             "usage: run_ndk_art_test.py <acl> <src_root> <android.jar> <ndk.apk> "
             "[--worker|--donor|--cycles|--storm|--handler|--nullcheck|--trace|--aaudio|"
-            "--opensles|--tz|--split]\n")
+            "--opensles|--tz|--split|--in-apk]\n")
         return 2
     acl, src_root, android_jar, ndk_apk = argv
 
@@ -321,7 +326,7 @@ def main() -> int:
             run([zipalign, "-f", "4", split_unaligned, split_apk])
         else:
             run(["zip", "-X", "-0", "-q", unaligned] + libs, cwd=app)
-        run([zipalign, "-f", "4", unaligned, apk])
+        run([zipalign] + (["-p"] if in_apk else []) + ["-f", "4", unaligned, apk])
 
         # 4. run it on host ART with the bionic loader armed. ACL_BIONIC_APP_LIBS is NOT set
         #    here on purpose — a4l must export it itself from the extracted lib dir.
@@ -332,6 +337,8 @@ def main() -> int:
         env["ACL_BIONIC_SYSROOT"] = os.path.join(stage, "bionic")
         env["ACL_BIONIC_STUB"] = os.path.join(stage, "stub")
         env["XDG_CACHE_HOME"] = os.path.join(work, "cache")  # keep lib extraction in the sandbox
+        if in_apk:
+            env["ACL_NDK_TEST_IN_APK"] = f"{apk}!/lib/{abi}"
         if split:
             env["ACL_SPLIT_APKS"] = split_apk
         env.pop("ACL_BIONIC_APP_LIBS", None)

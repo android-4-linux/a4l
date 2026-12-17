@@ -18,6 +18,28 @@ import java.io.FileOutputStream;
 
 public class Main extends Activity {
     static native void run(byte[] png, byte[] jpeg, String file);
+    static native void draw(Bitmap b, String name, int format, int pixelBytes, byte[] first,
+                            byte[] png);
+
+    // Native code reads and writes a Bitmap's pixels in the Bitmap's own format.
+    static void draw(Bitmap.Config config, int format, byte[] first, byte[] png) {
+        String name = "bitmap-" + config;
+        Bitmap b = Bitmap.createBitmap(16, 8, config);
+        b.eraseColor(0xFF00FF00);
+        draw(b, name, format, first.length, first, png);
+        for (int y = 0; y < 8; y++) {
+            for (int x = 0; x < 16; x++) {
+                int want = config == Bitmap.Config.ALPHA_8 ? (y * 16 + x) << 24
+                        : x < 8 ? Color.RED : Color.BLUE;
+                if (b.getPixel(x, y) != want) {
+                    Log.i("acl", "NC: " + name + " FAIL " + x + "," + y + " is "
+                            + Integer.toHexString(b.getPixel(x, y)));
+                    return;
+                }
+            }
+        }
+        Log.i("acl", "NC: " + name + " ok");
+    }
 
     static byte[] picture(boolean alpha, Bitmap.CompressFormat format) {
         Bitmap b = Bitmap.createBitmap(16, 8, Bitmap.Config.ARGB_8888);
@@ -59,6 +81,11 @@ public class Main extends Activity {
             }
             System.loadLibrary("ndkcalls");
             run(png, jpeg, f.getPath());
+            // Green, in each format's bytes; the numbers are ANDROID_BITMAP_FORMAT_*.
+            byte[] opaque = picture(false, Bitmap.CompressFormat.PNG);
+            draw(Bitmap.Config.ARGB_8888, 1, new byte[] {0, -1, 0, -1}, opaque);
+            draw(Bitmap.Config.RGB_565, 4, new byte[] {(byte) 0xE0, 7}, opaque);
+            draw(Bitmap.Config.ALPHA_8, 8, new byte[] {-1}, opaque);
         } catch (Exception e) {
             Log.i("acl", "NC: start FAIL " + e);
         }

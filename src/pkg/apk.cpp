@@ -255,6 +255,21 @@ bool Apk::data_offset(const Entry& entry,
   return true;
 }
 
+std::optional<std::span<const std::uint8_t>> Apk::stored(
+    const Entry& entry,
+    ZipError& out_error) const {
+  if (entry.method != kMethodStore || entry.comp_size != entry.uncomp_size) {
+    out_error = err(ZipStatus::Unsupported, "entry is not stored");
+    return std::nullopt;
+  }
+  std::uint64_t off = 0;
+  if (!data_offset(entry, off, out_error))
+    return std::nullopt;
+  out_error = {};
+  return std::span<const std::uint8_t>(
+      base_ + off, static_cast<std::size_t>(entry.comp_size));
+}
+
 bool Apk::read(const Entry& entry,
                std::vector<std::uint8_t>& out,
                ZipError& out_error) const {

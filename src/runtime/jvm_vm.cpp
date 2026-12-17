@@ -1175,7 +1175,12 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
   const std::string path = c ? c : "";
   if (c)
     env->ReleaseStringUTFChars(jpath, c);
-  auto err = [&](const std::string& m) { return env->NewStringUTF(m.c_str()); };
+  // Logged here too: an app often catches the UnsatisfiedLinkError and goes on
+  // without the library, or with another name, and the reason is lost.
+  auto err = [&](const std::string& m) {
+    log::w(kTag, "native lib {} not loaded: {}", path, m);
+    return env->NewStringUTF(m.c_str());
+  };
   if (path.empty())
     return err("acl: empty library path");
 
@@ -1234,6 +1239,8 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
       env->ExceptionClear();
     return nullptr;
   }
+  if (path.find("!/") != std::string::npos)
+    return err("not a stored, page-aligned bionic library in the archive");
   if (supplement_media_jni(env, path) || supplement_rs_jni(env, path))
     return nullptr;
   // Not a bionic app lib: a glibc/system lib (a4l's own soundpool, or an ART
