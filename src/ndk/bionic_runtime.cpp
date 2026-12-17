@@ -4155,7 +4155,6 @@ struct WrapEnv {
 struct WrapVM {
   const JniVmTable* functions;
   JavaVM* real;
-  JNIEnv* wrap_env;
 };
 JniEnvTable g_env_tbl;
 JniVmTable g_vm_tbl;
@@ -5522,8 +5521,13 @@ JavaVM* BionicRuntime::wrap_java_vm(JavaVM* real_vm, JNIEnv* real_env) {
   acl_ndk_env_tbl_ptr = &g_env_tbl;
 #endif
 
-  g_env_tbl = *real_env->functions;  // start from the real table, then thunk
-                                     // every slot below
+  // The tables are every thread's, and every load comes through here: filled
+  // again, they would hold ART's own functions for a moment, and a thread that
+  // called one then ran ART under bionic's thread pointer. So once only.
+  static std::once_flag tables_filled;
+  std::call_once(tables_filled, [&] {
+    g_env_tbl = *real_env->functions;  // start from the real table, then thunk
+                                       // every slot below
 
 #define S(N) g_env_tbl.N = w_##N
 #define S_CALL(T)                \
@@ -5548,117 +5552,117 @@ JavaVM* BionicRuntime::wrap_java_vm(JavaVM* real_vm, JNIEnv* real_env) {
   S(Get##T##ArrayRegion);       \
   S(Set##T##ArrayRegion)
 
-  S(GetVersion);
-  S(DefineClass);
-  S(FindClass);
-  S(FromReflectedMethod);
-  S(FromReflectedField);
-  S(ToReflectedMethod);
-  S(GetSuperclass);
-  S(IsAssignableFrom);
-  S(ToReflectedField);
-  S(Throw);
-  S(ThrowNew);
-  S(ExceptionOccurred);
-  S(ExceptionDescribe);
-  S(ExceptionClear);
-  S(FatalError);
-  S(PushLocalFrame);
-  S(PopLocalFrame);
-  S(NewGlobalRef);
-  S(DeleteGlobalRef);
-  S(DeleteLocalRef);
-  S(IsSameObject);
-  S(NewLocalRef);
-  S(EnsureLocalCapacity);
-  S(AllocObject);
-  S(NewObject);
-  S(NewObjectV);
-  S(NewObjectA);
-  S(GetObjectClass);
-  S(IsInstanceOf);
-  S(GetMethodID);
-  S(GetFieldID);
-  S(GetStaticMethodID);
-  S(GetStaticFieldID);
-  S(NewString);
-  S(GetStringLength);
-  S(GetStringChars);
-  S(ReleaseStringChars);
-  S(NewStringUTF);
-  S(GetStringUTFLength);
-  S(GetStringUTFChars);
-  S(ReleaseStringUTFChars);
-  S(GetArrayLength);
-  S(NewObjectArray);
-  S(GetObjectArrayElement);
-  S(SetObjectArrayElement);
-  S(RegisterNatives);
-  S(UnregisterNatives);
-  S(MonitorEnter);
-  S(MonitorExit);
-  S(GetJavaVM);
-  S(GetStringRegion);
-  S(GetStringUTFRegion);
-  S(GetPrimitiveArrayCritical);
-  S(ReleasePrimitiveArrayCritical);
-  S(GetStringCritical);
-  S(ReleaseStringCritical);
-  S(NewWeakGlobalRef);
-  S(DeleteWeakGlobalRef);
-  S(ExceptionCheck);
-  S(NewDirectByteBuffer);
-  S(GetDirectBufferAddress);
-  S(GetDirectBufferCapacity);
-  S(GetObjectRefType);
-  S(CallVoidMethod);
-  S(CallVoidMethodV);
-  S(CallVoidMethodA);
-  S(CallNonvirtualVoidMethod);
-  S(CallNonvirtualVoidMethodV);
-  S(CallNonvirtualVoidMethodA);
-  S(CallStaticVoidMethod);
-  S(CallStaticVoidMethodV);
-  S(CallStaticVoidMethodA);
-  S_CALL(Object);
-  S_CALL(Boolean);
-  S_CALL(Byte);
-  S_CALL(Char);
-  S_CALL(Short);
-  S_CALL(Int);
-  S_CALL(Long);
-  S_CALL(Float);
-  S_CALL(Double);
-  S_FIELD(Object);
-  S_FIELD(Boolean);
-  S_FIELD(Byte);
-  S_FIELD(Char);
-  S_FIELD(Short);
-  S_FIELD(Int);
-  S_FIELD(Long);
-  S_FIELD(Float);
-  S_FIELD(Double);
-  S_ARR(Boolean);
-  S_ARR(Byte);
-  S_ARR(Char);
-  S_ARR(Short);
-  S_ARR(Int);
-  S_ARR(Long);
-  S_ARR(Float);
-  S_ARR(Double);
+    S(GetVersion);
+    S(DefineClass);
+    S(FindClass);
+    S(FromReflectedMethod);
+    S(FromReflectedField);
+    S(ToReflectedMethod);
+    S(GetSuperclass);
+    S(IsAssignableFrom);
+    S(ToReflectedField);
+    S(Throw);
+    S(ThrowNew);
+    S(ExceptionOccurred);
+    S(ExceptionDescribe);
+    S(ExceptionClear);
+    S(FatalError);
+    S(PushLocalFrame);
+    S(PopLocalFrame);
+    S(NewGlobalRef);
+    S(DeleteGlobalRef);
+    S(DeleteLocalRef);
+    S(IsSameObject);
+    S(NewLocalRef);
+    S(EnsureLocalCapacity);
+    S(AllocObject);
+    S(NewObject);
+    S(NewObjectV);
+    S(NewObjectA);
+    S(GetObjectClass);
+    S(IsInstanceOf);
+    S(GetMethodID);
+    S(GetFieldID);
+    S(GetStaticMethodID);
+    S(GetStaticFieldID);
+    S(NewString);
+    S(GetStringLength);
+    S(GetStringChars);
+    S(ReleaseStringChars);
+    S(NewStringUTF);
+    S(GetStringUTFLength);
+    S(GetStringUTFChars);
+    S(ReleaseStringUTFChars);
+    S(GetArrayLength);
+    S(NewObjectArray);
+    S(GetObjectArrayElement);
+    S(SetObjectArrayElement);
+    S(RegisterNatives);
+    S(UnregisterNatives);
+    S(MonitorEnter);
+    S(MonitorExit);
+    S(GetJavaVM);
+    S(GetStringRegion);
+    S(GetStringUTFRegion);
+    S(GetPrimitiveArrayCritical);
+    S(ReleasePrimitiveArrayCritical);
+    S(GetStringCritical);
+    S(ReleaseStringCritical);
+    S(NewWeakGlobalRef);
+    S(DeleteWeakGlobalRef);
+    S(ExceptionCheck);
+    S(NewDirectByteBuffer);
+    S(GetDirectBufferAddress);
+    S(GetDirectBufferCapacity);
+    S(GetObjectRefType);
+    S(CallVoidMethod);
+    S(CallVoidMethodV);
+    S(CallVoidMethodA);
+    S(CallNonvirtualVoidMethod);
+    S(CallNonvirtualVoidMethodV);
+    S(CallNonvirtualVoidMethodA);
+    S(CallStaticVoidMethod);
+    S(CallStaticVoidMethodV);
+    S(CallStaticVoidMethodA);
+    S_CALL(Object);
+    S_CALL(Boolean);
+    S_CALL(Byte);
+    S_CALL(Char);
+    S_CALL(Short);
+    S_CALL(Int);
+    S_CALL(Long);
+    S_CALL(Float);
+    S_CALL(Double);
+    S_FIELD(Object);
+    S_FIELD(Boolean);
+    S_FIELD(Byte);
+    S_FIELD(Char);
+    S_FIELD(Short);
+    S_FIELD(Int);
+    S_FIELD(Long);
+    S_FIELD(Float);
+    S_FIELD(Double);
+    S_ARR(Boolean);
+    S_ARR(Byte);
+    S_ARR(Char);
+    S_ARR(Short);
+    S_ARR(Int);
+    S_ARR(Long);
+    S_ARR(Float);
+    S_ARR(Double);
 #undef S
 #undef S_CALL
 #undef S_FIELD
 #undef S_ARR
 
-  g_vm_tbl = *real_vm->functions;
-  g_vm_tbl.GetEnv = w_GetEnv;
-  g_vm_tbl.AttachCurrentThread = w_AttachCurrentThread;
-  g_vm_tbl.AttachCurrentThreadAsDaemon = w_AttachCurrentThread;
-  g_vm_tbl.DetachCurrentThread = w_DetachCurrentThread;
-  g_wrap_vm.functions = &g_vm_tbl;
-  g_wrap_vm.real = real_vm;
-  g_wrap_vm.wrap_env = reinterpret_cast<JNIEnv*>(&t_wrap_env);
+    g_vm_tbl = *real_vm->functions;
+    g_vm_tbl.GetEnv = w_GetEnv;
+    g_vm_tbl.AttachCurrentThread = w_AttachCurrentThread;
+    g_vm_tbl.AttachCurrentThreadAsDaemon = w_AttachCurrentThread;
+    g_vm_tbl.DetachCurrentThread = w_DetachCurrentThread;
+    g_wrap_vm.functions = &g_vm_tbl;
+    g_wrap_vm.real = real_vm;
+  });
   wrap_env_ = reinterpret_cast<JNIEnv*>(&t_wrap_env);
   return reinterpret_cast<JavaVM*>(&g_wrap_vm);
 #else

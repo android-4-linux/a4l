@@ -605,6 +605,41 @@ Java_com_acl_ndktest_Main_registerStorm(JNIEnv* e, jclass c) {
   }
   return (jint)total;
 }
+// Bound by name. A thread watches the JNIEnv's and the JavaVM's functions from watchTables(true)
+// to watchTables(false), while Java loads libraries: they must stay as they are. a4l filled its
+// tables again at each load, and for a moment they held ART's functions, which must not be called
+// from bionic. Returns the times a function was another one, or a negative step code.
+static volatile int ndktest_watch_on;
+static volatile int ndktest_watch_seen;
+static long ndktest_watch_id;
+static void* ndktest_watch_thread(void* arg) {
+  JNIEnv* env = (JNIEnv*)arg;
+  void* const volatile* slot = (void* const volatile*)&(*env)->SetDoubleArrayRegion;
+  void* const volatile* get = (void* const volatile*)&(*ndktest_storm_vm)->GetEnv;
+  void* const was = *slot;
+  void* const got = *get;
+  long changed = 0;
+  ndktest_watch_seen = 1;
+  while (ndktest_watch_on)
+    if (*slot != was || *get != got) changed++;
+  return (void*)changed;
+}
+JNIEXPORT jint JNICALL
+Java_com_acl_ndktest_Main_watchTables(JNIEnv* e, jclass c, jboolean on) {
+  (void)c;
+  if (on) {
+    if ((*e)->GetJavaVM(e, &ndktest_storm_vm) != JNI_OK) return -1;
+    ndktest_watch_on = 1;
+    ndktest_watch_seen = 0;
+    if (pthread_create(&ndktest_watch_id, 0, ndktest_watch_thread, e) != 0) return -2;
+    while (!ndktest_watch_seen) {}
+    return 0;
+  }
+  void* ret = 0;
+  ndktest_watch_on = 0;
+  if (pthread_join(ndktest_watch_id, &ret) != 0) return -3;
+  return (jint)(long)ret;
+}
 // Decoy for the bind-by-name path: an EXPORTED Java_<class>_answer, while JNI_OnLoad below ALSO
 // RegisterNatives-binds answer() to the_registered (4250). A RegisterNatives binding is the app's
 // explicit choice and must win, so acl's name binding has to skip methods JNI_OnLoad already

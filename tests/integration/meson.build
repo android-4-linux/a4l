@@ -1513,7 +1513,9 @@ if py3.found() and have_jni
         timeout : 300,
       )
       # Eight native threads call RegisterNatives at once, as libraries loaded together do,
-      # and a4l's record of the registrations survives it. Same fixture, ACL_NDK_TEST_STORM=1.
+      # and a4l's record of the registrations survives it. Then the library is loaded 200
+      # times while a thread watches JNI's function tables, which must not change. Same
+      # fixture, ACL_NDK_TEST_STORM=1.
       test(
         'run-apk-ndk-art-storm',
         py3,
