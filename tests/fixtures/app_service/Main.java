@@ -637,6 +637,10 @@ public class Main extends Activity {
         }
         log("media and obb dirs, display context=" + dirs);
         expect(dirs, "getExternalMediaDirs, getObbDir or createDisplayContext");
+        final android.net.wifi.WifiManager wlan = (android.net.wifi.WifiManager)
+                getApplicationContext().getSystemService(WIFI_SERVICE);
+        log("wifi bands 5 GHz=" + wlan.is5GHzBandSupported() + " 6 GHz="
+                + wlan.is6GHzBandSupported());
         // What a call's network probe reads of the Wi-Fi link. The host reports one rate and
         // no standard, security type or beacon, and each getter says so instead of missing.
         final android.net.wifi.WifiInfo wifi = ((android.net.wifi.WifiManager)
