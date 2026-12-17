@@ -554,6 +554,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # How the first Activity starts: the flags of its Intent, and no step more once it has
+    # finished. Needs what clear-task-hop needs; SKIPs otherwise.
+    test(
+      'first-start',
+      py3,
+      args : [files('run_first_start_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # An app whose last Activity finishes while a Service it started runs on: the app lives on,
     # the Service's screen shows, and the app ends when the Service stops. Needs what
     # clear-task-hop needs; SKIPs otherwise.
