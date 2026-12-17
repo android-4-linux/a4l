@@ -2175,6 +2175,69 @@ void fit_display(int* w, int* h, int* scale_120) {
   *scale_120 = scale;
 }
 
+// MotionEvent's action for a pointer input, with the finger it is about.
+jint motion_action(const wm::PointerInput& p) {
+  const jint index = static_cast<jint>(p.index) << 8;
+  switch (p.action) {
+    case wm::PointerInput::Action::Down:
+      return 0;
+    case wm::PointerInput::Action::Up:
+      return 1;
+    case wm::PointerInput::Action::Move:
+      return 2;
+    case wm::PointerInput::Action::Cancel:
+      return 3;
+    case wm::PointerInput::Action::PointerDown:
+      return 5 | index;
+    case wm::PointerInput::Action::PointerUp:
+      return 6 | index;
+  }
+  return 2;
+}
+
+// The MotionEvent of a pointer input; null, with no exception left, if none
+// could be made. obtain() of `cls` makes an event of one pointer whose id is 0;
+// anything else takes HostBootstrap.touchEvent, also the one finger left of
+// two, which keeps its id.
+jobject obtain_motion(JNIEnv* env,
+                      jclass cls,
+                      jmethodID obtain,
+                      const wm::PointerInput& p,
+                      jlong down_time,
+                      jlong now) {
+  jobject me = nullptr;
+  if (p.count == 0 || (p.count == 1 && p.contacts[0].id == 0)) {
+    me = env->CallStaticObjectMethod(cls, obtain, down_time, now,
+                                     motion_action(p), static_cast<jfloat>(p.x),
+                                     static_cast<jfloat>(p.y), 0);
+  } else if (jclass hb = env->FindClass("org/acl/internal/HostBootstrap")) {
+    const jsize n = p.count;
+    jmethodID make = env->GetStaticMethodID(
+        hb, "touchEvent", "(JJI[I[F)Landroid/view/MotionEvent;");
+    jintArray ids = make != nullptr ? env->NewIntArray(n) : nullptr;
+    jfloatArray xy = ids != nullptr ? env->NewFloatArray(2 * n) : nullptr;
+    if (xy != nullptr) {
+      for (jsize i = 0; i < n; ++i) {
+        const auto& c = p.contacts[static_cast<std::size_t>(i)];
+        const jint id = c.id;
+        const jfloat at[2] = {c.x, c.y};
+        env->SetIntArrayRegion(ids, i, 1, &id);
+        env->SetFloatArrayRegion(xy, 2 * i, 2, at);
+      }
+      me = env->CallStaticObjectMethod(hb, make, down_time, now,
+                                       motion_action(p), ids, xy);
+    }
+    env->DeleteLocalRef(xy);
+    env->DeleteLocalRef(ids);
+    env->DeleteLocalRef(hb);
+  }
+  if (env->ExceptionCheck() == JNI_TRUE) {
+    env->ExceptionClear();
+    return nullptr;
+  }
+  return me;
+}
+
 #if ACL_HAVE_VULKAN && ACL_HAVE_WCS
 // ── Looper-driven present (approach A): native seam for
 // org.acl.internal.PresentDriver ── The Java driver owns Looper.loop() and the
@@ -2818,69 +2881,6 @@ bool present_try_extend_selection(PresentSession* s,
   if (env->ExceptionCheck() == JNI_TRUE)
     env->ExceptionClear();
   return handled;
-}
-
-// MotionEvent's action for a pointer input, with the finger it is about.
-jint motion_action(const wm::PointerInput& p) {
-  const jint index = static_cast<jint>(p.index) << 8;
-  switch (p.action) {
-    case wm::PointerInput::Action::Down:
-      return 0;
-    case wm::PointerInput::Action::Up:
-      return 1;
-    case wm::PointerInput::Action::Move:
-      return 2;
-    case wm::PointerInput::Action::Cancel:
-      return 3;
-    case wm::PointerInput::Action::PointerDown:
-      return 5 | index;
-    case wm::PointerInput::Action::PointerUp:
-      return 6 | index;
-  }
-  return 2;
-}
-
-// The MotionEvent of a pointer input; null, with no exception left, if none
-// could be made. obtain() of `cls` makes an event of one pointer whose id is 0;
-// anything else takes HostBootstrap.touchEvent, also the one finger left of
-// two, which keeps its id.
-jobject obtain_motion(JNIEnv* env,
-                      jclass cls,
-                      jmethodID obtain,
-                      const wm::PointerInput& p,
-                      jlong down_time,
-                      jlong now) {
-  jobject me = nullptr;
-  if (p.count == 0 || (p.count == 1 && p.contacts[0].id == 0)) {
-    me = env->CallStaticObjectMethod(cls, obtain, down_time, now,
-                                     motion_action(p), static_cast<jfloat>(p.x),
-                                     static_cast<jfloat>(p.y), 0);
-  } else if (jclass hb = env->FindClass("org/acl/internal/HostBootstrap")) {
-    const jsize n = p.count;
-    jmethodID make = env->GetStaticMethodID(
-        hb, "touchEvent", "(JJI[I[F)Landroid/view/MotionEvent;");
-    jintArray ids = make != nullptr ? env->NewIntArray(n) : nullptr;
-    jfloatArray xy = ids != nullptr ? env->NewFloatArray(2 * n) : nullptr;
-    if (xy != nullptr) {
-      for (jsize i = 0; i < n; ++i) {
-        const auto& c = p.contacts[static_cast<std::size_t>(i)];
-        const jint id = c.id;
-        const jfloat at[2] = {c.x, c.y};
-        env->SetIntArrayRegion(ids, i, 1, &id);
-        env->SetFloatArrayRegion(xy, 2 * i, 2, at);
-      }
-      me = env->CallStaticObjectMethod(hb, make, down_time, now,
-                                       motion_action(p), ids, xy);
-    }
-    env->DeleteLocalRef(xy);
-    env->DeleteLocalRef(ids);
-    env->DeleteLocalRef(hb);
-  }
-  if (env->ExceptionCheck() == JNI_TRUE) {
-    env->ExceptionClear();
-    return nullptr;
-  }
-  return me;
 }
 
 // Deliver a compositor pointer/key event to the decor View (native side of
