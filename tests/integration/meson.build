@@ -1119,6 +1119,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # Gestures of two fingers: a pinch over an Activity and over a Dialog, and a finger on each
+    # of two views. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'two-fingers',
+      py3,
+      args : [files('run_two_fingers_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The idle gate on the default present path: a still screen is drawn once, not at every
     # frame, and a change after it still shows. Needs host ART; SKIPs otherwise, which
     # includes CI.

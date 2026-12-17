@@ -69,7 +69,10 @@ third number is milliseconds since start. Several taps are separated by `;`:
 ACL_TEST_MS=1 ACL_TEST_TAP="685,805,25000;1152,722,31000"
 ```
 
-It is a test aid, set at launch, and it goes through the same input path as a touch from the
+Two fingers that spread or close are `ACL_TEST_PINCH=x,y,from,to,frame`: either side of `x,y`,
+`from` pixels apart at first and `to` at the end.
+
+Both are test aids, set at launch, and go through the same input path as a touch from the
 compositor.
 
 ## What not to check in

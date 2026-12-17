@@ -176,12 +176,16 @@ struct FrameReleased {
 };
 
 struct Input {
-  // 0 = pointer, 1 = key, 2 = text (extra = UTF-8), 3 = delete surrounding
+  // 0 = pointer (extra = the fingers down, wm::PointerInput::Contact each),
+  // 1 = key, 2 = text (extra = UTF-8), 3 = delete surrounding
   std::uint32_t kind;
-  // pointer: 0 down, 1 move, 2 up. key: 0 down, 1 up. text: 1 = preedit.
+  // pointer: 0 down, 1 move, 2 up, 3 another finger down, 4 one of several up,
+  // 5 cancel. key: 0 down, 1 up. text: 1 = preedit.
   std::int32_t action;
-  float x, y;            // pointer
-  std::int32_t keycode;  // key: Linux evdev code. text: cursor position
+  float x, y;  // pointer
+  // key: Linux evdev code. text: cursor position. pointer: which finger the
+  // action is about.
+  std::int32_t keycode;
   std::int64_t timestamp_ns;
   // Appended.
   std::uint32_t keysym;         // key: xkb keysym, or 0

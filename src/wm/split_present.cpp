@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -604,12 +605,24 @@ class SplitPresenter final : public IPresenter {
     const ipc::Input& in = r.msg.input;
     switch (in.kind) {
       case 0: {
-        if (in.action < 0 || in.action > 2)
-          return;
         static constexpr PointerInput::Action kActions[] = {
-            PointerInput::Action::Down, PointerInput::Action::Move,
-            PointerInput::Action::Up};
-        input_(PointerInput{kActions[in.action], in.x, in.y});
+            PointerInput::Action::Down,      PointerInput::Action::Move,
+            PointerInput::Action::Up,        PointerInput::Action::PointerDown,
+            PointerInput::Action::PointerUp, PointerInput::Action::Cancel};
+        using Contact = PointerInput::Contact;
+        const std::size_t n = r.extra.size() / sizeof(Contact);
+        if (in.action < 0 ||
+            in.action >= static_cast<int>(std::size(kActions)) ||
+            r.extra.size() % sizeof(Contact) != 0 ||
+            n > PointerInput::kMaxContacts || in.keycode < 0 ||
+            static_cast<std::size_t>(in.keycode) >= std::max<std::size_t>(n, 1))
+          return;
+        PointerInput p{kActions[in.action], in.x, in.y};
+        p.count = static_cast<std::uint8_t>(n);
+        p.index = static_cast<std::uint8_t>(in.keycode);
+        if (n > 0)
+          std::memcpy(p.contacts.data(), r.extra.data(), r.extra.size());
+        input_(p);
         break;
       }
       case 1:
@@ -1322,11 +1335,31 @@ class Broker {
     std::string text;
     if (const auto* p = std::get_if<PointerInput>(&ev)) {
       m.input.kind = 0;
-      m.input.action = p->action == PointerInput::Action::Down   ? 0
-                       : p->action == PointerInput::Action::Move ? 1
-                                                                 : 2;
+      switch (p->action) {
+        case PointerInput::Action::Down:
+          m.input.action = 0;
+          break;
+        case PointerInput::Action::Move:
+          m.input.action = 1;
+          break;
+        case PointerInput::Action::Up:
+          m.input.action = 2;
+          break;
+        case PointerInput::Action::PointerDown:
+          m.input.action = 3;
+          break;
+        case PointerInput::Action::PointerUp:
+          m.input.action = 4;
+          break;
+        case PointerInput::Action::Cancel:
+          m.input.action = 5;
+          break;
+      }
       m.input.x = p->x;
       m.input.y = p->y;
+      m.input.keycode = p->index;
+      text.assign(reinterpret_cast<const char*>(p->contacts.data()),
+                  p->count * sizeof(PointerInput::Contact));
     } else if (const auto* k = std::get_if<KeyInput>(&ev)) {
       m.input.kind = 1;
       m.input.action = k->action == KeyInput::Action::Down ? 0 : 1;

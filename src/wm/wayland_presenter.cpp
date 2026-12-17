@@ -668,22 +668,29 @@ class Presenter : public wl::ime::TextInputListener {
     const bool pressed = e.state == WL_POINTER_BUTTON_STATE_PRESSED;
     if (pressed == pointer_down_)
       return;  // only edges
-    if (pressed && finger_.active())
-      return;  // a finger is the pointer until it lifts
+    if (pressed && fingers_.active())
+      return;  // the fingers have the pointer until they lift
     pointer_down_ = pressed;
     deliver(pressed ? PointerInput::Action::Down : PointerInput::Action::Up);
   }
 
-  // wl_touch -> the same app input: the first finger is the pointer (see
-  // TouchPointer). A touchscreen with no mouse has no wl_pointer at all.
+  // wl_touch -> the same app input, with every finger (see TouchPointers). A
+  // touchscreen with no mouse has no wl_pointer at all.
   void OnTouchDown(const wl::TouchPoint& p) {
-    deliver(finger_.down(p.id, p.x, p.y, pointer_down_));
+    deliver(fingers_.frame());
+    deliver(fingers_.down(p.id, p.x, p.y, pointer_down_));
   }
   void OnTouchMotion(const wl::TouchPoint& p) {
-    deliver(finger_.motion(p.id, p.x, p.y));
+    fingers_.motion(p.id, p.x, p.y);
   }
-  void OnTouchUp(std::int32_t id) { deliver(finger_.up(id)); }
-  void OnTouchCancel() { deliver(finger_.cancel()); }
+  void OnTouchFrame(wl::span<const wl::TouchPoint> /*points*/) {
+    deliver(fingers_.frame());
+  }
+  void OnTouchUp(std::int32_t id) {
+    deliver(fingers_.frame());
+    deliver(fingers_.up(id));
+  }
+  void OnTouchCancel() { deliver(fingers_.cancel()); }
 
   // wl_keyboard -> app input (the native side of a KeyEvent). Press/release and
   // repeat (timerfd- or server-driven, ev.repeat) all deliver as Down/Up.
@@ -1021,7 +1028,7 @@ class Presenter : public wl::ime::TextInputListener {
   double px_ = 0.0, py_ = 0.0;
   bool pointer_down_ = false;
   wl::WlPtr<wl::TouchHandler<Presenter>> touch_;  // on wl_seat capabilities
-  TouchPointer finger_;  // the finger that is the pointer, if one is
+  TouchPointers fingers_;                         // the fingers that are down
   wl::CursorManager
       cursor_;  // owns the cursor theme + surface (set_cursor on enter)
   bool cursor_ready_ =

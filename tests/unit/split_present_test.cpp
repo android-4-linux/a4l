@@ -680,8 +680,14 @@ TEST_CASE("split: input reaches the proxy's callback unchanged", "[split]") {
     rig.world.input(wm::KeyInput{wm::KeyInput::Action::Down, 30, 0x61});
     rig.world.input(wm::TextInput{"h\xc3\xa9llo", true, 3});
     rig.world.input(wm::DeleteSurroundingText{2, 1});
+    wm::PointerInput second{wm::PointerInput::Action::PointerDown, 7.f, 8.f};
+    second.count = 2;
+    second.index = 1;
+    second.contacts[0] = {3, 5.f, 6.f};
+    second.contacts[1] = {0, 7.f, 8.f};
+    rig.world.input(second);
   });
-  REQUIRE(pump(*p, [&] { return got.size() == 5; }));
+  REQUIRE(pump(*p, [&] { return got.size() == 6; }));
 
   const auto& down = std::get<wm::PointerInput>(got[0]);
   CHECK(down.action == wm::PointerInput::Action::Down);
@@ -697,10 +703,18 @@ TEST_CASE("split: input reaches the proxy's callback unchanged", "[split]") {
   CHECK(text.text == "h\xc3\xa9llo");
   CHECK(text.preedit);
   CHECK(text.cursor == 3);
+  const auto& second = std::get<wm::PointerInput>(got[5]);
+  CHECK(second.action == wm::PointerInput::Action::PointerDown);
+  CHECK(down.count == 0);
+  CHECK(second.count == 2);
+  CHECK(second.index == 1);
+  CHECK(second.contacts[0].id == 3);
+  CHECK(second.contacts[1].id == 0);
+  CHECK(second.contacts[1].y == 8.f);
   const auto& del = std::get<wm::DeleteSurroundingText>(got[4]);
   CHECK(del.before == 2);
   CHECK(del.after == 1);
-  CHECK(rig.finish().inputs == 5);
+  CHECK(rig.finish().inputs == 6);
 }
 
 TEST_CASE("split: keepalive, IME and clipboard are forwarded", "[split]") {
