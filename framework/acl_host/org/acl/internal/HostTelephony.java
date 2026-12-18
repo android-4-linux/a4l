@@ -36,8 +36,9 @@ import java.util.concurrent.Executors;
  * subscription while there is a SIM in it. With no modem the services are not published, and
  * TelephonyManager gives its own defaults.
  *
- * <p>Calls are not here yet, and SMS are received (HostSms) but not sent. What identifies the owner (phone number, IMEI, the SIM's
- * IMSI and ICCID) is answered with nothing: svc/modem does not read it.
+ * <p>SMS are in HostSms and SmsSender. Calls are not here yet. What identifies the owner
+ * (phone number, IMEI, the SIM's IMSI and ICCID) is answered with nothing: svc/modem does
+ * not read it.
  */
 final class HostTelephony {
     private HostTelephony() {}
@@ -48,7 +49,8 @@ final class HostTelephony {
     /** The interface behind a ServiceManager name, or null: not a phone service, or no modem. */
     static String service(String name) {
         final String iface = "phone".equals(name) ? "com.android.internal.telephony.ITelephony"
-                : "isub".equals(name) ? "com.android.internal.telephony.ISub" : null;
+                : "isub".equals(name) ? "com.android.internal.telephony.ISub" 
+                : "isms".equals(name) ? "com.android.internal.telephony.ISms" : null;
         return iface != null && current().present() ? iface : null;
     }
 
@@ -191,6 +193,8 @@ final class HostTelephony {
     // ── ITelephony and ISub ──────────────────────────────────────────────────────────────
 
     static Object newService(Class<?> iface) {
+        if ("com.android.internal.telephony.ISms".equals(iface.getName()))
+            return proxy(iface, (m, a) -> sms(m, a));
         return "com.android.internal.telephony.ISub".equals(iface.getName())
                 ? proxy(iface, (m, a) -> sub(m, a)) : proxy(iface, (m, a) -> phone(m, a));
     }
@@ -225,6 +229,56 @@ final class HostTelephony {
                 default: return "a4l telephony";
             }
         };
+    }
+
+    // ISms. What a method does not name here gets the default: no, none or nothing done.
+    private static Object sms(String method, Object[] a) {
+        switch (method) {
+            case "getPreferredSmsSubscription":
+                return active(current()) ? SUB_ID : SubscriptionManager.INVALID_SUBSCRIPTION_ID;
+            case "getCarrierConfigValuesForSubscriber":
+                return new android.os.Bundle();
+            // (subId, package, attribution, number, service center, text or texts, sent
+            //  intent or intents, delivery intent or intents, ...)
+            case "sendTextForSubscriber":
+            case "sendTextForSubscriberWithOptions":
+                SmsSender.send((String) a[3], (String) a[4],
+                        java.util.Collections.singletonList((String) a[5]),
+                        java.util.Collections.singletonList((android.app.PendingIntent) a[6]),
+                        java.util.Collections.singletonList((android.app.PendingIntent) a[7]));
+                return null;
+            case "sendMultipartTextForSubscriber":
+            case "sendMultipartTextForSubscriberWithOptions":
+                SmsSender.send((String) a[3], (String) a[4], strings(a[5]), intents(a[6]),
+                        intents(a[7]));
+                return null;
+            case "sendDataForSubscriber":  // (..., number, service center, port, data, sent, ...)
+                SmsSender.cannotSendData((android.app.PendingIntent) a[7]);
+                return null;
+            default:
+                return DEFAULT;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.List<String> strings(Object list) {
+        return (java.util.List<String>) list;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.List<android.app.PendingIntent> intents(Object list) {
+        return list == null ? java.util.Collections.<android.app.PendingIntent>emptyList()
+                : (java.util.List<android.app.PendingIntent>) list;
+    }
+
+    /** ServiceState.STATE_*, as the modem is now. */
+    static int serviceNow() { return current().service(); }
+
+    /** The country of the network the modem is on, or else of its SIM; "" for neither. */
+    static String countryNow() {
+        final ModemBridge.State s = current();
+        final String there = country(s.networkOperator());
+        return there.isEmpty() ? country(s.simOperator()) : there;
     }
 
     private static Object phone(String method, Object[] a) {

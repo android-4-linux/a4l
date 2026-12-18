@@ -63,6 +63,31 @@ final class ModemBridge {
         }
     }
 
+    static final int SMS_SENT = 0, SMS_FAILED = 1, SMS_NO_MODEM = 2;
+
+    private static native int nSendSms(byte[] number, byte[] text, byte[] smsc, int reportId);
+
+    /**
+     * Sends an SMS and waits for the network to take it. {@code reportId}, if not 0, asks for
+     * a report on its delivery, which comes to SmsSender.report. SMS_SENT or why not.
+     */
+    static int sendSms(String number, String text, String smsc, int reportId) {
+        try {
+            return nSendSms(number.getBytes(StandardCharsets.UTF_8),
+                    text.getBytes(StandardCharsets.UTF_8),
+                    smsc.getBytes(StandardCharsets.UTF_8), reportId);
+        } catch (UnsatisfiedLinkError e) {
+            return SMS_NO_MODEM;  // native not registered
+        }
+    }
+
+    private static void smsReport(int id, byte[] number, byte[] time, byte[] discharge,
+            int reference, int status) {
+        SmsSender.report(id, new String(number, StandardCharsets.UTF_8),
+                new String(time, StandardCharsets.UTF_8),
+                new String(discharge, StandardCharsets.UTF_8), reference, status);
+    }
+
     // These are called by svc/modem on its own thread.
     private static void changed() {
         HostTelephony.changed();

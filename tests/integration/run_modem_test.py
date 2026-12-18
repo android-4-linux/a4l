@@ -33,6 +33,7 @@ GPP = MODEM + ".Modem3gpp"
 SIM = BUS_NAME + ".Sim"
 SMS = BUS_NAME + ".Sms"
 MESSAGING = MODEM + ".Messaging"
+SENT_AT = "2026-12-17T21:30:05-08"
 MANAGER = "org.freedesktop.DBus.ObjectManager"
 MOCK = "org.freedesktop.DBus.Mock"
 IMSI, ICCID = "001019999999999", "8901999999999999999"
@@ -134,6 +135,58 @@ class Mock:
             MESSAGING, "Added", "ob",
             d.Array([d.ObjectPath(path), d.Boolean(received)], signature="v"),
             dbus_interface=MOCK)
+
+    def sends(self):
+        """The modem takes messages to send. Their references count from 1. One to a number that
+        ends in 99 fails. The report on one that asks for it comes before Send has answered,
+        unless its text has "later" in it."""
+        send = f'''
+modem = objects["{MODEM_PATH}"]
+number = str(self.props["{SMS}"]["Number"])
+if number.endswith("99"):
+    raise dbus.exceptions.DBusException(
+        "not to " + number, name="org.freedesktop.ModemManager1.Error.Core.Failed")
+if self.props["{SMS}"]["DeliveryReportRequest"] and "later" not in self.props["{SMS}"]["Text"]:
+    ref = self.props["{SMS}"]["MessageReference"]
+    path = "{ROOT}/SMS/" + str(1000 + int(ref))
+    modem.AddObject(path, "{SMS}", {{
+        "State": dbus.UInt32(3), "PduType": dbus.UInt32(3), "Number": number, "Text": "",
+        "MessageReference": ref, "DeliveryState": dbus.UInt32(0),
+        "Timestamp": "{SENT_AT}", "DischargeTimestamp": "{SENT_AT}"}}, [])
+    modem.EmitSignal("{MESSAGING}", "Added", "ob", [dbus.ObjectPath(path), True])
+'''
+        create = f'''
+self.sent = getattr(self, "sent", 0) + 1
+ret = dbus.ObjectPath("{ROOT}/SMS/" + str(500 + self.sent))
+self.AddObject(ret, "{SMS}", {{
+    "Number": args[0]["number"], "Text": args[0]["text"],
+    "DeliveryReportRequest": dbus.Boolean(args[0].get("delivery-report-request", False)),
+    "MessageReference": dbus.UInt32(self.sent)}}, [("Send", "", "", {send!r})])
+'''
+        modem = self.at(MODEM_PATH)
+        modem.AddMethod(MESSAGING, "Create", "a{sv}", "o", create, dbus_interface=MOCK)
+        modem.AddMethod(MESSAGING, "Delete", "o", "", "self.RemoveObject(args[0])",
+                        dbus_interface=MOCK)
+
+    def created(self):
+        """What each message was made with, as [{property: value}], and how many were deleted."""
+        calls = self.at(MODEM_PATH).GetCalls(dbus_interface=MOCK)
+        return ([{str(k): v for k, v in c[2][0].items()} for c in calls if c[1] == "Create"],
+                sum(c[1] == "Delete" for c in calls))
+
+    def report(self, n, number, reference, state):
+        """The network's report on the sent message `reference`."""
+        d = self.dbus
+        path = f"{ROOT}/SMS/{n}"
+        self.at(ROOT).AddObject(path, SMS, d.Dictionary({
+            "State": d.UInt32(3), "PduType": d.UInt32(3), "Number": d.String(number),
+            "Text": d.String(""), "MessageReference": d.UInt32(reference),
+            "DeliveryState": d.UInt32(state), "Timestamp": d.String(SENT_AT),
+            "DischargeTimestamp": d.String(SENT_AT),
+        }, signature="sv"), d.Array([], signature="(ssss)"), dbus_interface=MOCK)
+        self.at(MODEM_PATH).EmitSignal(
+            MESSAGING, "Added", "ob",
+            d.Array([d.ObjectPath(path), d.Boolean(True)], signature="v"), dbus_interface=MOCK)
 
     def sms_whole(self, n, text):
         """The rest of message `n` has come."""

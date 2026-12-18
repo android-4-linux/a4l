@@ -231,6 +231,15 @@ if py3.found() and have_sdbus
     depends : [modem_probe],
     timeout : 120,
   )
+  # The SMS that are sent, and the network's reports on them. The bus is the test's own: no
+  # real modem is ever asked.
+  test(
+    'sms-send',
+    py3,
+    args : [files('run_sms_send_test.py'), modem_probe],
+    depends : [modem_probe],
+    timeout : 120,
+  )
 endif
 
 # Zero-copy hardware video-decode path ([[flutter-texture-bridge]] M5): FFmpeg VAAPI decode ->
@@ -790,6 +799,15 @@ if py3.found() and have_gl and have_ffmpeg
         'sms-app',
         py3,
         args : [files('run_sms_app_test.py'), acl_exe, framework_android_jar],
+        depends : [acl_exe],
+        timeout : 400,
+      )
+      # An app that may sends SMS by such a modem and is told the results; one that may not,
+      # and one that sends too many or to a short number, does not.
+      test(
+        'sms-send-app',
+        py3,
+        args : [files('run_sms_send_app_test.py'), acl_exe, framework_android_jar],
         depends : [acl_exe],
         timeout : 400,
       )

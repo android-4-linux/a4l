@@ -189,7 +189,7 @@ final class AppBroadcasts {
         android.util.Log.i(TAG, "from uid " + link.peerUid() + ": " + (ordered ? "ordered " : "")
                 + intent.getAction() + " -> " + targets.size() + " receiver(s)");
         if (!ordered) {
-            for (Object target : targets) post(target, intent, 0, null, null, false, null);
+            for (Object target : targets) post(target, intent, code, null, null, false, null);
             reply.writeInt(targets.size());
             return;
         }

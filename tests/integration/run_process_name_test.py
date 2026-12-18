@@ -353,7 +353,7 @@ def main() -> int:
         if not wait_for(mlog2, f"PROC: provider call: two answered from {two}", 30):
             return fail(f"split: the main process's provider call was not answered from {two}",
                         read(mlog2))
-        if not wait_for(blog2, f"PROC: ping in {two}", 30):
+        if not wait_for(blog2, f"PROC: ping in {two} code 7", 30):
             return fail(f"split: the main process's broadcast did not reach {two}",
                         read(blog2))
         if not wait_for(blog2, "started from another process", 30):

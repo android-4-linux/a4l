@@ -724,13 +724,17 @@ public final class HostBootstrap {
 
     /** Deliver an acl-sourced Intent to the app context's registered receivers (main thread). */
     public static void deliverBroadcast(android.content.Intent intent) {
+        deliverBroadcast(intent, 0);
+    }
+
+    private static void deliverBroadcast(final android.content.Intent intent, final int code) {
         final AppContext c = sAppContext;
         if (c == null || intent == null) return;
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            c.deliverBroadcast(intent);
+            c.deliverBroadcast(intent, code);
         } else {
             new android.os.Handler(android.os.Looper.getMainLooper())
-                    .post(new Runnable() { @Override public void run() { c.deliverBroadcast(intent); } });
+                    .post(new Runnable() { @Override public void run() { c.deliverBroadcast(intent, code); } });
         }
     }
 
@@ -2353,6 +2357,12 @@ public final class HostBootstrap {
                     return null;
                 }
             }
+            if ("sms".equals(name)) {
+                // SmsManager, which sends by the host's modem (SmsSender). With none it throws
+                // when it is used, as on a device without telephony.
+                return android.telephony.SmsManager.getSmsManagerForContextAndSubscriptionId(
+                        this, android.telephony.SubscriptionManager.DEFAULT_SUBSCRIPTION_ID);
+            }
             if ("batterymanager".equals(name)) {
                 // BatteryManager(Context, IBatteryStats, IBatteryPropertiesRegistrar), backed by the
                 // host UPower daemon via svc/battery (BatteryBridge.snapshot()). Chromium's
@@ -2446,6 +2456,7 @@ public final class HostBootstrap {
             if (serviceClass == android.media.session.MediaSessionManager.class) return "media_session";
             if (serviceClass == android.app.WallpaperManager.class) return "wallpaper";
             if (serviceClass == android.telephony.TelephonyManager.class) return "phone";
+            if (serviceClass == android.telephony.SmsManager.class) return "sms";
             if (serviceClass == android.telephony.SubscriptionManager.class)
                 return "telephony_subscription_service";
             if (serviceClass == android.content.RestrictionsManager.class) return "restrictions";
@@ -2539,13 +2550,24 @@ public final class HostBootstrap {
 
         // Fan `intent` out to every registered receiver whose filter carries its action. Callers
         // deliver on the main thread (HostBootstrap.deliverBroadcast).
-        void deliverBroadcast(android.content.Intent intent) {
+        void deliverBroadcast(android.content.Intent intent) { deliverBroadcast(intent, 0); }
+
+        // `code`, if not 0, is the result code a PendingIntent was sent with, which a
+        // receiver asks for with getResultCode.
+        void deliverBroadcast(android.content.Intent intent, int code) {
             if (intent == null || intent.getAction() == null) return;
             final String action = intent.getAction();
             final java.util.List<android.content.BroadcastReceiver> targets = receiversFor(action);
             android.util.Log.i("acl.broadcast", "deliver " + action + " -> " + targets.size()
                     + " receiver(s)");
             for (android.content.BroadcastReceiver r : targets) {
+                if (code != 0) {
+                    receive(r, new android.content.BroadcastReceiver.PendingResult(code, null,
+                            null, android.content.BroadcastReceiver.PendingResult.TYPE_REGISTERED,
+                            false /*ordered*/, false /*sticky*/, null, 0, intent.getFlags()),
+                            intent);
+                    continue;
+                }
                 try { r.onReceive(this, intent); } catch (Throwable ignored) {}
             }
         }
@@ -2597,7 +2619,7 @@ public final class HostBootstrap {
                 for (android.content.BroadcastReceiver r : targets) {
                     final android.content.BroadcastReceiver.PendingResult pr = orderedResult(
                             code, data, extras, intent);
-                    receiveOrdered(r, pr, intent);
+                    receive(r, pr, intent);
                     code = pr.getResultCode();
                     data = pr.getResultData();
                     extras = pr.getResultExtras(false);
@@ -2607,9 +2629,9 @@ public final class HostBootstrap {
                 final android.content.BroadcastReceiver.PendingResult pr =
                         orderedResult(code, data, extras, intent);
                 if (scheduler != null && scheduler.getLooper() != android.os.Looper.myLooper()) {
-                    scheduler.post(() -> receiveOrdered(last, pr, intent));
+                    scheduler.post(() -> receive(last, pr, intent));
                 } else {
-                    receiveOrdered(last, pr, intent);
+                    receive(last, pr, intent);
                 }
             });
         }
@@ -2619,7 +2641,7 @@ public final class HostBootstrap {
                     android.content.BroadcastReceiver.PendingResult.TYPE_REGISTERED,
                     true /*ordered*/, false /*sticky*/, null, 0, intent.getFlags());
         }
-        private void receiveOrdered(android.content.BroadcastReceiver r,
+        private void receive(android.content.BroadcastReceiver r,
                 android.content.BroadcastReceiver.PendingResult pr,
                 android.content.Intent intent) {
             r.setPendingResult(pr);
@@ -2662,14 +2684,15 @@ public final class HostBootstrap {
         // A broadcast the app sends: to its receivers here, those it registered and those its
         // manifest declares, and, with the app's processes apart, to those of its other
         // running processes (forwardBroadcast).
-        private void send(android.content.Intent i) {
+        private void send(android.content.Intent i) { send(i, 0); }
+        private void send(android.content.Intent i, int code) {
             if (AppBroadcasts.otherApp(i) != null) {  // another app's package: to that app
-                AppBroadcasts.send(this, i, false, null, null, null, 0, null, null);
+                AppBroadcasts.send(this, i, false, null, null, null, code, null, null);
                 return;
             }
-            deliverBroadcast(i);
-            ManifestReceivers.deliver(i);
-            HostBootstrap.forwardBroadcast(i);
+            deliverBroadcast(i, code);
+            ManifestReceivers.deliver(i, code);
+            HostBootstrap.forwardBroadcast(i, code);
         }
         @Override public void sendBroadcast(android.content.Intent i) { send(i); }
         @Override public void sendBroadcast(android.content.Intent i, String perm) { send(i); }
@@ -3358,7 +3381,7 @@ public final class HostBootstrap {
      * one meant for this app or for any. Off the sender's thread; a process that is not
      * running is not started for it.
      */
-    static void forwardBroadcast(final android.content.Intent intent) {
+    static void forwardBroadcast(final android.content.Intent intent, final int code) {
         if (intent == null || intent.getAction() == null || sAppContext == null
                 || !splitProcesses()) return;
         final String pkg = sAppContext.getPackageName();
@@ -3379,6 +3402,7 @@ public final class HostBootstrap {
                 final android.os.Parcel r = android.os.Parcel.obtain();
                 try {
                     sent.writeToParcel(d, 0);
+                    d.writeInt(code);
                     app.link.rootCall(BinderLink.ROOT_BROADCAST, d, r);
                 } catch (android.os.RemoteException | RuntimeException e) {
                     android.util.Log.w("acl.broadcast", sent.getAction() + " to " + name
@@ -3411,11 +3435,12 @@ public final class HostBootstrap {
     static void serveBroadcast(BinderLink link, android.os.Parcel data) {
         final android.content.Intent intent =
                 android.content.Intent.CREATOR.createFromParcel(data);
+        final int code = data.readInt();
         if (link.peerUid() != android.os.Process.myUid() || sAppContext == null) return;
         intent.setExtrasClassLoader(sAppContext.getClassLoader());
         android.util.Log.i("acl.broadcast", "from another process: " + intent.getAction());
-        deliverBroadcast(intent);
-        ManifestReceivers.deliver(intent);
+        deliverBroadcast(intent, code);
+        ManifestReceivers.deliver(intent, code);
     }
 
     /**
@@ -4829,6 +4854,7 @@ public final class HostBootstrap {
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY:
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY_GSM:
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY_DATA:
+                case android.content.pm.PackageManager.FEATURE_TELEPHONY_MESSAGING:
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS:
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION:
                     return HostTelephony.present();
@@ -8886,7 +8912,7 @@ public final class HostBootstrap {
         @Override public void send(int code, android.content.Intent intent, String resolvedType,
                 android.os.IBinder token, android.content.IIntentReceiver finished,
                 String permission, android.os.Bundle options) {
-            sendIntentSender(this, intent);
+            sendIntentSender(this, code, intent);
         }
     }
 
@@ -8935,19 +8961,22 @@ public final class HostBootstrap {
     // PendingIntent.send. The Intent goes out on the main thread. One that another app made is
     // sent by that app. Returns false for a sender that is unknown or cancelled, or whose app
     // has ended. What is sent with one that is immutable (`fillIn`) is left out, as on Android.
-    private static boolean sendIntentSender(Object sender, android.content.Intent fillIn) {
-        return sendIntentSender(sender, fillIn, 0, 0, null, -1);
+    // `code` is the result code a broadcast's receivers get.
+    private static boolean sendIntentSender(Object sender, int code,
+            android.content.Intent fillIn) {
+        return sendIntentSender(sender, code, fillIn, 0, 0, null, -1);
     }
 
     // The flags in `flagsMask` are set as `flagsValues` has them (Activity.startIntentSender).
     // `resultTo`, where `requestCode` is not negative, is the Activity that waits for a result:
     // it gets that of an Activity of this app.
-    private static boolean sendIntentSender(Object sender, android.content.Intent fillIn,
-            int flagsMask, int flagsValues, android.os.IBinder resultTo, int requestCode) {
+    private static boolean sendIntentSender(Object sender, int code,
+            android.content.Intent fillIn, int flagsMask, int flagsValues,
+            android.os.IBinder resultTo, int requestCode) {
         final IntentSenderRecord r = intentSenderFor(sender);
         if (r == null && remoteSender(sender) != null) {
             try {
-                ((android.content.IIntentSender) sender).send(0, fillIn, null, null, null, null,
+                ((android.content.IIntentSender) sender).send(code, fillIn, null, null, null, null,
                         null);
                 if (requestCode >= 0) android.util.Log.w("acl", "startIntentSenderForResult: "
                         + "another app's; its result is not returned");
@@ -8956,7 +8985,7 @@ public final class HostBootstrap {
                 return false;
             }
         }
-        final android.content.Context ctx = sAppContext;
+        final AppContext ctx = sAppContext;
         if (r == null || ctx == null) return false;
         final android.content.Intent intent;
         final int type;
@@ -8977,7 +9006,7 @@ public final class HostBootstrap {
             try {
                 switch (type) {
                     case INTENT_SENDER_BROADCAST:
-                        ctx.sendBroadcast(intent);
+                        ctx.send(intent, code);
                         break;
                     case INTENT_SENDER_ACTIVITY:
                         if (requestCode >= 0 && sByToken.containsKey(resultTo)) {
@@ -9119,7 +9148,8 @@ public final class HostBootstrap {
                         case "sendIntentSender":
                             // (target, token, code, intent, ...). 0 is ActivityManager's
                             // START_SUCCESS, -96 its START_CANCELED.
-                            return sendIntentSender(a[0], (android.content.Intent) a[3]) ? 0 : -96;
+                            return sendIntentSender(a[0], (Integer) a[2],
+                                    (android.content.Intent) a[3]) ? 0 : -96;
                         case "cancelIntentSender": {
                             final IntentSenderRecord r = intentSenderFor(a[0]);
                             if (r != null) {
@@ -9236,7 +9266,7 @@ public final class HostBootstrap {
                     // target, whitelistToken, fillIn, resolvedType, resultTo, resultWho,
                     // requestCode, flagsMask, flagsValues, options).
                     if ("startActivityIntentSender".equals(method.getName())) {
-                        return sendIntentSender(a[1], (android.content.Intent) a[3],
+                        return sendIntentSender(a[1], 0, (android.content.Intent) a[3],
                                 (Integer) a[8], (Integer) a[9], (android.os.IBinder) a[5],
                                 (Integer) a[7]) ? 0 : -96;  // START_SUCCESS, START_CANCELED
                     }
@@ -10104,6 +10134,7 @@ public final class HostBootstrap {
                                 : "window".equals(name) ? makeWindowManagerHandler(iface)
                                 : "location".equals(name) ? AclLocationManager.newService()
                                 : "phone".equals(name) || "isub".equals(name)
+                                        || "isms".equals(name)
                                         ? HostTelephony.newService(iface)
                                 : "telephony.registry".equals(name)
                                         ? HostTelephony.newRegistry(iface)

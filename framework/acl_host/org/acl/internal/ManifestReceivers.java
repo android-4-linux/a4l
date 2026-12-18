@@ -189,13 +189,16 @@ final class ManifestReceivers {
      * Runs the receivers here that take {@code intent}, each on the main thread after the
      * send has returned, as Android delivers a broadcast. Returns how many there were.
      */
-    static int deliver(final Intent intent) {
+    static int deliver(final Intent intent) { return deliver(intent, 0); }
+
+    /** The same, with the result code that a PendingIntent was sent with. */
+    static int deliver(final Intent intent, final int code) {
         final List<String> names = receiversFor(intent);
         if (names.isEmpty()) return 0;
         android.util.Log.i(TAG, "deliver " + intent.getAction() + " -> " + names.size()
                 + " manifest receiver(s)");
         final Handler main = new Handler(Looper.getMainLooper());
-        for (final String name : names) main.post(() -> receive(name, intent));
+        for (final String name : names) main.post(() -> receive(name, intent, code));
         return names.size();
     }
 
@@ -238,9 +241,9 @@ final class ManifestReceivers {
         c.sendBroadcast(new Intent(Intent.ACTION_BOOT_COMPLETED).setPackage(pkg));
     }
 
-    private static void receive(String name, Intent intent) {
+    private static void receive(String name, Intent intent, int code) {
         // Not ordered: goAsync's finish has nothing to answer.
-        run(name, intent, new BroadcastReceiver.PendingResult(0, null, null,
+        run(name, intent, new BroadcastReceiver.PendingResult(code, null, null,
                 BroadcastReceiver.PendingResult.TYPE_UNREGISTERED, false, false, null, 0,
                 intent.getFlags()));
     }

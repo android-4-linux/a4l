@@ -22,6 +22,7 @@ jclass g_bridge = nullptr;
 jmethodID g_changed = nullptr;
 jmethodID g_sms_wanted = nullptr;
 jmethodID g_sms = nullptr;
+jmethodID g_sms_report = nullptr;
 
 // The state changed: ModemBridge.changed() reads it, on this thread, the
 // backend's own.
@@ -34,12 +35,31 @@ void on_change(const ModemState&) {
     env->ExceptionClear();
 }
 
+jbyteArray bytes(JNIEnv* env, const std::string& s);
+
+void deliver_report(const SmsReport& r) {
+  JNIEnv* env = svc::thread_env(g_vm);
+  if (env == nullptr || env->PushLocalFrame(4) != JNI_OK)
+    return;
+  jbyteArray number = bytes(env, r.number);
+  jbyteArray time = number != nullptr ? bytes(env, r.time) : nullptr;
+  jbyteArray discharge = time != nullptr ? bytes(env, r.discharge) : nullptr;
+  if (discharge != nullptr)
+    env->CallStaticVoidMethod(g_bridge, g_sms_report, r.id, number, time,
+                              discharge, static_cast<jint>(r.reference),
+                              static_cast<jint>(r.status));
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+  env->PopLocalFrame(nullptr);
+}
+
 // Made when first asked for, and kept as long as the process: the backend's
 // thread may be in Java when the process ends.
 IModemBackend& backend() {
   static IModemBackend* const b = [] {
     IModemBackend* made = make_modem_backend().release();
     made->set_sink(&on_change);
+    made->set_report_sink(&deliver_report);
     return made;
   }();
   return *b;
@@ -112,6 +132,27 @@ void JNICALL n_listen_sms(JNIEnv*, jclass) {
   backend().set_sms_sink({&sms_wanted, &deliver_sms});
 }
 
+std::string string_of(JNIEnv* env, jbyteArray a) {
+  if (a == nullptr)
+    return {};
+  std::string s(static_cast<std::size_t>(env->GetArrayLength(a)), '\0');
+  env->GetByteArrayRegion(a, 0, static_cast<jsize>(s.size()),
+                          reinterpret_cast<jbyte*>(s.data()));
+  return s;
+}
+
+// ModemBridge.nSendSms(number, text, smsc, reportId): waits for the network.
+jint JNICALL n_send_sms(JNIEnv* env,
+                        jclass,
+                        jbyteArray number,
+                        jbyteArray text,
+                        jbyteArray smsc,
+                        jint report_id) {
+  return static_cast<jint>(
+      backend().send_sms({string_of(env, number), string_of(env, text),
+                          string_of(env, smsc), report_id}));
+}
+
 }  // namespace
 
 void register_modem_natives(JNIEnv* env) {
@@ -126,18 +167,22 @@ void register_modem_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&n_state)},
       {const_cast<char*>("nListenSms"), const_cast<char*>("()V"),
        reinterpret_cast<void*>(&n_listen_sms)},
+      {const_cast<char*>("nSendSms"), const_cast<char*>("([B[B[BI)I"),
+       reinterpret_cast<void*>(&n_send_sms)},
   };
   g_changed = env->GetStaticMethodID(cls, "changed", "()V");
   if (g_changed != nullptr)
     g_sms_wanted = env->GetStaticMethodID(cls, "smsWanted", "()Z");
   if (g_sms_wanted != nullptr)
     g_sms = env->GetStaticMethodID(cls, "sms", "([B[B[B)V");
-  if (g_sms == nullptr || env->GetJavaVM(&g_vm) != JNI_OK) {
+  if (g_sms != nullptr)
+    g_sms_report = env->GetStaticMethodID(cls, "smsReport", "(I[B[B[BII)V");
+  if (g_sms_report == nullptr || env->GetJavaVM(&g_vm) != JNI_OK) {
     env->ExceptionClear();
     log::w(kTag, "ModemBridge is not the one this a4l was built with");
   } else {
     g_bridge = static_cast<jclass>(env->NewGlobalRef(cls));
-    if (env->RegisterNatives(cls, m, 2) != JNI_OK) {
+    if (env->RegisterNatives(cls, m, 3) != JNI_OK) {
       env->ExceptionClear();
       log::w(kTag, "RegisterNatives(ModemBridge) failed");
     }
