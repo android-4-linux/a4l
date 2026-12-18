@@ -5034,6 +5034,25 @@ public final class HostBootstrap {
         return f.instantiateActivity(cls.getClassLoader(), cls.getName(), intent);
     }
 
+    // The first Activity by name, for an app whose class is not loadable until its Application and
+    // AppComponentFactory have run: Facebook keeps most of the app in dex files that its
+    // Application adds on other threads. Called from jvm_vm.cpp.
+    public static android.app.Activity instantiateActivity(String name) throws Exception {
+        final android.content.Context c = sApplication != null ? sApplication : sAppContext;
+        if (c == null) throw new ClassNotFoundException(name);
+        final ClassLoader loader = c.getClassLoader();
+        final android.app.AppComponentFactory f = componentFactory(sAppContext);
+        if (f == null) {
+            return (android.app.Activity) Class.forName(name, true, loader).getConstructor()
+                    .newInstance();
+        }
+        return f.instantiateActivity(loader, name,
+                new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                        .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .setClassName(c.getPackageName(), name));
+    }
+
     public static android.app.Application createApplication(String appClass, String apkPath,
             String frameworkResPath, String pkg) throws Exception {
         android.content.Context base = newAppContext(apkPath, frameworkResPath, pkg);
