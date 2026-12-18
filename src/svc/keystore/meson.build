@@ -10,12 +10,15 @@
 # (non-persistent). NOT hardware-equivalent and no attestation — a desktop tradeoff.
 keystore_deps = [fmt_dep, jni_dep]
 if have_secret
-  keystore_deps += secret_dep
+  # libsecret's headers only. It is loaded at run time (secret_dl.cpp), never linked: it can bring
+  # OpenSSL into the process ahead of host ART's BoringSSL. GLib is linked.
+  keystore_deps += [secret_dep.partial_dependency(compile_args : true, includes : true),
+                    dependency('gobject-2.0'), dependency('glib-2.0')]
 endif
 
 keystore_lib = static_library(
   'acl_svc_keystore',
-  files('keystore_backend.cpp', 'keystore_jni.cpp'),
+  files('keystore_backend.cpp', 'keystore_jni.cpp', 'secret_dl.cpp'),
   include_directories : [config_inc, core_inc],
   dependencies : keystore_deps,
 )
