@@ -116,6 +116,7 @@ CHECKS = [
     "SERVICE: late stopped=true destroyed=1",
     "SERVICE: foreground ran=true destroyed=1",
     "SERVICE: roles available=false held=false sms=null",
+    "SERVICE: absent services dialer=null call=false locales=0/true cameras=0 same=true",
     "SERVICE: binder stability set",
     "SERVICE: system usage=10 shortcuts=0 widgets=0 channel=4/2 playback=1 router=true"
     " search=null",
