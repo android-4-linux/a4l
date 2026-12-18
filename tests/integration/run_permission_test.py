@@ -6,8 +6,9 @@
 # and its PackageInfo, and asks for it with requestPermissions. The test runs a private
 # session bus with a stand-in store (acl-permission-stub) on it, which has no entry for the
 # app until the app creates a file and says yes after that. The checks: every reading is a
-# denial before and a grant after, CAMERA is granted throughout, and the store was asked
-# about the microphone for this package and nothing else.
+# denial before and a grant after, CAMERA is granted throughout, reading SMS follows the store
+# and sending, which the store never allows, stays denied. The store was asked about these
+# three for this package and nothing else.
 #
 # Needs a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node, a Wayland
 # compositor and dbus-daemon. It starts a headless Weston on its own socket unless
@@ -31,12 +32,17 @@ PACKAGE = "com.acl.permission"
 # Lines the fixture logs, in order. -1 is PERMISSION_DENIED, 0 PERMISSION_GRANTED.
 CHECKS = [
     "PERM: before self -1 uid -1 pm -1 camera 0 declared RECORD_AUDIO=false CAMERA=true",
+    "PERM: before sms READ_SMS=-1 RECEIVE_SMS=-1 SEND_SMS=-1",
     "PERM: request 7 2 names mic -1 camera 0",
     "PERM: after self 0 uid 0 pm 0 camera 0 declared RECORD_AUDIO=true CAMERA=true",
+    "PERM: after sms READ_SMS=0 RECEIVE_SMS=0 SEND_SMS=-1",
     "PERM: request 8 2 names mic 0 camera 0",
     "PERM: PASS",
 ]
-ASKED = f"STUB: get devices microphone {PACKAGE} -> "
+ASKED = [f"STUB: get devices {device} {PACKAGE} -> {answer}"
+         for device, answer in (("microphone", "unset"), ("microphone", "yes"),
+                                ("sms-read", "unset"), ("sms-read", "yes"),
+                                ("sms-send", "unset"))]
 
 
 def main():
@@ -140,12 +146,11 @@ def main():
             pos = at + len(c)
         with open(stub_log) as fh:
             seen = [ln.strip() for ln in fh if ln.startswith("STUB: ") and "ready" not in ln]
-        other = [ln for ln in seen if not ln.startswith(ASKED)]
-        if other or ASKED + "unset" not in seen or ASKED + "yes" not in seen:
+        if set(seen) != set(ASKED):
             sys.stderr.write("FAIL: the store saw\n  " + "\n  ".join(seen) + f"\n{story}\n")
             return 1
         # An answer is kept for a second, so the readings above are a few calls, not one each.
-        if len(seen) > 6:
+        if len(seen) > 12:
             sys.stderr.write(f"FAIL: the store was asked {len(seen)} times\n  "
                              + "\n  ".join(seen) + "\n")
             return 1
@@ -159,7 +164,7 @@ def main():
         stop(weston)
         shutil.rmtree(work, ignore_errors=True)
 
-    sys.stdout.write("OK: the microphone permission was denied until the store allowed it\n")
+    sys.stdout.write("OK: the microphone and SMS were denied until the store allowed them\n")
     return 0
 
 
