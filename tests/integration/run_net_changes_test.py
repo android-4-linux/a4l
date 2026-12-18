@@ -14,6 +14,8 @@
 #   - a callback that was unregistered, from outside or from within its own call, is told
 #     nothing more
 #   - CONNECTIVITY_ACTION reaches a receiver with its NetworkInfo
+#   - WifiManager.getDhcpInfo has the address WifiInfo has on Wi-Fi, with its netmask, and
+#     nothing on Ethernet or offline
 #
 # Needs a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node, a Wayland
 # compositor and dbus-daemon. It starts a headless Weston on its own socket unless
@@ -48,11 +50,11 @@ START = ["plain lost @main", "own lost @main", "gone lost @main", "ready @main",
 STEPS = [
     ("wlan0", up("plain", "wifi", OWN) + up("request", "wifi", OWN) + up("own", "wifi", APP)
      + up("patient", "wifi", APP) + [f"once available {APP}"]
-     + ["broadcast connected=true type=1 none=false @main"]),
+     + ["broadcast connected=true type=1 none=false dhcp=WIFI @main"]),
     ("eth0", up("plain", "ethernet", OWN) + [f"request lost {OWN}"] + up("own", "ethernet", APP)
-     + [f"patient lost {APP}"] + ["broadcast connected=true type=9 none=false @main"]),
+     + [f"patient lost {APP}"] + ["broadcast connected=true type=9 none=false dhcp=none @main"]),
     ("off", [f"plain lost {OWN}", f"own lost {APP}",
-             "broadcast connected=false type=9 none=true @main"]),
+             "broadcast connected=false type=9 none=true dhcp=none @main"]),
 ]
 
 
@@ -143,7 +145,9 @@ def main():
 
         def told():
             with open(log_path, errors="replace") as fh:
-                return re.findall(r"NET: (.*)", fh.read())
+                # "none" on Wi-Fi too where this machine has no IPv4 address of its own.
+                return [re.sub(r"(type=1 .*) dhcp=(ok|none) ", r"\1 dhcp=WIFI ", ln)
+                        for ln in re.findall(r"NET: (.*)", fh.read())]
 
         def expect(step, seen, want, limit):
             """Wait for as many lines as wanted, then a little for any too many."""

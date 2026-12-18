@@ -11,11 +11,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.ConnectivityManager;
+import android.net.DhcpInfo;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
 import android.net.NetworkRequest;
+import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -45,6 +47,19 @@ public class Main extends Activity {
         }
     }
 
+    // The Wi-Fi's DhcpInfo: "none" with no address, "ok" when it has the WifiInfo's address, a
+    // netmask that is a run of ones from the first octet, and that address's gateway if any.
+    private String dhcp() {
+        final WifiManager w = (WifiManager) getSystemService(WIFI_SERVICE);
+        final DhcpInfo d = w.getDhcpInfo();
+        final int ip = w.getConnectionInfo().getIpAddress();
+        if (d.ipAddress != ip) return "address " + d;
+        if (ip == 0) return d.netmask == 0 && d.gateway == 0 && d.dns1 == 0 ? "none" : "" + d;
+        final int mask = Integer.reverseBytes(d.netmask);
+        if (mask == 0 || (mask | mask - 1) != -1) return "netmask " + d;
+        return d.gateway == 0 || d.gateway != ip ? "ok" : "gateway " + d;
+    }
+
     private ConnectivityManager manager() {
         return (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
     }
@@ -57,7 +72,8 @@ public class Main extends Activity {
                         i.getParcelableExtra(ConnectivityManager.EXTRA_NETWORK_INFO);
                 say("broadcast connected=" + info.isConnected() + " type=" + info.getType()
                         + " none=" + i.getBooleanExtra(
-                                ConnectivityManager.EXTRA_NO_CONNECTIVITY, false));
+                                ConnectivityManager.EXTRA_NO_CONNECTIVITY, false)
+                        + " dhcp=" + dhcp());
             }
         }, new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION));
 
