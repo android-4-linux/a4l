@@ -601,6 +601,7 @@ public class Main extends Activity {
      * the server does not ask for reaches none, and the final receiver gets what was sent, as
      * does a BOOT_COMPLETED to the server, which only the system may send.
      * A plain PING makes the server send a plain PONG back, which the client's receiver gets.
+     * Both are sent by a PendingIntent, the PONG with the result code that came plus one.
      */
     private String broadcastChecks(String pkg) throws Exception {
         final String[] got = ordered(pkg, null, 1, "");
@@ -616,9 +617,10 @@ public class Main extends Activity {
         if (boot == null) return "protected: no result in 15 s";
         if (!"1 init".equals(boot[0] + " " + boot[1]))
             return "protected: code " + boot[0] + " data " + boot[1];
-        sendBroadcast(new Intent(PKG + ".PING").setPackage(pkg)
-                .putExtra("reply", getPackageName()));
+        PendingIntent.getBroadcast(this, 0, new Intent(PKG + ".PING").setPackage(pkg)
+                .putExtra("reply", getPackageName()), PendingIntent.FLAG_IMMUTABLE).send(7);
         if (!Pong.got.await(15, TimeUnit.SECONDS)) return "plain: no PONG back in 15 s";
+        if (Pong.code != 8) return "plain: result code " + Pong.code;
         return null;
     }
 
@@ -730,14 +732,22 @@ public class Main extends Activity {
 
     public static class Ping extends android.content.BroadcastReceiver {
         @Override public void onReceive(Context c, Intent i) {
-            c.sendBroadcast(new Intent(PKG + ".PONG").setPackage(i.getStringExtra("reply")));
+            try {
+                PendingIntent.getBroadcast(c, 0,
+                        new Intent(PKG + ".PONG").setPackage(i.getStringExtra("reply")),
+                        PendingIntent.FLAG_IMMUTABLE).send(getResultCode() + 1);
+            } catch (PendingIntent.CanceledException e) {
+                Log.i("acl", "BLINK: no PONG: " + e);
+            }
         }
     }
 
     public static class Pong extends android.content.BroadcastReceiver {
         static final CountDownLatch got = new CountDownLatch(1);
+        static volatile int code;
 
         @Override public void onReceive(Context c, Intent i) {
+            code = getResultCode();
             got.countDown();
         }
     }

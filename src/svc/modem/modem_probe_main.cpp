@@ -4,6 +4,11 @@
 // Prints the host's modem as an app would see it. With a number of seconds it
 // stays that long and prints each change. With "sms" after that it also tells
 // of each SMS that comes, by its lengths: what it says is the user's.
+//
+// "send <number> <text>..." instead sends each text, with a report, and tells
+// of the results. A real modem would send them, so it needs
+// ACL_MODEM_PROBE_SEND=1 in the environment: it is for the test, which has a
+// pretend ModemManager on a bus of its own.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -43,8 +48,22 @@ int main(int argc, char** argv) {
            std::fflush(stdout);
          }});
   }
+  const char* may = std::getenv("ACL_MODEM_PROBE_SEND");
+  if (argc > 4 && std::string_view(argv[2]) == "send" && may != nullptr &&
+      std::string_view(may) == "1") {
+    backend->set_report_sink([](const acl::modem::SmsReport& r) {
+      std::printf("REPORT: id=%d status=%d\n", r.id, r.status);
+      std::fflush(stdout);
+    });
+    for (int i = 4; i < argc; ++i) {
+      const auto got = backend->send_sms({argv[3], argv[i], "", i - 3});
+      std::printf("SENT: id=%d result=%d\n", i - 3, static_cast<int>(got));
+      std::fflush(stdout);
+    }
+  }
   std::this_thread::sleep_for(std::chrono::seconds(seconds));
   backend->set_sink({});
   backend->set_sms_sink({});
+  backend->set_report_sink({});
   return 0;
 }

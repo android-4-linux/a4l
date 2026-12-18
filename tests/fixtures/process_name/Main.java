@@ -64,7 +64,8 @@ public class Main extends Activity {
                 // A broadcast the main process sends reaches this one's receivers too.
                 registerReceiver(new android.content.BroadcastReceiver() {
                     @Override public void onReceive(android.content.Context c, Intent i) {
-                        log("ping in " + Application.getProcessName());
+                        log("ping in " + Application.getProcessName()
+                                + " code " + getResultCode());
                     }
                 }, new android.content.IntentFilter(getPackageName() + ".PING"));
             }
@@ -96,8 +97,15 @@ public class Main extends Activity {
             // A broadcast for the app's receivers, once ":two" has had time to start.
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override public void run() {
-                    sendBroadcast(new Intent(getPackageName() + ".PING")
-                            .setPackage(getPackageName()));
+                    // By a PendingIntent, whose result code the receivers get.
+                    try {
+                        android.app.PendingIntent.getBroadcast(App.this, 0,
+                                new Intent(getPackageName() + ".PING")
+                                        .setPackage(getPackageName()),
+                                android.app.PendingIntent.FLAG_IMMUTABLE).send(7);
+                    } catch (android.app.PendingIntent.CanceledException e) {
+                        log("ping: " + e);
+                    }
                 }
             }, 3000);
             // TwoProvider's call, off the main thread: reaching another process waits for it.

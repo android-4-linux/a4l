@@ -10,10 +10,12 @@
 #include "svc/bus_names.h"
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -35,6 +37,8 @@ class NullBackend : public IModemBackend {
   ModemState snapshot() const override { return {}; }
   void set_sink(std::function<void(const ModemState&)>) override {}
   void set_sms_sink(SmsSink) override {}
+  SmsSent send_sms(const OutgoingSms&) override { return SmsSent::kNoModem; }
+  void set_report_sink(std::function<void(const SmsReport&)>) override {}
 };
 
 #if ACL_HAVE_SDBUS
@@ -45,13 +49,20 @@ constexpr const char* kModem = "org.freedesktop.ModemManager1.Modem";
 constexpr const char* k3gpp = "org.freedesktop.ModemManager1.Modem.Modem3gpp";
 constexpr const char* kSim = "org.freedesktop.ModemManager1.Sim";
 constexpr const char* kSms = "org.freedesktop.ModemManager1.Sms";
+constexpr const char* kMessaging =
+    "org.freedesktop.ModemManager1.Modem.Messaging";
 // MMSmsState and MMSmsPduType.
 constexpr std::uint32_t kSmsReceiving = 2, kSmsReceived = 3;
-constexpr std::uint32_t kPduDeliver = 1, kPduCdmaDeliver = 32;
+constexpr std::uint32_t kPduDeliver = 1, kPduStatusReport = 3,
+                        kPduCdmaDeliver = 32;
 // Messages whose other parts have not come. More than this are not waited for.
 constexpr std::size_t kMaxPending = 64;
 // ModemManager answers from what it holds, so a longer wait means it is stuck.
 constexpr std::chrono::seconds kTimeout{2};
+// The network has to take each part of a message that is sent.
+constexpr std::chrono::seconds kSendTimeout{120};
+// Reports that came before the send they belong to had returned.
+constexpr std::size_t kMaxEarlyReports = 16;
 
 using Props = std::map<std::string, sdbus::Variant>;
 using Objects = std::map<sdbus::ObjectPath, std::map<std::string, Props>>;
@@ -67,6 +78,12 @@ T get(const Props& props, const char* name, T or_else = {}) {
   } catch (const sdbus::Error&) {
     return or_else;
   }
+}
+
+// Do two forms of a number, one perhaps without its country, end alike?
+bool same_number(std::string_view a, std::string_view b) {
+  const std::size_t n = std::min<std::size_t>({a.size(), b.size(), 7});
+  return n > 0 && a.substr(a.size() - n) == b.substr(b.size() - n);
 }
 
 // Keeps the state of the first modem. Read again whenever ModemManager says
@@ -157,7 +174,180 @@ class ModemManagerBackend : public IModemBackend {
     sms_sink_ = std::move(sink);
   }
 
+  void set_report_sink(std::function<void(const SmsReport&)> sink) override {
+    std::lock_guard<std::mutex> lk(mu_);
+    report_sink_ = std::move(sink);
+  }
+
+  SmsSent send_sms(const OutgoingSms& sms) override {
+    std::string modem;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      modem = modem_path_;
+      if (modem.empty())
+        return SmsSent::kNoModem;
+      if (sms.report_id != 0)
+        ++sending_;
+    }
+    std::uint32_t reference = 0;
+    const bool sent = send(modem, sms, reference);
+    if (sms.report_id != 0)
+      await_report(sms, sent, reference);
+    return sent ? SmsSent::kSent : SmsSent::kFailed;
+  }
+
  private:
+  // On a connection of its own: a call that waits holds its connection, and
+  // the modem's state and received messages come on the other.
+  static bool send(const std::string& modem,
+                   const OutgoingSms& sms,
+                   std::uint32_t& reference) {
+    const sdbus::ServiceName service{kService};
+    const sdbus::InterfaceName messaging{kMessaging};
+    sdbus::ObjectPath path;
+    bool sent = false, keep = false;
+    std::unique_ptr<sdbus::IConnection> conn;
+    try {
+      conn = sdbus::createSystemBusConnection();
+      Props props{{"number", sdbus::Variant{sms.number}},
+                  {"text", sdbus::Variant{sms.text}}};
+      if (!sms.smsc.empty())
+        props.emplace("smsc", sdbus::Variant{sms.smsc});
+      if (sms.report_id != 0)
+        props.emplace("delivery-report-request", sdbus::Variant{true});
+      sdbus::createProxy(*conn, service, sdbus::ObjectPath{modem})
+          ->callMethod("Create")
+          .onInterface(messaging)
+          .withTimeout(kSendTimeout)
+          .withArguments(props)
+          .storeResultsTo(path);
+      auto message = sdbus::createProxy(*conn, service, path);
+      message->callMethod("Send")
+          .onInterface(sdbus::InterfaceName{kSms})
+          .withTimeout(kSendTimeout);
+      sent = true;
+      log::i(kTag, "an SMS was sent");
+      if (sms.report_id != 0)
+        reference = sms_property<std::uint32_t>(*conn, path, "MessageReference")
+                        .value_or(0);
+    } catch (const sdbus::Error& e) {
+      // Its name alone: the message of one can quote the number.
+      const std::string name = e.getName();
+      log::w(kTag, "an SMS was not sent ({})", name);
+      // No answer: ModemManager may still be at it.
+      keep = !name.starts_with("org.freedesktop.ModemManager1.Error");
+    }
+    // The one made here, which ModemManager would keep with its text.
+    if (!path.empty() && (sent || !keep)) {
+      try {
+        sdbus::createProxy(*conn, service, sdbus::ObjectPath{modem})
+            ->callMethod("Delete")
+            .onInterface(messaging)
+            .withTimeout(kTimeout)
+            .withArguments(path);
+      } catch (const sdbus::Error& e) {
+        log::w(kTag, "a sent SMS was not removed from ModemManager ({})",
+               e.getName());
+      }
+    }
+    return sent;
+  }
+
+  // The send has returned: wait for its report, or pass on the one that was
+  // faster.
+  void await_report(const OutgoingSms& sms,
+                    bool sent,
+                    std::uint32_t reference) {
+    std::vector<SmsReport> reports;
+    std::function<void(const SmsReport&)> sink;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      --sending_;
+      if (sent) {
+        awaiting_[static_cast<std::uint8_t>(reference)] = {sms.report_id,
+                                                           sms.number};
+        for (auto it = early_.begin(); it != early_.end();) {
+          if (match(*it)) {
+            reports.push_back(std::move(*it));
+            it = early_.erase(it);
+          } else {
+            ++it;
+          }
+        }
+      }
+      if (sending_ == 0)
+        early_.clear();
+      sink = report_sink_;
+    }
+    for (const SmsReport& r : reports) {
+      if (sink)
+        sink(r);
+    }
+  }
+
+  // Is it on a message this app sent? Then it has that one's id, and that one
+  // waits no more, unless the network is still trying. With mu_ held.
+  bool match(SmsReport& report) {
+    const auto it = awaiting_.find(report.reference);
+    if (it == awaiting_.end() || !same_number(it->second.number, report.number))
+      return false;
+    report.id = it->second.id;
+    if (report.status < 0x20 || report.status >= 0x40)
+      awaiting_.erase(it);
+    return true;
+  }
+
+  void on_report(const std::string& path) {
+    const auto status =
+        sms_property<std::uint32_t>(*conn_, path, "DeliveryState");
+    const auto reference =
+        sms_property<std::uint32_t>(*conn_, path, "MessageReference");
+    if (!status || *status > 0xff || !reference)
+      return;  // unknown, or one of CDMA's
+    SmsReport report;
+    report.status = static_cast<std::uint8_t>(*status);
+    report.reference = static_cast<std::uint8_t>(*reference);
+    report.number =
+        sms_property<std::string>(*conn_, path, "Number").value_or("");
+    report.time =
+        sms_property<std::string>(*conn_, path, "Timestamp").value_or("");
+    report.discharge =
+        sms_property<std::string>(*conn_, path, "DischargeTimestamp")
+            .value_or("");
+    std::function<void(const SmsReport&)> sink;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      if (!match(report)) {
+        if (sending_ > 0 && early_.size() < kMaxEarlyReports)
+          early_.push_back(std::move(report));
+        return;
+      }
+      sink = report_sink_;
+    }
+    log::i(kTag, "a report on a sent SMS came: status {}", report.status);
+    if (sink)
+      sink(report);
+  }
+
+  template <typename T>
+  static std::optional<T> sms_property(sdbus::IConnection& conn,
+                                       const std::string& path,
+                                       const char* name) {
+    try {
+      sdbus::Variant v;
+      sdbus::createProxy(conn, sdbus::ServiceName{kService},
+                         sdbus::ObjectPath{path})
+          ->callMethod("Get")
+          .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus.Properties"})
+          .withTimeout(kTimeout)
+          .withArguments(std::string{kSms}, std::string{name})
+          .storeResultsTo(v);
+      return v.get<T>();
+    } catch (const sdbus::Error&) {
+      return std::nullopt;
+    }
+  }
+
   void refresh() {
     try {
       publish(read());
@@ -178,6 +368,7 @@ class ModemManagerBackend : public IModemBackend {
       if (modem == ifaces.end())
         continue;
       MmModem m;
+      set_modem_path(path);
       m.state = get<std::int32_t>(modem->second, "State");
       m.failed_reason = get<std::uint32_t>(modem->second, "StateFailedReason");
       m.lock = get<std::uint32_t>(modem->second, "UnlockRequired");
@@ -192,7 +383,13 @@ class ModemManagerBackend : public IModemBackend {
       read_sim(get<sdbus::ObjectPath>(modem->second, "Sim"), m);
       return to_android(m);
     }
+    set_modem_path({});
     return {};
+  }
+
+  void set_modem_path(const std::string& path) {
+    std::lock_guard<std::mutex> lk(mu_);
+    modem_path_ = path;
   }
 
   // The SIM is an object of its own, which GetManagedObjects does not list.
@@ -224,9 +421,18 @@ class ModemManagerBackend : public IModemBackend {
   // with its first part, so it may not be complete.
   void on_sms(const std::string& path) {
     SmsSink sink;
+    bool reports = false;
     {
       std::lock_guard<std::mutex> lk(mu_);
       sink = sms_sink_;
+      reports = sending_ > 0 || !awaiting_.empty();
+    }
+    // A report is the sender's to have, whether or not it may read SMS; what
+    // kind of message it is is all that is read to find out.
+    if (reports && sms_property<std::uint32_t>(*conn_, path, "PduType") ==
+                       kPduStatusReport) {
+      on_report(path);
+      return;
     }
     if (!sink.deliver)
       return;
@@ -293,6 +499,17 @@ class ModemManagerBackend : public IModemBackend {
   std::function<void(const ModemState&)> sink_;
   SmsSink sms_sink_;
   std::set<std::string> pending_;  // the connection's thread only
+  std::string modem_path_;
+  // Sent messages whose reports are to come, by their reference. The modem
+  // counts references to 255 and starts again.
+  struct Awaiting {
+    std::int32_t id = 0;
+    std::string number;
+  };
+  std::map<std::uint8_t, Awaiting> awaiting_;
+  std::vector<SmsReport> early_;
+  int sending_ = 0;  // those that asked for a report
+  std::function<void(const SmsReport&)> report_sink_;
 };
 
 #endif  // ACL_HAVE_SDBUS

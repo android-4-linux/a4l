@@ -69,6 +69,22 @@ final class SmsPdu {
         return out;
     }
 
+    /** How many SMS a text takes. */
+    static int count(String text) { return split(text, septets(text) >= 0).size(); }
+
+    /** The network's report on a sent message: an SMS-STATUS-REPORT. */
+    static byte[] report(String number, String time, String discharge, int reference,
+            int status) throws EncodeException {
+        final ByteArrayOutputStream pdu = new ByteArrayOutputStream();
+        pdu.write(0);     // no service center address
+        pdu.write(0x06);  // SMS-STATUS-REPORT, the last there is
+        pdu.write(reference);
+        for (byte[] field : new byte[][] {address(number), time(time), time(discharge)})
+            pdu.write(field, 0, field.length);
+        pdu.write(status);
+        return pdu.toByteArray();
+    }
+
     // The text's length in the default GSM alphabet, or -1 where it has another character.
     private static int septets(String s) {
         return GsmAlphabet.countGsmSeptetsUsingTables(s, false, 0, 0);

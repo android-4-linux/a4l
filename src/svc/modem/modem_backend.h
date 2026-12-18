@@ -97,6 +97,28 @@ struct SmsSink {
   std::function<void(const Sms&)> deliver;
 };
 
+// An SMS to send. ModemManager cuts a long text into parts itself.
+struct OutgoingSms {
+  std::string number;
+  std::string text;
+  std::string smsc;  // the service center, or "" for the SIM's
+  // Not 0: the network is asked for a report on the delivery, which comes to
+  // the report sink with this id.
+  std::int32_t report_id = 0;
+};
+
+enum class SmsSent { kSent = 0, kFailed = 1, kNoModem = 2 };
+
+// The network's report on a sent SMS; for one in parts, on its last.
+struct SmsReport {
+  std::int32_t id = 0;
+  std::string number;
+  std::string time;       // when the network took the message, ISO 8601
+  std::string discharge;  // when it was delivered or given up, or last tried
+  std::uint8_t reference = 0;
+  std::uint8_t status = 0;  // TP-Status, 3GPP TS 23.040 9.2.3.15
+};
+
 class IModemBackend {
  public:
   virtual ~IModemBackend() = default;
@@ -109,6 +131,12 @@ class IModemBackend {
   // Messages that arrive from now on, on the backend's own thread. Those the
   // modem already holds are not given, and none is deleted from it.
   virtual void set_sms_sink(SmsSink sink) = 0;
+  // Sends and waits for the network to take the message, which can be minutes.
+  // Not tried again after a failure: a message that timed out may have gone.
+  // The caller has made sure that the app may send.
+  virtual SmsSent send_sms(const OutgoingSms& sms) = 0;
+  // Reports, on the backend's own thread or on send_sms's.
+  virtual void set_report_sink(std::function<void(const SmsReport&)> sink) = 0;
 };
 
 // ModemManager when the system bus has it, or one that reports no modem.
