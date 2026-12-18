@@ -9281,6 +9281,15 @@ class ArtVm final : public JniVm {
            const_cast<char*>("(J)V"), reinterpret_cast<void*>(+[](jlong id) {
              t_calling_identity = id < 0 ? -1 : id;
            })},
+          // Which parts of a device (system, vendor) a Binder may be passed
+          // between. There are none here to keep apart. The stub of a vendor
+          // interface calls the first as it is made: SEService, for a secure
+          // element, has one.
+          {const_cast<char*>("markVintfStability"), const_cast<char*>("()V"),
+           reinterpret_cast<void*>(+[](JNIEnv*, jobject) {})},
+          {const_cast<char*>("forceDowngradeToSystemStability"),
+           const_cast<char*>("()V"),
+           reinterpret_cast<void*>(+[](JNIEnv*, jobject) {})},
           // Binder object construction (getNativeBBinderHolder) → a non-null
           // sentinel (the NativeAllocationRegistry rejects null). A Binder with
           // no native backing: framework client stubs (e.g.
