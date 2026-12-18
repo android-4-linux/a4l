@@ -7,7 +7,8 @@
 // A stand-in permission store for run_permission_test.py. It owns
 // org.freedesktop.impl.portal.PermissionStore on the session bus it is started
 // on and answers GetPermission for the devices table: "yes" once the file named
-// on its command line exists, no entry before that. It prints each call.
+// on its command line exists, no entry before that, and never an entry for
+// sms-send. It prints each call.
 #include <sdbus-c++/sdbus-c++.h>
 
 #include <unistd.h>
@@ -40,7 +41,7 @@ int main(int argc, char** argv) {
           sdbus::Error::Name{"org.freedesktop.portal.Error.NotFound"},
           "No entry for " + table);
     }
-    const bool yes = ::access(grant.c_str(), F_OK) == 0;
+    const bool yes = id != "sms-send" && ::access(grant.c_str(), F_OK) == 0;
     std::printf("STUB: get %s %s %s -> %s\n", table.c_str(), id.c_str(),
                 app.c_str(), yes ? "yes" : "unset");
     std::fflush(stdout);
