@@ -97,6 +97,58 @@ public class WifiManager {
                             s[2], s[3], s[4]);
     }
 
+    /**
+     * The address, netmask, gateway and name servers of the network {@link #getConnectionInfo}
+     * is about. All 0 when not connected. The host is not asked for its lease, so the server
+     * and the lease time are 0 too.
+     */
+    public android.net.DhcpInfo getDhcpInfo() {
+        final android.net.DhcpInfo d = new android.net.DhcpInfo();
+        if (snapshot()[1] == 0) return d;
+        final android.net.LinkProperties lp = new android.net.LinkProperties();
+        for (android.net.LinkAddress a : lp.getLinkAddresses()) {
+            if (!(a.getAddress() instanceof java.net.Inet4Address)) continue;
+            d.ipAddress = packed(a.getAddress());
+            final int bits = a.getPrefixLength();
+            // The first `bits` bits of the address, whose first octet is the low byte.
+            d.netmask = bits <= 0 ? 0 : Integer.reverseBytes(-1 << (32 - Math.min(bits, 32)));
+            break;
+        }
+        for (java.net.InetAddress a : lp.getDnsServers()) {
+            if (!(a instanceof java.net.Inet4Address)) continue;
+            if (d.dns1 == 0) {
+                d.dns1 = packed(a);
+            } else {
+                d.dns2 = packed(a);
+                break;
+            }
+        }
+        d.gateway = gateway(lp.getInterfaceName());
+        return d;
+    }
+
+    private static int packed(java.net.InetAddress a) {
+        final byte[] b = a.getAddress();
+        return (b[0] & 0xff) | (b[1] & 0xff) << 8 | (b[2] & 0xff) << 16 | (b[3] & 0xff) << 24;
+    }
+
+    // The gateway of the interface's IPv4 default route. /proc/net/route writes an address as
+    // the kernel holds it, which on a little-endian host is how DhcpInfo packs it.
+    private static int gateway(String iface) {
+        if (iface == null) return 0;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(
+                new java.io.FileReader("/proc/net/route"))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                final String[] f = line.trim().split("\\s+");
+                if (f.length < 8 || !iface.equals(f[0]) || !"00000000".equals(f[1])
+                        || !"00000000".equals(f[7])) continue;
+                return (int) Long.parseLong(f[2], 16);
+            }
+        } catch (java.io.IOException | RuntimeException ignored) { }
+        return 0;
+    }
+
     /** No scan is initiated (a4l does not drive the host's wireless device). */
     public boolean startScan() { return false; }
 
