@@ -219,6 +219,9 @@ without the patch and none with it.
 
 The patch adds the instruction, as the functions beside it have it. arm64 and the JIT are not
 affected. ART's `main` branch had the same code on 2026-12-17.
+Reported upstream as
+[issue 598258276](https://issuetracker.google.com/issues/598258276); the patch can go once ART has
+the fix and a4l builds against that ART.
 
 ```sh
 git -C $ACL_AOSP_ROOT/art apply .../art-x86_64-class-root.patch
