@@ -182,7 +182,7 @@ jobs:
             if timeout 240 sudo apt-get install -y $apt_opts \
                  meson ninja-build g++ pkg-config \
                  libfmt-dev zlib1g-dev libssl-dev python3 bubblewrap libsystemd-dev \
-                 python3-dbusmock; then
+                 python3-dbusmock modemmanager; then
               exit 0
             fi
             echo "apt attempt ${attempt} failed or timed out; retrying"
