@@ -2113,6 +2113,12 @@ public final class HostBootstrap {
                     return null;
                 }
             }
+            if ("role".equals(name)) {
+                // No app has a role. Not null: the framework's own SMS code asks it.
+                Object made = madeManager(name);
+                return made != null ? made
+                        : keepManager(name, new android.app.role.RoleManager());
+            }
             if ("account".equals(name)) {
                 // AccountManager over the app's own accounts (AppAccounts). One per process:
                 // it holds the accounts. Never null: AccountManager.get() is declared
@@ -2384,6 +2390,7 @@ public final class HostBootstrap {
             if (serviceClass == android.app.ActivityManager.class) return "activity";
             if (serviceClass == android.app.usage.UsageStatsManager.class) return "usagestats";
             if (serviceClass == android.accounts.AccountManager.class) return "account";
+            if (serviceClass == android.app.role.RoleManager.class) return "role";
             if (serviceClass == android.content.pm.ShortcutManager.class) return "shortcut";
             if (serviceClass == android.appwidget.AppWidgetManager.class) return "appwidget";
             if (serviceClass == android.media.MediaRouter.class) return "media_router";

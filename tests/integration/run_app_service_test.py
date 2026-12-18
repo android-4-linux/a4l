@@ -114,6 +114,8 @@ CHECKS = [
     "SERVICE: late connected before=false after=true",
     "SERVICE: late stopped=true destroyed=1",
     "SERVICE: foreground ran=true destroyed=1",
+    "SERVICE: roles available=false held=false sms=null",
+    "SERVICE: binder stability set",
     "SERVICE: system usage=10 shortcuts=0 widgets=0 channel=4/2 playback=1 router=true"
     " search=null",
     "SERVICE: components explicit=1 action=.Main$MessengerService"

@@ -2962,6 +2962,31 @@ public class Main extends Activity {
     // 7. System services that always exist on Android, and that a Service's setup reads: a null
     //    manager, or a null answer where Android gives a value, fails whatever asked for it.
     void systemServices() {
+        // No app has a role, and the framework's SMS code, which asks RoleManager, says so.
+        final android.app.role.RoleManager roles =
+                getSystemService(android.app.role.RoleManager.class);
+        String rolesLine;
+        try {
+            rolesLine = "roles available="
+                    + roles.isRoleAvailable(android.app.role.RoleManager.ROLE_SMS) + " held="
+                    + roles.isRoleHeld(android.app.role.RoleManager.ROLE_SMS) + " sms="
+                    + android.provider.Telephony.Sms.getDefaultSmsPackage(this);
+        } catch (Throwable t) {
+            rolesLine = "roles " + t;
+        }
+        log(rolesLine);
+        expect("roles available=false held=false sms=null".equals(rolesLine), "roles");
+        // A Binder of a vendor interface, as SEService's listener is: both calls are native.
+        String stability = "binder stability set";
+        try {
+            final Binder b = new Binder();
+            Binder.class.getMethod("markVintfStability").invoke(b);
+            Binder.class.getMethod("forceDowngradeToSystemStability").invoke(b);
+        } catch (Throwable t) {
+            stability = "binder stability " + (t.getCause() != null ? t.getCause() : t);
+        }
+        log(stability);
+        expect("binder stability set".equals(stability), "binder stability");
         android.app.usage.UsageStatsManager usage =
                 getSystemService(android.app.usage.UsageStatsManager.class);
         android.content.pm.ShortcutManager shortcuts =
