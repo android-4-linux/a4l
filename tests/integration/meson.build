@@ -546,6 +546,15 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The first Activity is in a dex file the app's own Application adds, and is made by its
+    # AppComponentFactory.
+    test(
+      'late-activity',
+      py3,
+      args : [files('run_late_activity_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+    )
     test(
       'clear-task-hop',
       py3,

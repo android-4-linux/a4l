@@ -5501,9 +5501,19 @@ class JniVm : public Vm {
                        "call_activity_lifecycle before start()");
     }
     const std::string name = to_jni_name(activity_class);
+    seed_display();
     jclass cls = env_->FindClass(name.c_str());
-    if (cls == nullptr)
-      return class_load_error("class", activity_class);
+    jobject activity = nullptr;
+    if (cls == nullptr) {
+      // The app may be what makes it loadable: Facebook's Application adds the
+      // dex files most of the app is in.
+      clear_exception();
+      ensure_application();
+      activity = activity_by_name(activity_class);
+      if (activity == nullptr)
+        return class_load_error("class", activity_class);
+      cls = env_->GetObjectClass(activity);
+    }
     // Only drive the lifecycle for real Activity subclasses; otherwise the
     // caller falls back to a static main() (self-contained apps).
     jclass activity_cls = env_->FindClass("android/app/Activity");
@@ -5518,22 +5528,6 @@ class JniVm : public Vm {
           std::string(activity_class) + " is not an android.app.Activity");
     }
 
-    // Seed android.view.Display from the compositor's wl_output before
-    // onCreate, so the app's early getWindowManager()/getDefaultDisplay()
-    // metrics are real. A throwaway connection; a no-op when not presenting or
-    // no compositor is reachable.
-    if (config_.present) {
-      int dw = 0, dh = 0, dscale = 120;
-      if (wm::query_display(dw, dh, dscale)) {
-        fit_display(&dw, &dh, &dscale);
-        svc::window().set_display(dw, dh, dscale);
-        // The window is drawn at the same scale the density says.
-        wm::set_display_scale(svc::window().scale_120());
-        log::i(kTag, "display from wl_output: {}x{} scale {:.2f} ({} dpi)", dw,
-               dh, dscale / 120.0, svc::window().density_dpi());
-      }
-    }
-
     // Run the Application BEFORE instantiating the launcher Activity (Android
     // order): the Activity's constructor / field initializers may read app
     // state the Application sets (Telegram's LaunchActivity ctor reads
@@ -5543,8 +5537,10 @@ class JniVm : public Vm {
     // Made through the app's AppComponentFactory, as Android makes it, where
     // the app names one (HostBootstrap.instantiateActivity); directly where
     // it names none or the framework has no such call.
-    jobject activity = nullptr;
-    if (jclass boot = env_->FindClass("org/acl/internal/HostBootstrap")) {
+    jclass boot = activity == nullptr
+                      ? env_->FindClass("org/acl/internal/HostBootstrap")
+                      : nullptr;
+    if (boot != nullptr) {
       if (jmethodID make = env_->GetStaticMethodID(
               boot, "instantiateActivity",
               "(Ljava/lang/Class;Landroid/content/Intent;)Landroid/app/"
@@ -5621,6 +5617,41 @@ class JniVm : public Vm {
     env_->DeleteLocalRef(activity_cls);
     env_->DeleteLocalRef(cls);
     return result;
+  }
+
+  // The Activity `name`, made by the app's AppComponentFactory, or null with
+  // the exception pending. Null without one where HostBootstrap is absent.
+  jobject activity_by_name(std::string_view name) {
+    jobject activity = nullptr;
+    if (jclass boot = env_->FindClass("org/acl/internal/HostBootstrap")) {
+      if (jmethodID m = env_->GetStaticMethodID(
+              boot, "instantiateActivity",
+              "(Ljava/lang/String;)Landroid/app/Activity;")) {
+        jstring n = env_->NewStringUTF(std::string(name).c_str());
+        activity = env_->CallStaticObjectMethod(boot, m, n);
+        env_->DeleteLocalRef(n);
+      }
+      env_->DeleteLocalRef(boot);
+    }
+    return activity;
+  }
+
+  void seed_display() {
+    // Seed android.view.Display from the compositor's wl_output before
+    // onCreate, so the app's early getWindowManager()/getDefaultDisplay()
+    // metrics are real. A throwaway connection; a no-op when not presenting or
+    // no compositor is reachable.
+    if (config_.present) {
+      int dw = 0, dh = 0, dscale = 120;
+      if (wm::query_display(dw, dh, dscale)) {
+        fit_display(&dw, &dh, &dscale);
+        svc::window().set_display(dw, dh, dscale);
+        // The window is drawn at the same scale the density says.
+        wm::set_display_scale(svc::window().scale_120());
+        log::i(kTag, "display from wl_output: {}x{} scale {:.2f} ({} dpi)", dw,
+               dh, dscale / 120.0, svc::window().density_dpi());
+      }
+    }
   }
 
   // Run the app's Application (its onCreate) once, BEFORE the launcher Activity
