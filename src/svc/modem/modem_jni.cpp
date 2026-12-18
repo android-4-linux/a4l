@@ -10,6 +10,7 @@
 
 #include "log/log.h"
 #include "svc/jni_thread.h"
+#include "svc/modem/call_keeper.h"
 #include "svc/modem/modem_backend.h"
 
 namespace acl::modem {
@@ -36,6 +37,7 @@ void on_change(const ModemState&) {
 }
 
 jbyteArray bytes(JNIEnv* env, const std::string& s);
+std::string string_of(JNIEnv* env, jbyteArray a);
 
 void deliver_report(const SmsReport& r) {
   JNIEnv* env = svc::thread_env(g_vm);
@@ -133,6 +135,19 @@ jbyteArray JNICALL n_ringing_number(JNIEnv* env, jclass) {
   return bytes(env, backend().ringing_number());
 }
 
+// ModemBridge.nStartCall(number, label), nEndCall(): see call_keeper.h.
+jboolean JNICALL n_start_call(JNIEnv* env,
+                              jclass,
+                              jbyteArray number,
+                              jbyteArray label) {
+  return start_call(string_of(env, number), string_of(env, label)) ? JNI_TRUE
+                                                                   : JNI_FALSE;
+}
+
+jboolean JNICALL n_end_call(JNIEnv*, jclass) {
+  return end_call() ? JNI_TRUE : JNI_FALSE;
+}
+
 // ModemBridge.nListenSms(): the app has a receiver for SMS.
 void JNICALL n_listen_sms(JNIEnv*, jclass) {
   backend().set_sms_sink({&sms_wanted, &deliver_sms});
@@ -175,6 +190,10 @@ void register_modem_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&n_listen_sms)},
       {const_cast<char*>("nRingingNumber"), const_cast<char*>("()[B"),
        reinterpret_cast<void*>(&n_ringing_number)},
+      {const_cast<char*>("nStartCall"), const_cast<char*>("([B[B)Z"),
+       reinterpret_cast<void*>(&n_start_call)},
+      {const_cast<char*>("nEndCall"), const_cast<char*>("()Z"),
+       reinterpret_cast<void*>(&n_end_call)},
       {const_cast<char*>("nSendSms"), const_cast<char*>("([B[B[BI)I"),
        reinterpret_cast<void*>(&n_send_sms)},
   };
@@ -190,7 +209,7 @@ void register_modem_natives(JNIEnv* env) {
     log::w(kTag, "ModemBridge is not the one this a4l was built with");
   } else {
     g_bridge = static_cast<jclass>(env->NewGlobalRef(cls));
-    if (env->RegisterNatives(cls, m, 4) != JNI_OK) {
+    if (env->RegisterNatives(cls, m, 6) != JNI_OK) {
       env->ExceptionClear();
       log::w(kTag, "RegisterNatives(ModemBridge) failed");
     }

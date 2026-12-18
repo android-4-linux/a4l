@@ -36,10 +36,10 @@ import java.util.concurrent.Executors;
  * subscription while there is a SIM in it. With no modem the services are not published, and
  * TelephonyManager gives its own defaults.
  *
- * <p>SMS are in HostSms and SmsSender. An app is told the state of the modem's calls, and
- * who calls if the user lets it know ({@code calls-read}); it cannot make or take one yet.
- * What identifies the owner (phone number, IMEI, the SIM's IMSI and ICCID) is answered with
- * nothing: svc/modem does not read it.
+ * <p>SMS are in HostSms and SmsSender, and making a call in HostCalls. An app is told the
+ * state of the modem's calls, and who calls if the user lets it know ({@code calls-read}); it
+ * cannot take one yet. What identifies the owner (phone number, IMEI, the SIM's IMSI and
+ * ICCID) is answered with nothing: svc/modem does not read it.
  */
 final class HostTelephony {
     private HostTelephony() {}
@@ -247,6 +247,11 @@ final class HostTelephony {
                 return current().call() != TelephonyManager.CALL_STATE_IDLE;
             case "isRinging":
                 return current().call() == TelephonyManager.CALL_STATE_RINGING;
+            case "placeCall":  // (address, extras, package, attribution)
+                HostCalls.place((android.net.Uri) a[0]);
+                return null;
+            case "endCall":  // one this process made
+                return ModemBridge.endCall();
             case "getCallCapablePhoneAccounts":
             case "getSelfManagedPhoneAccounts":
             case "getOwnSelfManagedPhoneAccounts":
@@ -351,6 +356,9 @@ final class HostTelephony {
         return list == null ? java.util.Collections.<android.app.PendingIntent>emptyList()
                 : (java.util.List<android.app.PendingIntent>) list;
     }
+
+    /** TelephonyManager.CALL_STATE_*, as the modem is now. */
+    static int callNow() { return current().call(); }
 
     /** ServiceState.STATE_*, as the modem is now. */
     static int serviceNow() { return current().service(); }

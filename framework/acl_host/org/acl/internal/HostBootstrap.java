@@ -1549,6 +1549,7 @@ public final class HostBootstrap {
                 return;
             }
             if (composeEmailFromIntent(intent)) return;
+            if (HostCalls.call(intent)) return;
             if (FilesActivity.wants(intent)) {
                 startOwnActivity(new android.content.Intent(intent)
                         .setClassName(getPackageName(), FilesActivity.CLASS));
@@ -4856,6 +4857,7 @@ public final class HostBootstrap {
                 // not made or sent yet.
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY:
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY_GSM:
+                case android.content.pm.PackageManager.FEATURE_TELEPHONY_CALLING:
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY_DATA:
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY_MESSAGING:
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS:
@@ -7377,6 +7379,7 @@ public final class HostBootstrap {
         // who to return a result to (consumed in registerActivity). Cleared if the launch is suppressed.
         private android.app.Instrumentation.ActivityResult suppress(android.content.Intent intent,
                 android.os.IBinder callerToken, int requestCode) {
+            HostCalls.enforce(intent);  // throws to the caller, on its own thread
             // startActivity may be called from any thread, and the Activity is made on the main
             // one: an Activity cannot be constructed on a thread that has no Looper.
             if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
@@ -7415,6 +7418,7 @@ public final class HostBootstrap {
             // mail client via the xdg Email portal. Checked before Share so an email-share isn't
             // mistaken for a plain text share. Consumes the intent whether or not the portal succeeds.
             if (composeEmailFromIntent(intent)) return null;
+            if (HostCalls.call(intent)) return null;
             // A Share (ACTION_SEND, or ACTION_CHOOSER wrapping it) has no other app to target on a4l,
             // but its text/URL is still useful — route it to the host clipboard so it can be pasted.
             String shared = extractShareText(intent);

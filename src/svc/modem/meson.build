@@ -6,7 +6,7 @@
 # ACL_HAVE_SDBUS inside the module; without it there is no modem.
 modem_lib = static_library(
   'acl_svc_modem',
-  files('modem_backend.cpp', 'modem_jni.cpp', 'modem_state.cpp'),
+  files('call_keeper.cpp', 'modem_backend.cpp', 'modem_jni.cpp', 'modem_state.cpp'),
   include_directories : [config_inc, core_inc],
   dependencies : [fmt_dep, sdbus_dep, jni_dep],
 )

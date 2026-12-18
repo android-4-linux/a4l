@@ -223,6 +223,14 @@ if py3.found() and have_sdbus
     depends : [modem_probe],
     timeout : 180,
   )
+  # The process that keeps a call an app makes: it can always be ended, and none is left.
+  test(
+    'call-keeper',
+    py3,
+    args : [files('run_call_keeper_test.py'), acl_exe],
+    depends : [acl_exe],
+    timeout : 180,
+  )
   # The same for the SMS a modem receives: each is passed on once, when it is complete.
   test(
     'sms',
@@ -798,6 +806,15 @@ if py3.found() and have_gl and have_ffmpeg
         'calls-app',
         py3,
         args : [files('run_calls_app_test.py'), acl_exe, framework_android_jar],
+        depends : [acl_exe],
+        timeout : 300,
+      )
+      # An app that may makes calls by such a modem; one that may not does not, and a call ends
+      # with the app that made it.
+      test(
+        'call-make-app',
+        py3,
+        args : [files('run_call_make_app_test.py'), acl_exe, framework_android_jar],
         depends : [acl_exe],
         timeout : 300,
       )

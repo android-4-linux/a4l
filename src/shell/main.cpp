@@ -51,6 +51,7 @@
 #include "runtime/system_root.h"
 #include "runtime/time_zone.h"
 #include "runtime/vm.h"
+#include "svc/modem/call_keeper.h"
 #include "wm/present.h"
 #include "wm/split_present.h"
 
@@ -1900,6 +1901,9 @@ int main(int argc, char** argv) {
   if (cmd == "gst-registry")
     return acl::media::gst_start() ? kOk : kRuntimeError;
 #endif
+  // Not a user command: a4l starts it for a call that an app makes.
+  if (cmd == "call-keeper")
+    return acl::modem::run_call_keeper();
   if (cmd == "broker") {
     std::vector<const char*> rest;
     for (std::size_t i = 1; i < args.size(); ++i)
