@@ -231,6 +231,14 @@ if py3.found() and have_sdbus
     depends : [acl_exe],
     timeout : 180,
   )
+  # All of it with the real ModemManager, in a sandbox with a modem that is played.
+  test(
+    'modem-real',
+    py3,
+    args : [files('run_modem_real_test.py'), acl_exe, modem_probe],
+    depends : [acl_exe, modem_probe],
+    timeout : 180,
+  )
   # The same for the SMS a modem receives: each is passed on once, when it is complete.
   test(
     'sms',
