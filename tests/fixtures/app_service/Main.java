@@ -908,6 +908,33 @@ public class Main extends Activity {
         log("native heap sane=" + heapOk);
         expect(heapOk, "native heap " + heap + " used " + used + " free " + free + " after "
                 + usedAfter);
+        {
+            // The process's memory, from the kernel. Another process's is asked for by pid; one
+            // that is not there has none.
+            String memory;
+            try {
+                final android.os.Debug.MemoryInfo mi = new android.os.Debug.MemoryInfo();
+                android.os.Debug.getMemoryInfo(mi);
+                final long pss = android.os.Debug.getPss();
+                // 10 MB is less than any Android process takes; 64 GB is a wrong unit.
+                final boolean total = mi.getTotalPss() > 10 * 1024
+                        && mi.getTotalPss() < 64 * 1024 * 1024 && pss > 10 * 1024
+                        && pss < 64 * 1024 * 1024;
+                final long[] parts = new long[3];
+                final java.lang.reflect.Method of = android.os.Debug.class.getMethod("getPss",
+                        int.class, long[].class, long[].class);
+                final long share = (Long) of.invoke(null, android.os.Process.myPid(), parts, null);
+                final long none = (Long) of.invoke(null, -1, null, null);
+                // Memory of its own is part of its share, and its share of what it has resident.
+                final boolean ordered = parts[0] > 0 && parts[0] <= share
+                        && share - parts[1] <= parts[2];
+                memory = "total=" + total + " ordered=" + ordered + " gone=" + none;
+            } catch (Throwable t) {
+                memory = String.valueOf(t.getCause() != null ? t.getCause() : t);
+            }
+            log("process memory " + memory);
+            expect("total=true ordered=true gone=0".equals(memory), "process memory");
+        }
         // requestNetwork: a request that names no transport is met by the host's network when
         // there is one. One for a transport the host does not have (Bluetooth) is not, and with
         // a timeout its callback hears so.

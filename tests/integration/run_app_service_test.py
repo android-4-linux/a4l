@@ -90,6 +90,7 @@ CHECKS = [
     f"SERVICE: pending intent {PACKAGE} uid true broadcast true/false immutable true"
     " activity true/false immutable false",
     "SERVICE: native heap sane=true",
+    "SERVICE: process memory total=true ordered=true gone=0",
     "SERVICE: network requested=true",
     "SERVICE: sweep gradient drawn=true",
     "SERVICE: context calls locked=false enforced=true",
