@@ -36,7 +36,7 @@ bool clean(std::string_view s) {
 bool launch_arg_kept(std::string_view arg) {
   if (arg.empty() || arg[0] != '-')
     return false;  // the APK
-  // --process too: the record starts the app's main process.
+  // --process too: the broker adds the one it starts.
   static constexpr std::array<std::string_view, 9> kDropped = {
       "--present", "--split", "--net",         "--background", "--service",
       "--cal",     "--main",  "--convert-dex", "--process"};

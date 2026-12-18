@@ -220,6 +220,15 @@ bool match_opt(std::string_view arg, std::string_view key, std::string& value) {
   return false;
 }
 
+// Whether the app's processes are to run apart: ACL_PROCESSES=split, with an
+// app broker to find them by (HostBootstrap.splitProcesses).
+bool processes_apart() {
+  const char* mode = std::getenv("ACL_PROCESSES");
+  const char* broker = std::getenv("ACL_BROKER");
+  return mode != nullptr && std::string_view(mode) == "split" &&
+         broker != nullptr && *broker != '\0';
+}
+
 // An --process value: ":name", or a full process name; letters, digits, '.',
 // '_' and ':' (after the first ':' of a private one), at most 255 bytes.
 bool valid_process_arg(std::string_view v) {
@@ -1202,6 +1211,21 @@ int cmd_run(const std::vector<std::string>& args) {
         process_arg[0] == ':' ? manifest.package + process_arg : process_arg;
     if (process_name == manifest.package)
       process_name.clear();
+  } else if (process_arg.empty() && processes_apart()) {
+    // The process the manifest puts the first Activity in, or for a run in
+    // the background the application's. Android Auto has every component in
+    // ":projection" and ends a run under another name. Only where the app's
+    // processes run apart: otherwise this run hosts every component, as the
+    // main process.
+    std::string_view first;
+    if (!main_class.empty())
+      first = main_class;
+    else if (const acl::pkg::Activity* a = manifest.launcher();
+             a && !background)
+      first = a->name;
+    process_name = manifest.process_of(first);
+    if (process_name.rfind(manifest.package + ":", 0) != 0)
+      process_name.clear();
   }
   if (process_name.empty()) {
     ::unsetenv("ACL_PROCESS");
@@ -1210,13 +1234,17 @@ int cmd_run(const std::vector<std::string>& args) {
     acl::log::i(kTag, "process: {}", process_name);
   }
   // A run of another of the app's processes registers under that process's
-  // name; the broker keeps the main one's launch record only.
+  // name, and leaves no launch record: the broker started it from one.
   if (!manifest.package.empty()) {
     std::vector<std::string> run_args = args;
     if (!g_runtime_dir.empty())
       run_args.push_back("--runtime=" + g_runtime_dir);
-    acl::broker::register_app(manifest.package, process_name, apk_path,
-                              run_args);
+    const bool registered = acl::broker::register_app(
+        manifest.package, process_name, apk_path, run_args,
+        process_arg.empty() || process_name.empty());
+    // On its own it hosts every component after all.
+    if (!registered && process_arg.empty())
+      ::unsetenv("ACL_PROCESS");
   }
 
   // Resolve the launch class: explicit --main wins, else the manifest launcher.

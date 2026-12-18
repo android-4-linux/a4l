@@ -45,6 +45,8 @@ struct Activity {
   std::uint32_t theme = 0;  // android:theme style resId (0 if none); overrides
                             // the application theme
 
+  std::string process;  // android:process as written (empty if none)
+
   // The class to actually instantiate: an <activity-alias> names a target class
   // that is the real Activity (the alias name is not a class), so follow it; a
   // plain <activity> is itself.
@@ -64,6 +66,8 @@ struct Manifest {
                                  // (empty if none)
   std::uint32_t application_theme =
       0;  // <application android:theme> style resId (0 if none)
+  std::string application_process;  // <application android:process>, the
+                                    // process of components that name none
   std::vector<Activity> activities;
   // <uses-library android:name>: shared libraries the platform provides that
   // the app asks for, required or not, in manifest order.
@@ -71,6 +75,11 @@ struct Manifest {
 
   // First activity marked as a launcher, or nullptr.
   const Activity* launcher() const noexcept;
+
+  // The full name of the process the manifest puts the activity of this class
+  // in, or the application's when there is none of it. Empty for the main one,
+  // which has the package's name.
+  std::string process_of(std::string_view activity_class) const;
 };
 
 // Resolve an android:name component to a fully-qualified class name, applying

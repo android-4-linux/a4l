@@ -135,6 +135,8 @@ std::string_view canonical_attr(std::uint32_t res_id) noexcept {
       return "name";
     case 0x01010001:
       return "label";
+    case 0x01010011:
+      return "process";
     case 0x0101020c:
       return "minSdkVersion";
     case 0x01010270:
@@ -353,6 +355,8 @@ class AxmlParser {
       // resId.
       if (const Attr* a = find(attrs, "theme"))
         out_.application_theme = a->data;
+      if (const Attr* a = find(attrs, "process"))
+        out_.application_process = a->string_value;
     } else if (elem == "activity" || elem == "activity-alias") {
       current_ = Activity{};
       have_activity_ = true;
@@ -376,6 +380,8 @@ class AxmlParser {
       // Toolbar). Resource ref: typed data = style resId.
       if (const Attr* a = find(attrs, "theme"))
         current_.theme = a->data;
+      if (const Attr* a = find(attrs, "process"))
+        current_.process = a->string_value;
     } else if (elem == "intent-filter") {
       in_intent_filter_ = true;
       if_main_ = false;
@@ -422,6 +428,25 @@ const char* axml_status_name(AxmlStatus status) noexcept {
       return "unsupported";
   }
   return "?";
+}
+
+std::string Manifest::process_of(std::string_view activity_class) const {
+  auto named = [this](std::string_view name) -> const Activity* {
+    for (const Activity& a : activities) {
+      if (a.name == name)
+        return &a;
+    }
+    return nullptr;
+  };
+  const Activity* act = named(activity_class);
+  // An alias runs where its target does.
+  if (act != nullptr && !act->target_activity.empty())
+    act = named(act->target_activity);
+  std::string p = act != nullptr && !act->process.empty() ? act->process
+                                                          : application_process;
+  if (!p.empty() && p[0] == ':')
+    p = package + p;
+  return p == package ? std::string() : p;
 }
 
 const Activity* Manifest::launcher() const noexcept {

@@ -308,10 +308,9 @@ class Broker {
       app.process = process;
       log::i(kTag, "app {}: {} pid {} uid {}", app.id, process, app.pid, uid);
       // A record that does not hold is not kept; the app is registered all
-      // the same, and the last good record stays. Only the main process's:
-      // the others are started from it.
-      if (process == package && !launch.apk.empty() &&
-          !records_.save(package, launch))
+      // the same, and the last good record stays. A run with --process sends
+      // none.
+      if (!launch.apk.empty() && !records_.save(package, launch))
         log::w(kTag, "app {}: no launch record kept for {}", app.id, package);
       if (!send_to(app.fd, Writer().u32(Registered).u32(uid).u32(app.id)))
         return false;
@@ -584,8 +583,8 @@ class Broker {
 
   // A lookup of an app's process that is not running: start it, or wait on
   // the start under way, if its package has a launch record. Answered when it
-  // registers. A process other than the main one is started from the main
-  // one's record, with --process.
+  // registers. The process is named with --process, the main one too: without
+  // it a run is the process of the app's first Activity.
   bool start(App& asker, std::uint64_t request, const std::string& process) {
     auto answer = [&](LookupStatus status) {
       return send_to(
@@ -607,8 +606,9 @@ class Broker {
     if (starting_.size() >= kMaxApps ||
         !records_.load(std::string(package), launch))
       return not_found();
-    if (process.size() > package.size())
-      launch.args.push_back("--process=" + process.substr(package.size()));
+    launch.args.push_back("--process=" + (process.size() > package.size()
+                                              ? process.substr(package.size())
+                                              : process));
     const pid_t pid = spawn(launch);
     if (pid < 0)
       return not_found();
@@ -937,7 +937,8 @@ int run(int argc, const char* const* argv) {
 bool register_app(const std::string& package,
                   const std::string& process,
                   const std::string& apk,
-                  const std::vector<std::string>& run_args) {
+                  const std::vector<std::string>& run_args,
+                  bool record) {
   const char* want = std::getenv("ACL_BROKER");
   if (want == nullptr || *want == '\0')
     return false;
@@ -977,9 +978,7 @@ bool register_app(const std::string& package,
   }
   Writer w;
   w.u32(Register).u32(kVersion).str(package).str(process);
-  // A process other than the main one keeps no record: the broker starts it
-  // from the main one's.
-  if (!process.empty())
+  if (!record)
     launch = Launch{};
   else if (ec || !valid_launch(launch)) {
     log::w(kTag,

@@ -140,11 +140,14 @@ int run(int argc, const char* const* argv);
 // process's environment tell the broker how to start the app again
 // (launch.h). Returns false, and changes nothing, when there is no broker to
 // register with; the app then runs on its own, as without one.
-// `process` is the full process name of a run with --process, else empty.
+// `process` is the full name of the process this run is, empty for the main
+// one. `record` is whether the broker is to keep how it was started: not for
+// a run with --process, which is started from another's record.
 bool register_app(const std::string& package,
                   const std::string& process,
                   const std::string& apk,
-                  const std::vector<std::string>& run_args);
+                  const std::vector<std::string>& run_args,
+                  bool record);
 
 }  // namespace acl::broker
 
