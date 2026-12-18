@@ -1,23 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: original a4l test fixture; the NDK calls as
-// <android/imagedecoder.h> and <android/choreographer.h> document them. No
-// GPL-3.0 sources.
+// <android/imagedecoder.h>, <android/choreographer.h>, <android/sync.h> and
+// <media/NdkMediaDrm.h> document them. No GPL-3.0 sources.
 //
-// AImageDecoder and AChoreographer's refresh rate callbacks, as an app's
-// native code uses them. Main.java describes the pictures. Each case logs
-// "NC: <case> ok" or "NC: <case> FAIL <why>".
+// AImageDecoder, AChoreographer's refresh rate callbacks, libsync and
+// AMediaDrm, as an app's native code uses them. Main.java describes the
+// pictures. Each case logs "NC: <case> ok" or "NC: <case> FAIL <why>".
 #include <android/bitmap.h>
 #include <android/choreographer.h>
 #include <android/data_space.h>
 #include <android/imagedecoder.h>
 #include <android/log.h>
 #include <android/looper.h>
+#include <android/sync.h>
+#include <drm/drm.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <linux/sync_file.h>
+#include <media/NdkMediaCrypto.h>
+#include <media/NdkMediaDrm.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -298,6 +304,80 @@ JNIEXPORT void JNICALL Java_com_acl_ndkcalls_Main_draw(JNIEnv* env,
   CHECK(r == 0, "unlock %d", r);
 }
 
+// A fence that has signaled, from a GPU's render node, or -1.
+static int signaled_fence(void) {
+  int fence = -1;
+  for (int i = 128; i < 136 && fence < 0; ++i) {
+    char node[32];
+    snprintf(node, sizeof(node), "/dev/dri/renderD%d", i);
+    const int gpu = open(node, O_RDWR | O_CLOEXEC);
+    if (gpu < 0)
+      continue;
+    struct drm_syncobj_create made = {.flags = DRM_SYNCOBJ_CREATE_SIGNALED};
+    if (ioctl(gpu, DRM_IOCTL_SYNCOBJ_CREATE, &made) == 0) {
+      struct drm_syncobj_handle out = {
+          .handle = made.handle,
+          .flags = DRM_SYNCOBJ_HANDLE_TO_FD_FLAGS_EXPORT_SYNC_FILE,
+          .fd = -1};
+      if (ioctl(gpu, DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD, &out) == 0)
+        fence = out.fd;
+    }
+    close(gpu);
+  }
+  return fence;
+}
+
+// libsync on real fences: two merged are one, which has signaled and says so.
+static void fences(void) {
+  const char* name = "sync";
+  AImageDecoder* d = NULL;
+  const int a = signaled_fence(), b = signaled_fence();
+  CHECK(a >= 0 && b >= 0, "no fence from a render node");
+  const int both = sync_merge("both", a, b);
+  CHECK(both >= 0 && both != a && both != b, "merge %d", both);
+  struct sync_file_info* info = sync_file_info(both);
+  CHECK(info != NULL, "no info");
+  CHECK(info->status == 1 && info->num_fences >= 1, "status %d of %u",
+        info->status, info->num_fences);
+  const struct sync_fence_info* f =
+      (const struct sync_fence_info*)(uintptr_t)info->sync_fence_info;
+  CHECK(strcmp(info->name, "both") == 0 && f[0].status == 1,
+        "name %.32s, fence %d", info->name, f[0].status);
+  sync_file_info_free(info);
+  // Not a fence, and one end of a pipe nothing is written to.
+  int p[2];
+  CHECK(pipe(p) == 0, "pipe");
+  CHECK(sync_merge("none", p[0], a) == -1 && sync_file_info(p[0]) == NULL,
+        "a pipe is taken for a fence");
+  close(p[0]);
+  close(p[1]);
+  close(both);
+  close(b);
+  close(a);
+  LOG("%s ok", name);
+}
+
+// No DRM scheme: none is supported, none can be made, and a call without one
+// is refused.
+static void drm(void) {
+  const char* name = "drm";
+  AImageDecoder* d = NULL;
+  const uint8_t uuid[16] = {0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce,
+                            0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d, 0x21, 0xed};
+  CHECK(!AMediaDrm_isCryptoSchemeSupported(uuid, "video/mp4"), "supported");
+  CHECK(AMediaDrm_createByUUID(uuid) == NULL, "made one");
+  CHECK(!AMediaCrypto_isCryptoSchemeSupported(uuid) &&
+            !AMediaCrypto_requiresSecureDecoderComponent("video/mp4") &&
+            AMediaCrypto_new(uuid, NULL, 0) == NULL,
+        "crypto");
+  AMediaDrmSessionId session;
+  CHECK(AMediaDrm_openSession(NULL, &session) == AMEDIA_ERROR_INVALID_OBJECT,
+        "a session on nothing");
+  AMediaDrm_release(NULL);
+  AMediaCrypto_delete(NULL);
+  LOG("%s ok", name);
+}
+
 JNIEXPORT void JNICALL Java_com_acl_ndkcalls_Main_run(JNIEnv* env,
                                                       jclass c,
                                                       jbyteArray png,
@@ -316,6 +396,8 @@ JNIEXPORT void JNICALL Java_com_acl_ndkcalls_Main_run(JNIEnv* env,
   // And on one of Java's.
   header(p.png, p.png_size);
   rate();
+  fences();
+  drm();
   (*env)->ReleaseStringUTFChars(env, file, path);
   (*env)->ReleaseByteArrayElements(env, jpeg, b, JNI_ABORT);
   (*env)->ReleaseByteArrayElements(env, png, a, JNI_ABORT);

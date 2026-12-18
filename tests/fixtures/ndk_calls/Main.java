@@ -67,6 +67,27 @@ public class Main extends Activity {
         Log.i("acl", "NC: signal-stack " + (tid[0] > 0 && !task.exists() ? "ok" : "FAIL"));
     }
 
+    // The same answer from Java: no DRM scheme, as on a device without a plugin.
+    static void drm() {
+        final java.util.UUID widevine =
+                new java.util.UUID(0xedef8ba979d64aceL, 0xa3c827dcd51d21edL);
+        String made = "FAIL made one";
+        try {
+            if (android.media.MediaDrm.isCryptoSchemeSupported(widevine)) {
+                made = "FAIL supported";
+            } else if (!android.media.MediaDrm.getSupportedCryptoSchemes().isEmpty()) {
+                made = "FAIL some scheme";
+            } else {
+                new android.media.MediaDrm(widevine).close();
+            }
+        } catch (android.media.UnsupportedSchemeException e) {
+            made = "ok";
+        } catch (Throwable t) {
+            made = "FAIL " + t;
+        }
+        Log.i("acl", "NC: java-drm " + made);
+    }
+
     // Native code reads and writes a Bitmap's pixels in the Bitmap's own format.
     static void draw(Bitmap.Config config, int format, byte[] first, byte[] png) {
         String name = "bitmap-" + config;
@@ -128,6 +149,7 @@ public class Main extends Activity {
             System.loadLibrary("ndkcalls");
             run(png, jpeg, f.getPath());
             natives();
+            drm();
             // Green, in each format's bytes; the numbers are ANDROID_BITMAP_FORMAT_*.
             byte[] opaque = picture(false, Bitmap.CompressFormat.PNG);
             draw(Bitmap.Config.ARGB_8888, 1, new byte[] {0, -1, 0, -1}, opaque);

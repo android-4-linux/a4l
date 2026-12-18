@@ -8810,6 +8810,36 @@ class ArtVm final : public JniVm {
     }
     if (env->ExceptionCheck() == JNI_TRUE)
       env->ExceptionClear();
+    // android.media.MediaDrm, with no scheme: what a device without a DRM
+    // plugin answers. An app that asks goes on without protected video.
+    if (jclass drm = find_class_optional(env, "android/media/MediaDrm")) {
+      const JNINativeMethod m[] = {
+          {const_cast<char*>("native_init"), const_cast<char*>("()V"),
+           reinterpret_cast<void*>(+[](JNIEnv*, jclass) {})},
+          {const_cast<char*>("native_setup"),
+           const_cast<char*>("(Ljava/lang/Object;[BLjava/lang/String;)V"),
+           reinterpret_cast<void*>(+[](JNIEnv* e, jobject, jobject, jbyteArray,
+                                       jstring) {
+             if (jclass x =
+                     e->FindClass("android/media/UnsupportedSchemeException"))
+               e->ThrowNew(x, "a4l has no DRM scheme");
+           })},
+          {const_cast<char*>("isCryptoSchemeSupportedNative"),
+           const_cast<char*>("([BLjava/lang/String;I)Z"),
+           reinterpret_cast<void*>(
+               +[](JNIEnv*, jclass, jbyteArray, jstring, jint) -> jboolean {
+                 return JNI_FALSE;
+               })},
+          {const_cast<char*>("getSupportedCryptoSchemesNative"),
+           const_cast<char*>("()[B"),
+           reinterpret_cast<void*>(+[](JNIEnv* e, jclass) -> jbyteArray {
+             return e->NewByteArray(0);
+           })}};
+      env->RegisterNatives(drm, m, 4);
+      env->DeleteLocalRef(drm);
+    }
+    if (env->ExceptionCheck() == JNI_TRUE)
+      env->ExceptionClear();
     // android.media.AudioPortEventHandler.native_setup — audio_service
     // (com.ryanheise.audioservice) registers an AudioDeviceCallback during
     // Flutter plugin registration, which inits an AudioPortEventHandler whose
