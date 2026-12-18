@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: android.telephony.TelephonyManager and ServiceState public
+// constants (AOSP android.jar stubs, Apache-2.0); host mapping from the
+// ModemManager D-Bus API reference (org.freedesktop.ModemManager1). No GPL-3.0
+// sources.
+//
+// svc/modem: the host's mobile modem, from ModemManager, as the state an app
+// reads from TelephonyManager: is there a modem and a SIM, which operator, what
+// kind of network, how strong the signal.
+//
+// What identifies the owner (the phone number, the IMEI, the SIM's IMSI and
+// ICCID) is neither read nor logged here. An app needs a permission for those.
+#ifndef ACL_SVC_MODEM_MODEM_BACKEND_H
+#define ACL_SVC_MODEM_MODEM_BACKEND_H
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace acl::modem {
+
+// TelephonyManager.SIM_STATE_*.
+enum class Sim : int {
+  kUnknown = 0,
+  kAbsent = 1,
+  kPinRequired = 2,
+  kPukRequired = 3,
+  kNetworkLocked = 4,
+  kReady = 5,
+  kNotReady = 6,
+  kPermDisabled = 7,
+};
+
+// ServiceState.STATE_*.
+enum class Service : int {
+  kInService = 0,
+  kOutOfService = 1,
+  kEmergencyOnly = 2,
+  kPowerOff = 3,
+};
+
+// TelephonyManager.DATA_*.
+enum class Data : int {
+  kDisconnected = 0,
+  kConnecting = 1,
+  kConnected = 2,
+  kDisconnecting = 4,
+};
+
+// The defaults are a host with no modem.
+struct ModemState {
+  bool present = false;
+  Sim sim = Sim::kAbsent;
+  Service service = Service::kOutOfService;
+  bool roaming = false;
+  int network_type = 0;  // TelephonyManager.NETWORK_TYPE_*
+  int signal_percent = 0;
+  Data data = Data::kDisconnected;
+  std::string network_operator;  // MCC and MNC, "310260"; empty when unknown
+  std::string network_operator_name;
+  std::string sim_operator;  // the SIM's own, which roaming does not change
+  std::string sim_operator_name;
+
+  bool operator==(const ModemState&) const noexcept = default;
+};
+
+// What ModemManager says of one modem, as it says it.
+struct MmModem {
+  std::int32_t state = 0;           // MMModemState
+  std::uint32_t failed_reason = 0;  // MMModemStateFailedReason
+  std::uint32_t lock = 0;           // MMModemLock
+  std::uint32_t access = 0;         // MMModemAccessTechnology, a bitmask
+  std::uint32_t registration = 0;   // MMModem3gppRegistrationState
+  std::uint32_t signal = 0;         // percent
+  bool has_sim = false;
+  std::string operator_code, operator_name;
+  std::string sim_operator_code, sim_operator_name;
+};
+
+// The Android state of it. Nothing of D-Bus: the unit tests call it.
+ModemState to_android(const MmModem& m);
+
+class IModemBackend {
+ public:
+  virtual ~IModemBackend() = default;
+  virtual const char* name() const noexcept = 0;
+  // The last known state; does not wait for ModemManager.
+  virtual ModemState snapshot() const = 0;
+  // Called on the backend's own thread when the state changes. One sink; an
+  // empty one takes it back.
+  virtual void set_sink(std::function<void(const ModemState&)> on_change) = 0;
+};
+
+// ModemManager when the system bus has it, or one that reports no modem.
+// ACL_MODEM_BACKEND=null leaves ModemManager alone. Never null.
+std::unique_ptr<IModemBackend> make_modem_backend();
+
+}  // namespace acl::modem
+
+#endif  // ACL_SVC_MODEM_MODEM_BACKEND_H

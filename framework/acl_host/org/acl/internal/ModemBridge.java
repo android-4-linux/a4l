@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: a4l native seam to svc/modem (ModemManager). No GPL-3.0 sources.
+package org.acl.internal;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+/** The host's modem, as svc/modem last heard of it from ModemManager. */
+final class ModemBridge {
+    private ModemBridge() {}
+
+    /** One snapshot, in Android's own constants. */
+    static final class State {
+        // n_state() in modem_jni.cpp fills both, in this order.
+        private final int[] n = new int[7];
+        private final byte[][] text = new byte[4][];
+
+        boolean present() { return n[0] != 0; }
+        int sim() { return n[1]; }          // TelephonyManager.SIM_STATE_*
+        int service() { return n[2]; }      // ServiceState.STATE_*
+        boolean roaming() { return n[3] != 0; }
+        int networkType() { return n[4]; }  // TelephonyManager.NETWORK_TYPE_*
+        int signalPercent() { return n[5]; }
+        int data() { return n[6]; }         // TelephonyManager.DATA_*
+        String networkOperator() { return string(0); }  // MCC and MNC
+        String networkOperatorName() { return string(1); }
+        String simOperator() { return string(2); }
+        String simOperatorName() { return string(3); }
+
+        private String string(int i) {
+            return text[i] == null ? "" : new String(text[i], StandardCharsets.UTF_8);
+        }
+
+        @Override public boolean equals(Object o) {
+            return o instanceof State && Arrays.equals(n, ((State) o).n)
+                    && Arrays.deepEquals(text, ((State) o).text);
+        }
+        @Override public int hashCode() { return Arrays.hashCode(n); }
+    }
+
+    // Bound by svc/modem (register_modem_natives).
+    private static native void nState(int[] n, byte[][] text);
+
+    /** The last known state; does not wait for ModemManager after the first call. */
+    static State state() {
+        final State s = new State();
+        try {
+            nState(s.n, s.text);
+        } catch (UnsatisfiedLinkError e) {
+            return new State();  // native not registered: no modem
+        }
+        return s;
+    }
+
+    // Called by svc/modem on its own thread.
+    private static void changed() {
+        HostTelephony.changed();
+    }
+}

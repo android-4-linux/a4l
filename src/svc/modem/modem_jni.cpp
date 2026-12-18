@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: a4l native seam binding org.acl.internal.ModemBridge
+// (clean-room) to the svc/modem host backend (ModemManager). No GPL-3.0
+// sources.
+#include "svc/modem/modem_jni.h"
+
+#include <iterator>
+#include <string>
+#include <string_view>
+
+#include "log/log.h"
+#include "svc/jni_thread.h"
+#include "svc/modem/modem_backend.h"
+
+namespace acl::modem {
+namespace {
+
+constexpr std::string_view kTag = "svc.modem";
+
+JavaVM* g_vm = nullptr;
+jclass g_bridge = nullptr;
+jmethodID g_changed = nullptr;
+
+// The state changed: ModemBridge.changed() reads it, on this thread, the
+// backend's own.
+void on_change(const ModemState&) {
+  JNIEnv* env = svc::thread_env(g_vm);
+  if (env == nullptr)
+    return;
+  env->CallStaticVoidMethod(g_bridge, g_changed);
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+}
+
+// Made when first asked for, and kept as long as the process: the backend's
+// thread may be in Java when the process ends.
+IModemBackend& backend() {
+  static IModemBackend* const b = [] {
+    IModemBackend* made = make_modem_backend().release();
+    made->set_sink(&on_change);
+    return made;
+  }();
+  return *b;
+}
+
+// D-Bus strings are UTF-8, which NewStringUTF takes only in part: an operator's
+// name may hold a character outside the BMP. Java decodes the bytes.
+jbyteArray bytes(JNIEnv* env, const std::string& s) {
+  const auto n = static_cast<jsize>(s.size());
+  jbyteArray a = env->NewByteArray(n);
+  if (a != nullptr)
+    env->SetByteArrayRegion(a, 0, n, reinterpret_cast<const jbyte*>(s.data()));
+  return a;
+}
+
+// ModemBridge.nState(int[], byte[][]): one snapshot, in the order that
+// ModemBridge.State names.
+void JNICALL n_state(JNIEnv* env, jclass, jintArray ints, jobjectArray texts) {
+  const ModemState s = backend().snapshot();
+  const jint n[] = {s.present ? 1 : 0,
+                    static_cast<jint>(s.sim),
+                    static_cast<jint>(s.service),
+                    s.roaming ? 1 : 0,
+                    s.network_type,
+                    s.signal_percent,
+                    static_cast<jint>(s.data)};
+  env->SetIntArrayRegion(ints, 0, static_cast<jsize>(std::size(n)), n);
+  const std::string* const t[] = {&s.network_operator, &s.network_operator_name,
+                                  &s.sim_operator, &s.sim_operator_name};
+  for (jsize i = 0; i < static_cast<jsize>(std::size(t)); ++i) {
+    if (env->ExceptionCheck())
+      return;
+    jbyteArray b = bytes(env, *t[i]);
+    if (b == nullptr)
+      return;
+    env->SetObjectArrayElement(texts, i, b);
+    env->DeleteLocalRef(b);
+  }
+}
+
+}  // namespace
+
+void register_modem_natives(JNIEnv* env) {
+  jclass cls = env->FindClass("org/acl/internal/ModemBridge");
+  if (cls == nullptr) {
+    env->ExceptionClear();
+    log::w(kTag, "org.acl.internal.ModemBridge not on the boot classpath");
+    return;
+  }
+  const JNINativeMethod m[] = {
+      {const_cast<char*>("nState"), const_cast<char*>("([I[[B)V"),
+       reinterpret_cast<void*>(&n_state)},
+  };
+  g_changed = env->GetStaticMethodID(cls, "changed", "()V");
+  if (g_changed == nullptr || env->GetJavaVM(&g_vm) != JNI_OK) {
+    env->ExceptionClear();
+    log::w(kTag, "ModemBridge is not the one this a4l was built with");
+  } else {
+    g_bridge = static_cast<jclass>(env->NewGlobalRef(cls));
+    if (env->RegisterNatives(cls, m, 1) != JNI_OK) {
+      env->ExceptionClear();
+      log::w(kTag, "RegisterNatives(ModemBridge) failed");
+    }
+  }
+  env->DeleteLocalRef(cls);
+}
+
+}  // namespace acl::modem

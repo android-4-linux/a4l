@@ -53,6 +53,7 @@
 #include "svc/battery/battery_jni.h"
 #include "svc/bluetooth/bt_jni.h"
 #include "svc/keystore/keystore_jni.h"
+#include "svc/modem/modem_jni.h"
 #include "svc/mpris/mpris_jni.h"
 #include "svc/net/connectivity_jni.h"
 #include "svc/notify/notify_jni.h"
@@ -8971,6 +8972,9 @@ class ArtVm final : public JniVm {
     // Bind org.acl.internal.BatteryBridge (ACTION_BATTERY_CHANGED extras) to
     // the svc/battery host power backend (org.freedesktop.UPower).
     acl::battery::register_battery_natives(env);
+    // Bind org.acl.internal.ModemBridge (TelephonyManager's answers) to the
+    // svc/modem host backend (ModemManager).
+    acl::modem::register_modem_natives(env);
     acl::power::register_power_natives(env);
     acl::keystore::register_keystore_natives(
         env);  // AndroidKeyStore material -> Secret Service

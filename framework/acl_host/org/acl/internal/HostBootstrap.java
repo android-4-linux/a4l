@@ -2322,8 +2322,8 @@ public final class HostBootstrap {
                 // TelephonyManager.registerTelephonyCallback() takes its registry from here and
                 // throws IllegalStateException("telephony service is null.") without one, which
                 // ended Waze's Application.onCreate part way. The manager's ITelephonyRegistry
-                // is the no-op "telephony.registry" seeded below: a callback registers and, with
-                // no telephony on the host, is never called.
+                // is HostTelephony's: a callback registers and is called as the host's modem
+                // changes, or never, with no modem.
                 try {
                     return new android.telephony.TelephonyRegistryManager(this);
                 } catch (Throwable t) {
@@ -2334,8 +2334,9 @@ public final class HostBootstrap {
                 // TelephonyManager(Context): Chromium's AndroidNetworkLibrary /
                 // NetworkChangeNotifierAutoDetect classify the connection via TelephonyManager
                 // (getSignalStrength/getNetworkType); a null service NPEs and chromium's JNI
-                // CheckException aborts the process. The real manager with no telephony binder
-                // returns null/defaults (no host radio), which chromium handles.
+                // CheckException aborts the process. The real manager answers from the host's
+                // modem (HostTelephony); with none it has no telephony binder and returns
+                // null/defaults, which chromium handles.
                 try {
                     return new android.telephony.TelephonyManager(this);
                 } catch (Throwable t) {
@@ -2343,9 +2344,9 @@ public final class HostBootstrap {
                 }
             }
             if ("telephony_subscription_service".equals(name)) {
-                // SubscriptionManager(Context). With no subscription service (the telephony
-                // services resolve to none here) it answers as a device without a SIM: no
-                // active subscriptions. Play services' check-in lists them.
+                // SubscriptionManager(Context). One subscription while the host's modem has a
+                // SIM (HostTelephony). With no modem there is no subscription service, and it
+                // answers as a device without a SIM. Play services' check-in lists them.
                 try {
                     return new android.telephony.SubscriptionManager(this);
                 } catch (Throwable t) {
@@ -4822,6 +4823,14 @@ public final class HostBootstrap {
                     if (!sWifiFeature)
                         sWifiFeature = new android.net.wifi.WifiManager().isWifiEnabled();
                     return sWifiFeature;
+                // A modem, from ModemManager. Not the features for calls and SMS: those are
+                // not made or sent yet.
+                case android.content.pm.PackageManager.FEATURE_TELEPHONY:
+                case android.content.pm.PackageManager.FEATURE_TELEPHONY_GSM:
+                case android.content.pm.PackageManager.FEATURE_TELEPHONY_DATA:
+                case android.content.pm.PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS:
+                case android.content.pm.PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION:
+                    return HostTelephony.present();
                 default:
                     return false;
             }
@@ -10010,7 +10019,8 @@ public final class HostBootstrap {
         // a no-op ITrustManager proxy is enough (isDeviceLocked/isKeyguardLocked → false).
         svc.put("trust", "android.app.trust.ITrustManager");
         // TelephonyRegistryManager (getSystemService("telephony_registry")) registers telephony
-        // callbacks and listeners with ITelephonyRegistry; a no-op one takes them and never calls.
+        // callbacks and listeners with ITelephonyRegistry; HostTelephony calls them as the
+        // host's modem changes. Its "phone" and "isub" are there only while there is a modem.
         svc.put("telephony.registry", "com.android.internal.telephony.ITelephonyRegistry");
         // LocationManager finds its service by name for what it does not do through the
         // manager object: isLocationEnabled() (its cache) and the GNSS callbacks. Unpublished,
@@ -10068,6 +10078,7 @@ public final class HostBootstrap {
                     if ("getService".equals(mn) || "checkService".equals(mn)) {
                         String name = (String) a[0];
                         String ifaceName = svc.get(name);
+                        if (ifaceName == null) ifaceName = HostTelephony.service(name);
                         if (ifaceName == null) {
                             // Not one of a4l's: the other process may have published it.
                             android.os.IBinder got =
@@ -10090,6 +10101,10 @@ public final class HostBootstrap {
                                 : "activity".equals(name) ? makeActivityManagerHandler(iface)
                                 : "window".equals(name) ? makeWindowManagerHandler(iface)
                                 : "location".equals(name) ? AclLocationManager.newService()
+                                : "phone".equals(name) || "isub".equals(name)
+                                        ? HostTelephony.newService(iface)
+                                : "telephony.registry".equals(name)
+                                        ? HostTelephony.newRegistry(iface)
                                 : "uri_grants".equals(name) ? HostFiles.uriGrants(iface)
                                 : "device_identifiers".equals(name)
                                         ? java.lang.reflect.Proxy.newProxyInstance(

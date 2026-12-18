@@ -1,0 +1,234 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: original a4l test harness; the ModemManager D-Bus API reference;
+# python-dbusmock's documented interface (run as a separate program, not copied).
+# No GPL-3.0 sources.
+#
+# svc/modem follows a modem that comes and goes. python-dbusmock stands in for ModemManager on
+# a private bus, and acl-modem-probe prints what an app would see. The steps: no modem, a modem
+# that waits for its PIN, home network, a weaker signal, roaming, no network, unplugged, plugged
+# in again, ModemManager stopped, ModemManager started again.
+#
+# The mock's SIM holds an IMSI and an ICCID. Neither may be printed.
+#
+# Exits 77 (skip) without dbus-daemon or python-dbusmock.
+#
+# Usage: run_modem_test.py <acl-modem-probe>
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from run_notify_test import skip, start_bus, stop
+
+BUS_NAME = "org.freedesktop.ModemManager1"
+ROOT = "/org/freedesktop/ModemManager1"
+MODEM_PATH = ROOT + "/Modem/0"
+SIM_PATH = ROOT + "/SIM/0"
+MODEM = BUS_NAME + ".Modem"
+GPP = MODEM + ".Modem3gpp"
+SIM = BUS_NAME + ".Sim"
+MANAGER = "org.freedesktop.DBus.ObjectManager"
+MOCK = "org.freedesktop.DBus.Mock"
+IMSI, ICCID = "001019999999999", "8901999999999999999"
+
+ABSENT = ("MODEM: present=0 sim=1 service=1 roaming=0 type=0 signal=0 data=0 "
+          "network=/ sim-operator=/")
+
+
+def line(sim, service, roaming, kind, signal, network, data=0):
+    return (f"MODEM: present=1 sim={sim} service={service} roaming={roaming} type={kind} "
+            f"signal={signal} data={data} network={network} sim-operator=00101/Home")
+
+
+class Mock:
+    """ModemManager as python-dbusmock plays it, over the bus at `address`."""
+
+    def __init__(self, dbus, bus, env):
+        self.dbus, self.bus = dbus, bus
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "dbusmock", "--system", BUS_NAME, ROOT, BUS_NAME],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        end = time.monotonic() + 20
+        while not bus.name_has_owner(BUS_NAME):
+            if self.proc.poll() is not None or time.monotonic() > end:
+                raise RuntimeError("python-dbusmock did not start")
+            time.sleep(0.05)
+        # As ModemManager does, the modem is listed and its SIM is not.
+        self.at(ROOT).AddMethod(
+            MANAGER, "GetManagedObjects", "", "a{oa{sa{sv}}}",
+            "ret = {dbus.ObjectPath(k): objects[k].props for k in objects"
+            f" if k.startswith('{ROOT}/Modem/')}}", dbus_interface=MOCK)
+
+    def at(self, path):
+        return self.bus.get_object(BUS_NAME, path, introspect=False)
+
+    def plug_in(self, state, lock, registration=0):
+        d = self.dbus
+        self.at(ROOT).AddObject(SIM_PATH, SIM, d.Dictionary({
+            "Imsi": d.String(IMSI), "SimIdentifier": d.String(ICCID),
+            "OperatorIdentifier": d.String("00101"), "OperatorName": d.String("Home"),
+        }, signature="sv"), d.Array([], signature="(ssss)"), dbus_interface=MOCK)
+        modem = d.Dictionary({
+            "State": d.Int32(state), "StateFailedReason": d.UInt32(0),
+            "UnlockRequired": d.UInt32(lock), "AccessTechnologies": d.UInt32(0),
+            "SignalQuality": d.Struct((d.UInt32(0), d.Boolean(True)), signature="ub"),
+            "Sim": d.ObjectPath(SIM_PATH),
+        }, signature="sv")
+        gpp = d.Dictionary({
+            "Imei": d.String("doesnotmatter"), "RegistrationState": d.UInt32(registration),
+            "OperatorCode": d.String(""), "OperatorName": d.String(""),
+        }, signature="sv")
+        self.at(ROOT).AddObject(MODEM_PATH, MODEM, modem, d.Array([], signature="(ssss)"),
+                                dbus_interface=MOCK)
+        self.at(MODEM_PATH).AddProperties(GPP, gpp, dbus_interface=MOCK)
+        self.at(ROOT).EmitSignal(
+            MANAGER, "InterfacesAdded", "oa{sa{sv}}",
+            d.Array([d.ObjectPath(MODEM_PATH),
+                     d.Dictionary({MODEM: modem, GPP: gpp}, signature="sa{sv}")],
+                    signature="v"), dbus_interface=MOCK)
+
+    def unplug(self):
+        d = self.dbus
+        for path in (MODEM_PATH, SIM_PATH):
+            self.at(ROOT).RemoveObject(path, dbus_interface=MOCK)
+        self.at(ROOT).EmitSignal(
+            MANAGER, "InterfacesRemoved", "oas",
+            d.Array([d.ObjectPath(MODEM_PATH), d.Array([MODEM, GPP], signature="s")],
+                    signature="v"), dbus_interface=MOCK)
+
+    def modem(self, **props):
+        self.change(MODEM, props)
+
+    def network(self, **props):
+        self.change(GPP, props)
+
+    def change(self, iface, props):
+        self.at(MODEM_PATH).UpdateProperties(
+            iface, self.dbus.Dictionary(props, signature="sv"), dbus_interface=MOCK)
+
+    def signal(self, percent):
+        d = self.dbus
+        self.modem(SignalQuality=d.Struct((d.UInt32(percent), d.Boolean(True)),
+                                          signature="ub"))
+
+
+# The steps run_modem_app_test.py takes too.
+def locked(mock):
+    mock.plug_in(state=2, lock=2)
+
+
+def register(mock):
+    d = mock.dbus
+    mock.modem(State=d.Int32(8), UnlockRequired=d.UInt32(1), AccessTechnologies=d.UInt32(1 << 14))
+    mock.network(RegistrationState=d.UInt32(1), OperatorCode=d.String("00101"),
+                 OperatorName=d.String("Home"))
+    mock.signal(70)
+
+
+def roam(mock):
+    d = mock.dbus
+    mock.network(RegistrationState=d.UInt32(5), OperatorCode=d.String("20201"),
+                 OperatorName=d.String("Away"))
+    mock.modem(AccessTechnologies=d.UInt32(1 << 5))
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.stderr.write("usage: run_modem_test.py <acl-modem-probe>\n")
+        return 2
+    try:
+        import dbus
+        import dbusmock  # noqa: F401
+    except ImportError as e:
+        return skip(f"{e.name} (python-dbusmock) not found")
+
+    work = tempfile.mkdtemp(prefix="a4l-modem-")
+    daemon = probe = mock = None
+    try:
+        daemon, address = start_bus(work)
+        if daemon is None:
+            return skip(address)
+        env = dict(os.environ, DBUS_SYSTEM_BUS_ADDRESS=address,
+                   DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent")
+        env.pop("ACL_MODEM_BACKEND", None)
+        bus = dbus.bus.BusConnection(address)
+        u32, i32, text = dbus.UInt32, dbus.Int32, dbus.String
+        mock = Mock(dbus, bus, env)
+
+        log = open(os.path.join(work, "probe.log"), "w+")
+        probe = subprocess.Popen([sys.argv[1], "100"], env=env, stdout=subprocess.PIPE,
+                                 stderr=log, text=True, start_new_session=True)
+        told, everything = queue.Queue(), []
+
+        def read():
+            for ln in probe.stdout:
+                everything.append(ln)
+                told.put(ln.strip())
+        threading.Thread(target=read, daemon=True).start()
+
+        def expect(step, want):
+            """The wanted line comes; ones on the way there may come before it."""
+            seen, end = [], time.monotonic() + 10
+            while time.monotonic() < end:
+                try:
+                    seen.append(told.get(timeout=0.1))
+                except queue.Empty:
+                    continue
+                if seen[-1] == want:
+                    sys.stdout.write(f"ok: {step}\n")
+                    return True
+            sys.stderr.write(f"FAIL: {step}\n  wanted: {want}\n  told:\n    "
+                             + "\n    ".join(seen) + "\n")
+            return False
+
+        def lost():
+            mock.modem(State=i32(7), AccessTechnologies=u32(0))
+            mock.network(RegistrationState=u32(2), OperatorCode=text(""), OperatorName=text(""))
+
+        def restart():
+            nonlocal mock
+            mock = Mock(dbus, bus, env)
+            mock.plug_in(state=7, lock=1)
+
+        at_home = line(5, 0, 0, 13, 70, "00101/Home")
+        steps = [
+            ("ModemManager is used", lambda: None, "MODEM: backend modemmanager"),
+            ("no modem", lambda: None, ABSENT),
+            ("a SIM that wants its PIN", lambda: locked(mock), line(2, 1, 0, 0, 0, "/")),
+            ("on the home network", lambda: register(mock), at_home),
+            ("a weaker signal", lambda: mock.signal(20), line(5, 0, 0, 13, 20, "00101/Home")),
+            ("a data connection", lambda: mock.modem(State=i32(11)),
+             line(5, 0, 0, 13, 20, "00101/Home", data=2)),
+            ("roaming, on 3G", lambda: roam(mock), line(5, 0, 1, 3, 20, "20201/Away", data=2)),
+            ("out of reach", lost, line(5, 1, 0, 0, 0, "/")),
+            ("unplugged", lambda: mock.unplug(), ABSENT),
+            ("plugged in again", lambda: mock.plug_in(state=7, lock=1), line(5, 1, 0, 0, 0, "/")),
+            ("ModemManager stopped", lambda: stop(mock.proc), ABSENT),
+            ("ModemManager started again", restart, line(5, 1, 0, 0, 0, "/")),
+        ]
+        for step, act, want in steps:
+            act()
+            if not expect(step, want):
+                return 1
+        stop(probe)
+        log.seek(0)
+        said = "".join(everything) + log.read()
+        log.close()
+        if IMSI in said or ICCID in said:
+            sys.stderr.write("FAIL: the SIM's identity was printed\n")
+            return 1
+        sys.stdout.write("OK: the modem's state follows ModemManager\n")
+        return 0
+    finally:
+        for proc in (probe, mock.proc if mock else None, daemon):
+            stop(proc)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
