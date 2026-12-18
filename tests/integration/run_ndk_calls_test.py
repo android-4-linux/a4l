@@ -11,6 +11,9 @@
 # a class that names a class the app does not have, and a thread that ends with a signal stack
 # the app set.
 #
+# And what Firefox's engine links: libsync, on fences a render node gives, and AMediaDrm and
+# AMediaCrypto, which have no scheme here, as android.media.MediaDrm has none.
+#
 # Needs: a host ART build (ACL_ART_HOME), a built bionic and the AOSP toolchain
 # (ACL_AOSP_ROOT), and a render node. Exits 77 (skip) where any is missing.
 #
@@ -28,7 +31,7 @@ from run_app_service_test import first, skip, start_weston
 SKIP = 77
 CASES = ["header", "decode", "scale-crop", "orientation", "file", "bad-input", "refresh-rate",
          "bitmap-ARGB_8888", "bitmap-RGB_565", "bitmap-ALPHA_8",
-         "many-arguments", "missing-type", "signal-stack"]
+         "many-arguments", "missing-type", "signal-stack", "sync", "drm", "java-drm"]
 
 
 def main() -> int:
@@ -94,7 +97,8 @@ def main() -> int:
              "-o", os.path.join(libdir, "libndkcalls.so"), crtbegin,
              os.path.join(fixtures, "ndk_calls/ndkcalls.c"), crtend]
             + [os.path.join(sysroot, lib) for lib in
-               ("libc.so", "liblog.so", "libandroid.so", "libjnigraphics.so")]
+               ("libc.so", "liblog.so", "libandroid.so", "libjnigraphics.so", "libsync.so",
+                "libmediandk.so")]
             + ["-fuse-ld=lld"])
 
         # 2. The fixture APK.

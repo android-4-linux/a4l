@@ -1204,3 +1204,70 @@ EXPORT media_status_t AImage_getTimestamp(const AImage* image,
   *timestampNs = image->timestamp_ns;
   return AMEDIA_OK;
 }
+
+// ── AMediaDrm, AMediaCrypto ─────────────────────────────────────────────────
+// There is no DRM scheme here, as on a device with no DRM plugin: none is
+// supported, no object can be made, and a call on one anyway is refused. The
+// functions are here because a library that names them does not load without
+// them: Firefox's libxul.so is the whole browser engine. The arguments of the
+// refused calls are not read, so they are not named.
+EXPORT bool AMediaDrm_isCryptoSchemeSupported(const uint8_t* uuid,
+                                              const char* mime) {
+  (void)uuid;
+  (void)mime;
+  return false;
+}
+EXPORT void* AMediaDrm_createByUUID(const uint8_t* uuid) {
+  (void)uuid;
+  return NULL;
+}
+EXPORT void AMediaDrm_release(void* drm) {
+  (void)drm;
+}
+EXPORT bool AMediaCrypto_isCryptoSchemeSupported(const uint8_t* uuid) {
+  (void)uuid;
+  return false;
+}
+EXPORT bool AMediaCrypto_requiresSecureDecoderComponent(const char* mime) {
+  (void)mime;
+  return false;
+}
+EXPORT void* AMediaCrypto_new(const uint8_t* uuid,
+                              const void* data,
+                              size_t size) {
+  (void)uuid;
+  (void)data;
+  (void)size;
+  return NULL;
+}
+EXPORT void AMediaCrypto_delete(void* crypto) {
+  (void)crypto;
+}
+#define DRM_REFUSED(name)                            \
+  EXPORT media_status_t name(void* drm) {            \
+    return drm == NULL ? AMEDIA_ERROR_INVALID_OBJECT \
+                       : AMEDIA_ERROR_UNSUPPORTED;   \
+  }
+DRM_REFUSED(AMediaDrm_setOnEventListener)
+DRM_REFUSED(AMediaDrm_setOnExpirationUpdateListener)
+DRM_REFUSED(AMediaDrm_setOnKeysChangeListener)
+DRM_REFUSED(AMediaDrm_openSession)
+DRM_REFUSED(AMediaDrm_closeSession)
+DRM_REFUSED(AMediaDrm_getKeyRequest)
+DRM_REFUSED(AMediaDrm_getKeyRequestWithDefaultUrlAndType)
+DRM_REFUSED(AMediaDrm_provideKeyResponse)
+DRM_REFUSED(AMediaDrm_restoreKeys)
+DRM_REFUSED(AMediaDrm_removeKeys)
+DRM_REFUSED(AMediaDrm_queryKeyStatus)
+DRM_REFUSED(AMediaDrm_getProvisionRequest)
+DRM_REFUSED(AMediaDrm_provideProvisionResponse)
+DRM_REFUSED(AMediaDrm_getSecureStops)
+DRM_REFUSED(AMediaDrm_releaseSecureStops)
+DRM_REFUSED(AMediaDrm_getPropertyString)
+DRM_REFUSED(AMediaDrm_getPropertyByteArray)
+DRM_REFUSED(AMediaDrm_setPropertyString)
+DRM_REFUSED(AMediaDrm_setPropertyByteArray)
+DRM_REFUSED(AMediaDrm_encrypt)
+DRM_REFUSED(AMediaDrm_decrypt)
+DRM_REFUSED(AMediaDrm_sign)
+DRM_REFUSED(AMediaDrm_verify)
