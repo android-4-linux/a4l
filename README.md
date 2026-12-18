@@ -10,8 +10,9 @@ Android apps on Linux, without an emulator and without an Android device image.
 a4l runs the app, not the OS. An unmodified APK's DEX executes on real ART in one glibc process,
 next to a4l's native core and the app's own NDK libraries. The app is an `xdg-toplevel` (or an
 ivi-shell surface) on the compositor the product already runs. There is no second compositor, no
-binder, no device image and no VM boundary. The Java framework is a vendored Apache-2.0 AOSP
-subset. a4l is clean-room C++23 and Apache-2.0; it shares no source with the GPL-3.0 project
+binder driver, no device image and no VM boundary. Apps that need each other run in a process
+each and talk over a4l's own Binder, on Unix sockets. The Java framework is a vendored Apache-2.0
+AOSP subset. a4l is clean-room C++23 and Apache-2.0; it shares no source with the GPL-3.0 project
 that came before it.
 
 It is meant for a Linux product that needs an Android app it does not own: an IVI head unit, a
@@ -19,11 +20,13 @@ kiosk, a panel, a workstation. It runs on x86-64 and arm64.
 
 ## What runs
 
-Seen on screen on an x86-64 desktop and on Raspberry Pi 4 and 5 boards, as of 2026-12-01. The
-corpus row is a headless count from the same day.
+Seen on an x86-64 desktop and on Raspberry Pi 4 and 5 boards, as of 2026-12-18; not every app on
+each. The corpus row is a headless count from 2026-12-01.
 
 | App | What works |
 |---|---|
+| Google Maps | The map; on x86-64 and the Pi 5 also Google sign-in. Needs Play services beside it |
+| YouTube | Home, Shorts, sound and seeking, on x86-64. Longer videos stop after about a minute |
 | Sonos | Sign-in and everything tried |
 | Pandora | Everything tried |
 | Spotify | Works, and so does its Android Automotive build |
@@ -34,10 +37,11 @@ corpus row is a headless count from the same day.
 | Zwift | Signs in and runs |
 | Trailforks | Sign-in, the map with a location, activities and stats |
 | SuperTuxKart 1.5 | Tutorial race, steered by touch |
-| Gems of War | Runs to its age check, which needs the Play Store |
+| Gems of War | Plays, on x86-64, with Play services and the Play Store beside it |
 | F-Droid corpus (18 apps) | 17 reach layout |
 
-Sign-in by QR code or by email works. Sign-in through Google or Facebook has not been tested.
+Sign-in by QR code, by email or with a Google account works. Sign-in through Facebook has not been
+tested.
 
 By toolkit:
 
@@ -50,8 +54,18 @@ By toolkit:
 - **Native GL** (`GLSurfaceView`, SDL2, Unity, libGDX) renders with Mesa straight to a4l's
   `wl_surface`.
 
-Not there yet: Google Play services and the Play Store, more than one app at a time with Binder
-between them, and confinement of an app's native code. An app that checks its own integrity
+**Google Play services** are not part of a4l. A copy of your own runs beside an app that needs it.
+Sign-in, device check-in and push messages work; much else does not.
+
+**SMS and phone calls** go through the host's ModemManager, if the user lets the app. They are
+tested with the real ModemManager and a pretend modem, not yet with a real one. The sound of a
+call is not carried, a call that comes in cannot be answered, and short numbers are refused:
+**a4l cannot make emergency calls.**
+
+Not there yet: installing from the Play Store, native code that uses `libbinder_ndk`
+([#570](https://github.com/android-4-linux/a4l/issues/570)), a `Surface` passed between processes
+([#571](https://github.com/android-4-linux/a4l/issues/571)), and confinement of an app's native
+code. An app that checks its own integrity
 will usually refuse to start. [`docs/app-corpus-status.md`](docs/app-corpus-status.md) has the
 F-Droid corpus app by app, and [`SECURITY.md`](SECURITY.md) says what a4l does and does not
 check about an APK.
@@ -93,7 +107,7 @@ older path that keeps ART in its own bionic process.
 
 Figure 1 draws the boundary the rest of the design follows. Everything inside the dashed
 enclosure is one glibc process, on x86-64 and on arm64; everything below it is the stack the
-product already ships, unchanged. No Android compositor, no binder and no second graphics driver
+product already ships, unchanged. No Android compositor, no binder driver and no second graphics driver
 appear in the drawing because none of them is in the process. On arm64 that takes the glibc host
 ART from [`tools/aosp/glibc-arm64`](tools/aosp/glibc-arm64/README.md). With only the stock bionic
 host ART, ART runs in a second process ([`docs/split-process-art.md`](docs/split-process-art.md)),

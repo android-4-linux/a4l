@@ -143,7 +143,7 @@
   <line x1='136' y1='723' x2='872' y2='723' stroke='#d8dcdf' stroke-width='0.5' class='s-grid'/>
   <text x='136' y='734' font-size='9' font-family='ui-monospace, "DejaVu Sans Mono", "Liberation Mono", Menlo, Consolas, monospace' font-weight="700" fill='#6b7075' class='f-muted'>10</text>
   <text x='162' y='734' font-size='9' font-family='ui-monospace, "DejaVu Sans Mono", "Liberation Mono", Menlo, Consolas, monospace' font-weight="600" fill='#16181a' class='f-ink'>SVC · IPC</text>
-  <text x='312' y='734' font-size='9' font-family='ui-monospace, "DejaVu Sans Mono", "Liberation Mono", Menlo, Consolas, monospace' fill='#6b7075' class='f-muted'>in-process service hub, no binder</text>
+  <text x='312' y='734' font-size='9' font-family='ui-monospace, "DejaVu Sans Mono", "Liberation Mono", Menlo, Consolas, monospace' fill='#6b7075' class='f-muted'>in-process service hub, no binder driver</text>
   <line x1='136' y1='739' x2='872' y2='739' stroke='#d8dcdf' stroke-width='0.5' class='s-grid'/>
   <text x='136' y='750' font-size='9' font-family='ui-monospace, "DejaVu Sans Mono", "Liberation Mono", Menlo, Consolas, monospace' font-weight="700" fill='#6b7075' class='f-muted'>11</text>
   <text x='162' y='750' font-size='9' font-family='ui-monospace, "DejaVu Sans Mono", "Liberation Mono", Menlo, Consolas, monospace' font-weight="600" fill='#16181a' class='f-ink'>HOSTS</text>
