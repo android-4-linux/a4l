@@ -36,6 +36,7 @@ class NullBackend : public IModemBackend {
   const char* name() const noexcept override { return "null"; }
   ModemState snapshot() const override { return {}; }
   void set_sink(std::function<void(const ModemState&)>) override {}
+  std::string ringing_number() override { return {}; }
   void set_sms_sink(SmsSink) override {}
   SmsSent send_sms(const OutgoingSms&) override { return SmsSent::kNoModem; }
   void set_report_sink(std::function<void(const SmsReport&)>) override {}
@@ -51,6 +52,14 @@ constexpr const char* kSim = "org.freedesktop.ModemManager1.Sim";
 constexpr const char* kSms = "org.freedesktop.ModemManager1.Sms";
 constexpr const char* kMessaging =
     "org.freedesktop.ModemManager1.Modem.Messaging";
+constexpr const char* kVoice = "org.freedesktop.ModemManager1.Modem.Voice";
+constexpr const char* kCall = "org.freedesktop.ModemManager1.Call";
+// MMCallState.
+constexpr std::int32_t kCallDialing = 1, kCallRingingOut = 2,
+                       kCallRingingIn = 3, kCallActive = 4, kCallHeld = 5,
+                       kCallWaiting = 6;
+// A modem has a few calls at most.
+constexpr std::size_t kMaxCalls = 16;
 // MMSmsState and MMSmsPduType.
 constexpr std::uint32_t kSmsReceiving = 2, kSmsReceived = 3;
 constexpr std::uint32_t kPduDeliver = 1, kPduStatusReport = 3,
@@ -133,6 +142,11 @@ class ModemManagerBackend : public IModemBackend {
             pending_.erase(path);
           }
         });
+    conn_->addMatch(
+        "type='signal',sender='org.freedesktop.ModemManager1',"
+        "interface='org.freedesktop.ModemManager1.Modem.Voice',"
+        "path_namespace='/org/freedesktop/ModemManager1'",
+        [this](sdbus::Message) { refresh(); });
     // ModemManager stopped, or started again.
     conn_->addMatch(
         "type='signal',sender='org.freedesktop.DBus',"
@@ -167,6 +181,23 @@ class ModemManagerBackend : public IModemBackend {
   void set_sink(std::function<void(const ModemState&)> on_change) override {
     std::lock_guard<std::mutex> lk(mu_);
     sink_ = std::move(on_change);
+  }
+
+  // On a connection of its own, as send() below.
+  std::string ringing_number() override {
+    std::string path;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      path = ringing_path_;
+    }
+    if (path.empty())
+      return {};
+    try {
+      const auto conn = sdbus::createSystemBusConnection();
+      return property<std::string>(*conn, path, kCall, "Number").value_or("");
+    } catch (const sdbus::Error&) {
+      return {};
+    }
   }
 
   void set_sms_sink(SmsSink sink) override {
@@ -333,6 +364,14 @@ class ModemManagerBackend : public IModemBackend {
   static std::optional<T> sms_property(sdbus::IConnection& conn,
                                        const std::string& path,
                                        const char* name) {
+    return property<T>(conn, path, kSms, name);
+  }
+
+  template <typename T>
+  static std::optional<T> property(sdbus::IConnection& conn,
+                                   const std::string& path,
+                                   const char* iface,
+                                   const char* name) {
     try {
       sdbus::Variant v;
       sdbus::createProxy(conn, sdbus::ServiceName{kService},
@@ -340,7 +379,7 @@ class ModemManagerBackend : public IModemBackend {
           ->callMethod("Get")
           .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus.Properties"})
           .withTimeout(kTimeout)
-          .withArguments(std::string{kSms}, std::string{name})
+          .withArguments(std::string{iface}, std::string{name})
           .storeResultsTo(v);
       return v.get<T>();
     } catch (const sdbus::Error&) {
@@ -381,10 +420,46 @@ class ModemManagerBackend : public IModemBackend {
         m.operator_name = get<std::string>(net->second, "OperatorName");
       }
       read_sim(get<sdbus::ObjectPath>(modem->second, "Sim"), m);
-      return to_android(m);
+      ModemState s = to_android(m);
+      if (const auto voice = ifaces.find(kVoice); voice != ifaces.end())
+        s.call = read_calls(
+            get<std::vector<sdbus::ObjectPath>>(voice->second, "Calls"));
+      else
+        read_calls({});
+      return s;
     }
     set_modem_path({});
+    read_calls({});
     return {};
+  }
+
+  // A call is an object of its own, as a SIM is. Its state alone is read here.
+  Call read_calls(const std::vector<sdbus::ObjectPath>& paths) {
+    Call all = Call::kIdle;
+    std::string ringing;
+    for (std::size_t i = 0; i < std::min(paths.size(), kMaxCalls); ++i) {
+      switch (property<std::int32_t>(*conn_, paths[i], kCall, "State")
+                  .value_or(0)) {
+        case kCallRingingIn:
+        case kCallWaiting:
+          if (ringing.empty())
+            ringing = paths[i];
+          all = Call::kRinging;
+          break;
+        case kCallDialing:
+        case kCallRingingOut:
+        case kCallActive:
+        case kCallHeld:
+          if (all == Call::kIdle)
+            all = Call::kOffhook;
+          break;
+        default:
+          break;  // not started yet, or over
+      }
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    ringing_path_ = std::move(ringing);
+    return all;
   }
 
   void set_modem_path(const std::string& path) {
@@ -485,9 +560,9 @@ class ModemManagerBackend : public IModemBackend {
       state_ = s;
       sink = sink_;
     }
-    log::i(kTag, "modem={} sim={} service={} type={} signal={}%", s.present,
-           static_cast<int>(s.sim), static_cast<int>(s.service), s.network_type,
-           s.signal_percent);
+    log::i(kTag, "modem={} sim={} service={} type={} signal={}% call={}",
+           s.present, static_cast<int>(s.sim), static_cast<int>(s.service),
+           s.network_type, s.signal_percent, static_cast<int>(s.call));
     if (sink)
       sink(s);
   }
@@ -500,6 +575,7 @@ class ModemManagerBackend : public IModemBackend {
   SmsSink sms_sink_;
   std::set<std::string> pending_;  // the connection's thread only
   std::string modem_path_;
+  std::string ringing_path_;
   // Sent messages whose reports are to come, by their reference. The modem
   // counts references to 255 and starts again.
   struct Awaiting {

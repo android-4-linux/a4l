@@ -2118,8 +2118,9 @@ public final class HostBootstrap {
                 }
             }
             if ("telecom".equals(name)) {
-                // The framework's own class, which finds no telecom service and answers for a
-                // device that has none: no call, no account to place one with.
+                // The framework's own class. It answers for the calls of the host's modem
+                // (HostTelephony), and with no modem for a device that has no telecom service:
+                // no call, no account to place one with.
                 Object made = madeManager(name);
                 return made != null ? made
                         : keepManager(name, new android.telecom.TelecomManager(this));
@@ -2537,6 +2538,8 @@ public final class HostBootstrap {
                     receivers.add(new Object[] { r, f, this, perm, h, exported });
                 }
                 if (f.hasAction(HostSms.RECEIVED)) HostSms.listen();
+                if (f.hasAction(android.telephony.TelephonyManager.ACTION_PHONE_STATE_CHANGED))
+                    HostTelephony.watchCalls();
             }
             android.content.Intent sticky = new android.content.Intent();
             if (f != null && f.hasAction(android.content.Intent.ACTION_BATTERY_CHANGED)) {
@@ -5256,6 +5259,7 @@ public final class HostBootstrap {
         AppAccounts.applicationCreated();
         ManifestReceivers.bootCompletedOnce();
         HostSms.applicationCreated();
+        HostTelephony.applicationCreated();
         return app;  // never null → Activity.getApplication() works even if app init failed
     }
 
@@ -10134,7 +10138,7 @@ public final class HostBootstrap {
                                 : "window".equals(name) ? makeWindowManagerHandler(iface)
                                 : "location".equals(name) ? AclLocationManager.newService()
                                 : "phone".equals(name) || "isub".equals(name)
-                                        || "isms".equals(name)
+                                        || "isms".equals(name) || "telecom".equals(name)
                                         ? HostTelephony.newService(iface)
                                 : "telephony.registry".equals(name)
                                         ? HostTelephony.newRegistry(iface)

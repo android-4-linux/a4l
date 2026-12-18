@@ -5,8 +5,8 @@ package org.acl.internal;
 
 /**
  * Which permissions the app holds. Every permission is granted except the ones that name a
- * device the desktop keeps a decision for, SMS among them ({@code sms-read} and
- * {@code sms-send}, names of a4l's own): those are granted when the desktop's permission
+ * device the desktop keeps a decision for, SMS and who calls among them
+ * ({@code sms-read}, {@code sms-send} and {@code calls-read}, names of a4l's own): those are granted when the desktop's permission
  * store ({@code org.freedesktop.impl.portal.PermissionStore}, table {@code devices}) says
  * {@code yes} for the app's package name, or when {@code ACL_ALLOW_DEVICES} names the device.
  * a4l has no dialog to ask the user with, so anything else is a denial.
@@ -32,6 +32,9 @@ public final class HostPermissions {
             // Costs money and reaches other people. Reading does not bring it.
             case "android.permission.SEND_SMS":
                 return "sms-send";
+            // Who calls the user.
+            case "android.permission.READ_CALL_LOG":
+                return "calls-read";
             default:
                 return null;
         }

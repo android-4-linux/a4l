@@ -22,12 +22,13 @@ namespace {
 void print(const acl::modem::ModemState& s) {
   std::printf(
       "MODEM: present=%d sim=%d service=%d roaming=%d type=%d signal=%d "
-      "data=%d "
+      "data=%d call=%d "
       "network=%s/%s sim-operator=%s/%s\n",
       s.present, static_cast<int>(s.sim), static_cast<int>(s.service),
       s.roaming, s.network_type, s.signal_percent, static_cast<int>(s.data),
-      s.network_operator.c_str(), s.network_operator_name.c_str(),
-      s.sim_operator.c_str(), s.sim_operator_name.c_str());
+      static_cast<int>(s.call), s.network_operator.c_str(),
+      s.network_operator_name.c_str(), s.sim_operator.c_str(),
+      s.sim_operator_name.c_str());
   std::fflush(stdout);
 }
 

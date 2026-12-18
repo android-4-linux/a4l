@@ -85,7 +85,8 @@ void JNICALL n_state(JNIEnv* env, jclass, jintArray ints, jobjectArray texts) {
                     s.roaming ? 1 : 0,
                     s.network_type,
                     s.signal_percent,
-                    static_cast<jint>(s.data)};
+                    static_cast<jint>(s.data),
+                    static_cast<jint>(s.call)};
   env->SetIntArrayRegion(ints, 0, static_cast<jsize>(std::size(n)), n);
   const std::string* const t[] = {&s.network_operator, &s.network_operator_name,
                                   &s.sim_operator, &s.sim_operator_name};
@@ -125,6 +126,11 @@ void deliver_sms(const Sms& sms) {
   if (env->ExceptionCheck())
     env->ExceptionClear();
   env->PopLocalFrame(nullptr);
+}
+
+// ModemBridge.nRingingNumber(): asks ModemManager.
+jbyteArray JNICALL n_ringing_number(JNIEnv* env, jclass) {
+  return bytes(env, backend().ringing_number());
 }
 
 // ModemBridge.nListenSms(): the app has a receiver for SMS.
@@ -167,6 +173,8 @@ void register_modem_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&n_state)},
       {const_cast<char*>("nListenSms"), const_cast<char*>("()V"),
        reinterpret_cast<void*>(&n_listen_sms)},
+      {const_cast<char*>("nRingingNumber"), const_cast<char*>("()[B"),
+       reinterpret_cast<void*>(&n_ringing_number)},
       {const_cast<char*>("nSendSms"), const_cast<char*>("([B[B[BI)I"),
        reinterpret_cast<void*>(&n_send_sms)},
   };
@@ -182,7 +190,7 @@ void register_modem_natives(JNIEnv* env) {
     log::w(kTag, "ModemBridge is not the one this a4l was built with");
   } else {
     g_bridge = static_cast<jclass>(env->NewGlobalRef(cls));
-    if (env->RegisterNatives(cls, m, 3) != JNI_OK) {
+    if (env->RegisterNatives(cls, m, 4) != JNI_OK) {
       env->ExceptionClear();
       log::w(kTag, "RegisterNatives(ModemBridge) failed");
     }

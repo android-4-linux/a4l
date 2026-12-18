@@ -33,18 +33,21 @@ GPP = MODEM + ".Modem3gpp"
 SIM = BUS_NAME + ".Sim"
 SMS = BUS_NAME + ".Sms"
 MESSAGING = MODEM + ".Messaging"
+VOICE = MODEM + ".Voice"
+CALL = BUS_NAME + ".Call"
 SENT_AT = "2026-12-17T21:30:05-08"
 MANAGER = "org.freedesktop.DBus.ObjectManager"
 MOCK = "org.freedesktop.DBus.Mock"
+CALLER = "+15555550100"
 IMSI, ICCID = "001019999999999", "8901999999999999999"
 
-ABSENT = ("MODEM: present=0 sim=1 service=1 roaming=0 type=0 signal=0 data=0 "
+ABSENT = ("MODEM: present=0 sim=1 service=1 roaming=0 type=0 signal=0 data=0 call=0 "
           "network=/ sim-operator=/")
 
 
-def line(sim, service, roaming, kind, signal, network, data=0):
+def line(sim, service, roaming, kind, signal, network, data=0, call=0):
     return (f"MODEM: present=1 sim={sim} service={service} roaming={roaming} type={kind} "
-            f"signal={signal} data={data} network={network} sim-operator=00101/Home")
+            f"signal={signal} data={data} call={call} network={network} sim-operator=00101/Home")
 
 
 class Mock:
@@ -89,6 +92,9 @@ class Mock:
         self.at(ROOT).AddObject(MODEM_PATH, MODEM, modem, d.Array([], signature="(ssss)"),
                                 dbus_interface=MOCK)
         self.at(MODEM_PATH).AddProperties(GPP, gpp, dbus_interface=MOCK)
+        self.calls = []
+        self.at(MODEM_PATH).AddProperties(VOICE, d.Dictionary(
+            {"Calls": d.Array([], signature="o")}, signature="sv"), dbus_interface=MOCK)
         self.at(ROOT).EmitSignal(
             MANAGER, "InterfacesAdded", "oa{sa{sv}}",
             d.Array([d.ObjectPath(MODEM_PATH),
@@ -121,6 +127,35 @@ class Mock:
             MODEM, "SignalQuality",
             d.Struct((d.UInt32(percent), d.Boolean(True)), signature="ub"),
             dbus_interface="org.freedesktop.DBus.Properties")
+
+    def call(self, n, number, state, direction=1):
+        """Call `n` is there, an incoming one (direction 1) or one made here (2)."""
+        d = self.dbus
+        path = d.ObjectPath(f"{ROOT}/Call/{n}")
+        self.at(ROOT).AddObject(path, CALL, d.Dictionary({
+            "State": d.Int32(state), "Direction": d.Int32(direction),
+            "Number": d.String(number)}, signature="sv"),
+            d.Array([], signature="(ssss)"), dbus_interface=MOCK)
+        self.calls.append(path)
+        self.list_calls("CallAdded", path)
+
+    def call_state(self, n, state):
+        d = self.dbus
+        self.at(f"{ROOT}/Call/{n}").UpdateProperties(
+            CALL, d.Dictionary({"State": d.Int32(state)}, signature="sv"), dbus_interface=MOCK)
+
+    def call_gone(self, n):
+        path = self.dbus.ObjectPath(f"{ROOT}/Call/{n}")
+        self.calls.remove(path)
+        self.at(ROOT).RemoveObject(path, dbus_interface=MOCK)
+        self.list_calls("CallDeleted", path)
+
+    def list_calls(self, signal, path):
+        d = self.dbus
+        self.at(MODEM_PATH).Set(VOICE, "Calls", d.Array(self.calls, signature="o"),
+                                dbus_interface="org.freedesktop.DBus.Properties")
+        self.at(MODEM_PATH).EmitSignal(VOICE, signal, "o", d.Array([path], signature="v"),
+                                       dbus_interface=MOCK)
 
     def sms(self, n, number, text, time, state=3, kind=1, received=True):
         """Message `n` is announced: complete (state 3) or in part (2), a received one (kind 1)
@@ -275,6 +310,10 @@ def main():
             mock.plug_in(state=7, lock=1)
 
         at_home = line(5, 0, 0, 13, 70, "00101/Home")
+
+        def on_call(call):
+            return line(5, 0, 0, 13, 20, "00101/Home", data=2, call=call)
+
         steps = [
             ("ModemManager is used", lambda: None, "MODEM: backend modemmanager"),
             ("no modem", lambda: None, ABSENT),
@@ -283,6 +322,14 @@ def main():
             ("a weaker signal", lambda: mock.signal(20), line(5, 0, 0, 13, 20, "00101/Home")),
             ("a data connection", lambda: mock.modem(State=i32(11)),
              line(5, 0, 0, 13, 20, "00101/Home", data=2)),
+            ("a call that rings", lambda: mock.call(1, CALLER, 3), on_call(1)),
+            ("answered", lambda: mock.call_state(1, 4), on_call(2)),
+            ("another waits", lambda: mock.call(2, CALLER, 6), on_call(1)),
+            ("the other gave up", lambda: mock.call_gone(2), on_call(2)),
+            ("hung up", lambda: mock.call_state(1, 7), on_call(0)),
+            ("one that is made", lambda: (mock.call_gone(1), mock.call(3, CALLER, 1, 2)),
+             on_call(2)),
+            ("over", lambda: mock.call_gone(3), on_call(0)),
             ("roaming, on 3G", lambda: roam(mock), line(5, 0, 1, 3, 20, "20201/Away", data=2)),
             ("out of reach", lost, line(5, 1, 0, 0, 0, "/")),
             ("unplugged", lambda: mock.unplug(), ABSENT),
@@ -298,8 +345,8 @@ def main():
         log.seek(0)
         said = "".join(everything) + log.read()
         log.close()
-        if IMSI in said or ICCID in said:
-            sys.stderr.write("FAIL: the SIM's identity was printed\n")
+        if IMSI in said or ICCID in said or CALLER in said:
+            sys.stderr.write("FAIL: the SIM's identity or a caller's number was printed\n")
             return 1
         sys.stdout.write("OK: the modem's state follows ModemManager\n")
         return 0
