@@ -152,8 +152,8 @@ if py3.found()
     )
   endif
 
-  # a4l must not link OpenSSL: it would shadow the BoringSSL host ART loads into the same process
-  # (see src/pkg/crypto_dl.h). The fault needs host ART, which CI lacks, so check the NEEDED list.
+  # a4l must not link OpenSSL, nor libsecret, which can bring it: it would shadow the BoringSSL host
+  # ART loads into the same process (see src/pkg/crypto_dl.h, src/svc/keystore/secret_dl.h). The fault needs host ART, which CI lacks, so check the NEEDED list.
   readelf = find_program('readelf', required : false)
   if readelf.found()
     test(
@@ -1180,6 +1180,15 @@ if py3.found() and have_gl and have_ffmpeg
       depends : [acl_exe],
       timeout : 300,
       is_parallel : false,
+    )
+    # With no Vulkan driver a4l says it cannot draw and stops; it does not run on unseen. Needs
+    # host ART; SKIPs otherwise, which includes CI.
+    test(
+      'no-vulkan-app',
+      py3,
+      args : [files('run_no_vulkan_app_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
     )
     # Nine-patches drawn as Android draws them: one an app builds itself, as WhatsApp builds
     # its chat bubbles (a chunk with its offsets left 0), filtered where it stretches, on a

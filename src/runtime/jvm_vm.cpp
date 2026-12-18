@@ -2390,6 +2390,7 @@ struct RenderThread {
   int out_bufidx =
       0;  // the ping-pong slot it was rendered into (pin submit to it)
   bool out_ok = false;
+  bool out_begun = false;  // the GPU took the last frame, drawn or not
   bool has_job = false, in_progress = false, completed_new = false,
        quit = false;
 
@@ -2455,15 +2456,15 @@ struct RenderThread {
               s->pf_flags.load(std::memory_order_relaxed));
         }
       }
-      if (s->gpu_begin != nullptr && s->gpu_begin(W, H) != 0 &&
-          s->gpu_end != nullptr) {
+      const bool begun = s->gpu_begin != nullptr && s->gpu_begin(W, H) != 0;
+      if (begun && s->gpu_end != nullptr)
         ok = s->gpu_end(buf, &f);
-      }
       {
         std::lock_guard<std::mutex> lk(mu);
         out = f;
         out_bufidx = buf;
         out_ok = ok;
+        out_begun = begun;
         in_progress = false;
         completed_new = true;
       }
@@ -2481,6 +2482,11 @@ struct RenderThread {
     if (f != nullptr)
       *f = out;
     return out_ok;
+  }
+  // After render_sync: whether the GPU could begin the frame at all.
+  bool begun() {
+    std::lock_guard<std::mutex> lk(mu);
+    return out_begun;
   }
   // Is the RenderThread rendering (or about to)? The UI thread must NOT block
   // on it — it skips the tick (keepalive) so the Looper/Choreographer keeps
@@ -4319,6 +4325,17 @@ void run_test_taps(PresentSession* s,
   }
 }
 
+// The GPU refused an app's first frame, so none will come: no window would ever
+// show, and the app would run on unseen. Says why and ends the process, with
+// the code of an app that could not be launched.
+[[noreturn]] void stop_without_gpu() {
+  log::e(kTag,
+         "cannot draw: Vulkan did not start (the acl-gpu line above says "
+         "where). a4l draws apps with Vulkan 1.1; install the Vulkan driver "
+         "for this GPU, if it has one. Stopping.");
+  shutdown::exit_now(3);
+}
+
 void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
   auto* s = reinterpret_cast<PresentSession*>(sp);
   if (s == nullptr || !s->presenter)
@@ -4498,6 +4515,8 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
   // mode does gpu_begin on the RenderThread (below), so the UI thread touches
   // no GrContext.
   if (!s->deferred && s->gpu_begin(s->w, s->h) == 0) {  // clear + re-arm
+    if (s->frames == 0)
+      stop_without_gpu();
     log::w(kTag, "PresentDriver.nTraverse: gpu_begin=0");
     s->presenter
         ->keepalive();  // no submit this frame — keep the vsync loop ticking
@@ -4868,6 +4887,8 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
           present_submit(s, f0, bufidx)) {
         s->rt_bootstrapped = true;
         note_drawn();
+      } else if (!s->rthread->begun()) {
+        stop_without_gpu();
       } else {
         s->presenter->keepalive();
       }

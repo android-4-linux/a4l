@@ -12,7 +12,7 @@
 #include <mutex>
 
 #if ACL_HAVE_SECRET
-#include <libsecret/secret.h>
+#include "svc/keystore/secret_dl.h"
 #endif
 
 namespace acl::keystore {
@@ -110,7 +110,7 @@ class SecretBackend final : public IKeystoreBackend {
     gchar* b64 = g_base64_encode(blob.data(), blob.size());
     const std::string label = "acl keystore: " + pkg + '/' + alias;
     GError* err = nullptr;
-    gboolean ok = secret_password_store_sync(
+    gboolean ok = secret()->secret_password_store_sync(
         acl_schema(), SECRET_COLLECTION_DEFAULT, label.c_str(), b64, nullptr,
         &err, "package", pkg.c_str(), "alias", alias.c_str(), nullptr);
     g_free(b64);
@@ -126,9 +126,9 @@ class SecretBackend final : public IKeystoreBackend {
             std::vector<std::uint8_t>& out) override {
     out.clear();
     GError* err = nullptr;
-    gchar* b64 = secret_password_lookup_sync(acl_schema(), nullptr, &err,
-                                             "package", pkg.c_str(), "alias",
-                                             alias.c_str(), nullptr);
+    gchar* b64 = secret()->secret_password_lookup_sync(
+        acl_schema(), nullptr, &err, "package", pkg.c_str(), "alias",
+        alias.c_str(), nullptr);
     if (err != nullptr) {
       log_err("load", pkg, alias, err);
       return false;
@@ -139,28 +139,28 @@ class SecretBackend final : public IKeystoreBackend {
     guchar* raw = g_base64_decode(b64, &n);
     out.assign(raw, raw + n);
     g_free(raw);
-    secret_password_free(b64);
+    secret()->secret_password_free(b64);
     return true;
   }
 
   bool contains(const std::string& pkg, const std::string& alias) override {
     GError* err = nullptr;
-    gchar* b64 = secret_password_lookup_sync(acl_schema(), nullptr, &err,
-                                             "package", pkg.c_str(), "alias",
-                                             alias.c_str(), nullptr);
+    gchar* b64 = secret()->secret_password_lookup_sync(
+        acl_schema(), nullptr, &err, "package", pkg.c_str(), "alias",
+        alias.c_str(), nullptr);
     if (err != nullptr) {
       log_err("contains", pkg, alias, err);
       return false;
     }
     const bool present = b64 != nullptr;
     if (b64 != nullptr)
-      secret_password_free(b64);
+      secret()->secret_password_free(b64);
     return present;
   }
 
   bool erase(const std::string& pkg, const std::string& alias) override {
     GError* err = nullptr;
-    gboolean removed = secret_password_clear_sync(
+    gboolean removed = secret()->secret_password_clear_sync(
         acl_schema(), nullptr, &err, "package", pkg.c_str(), "alias",
         alias.c_str(), nullptr);
     if (err != nullptr) {
@@ -174,7 +174,7 @@ class SecretBackend final : public IKeystoreBackend {
     std::vector<std::string> out;
     GError* err = nullptr;
     SecretService* svc =
-        secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, &err);
+        secret()->secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, &err);
     if (svc == nullptr) {
       log_err("aliases/service", pkg, "", err);
       return out;
@@ -182,7 +182,7 @@ class SecretBackend final : public IKeystoreBackend {
     GHashTable* attrs = g_hash_table_new(g_str_hash, g_str_equal);
     g_hash_table_insert(attrs, const_cast<char*>("package"),
                         const_cast<char*>(pkg.c_str()));
-    GList* items = secret_service_search_sync(
+    GList* items = secret()->secret_service_search_sync(
         svc, acl_schema(), attrs,
         static_cast<SecretSearchFlags>(SECRET_SEARCH_ALL), nullptr, &err);
     g_hash_table_destroy(attrs);
@@ -193,7 +193,7 @@ class SecretBackend final : public IKeystoreBackend {
     }
     for (GList* l = items; l != nullptr; l = l->next) {
       auto* item = static_cast<SecretItem*>(l->data);
-      GHashTable* a = secret_item_get_attributes(item);
+      GHashTable* a = secret()->secret_item_get_attributes(item);
       if (a != nullptr) {
         if (const char* al =
                 static_cast<const char*>(g_hash_table_lookup(a, "alias")))
@@ -225,9 +225,13 @@ class SecretBackend final : public IKeystoreBackend {
 // to memory. Done once here so
 // make_* never blocks on a dead bus twice.
 bool secret_service_reachable() {
+  if (secret() == nullptr) {
+    log::w(kTag, "libsecret-1.so.0 not found; using in-memory keystore");
+    return false;
+  }
   GError* err = nullptr;
   SecretService* svc =
-      secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, &err);
+      secret()->secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, &err);
   if (svc == nullptr) {
     log::w(kTag, "Secret Service unreachable ({}); using in-memory keystore",
            err != nullptr && err->message != nullptr ? err->message : "?");
@@ -239,7 +243,7 @@ bool secret_service_reachable() {
   // refuses every store: gnome-keyring started outside a desktop login has only
   // its session collection. Keys would be lost one failed store at a time, so
   // say it once and keep them in memory.
-  SecretCollection* def = secret_collection_for_alias_sync(
+  SecretCollection* def = secret()->secret_collection_for_alias_sync(
       svc, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, nullptr, &err);
   if (def == nullptr) {
     g_object_unref(svc);
@@ -264,7 +268,7 @@ bool secret_service_reachable() {
   // client that asked goes away, where the app's window then hides it and the
   // password is typed into the app. A board with nobody at its screen sets
   // ACL_KEYRING_PROMPT=0 and is not asked.
-  bool locked = secret_collection_get_locked(def) != FALSE;
+  bool locked = secret()->secret_collection_get_locked(def) != FALSE;
   const char* prompt = std::getenv("ACL_KEYRING_PROMPT");
   if (locked && prompt != nullptr && std::string(prompt) == "0") {
     log::i(kTag,
@@ -273,7 +277,8 @@ bool secret_service_reachable() {
   } else if (locked) {
     GList* objects = g_list_append(nullptr, def);
     GList* unlocked = nullptr;
-    secret_service_unlock_sync(svc, objects, nullptr, &unlocked, nullptr);
+    secret()->secret_service_unlock_sync(svc, objects, nullptr, &unlocked,
+                                         nullptr);
     locked = unlocked == nullptr;
     g_list_free_full(unlocked, g_object_unref);
     g_list_free(objects);
