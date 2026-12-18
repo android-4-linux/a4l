@@ -23,6 +23,30 @@ public class NetworkRequest {
     public boolean hasCapability(int capability) { return has(capabilities, capability); }
     public NetworkSpecifier getNetworkSpecifier() { return specifier; }
 
+    public int[] getCapabilities() { return bits(capabilities); }
+    public int[] getTransportTypes() { return bits(transports); }
+    /** Whether a network with these capabilities has all this asks for, and one of its transports. */
+    public boolean canBeSatisfiedBy(NetworkCapabilities nc) {
+        if (nc == null || specifier != null) return false;
+        for (int c : getCapabilities()) {
+            if (!nc.hasCapability(c)) return false;
+        }
+        final int[] wanted = getTransportTypes();
+        for (int t : wanted) {
+            if (nc.hasTransport(t)) return true;
+        }
+        return wanted.length == 0;
+    }
+
+    // The bits set, lowest first.
+    private static int[] bits(long mask) {
+        final int[] out = new int[Long.bitCount(mask)];
+        for (int bit = 0, n = 0; bit < 64; bit++) {
+            if ((mask & (1L << bit)) != 0) out[n++] = bit;
+        }
+        return out;
+    }
+
     private static boolean has(long mask, int bit) {
         return bit >= 0 && bit < 64 && (mask & (1L << bit)) != 0;
     }
@@ -47,6 +71,8 @@ public class NetworkRequest {
         // for NetworkRequest.Builder.
         private long capabilities = (1L << 13) | (1L << 14) | (1L << 15);
         private NetworkSpecifier specifier;
+
+        public Builder setIncludeOtherUidNetworks(boolean include) { return this; }
 
         public Builder() {}
         public Builder addTransportType(int transportType) {

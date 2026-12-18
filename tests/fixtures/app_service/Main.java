@@ -1323,6 +1323,55 @@ public class Main extends Activity {
         }
         log(line);
         expect("network capabilities listed=true ordinary=true".equals(line), "network");
+
+        // What else an app reads of a network and of a request: nothing is made up for what
+        // a4l does not know, and a request says what would satisfy it.
+        try {
+            final android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            final android.net.NetworkCapabilities fresh = new android.net.NetworkCapabilities();
+            boolean made = fresh.getCapabilities().length == 3 && fresh.hasCapability(13)
+                    && fresh.hasCapability(14) && fresh.hasCapability(15);
+            final java.lang.reflect.Method packed = android.net.NetworkCapabilities.class
+                    .getDeclaredMethod("fromPacked", int.class);
+            packed.setAccessible(true);
+            final android.net.NetworkCapabilities wifi = new android.net.NetworkCapabilities(
+                    (android.net.NetworkCapabilities) packed.invoke(null, 0x1 | 0x2 | (1 << 3)));
+            made &= wifi.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    && wifi.hasCapability(12);
+            final boolean unknown = wifi.getNetworkSpecifier() == null
+                    && wifi.getOwnerUid() == android.os.Process.INVALID_UID
+                    && wifi.getEnterpriseIds().length == 0 && !wifi.hasEnterpriseId(1);
+            final android.net.NetworkRequest any =
+                    new android.net.NetworkRequest.Builder().addCapability(12).build();
+            final android.net.NetworkRequest onWifi = new android.net.NetworkRequest.Builder()
+                    .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    .addTransportType(android.net.NetworkCapabilities.TRANSPORT_ETHERNET).build();
+            final android.net.NetworkRequest onCell = new android.net.NetworkRequest.Builder()
+                    .addTransportType(android.net.NetworkCapabilities.TRANSPORT_CELLULAR).build();
+            final String asked = java.util.Arrays.toString(any.getCapabilities()) + "/"
+                    + java.util.Arrays.toString(onWifi.getTransportTypes());
+            final String met = any.canBeSatisfiedBy(wifi) + "," + onWifi.canBeSatisfiedBy(wifi)
+                    + "," + onCell.canBeSatisfiedBy(wifi) + "," + any.canBeSatisfiedBy(fresh)
+                    + "," + any.canBeSatisfiedBy(null);
+            boolean handles = false;
+            final android.net.Network active = cm.getActiveNetwork();
+            try {
+                android.net.Network.fromNetworkHandle(0);
+            } catch (IllegalArgumentException e) {
+                handles = active == null || active.equals(
+                        android.net.Network.fromNetworkHandle(active.getNetworkHandle()));
+            }
+            cm.getDefaultProxy();  // what it is depends on this machine; it is there to ask
+            line = "network request made=" + made + " unknown=" + unknown + " asked=" + asked
+                    + " met=" + met + " handles=" + handles;
+        } catch (Throwable t) {
+            line = "network request " + t;
+        }
+        log(line);
+        expect(("network request made=true unknown=true asked=[12, 13, 14, 15]/[1, 3]"
+                + " met=true,true,false,false,false handles=true").equals(line),
+                "network request");
         next();
     }
 

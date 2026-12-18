@@ -150,6 +150,8 @@ CHECKS = [
     "SERVICE: start-up window metrics=true session tokens=2/true router=1/true"
     " prefs applied, at on main",
     "SERVICE: network capabilities listed=true ordinary=true",
+    "SERVICE: network request made=true unknown=true asked=[12, 13, 14, 15]/[1, 3]"
+    " met=true,true,false,false,false handles=true",
     "SERVICE: ordered broadcast sent first 1/one second 7/seven last 8/seven on main"
     " nobody 5/five plain=3",
     "SERVICE: launch modes singleTask made=1 told=1/true singleTop made=1 told=1"
