@@ -113,8 +113,11 @@ class Mock:
 
     def signal(self, percent):
         d = self.dbus
-        self.modem(SignalQuality=d.Struct((d.UInt32(percent), d.Boolean(True)),
-                                          signature="ub"))
+        # By Set: UpdateProperties does not take a struct in dbusmock 0.31, Ubuntu 24.04's.
+        self.at(MODEM_PATH).Set(
+            MODEM, "SignalQuality",
+            d.Struct((d.UInt32(percent), d.Boolean(True)), signature="ub"),
+            dbus_interface="org.freedesktop.DBus.Properties")
 
 
 # The steps run_modem_app_test.py takes too.
