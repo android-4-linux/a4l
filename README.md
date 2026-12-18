@@ -43,6 +43,11 @@ each. The corpus row is a headless count from 2026-12-01.
 Sign-in by QR code, by email or with a Google account works. Sign-in through Facebook has not been
 tested.
 
+<img src="docs/pinephone-pro.png" width="270" alt="A test app of a4l's on a PinePhone Pro: a button that counted 14 taps, and finger strokes drawn over a moving circle">
+
+A test app on a PinePhone Pro, in Plasma Mobile, at 60 frames a second. Its GPU has no Vulkan
+driver, so Skia draws with OpenGL ES.
+
 By toolkit:
 
 - **Compose and Views** draw through Skia (Ganesh Vulkan) into a dma-buf, with no copy. On a GPU
