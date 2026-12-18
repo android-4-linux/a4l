@@ -52,6 +52,9 @@ public class Main extends Activity {
             log("app process=" + Application.getProcessName()
                     + " argv0=" + android.os.Process.myProcessName()
                     + " info=" + getApplicationInfo().processName);
+            log("ids inet=" + android.os.Process.getGidForName("inet")
+                    + " app=" + android.os.Process.getUidForName("u0_a7")
+                    + " none=" + android.os.Process.getGidForName("no such group"));
             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
                     new Runnable() {
                         @Override public void run() {

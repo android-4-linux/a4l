@@ -6,6 +6,8 @@
 // of one, split into fields by a format array. An app reads its own
 // /proc/self/stat this way (start time, CPU time), and so does the framework.
 //
+// getUidForName and getGidForName, from Android's own table of names.
+//
 // getElapsedCpuTime, and sendSignal with its quiet form: what killProcess
 // calls. An app ends itself with killProcess(myPid()).
 #include "runtime/process_proc_jni.h"
@@ -21,6 +23,7 @@
 #include <string>
 
 #include "log/log.h"
+#include "runtime/android_ids.h"
 
 namespace acl::runtime {
 namespace {
@@ -227,6 +230,22 @@ void JNICALL send_signal(JNIEnv* env, jclass, jint pid, jint sig) {
   ::_exit(kStatus);
 }
 
+// getUidForName and getGidForName: Android numbers a user and a group of one
+// name alike.
+jint JNICALL id_for_name(JNIEnv* env, jclass, jstring name) {
+  if (name == nullptr) {
+    if (jclass npe = env->FindClass("java/lang/NullPointerException"))
+      env->ThrowNew(npe, "name");
+    return -1;
+  }
+  const char* s = env->GetStringUTFChars(name, nullptr);
+  if (s == nullptr)
+    return -1;
+  const int id = android_id(s);
+  env->ReleaseStringUTFChars(name, s);
+  return id;
+}
+
 }  // namespace
 
 void register_process_proc_natives(JNIEnv* env) {
@@ -244,6 +263,12 @@ void register_process_proc_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&parse_proc_line)},
       {const_cast<char*>("getElapsedCpuTime"), const_cast<char*>("()J"),
        reinterpret_cast<void*>(&elapsed_cpu_time)},
+      {const_cast<char*>("getUidForName"),
+       const_cast<char*>("(Ljava/lang/String;)I"),
+       reinterpret_cast<void*>(&id_for_name)},
+      {const_cast<char*>("getGidForName"),
+       const_cast<char*>("(Ljava/lang/String;)I"),
+       reinterpret_cast<void*>(&id_for_name)},
       {const_cast<char*>("sendSignal"), const_cast<char*>("(II)V"),
        reinterpret_cast<void*>(&send_signal)},
       {const_cast<char*>("sendSignalQuiet"), const_cast<char*>("(II)V"),
