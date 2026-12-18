@@ -3049,6 +3049,68 @@ public class Main extends Activity {
         }
         log("undeclared service not found=" + undeclared + " declared found=" + declared);
         expect(undeclared && declared, "getServiceInfo");
+        // A receiver likewise, and a Service is not one. Each is in the app's process.
+        boolean noReceiver = false;
+        boolean serviceAsReceiver = false;
+        String receiver = "?";
+        String inProcess = "?";
+        try {
+            pm.getReceiverInfo(new android.content.ComponentName(this,
+                    getPackageName() + ".NoSuchReceiver"), 0);
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            noReceiver = true;
+        }
+        try {
+            pm.getReceiverInfo(new android.content.ComponentName(this, LocalService.class), 0);
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            serviceAsReceiver = true;
+        }
+        try {
+            final android.content.pm.ActivityInfo ri = pm.getReceiverInfo(
+                    new android.content.ComponentName(this, TickReceiver.class), 0);
+            receiver = shortName(ri);
+            inProcess = ri.processName + "/" + pm.getServiceInfo(
+                    new android.content.ComponentName(this, LocalService.class), 0).processName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            receiver = "not found";
+        }
+        log("getReceiverInfo " + receiver + " missing=" + noReceiver + " service="
+                + serviceAsReceiver + " process=" + inProcess);
+        expect(".Main$TickReceiver".equals(receiver) && noReceiver && serviceAsReceiver
+                && (getPackageName() + "/" + getPackageName()).equals(inProcess),
+                "getReceiverInfo");
+        // getPackageInfo lists them when asked to, and only then; a disabled one only with
+        // MATCH_DISABLED_COMPONENTS.
+        try {
+            final android.content.pm.PackageInfo plain = pm.getPackageInfo(getPackageName(), 0);
+            final android.content.pm.PackageInfo with = pm.getPackageInfo(getPackageName(),
+                    android.content.pm.PackageManager.GET_SERVICES
+                            | android.content.pm.PackageManager.GET_RECEIVERS);
+            final android.content.pm.PackageInfo all = pm.getPackageInfo(getPackageName(),
+                    android.content.pm.PackageManager.GET_SERVICES
+                            | android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS);
+            boolean local = false;
+            boolean tick = false;
+            boolean mixed = false;
+            for (android.content.pm.ServiceInfo si : with.services) {
+                local |= LocalService.class.getName().equals(si.name);
+                mixed |= TickReceiver.class.getName().equals(si.name);
+            }
+            for (android.content.pm.ActivityInfo ai : with.receivers) {
+                tick |= TickReceiver.class.getName().equals(ai.name);
+                mixed |= LocalService.class.getName().equals(ai.name);
+            }
+            final String listed = "plain=" + (plain.services == null && plain.receivers == null)
+                    + " service=" + local + " receiver=" + tick + " mixed=" + mixed
+                    + " disabled=" + (all.services.length - with.services.length)
+                    + " receiversUnasked=" + (all.receivers == null);
+            log("getPackageInfo components " + listed);
+            expect(("plain=true service=true receiver=true mixed=false disabled=1"
+                    + " receiversUnasked=true").equals(listed), "getPackageInfo components");
+        } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException e) {
+            log("getPackageInfo components: " + e);
+            expect(false, "getPackageInfo components");
+        }
         // A web link has a handler, the host's; one aimed at a package that is not here does
         // not, and neither does a scheme nothing handles.
         final Intent link = new Intent(Intent.ACTION_VIEW,
