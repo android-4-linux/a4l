@@ -128,6 +128,53 @@ class Mock:
             d.Struct((d.UInt32(percent), d.Boolean(True)), signature="ub"),
             dbus_interface="org.freedesktop.DBus.Properties")
 
+    def makes_calls(self):
+        """The modem makes calls. One to a number that ends in 99 cannot be started, and one to
+        a number that ends in 88 is not ended until the third time."""
+        start = f'''
+if str(self.props["{CALL}"]["Number"]).endswith("99"):
+    raise dbus.exceptions.DBusException(
+        "not to " + self.props["{CALL}"]["Number"],
+        name="org.freedesktop.ModemManager1.Error.Core.Failed")
+self.UpdateProperties("{CALL}", {{"State": dbus.Int32(1)}})
+'''
+        hang_up = f'''
+self.tries = getattr(self, "tries", 0) + 1
+if str(self.props["{CALL}"]["Number"]).endswith("88") and self.tries < 3:
+    raise dbus.exceptions.DBusException(
+        "not yet", name="org.freedesktop.ModemManager1.Error.Core.Failed")
+self.UpdateProperties("{CALL}", {{"State": dbus.Int32(7)}})
+'''
+        create = f'''
+self.made = getattr(self, "made", 0) + 1
+ret = dbus.ObjectPath("{ROOT}/Call/" + str(100 + self.made))
+self.AddObject(ret, "{CALL}", {{
+    "State": dbus.Int32(0), "Direction": dbus.Int32(2), "Number": args[0]["number"]}},
+    [("Start", "", "", {start!r}), ("Hangup", "", "", {hang_up!r})])
+self.Set("{VOICE}", "Calls", dbus.Array(
+    list(self.props["{VOICE}"]["Calls"]) + [ret], signature="o"))
+'''
+        delete = f'''
+call = objects[args[0]]
+if call.props["{CALL}"]["State"] != 7 and str(call.props["{CALL}"]["Number"]).endswith("88"):
+    raise dbus.exceptions.DBusException(
+        "not yet", name="org.freedesktop.ModemManager1.Error.Core.Failed")
+self.RemoveObject(args[0])
+self.Set("{VOICE}", "Calls", dbus.Array(
+    [p for p in self.props["{VOICE}"]["Calls"] if p != args[0]], signature="o"))
+'''
+        modem = self.at(MODEM_PATH)
+        modem.AddMethod(VOICE, "CreateCall", "a{sv}", "o", create, dbus_interface=MOCK)
+        modem.AddMethod(VOICE, "DeleteCall", "o", "", delete, dbus_interface=MOCK)
+
+    def made(self):
+        """The numbers that were called, and the calls there are."""
+        modem = self.at(MODEM_PATH)
+        calls = modem.GetCalls(dbus_interface=MOCK)
+        there = modem.Get(VOICE, "Calls", dbus_interface="org.freedesktop.DBus.Properties")
+        return ([str(c[2][0]["number"]) for c in calls if c[1] == "CreateCall"],
+                [int(p.rsplit("/", 1)[1]) for p in there])
+
     def call(self, n, number, state, direction=1):
         """Call `n` is there, an incoming one (direction 1) or one made here (2)."""
         d = self.dbus

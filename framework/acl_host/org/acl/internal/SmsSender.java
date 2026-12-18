@@ -127,7 +127,7 @@ final class SmsSender {
 
     // Up to six digits in any country, and what Android's table lists for this one: some have
     // longer ones.
-    private static boolean isShort(String number) {
+    static boolean isShort(String number) {
         final String digits = number.startsWith("+") ? number.substring(1) : number;
         if (digits.length() <= SHORT_DIGITS) return true;
         if (digits.length() != number.length()) return false;

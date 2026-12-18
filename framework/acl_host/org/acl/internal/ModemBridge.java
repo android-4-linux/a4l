@@ -68,6 +68,28 @@ final class ModemBridge {
         }
     }
 
+    private static native boolean nStartCall(byte[] number, byte[] label);
+    private static native boolean nEndCall();
+
+    /** Starts the process that makes the call and keeps it; false where it was not. */
+    static boolean startCall(String number, String label) {
+        try {
+            return nStartCall(number.getBytes(StandardCharsets.UTF_8),
+                    label.getBytes(StandardCharsets.UTF_8));
+        } catch (UnsatisfiedLinkError e) {
+            return false;  // native not registered
+        }
+    }
+
+    /** Ends the call this process made; false where there is none. */
+    static boolean endCall() {
+        try {
+            return nEndCall();
+        } catch (UnsatisfiedLinkError e) {
+            return false;
+        }
+    }
+
     private static native void nListenSms();
 
     /** Have received SMS given to HostSms from now on. Waits for ModemManager. */
