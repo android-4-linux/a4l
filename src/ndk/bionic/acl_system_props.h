@@ -43,6 +43,9 @@ static const struct acl_system_prop kAclSystemProps[] = {
     {"ro.product.cpu.abilist", ACL_PROP_ABILIST},
     {"ro.product.cpu.abilist64", ACL_PROP_ABILIST64},
     {"ro.product.cpu.abilist32", ACL_PROP_ABILIST32},
+    // No camera service: camera2's CameraManager has no cameras, and does not
+    // look for one. A host camera is there through android.hardware.Camera.
+    {"config.disable_cameraservice", "true"},
     {"ro.build.version.sdk", "33"},
     {"ro.build.version.release", "13"},
     {"ro.build.version.codename", "REL"},

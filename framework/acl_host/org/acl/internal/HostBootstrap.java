@@ -2113,6 +2113,21 @@ public final class HostBootstrap {
                     return null;
                 }
             }
+            if ("telecom".equals(name)) {
+                // The framework's own class, which finds no telecom service and answers for a
+                // device that has none: no call, no account to place one with.
+                Object made = madeManager(name);
+                return made != null ? made
+                        : keepManager(name, new android.telecom.TelecomManager(this));
+            }
+            if ("locale".equals(name)) {
+                Object made = madeManager(name);
+                return made != null ? made : keepManager(name, localeManager());
+            }
+            if ("camera".equals(name)) {
+                Object made = madeManager(name);
+                return made != null ? made : keepManager(name, cameraManager());
+            }
             if ("role".equals(name)) {
                 // No app has a role. Not null: the framework's own SMS code asks it.
                 Object made = madeManager(name);
@@ -2391,6 +2406,9 @@ public final class HostBootstrap {
             if (serviceClass == android.app.usage.UsageStatsManager.class) return "usagestats";
             if (serviceClass == android.accounts.AccountManager.class) return "account";
             if (serviceClass == android.app.role.RoleManager.class) return "role";
+            if (serviceClass == android.telecom.TelecomManager.class) return "telecom";
+            if (serviceClass == android.app.LocaleManager.class) return "locale";
+            if (serviceClass == android.hardware.camera2.CameraManager.class) return "camera";
             if (serviceClass == android.content.pm.ShortcutManager.class) return "shortcut";
             if (serviceClass == android.appwidget.AppWidgetManager.class) return "appwidget";
             if (serviceClass == android.media.MediaRouter.class) return "media_router";
@@ -2783,6 +2801,39 @@ public final class HostBootstrap {
         // Managers built once and handed out again, as Android hands out one per Context
         // (appwidget, shortcut, usagestats).
         private final java.util.Map<String, Object> madeManagers = new java.util.HashMap<>();
+        // The host's languages, and none of the app's own: a4l has nowhere to set those, so
+        // what an app sets is not kept, and it reads back an empty list.
+        private android.app.LocaleManager localeManager() {
+            final android.app.ILocaleManager none = (android.app.ILocaleManager)
+                    java.lang.reflect.Proxy.newProxyInstance(
+                            android.app.ILocaleManager.class.getClassLoader(),
+                            new Class<?>[] {android.app.ILocaleManager.class},
+                            (proxy, m, args) -> "getSystemLocales".equals(m.getName())
+                                    ? android.os.LocaleList.getDefault()
+                                    : m.getReturnType() == android.os.LocaleList.class
+                                            ? android.os.LocaleList.getEmptyLocaleList()
+                                            : defaultValue(m.getReturnType()));
+            return new android.app.LocaleManager(this, none);
+        }
+
+        // No camera2 cameras: config.disable_cameraservice (acl_system_props.h) has the
+        // framework's own class answer so. A host camera is there through the older
+        // android.hardware.Camera (svc/camera). Its constructor asks for the fold state, and takes an
+        // IllegalStateException for a device that has none; a null it does not.
+        private android.hardware.camera2.CameraManager cameraManager() {
+            return new android.hardware.camera2.CameraManager(
+                    new android.content.ContextWrapper(this) {
+                @Override public String getSystemServiceName(Class<?> c) {
+                    return c == android.hardware.devicestate.DeviceStateManager.class
+                            ? "device_state" : super.getSystemServiceName(c);
+                }
+                @Override public Object getSystemService(String n) {
+                    if ("device_state".equals(n)) throw new IllegalStateException("no fold state");
+                    return super.getSystemService(n);
+                }
+            });
+        }
+
         private Object madeManager(String name) {
             synchronized (madeManagers) { return madeManagers.get(name); }
         }
