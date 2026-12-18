@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l dev tool. No GPL-3.0 sources.
+//
+// Prints the host's modem as an app would see it. With a number of seconds it
+// stays that long and prints each change.
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+
+#include "svc/modem/modem_backend.h"
+
+namespace {
+
+void print(const acl::modem::ModemState& s) {
+  std::printf(
+      "MODEM: present=%d sim=%d service=%d roaming=%d type=%d signal=%d "
+      "data=%d "
+      "network=%s/%s sim-operator=%s/%s\n",
+      s.present, static_cast<int>(s.sim), static_cast<int>(s.service),
+      s.roaming, s.network_type, s.signal_percent, static_cast<int>(s.data),
+      s.network_operator.c_str(), s.network_operator_name.c_str(),
+      s.sim_operator.c_str(), s.sim_operator_name.c_str());
+  std::fflush(stdout);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  const int seconds = argc > 1 ? std::atoi(argv[1]) : 0;
+  auto backend = acl::modem::make_modem_backend();
+  std::printf("MODEM: backend %s\n", backend->name());
+  print(backend->snapshot());
+  backend->set_sink(print);
+  std::this_thread::sleep_for(std::chrono::seconds(seconds));
+  backend->set_sink({});
+  return 0;
+}

@@ -213,6 +213,18 @@ if have_sdbus
   )
 endif
 
+# svc/modem follows a modem that comes, goes, roams and wants its PIN, as python-dbusmock plays
+# ModemManager on a private bus. SKIPs without dbus-daemon or python-dbusmock.
+if py3.found() and have_sdbus
+  test(
+    'modem',
+    py3,
+    args : [files('run_modem_test.py'), modem_probe],
+    depends : [modem_probe],
+    timeout : 180,
+  )
+endif
+
 # Zero-copy hardware video-decode path ([[flutter-texture-bridge]] M5): FFmpeg VAAPI decode ->
 # DRM_PRIME dma-buf -> ahb_import (no copy) -> multi-plane NV12 EGLImage -> YUV->RGB sample. Generates
 # a solid-color clip and asserts the probe recovers the color. SKIPs without ffmpeg/VAAPI/GL.
@@ -752,6 +764,16 @@ if py3.found() and have_gl and have_ffmpeg
         py3,
         args : [files('run_notify_test.py'), acl_exe, framework_android_jar, notify_stub],
         depends : [acl_exe, notify_stub],
+        timeout : 300,
+      )
+      # What an app reads from TelephonyManager and is told by its callbacks follows the
+      # host's modem, which python-dbusmock plays on a private system bus. Needs host ART;
+      # SKIPs otherwise, which includes CI.
+      test(
+        'modem-app',
+        py3,
+        args : [files('run_modem_app_test.py'), acl_exe, framework_android_jar],
+        depends : [acl_exe],
         timeout : 300,
       )
       # An app's network callbacks, its requests and CONNECTIVITY_ACTION follow the host's
