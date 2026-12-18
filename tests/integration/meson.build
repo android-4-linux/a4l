@@ -793,6 +793,14 @@ if py3.found() and have_gl and have_ffmpeg
         depends : [acl_exe],
         timeout : 300,
       )
+      # An app follows the calls of such a modem, and is told who calls only if it may know.
+      test(
+        'calls-app',
+        py3,
+        args : [files('run_calls_app_test.py'), acl_exe, framework_android_jar],
+        depends : [acl_exe],
+        timeout : 300,
+      )
       # The SMS such a modem receives reach an app that may read them, as they were sent, and
       # no other. Needs host ART; SKIPs otherwise, which includes CI.
       test(

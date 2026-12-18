@@ -12,7 +12,7 @@ final class ModemBridge {
     /** One snapshot, in Android's own constants. */
     static final class State {
         // n_state() in modem_jni.cpp fills both, in this order.
-        private final int[] n = new int[7];
+        private final int[] n = new int[8];
         private final byte[][] text = new byte[4][];
 
         boolean present() { return n[0] != 0; }
@@ -22,6 +22,7 @@ final class ModemBridge {
         int networkType() { return n[4]; }  // TelephonyManager.NETWORK_TYPE_*
         int signalPercent() { return n[5]; }
         int data() { return n[6]; }         // TelephonyManager.DATA_*
+        int call() { return n[7]; }         // TelephonyManager.CALL_STATE_*
         String networkOperator() { return string(0); }  // MCC and MNC
         String networkOperatorName() { return string(1); }
         String simOperator() { return string(2); }
@@ -50,6 +51,21 @@ final class ModemBridge {
             return new State();  // native not registered: no modem
         }
         return s;
+    }
+
+    private static native byte[] nRingingNumber();
+
+    /**
+     * The number of the call that rings, or "". Asks ModemManager and waits; only for an app
+     * that may have it.
+     */
+    static String ringingNumber() {
+        try {
+            final byte[] n = nRingingNumber();
+            return n == null ? "" : new String(n, StandardCharsets.UTF_8);
+        } catch (UnsatisfiedLinkError e) {
+            return "";  // native not registered: no modem
+        }
     }
 
     private static native void nListenSms();

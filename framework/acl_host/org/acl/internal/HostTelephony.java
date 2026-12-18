@@ -36,9 +36,10 @@ import java.util.concurrent.Executors;
  * subscription while there is a SIM in it. With no modem the services are not published, and
  * TelephonyManager gives its own defaults.
  *
- * <p>SMS are in HostSms and SmsSender. Calls are not here yet. What identifies the owner
- * (phone number, IMEI, the SIM's IMSI and ICCID) is answered with nothing: svc/modem does
- * not read it.
+ * <p>SMS are in HostSms and SmsSender. An app is told the state of the modem's calls, and
+ * who calls if the user lets it know ({@code calls-read}); it cannot make or take one yet.
+ * What identifies the owner (phone number, IMEI, the SIM's IMSI and ICCID) is answered with
+ * nothing: svc/modem does not read it.
  */
 final class HostTelephony {
     private HostTelephony() {}
@@ -50,7 +51,8 @@ final class HostTelephony {
     static String service(String name) {
         final String iface = "phone".equals(name) ? "com.android.internal.telephony.ITelephony"
                 : "isub".equals(name) ? "com.android.internal.telephony.ISub" 
-                : "isms".equals(name) ? "com.android.internal.telephony.ISms" : null;
+                : "isms".equals(name) ? "com.android.internal.telephony.ISms"
+                : "telecom".equals(name) ? "com.android.internal.telecom.ITelecomService" : null;
         return iface != null && current().present() ? iface : null;
     }
 
@@ -195,6 +197,8 @@ final class HostTelephony {
     static Object newService(Class<?> iface) {
         if ("com.android.internal.telephony.ISms".equals(iface.getName()))
             return proxy(iface, (m, a) -> sms(m, a));
+        if ("com.android.internal.telecom.ITelecomService".equals(iface.getName()))
+            return proxy(iface, (m, a) -> telecom(m, a));
         return "com.android.internal.telephony.ISub".equals(iface.getName())
                 ? proxy(iface, (m, a) -> sub(m, a)) : proxy(iface, (m, a) -> phone(m, a));
     }
@@ -229,6 +233,83 @@ final class HostTelephony {
                 default: return "a4l telephony";
             }
         };
+    }
+
+    // ITelecomService: the state of the modem's calls. There is no account to place a call
+    // with; what a method does not name here gets the default: no, none or nothing done.
+    private static Object telecom(String method, Object[] a) {
+        switch (method) {
+            case "getCallState":
+            case "getCallStateUsingPackage":
+                return current().call();
+            case "isInCall":
+            case "isInManagedCall":
+                return current().call() != TelephonyManager.CALL_STATE_IDLE;
+            case "isRinging":
+                return current().call() == TelephonyManager.CALL_STATE_RINGING;
+            case "getCallCapablePhoneAccounts":
+            case "getSelfManagedPhoneAccounts":
+            case "getOwnSelfManagedPhoneAccounts":
+            case "getPhoneAccountsSupportingScheme":
+            case "getPhoneAccountsForPackage":
+            case "getAllPhoneAccounts":
+            case "getAllPhoneAccountHandles":
+                return android.content.pm.ParceledListSlice.emptyList();
+            default:
+                return DEFAULT;
+        }
+    }
+
+    private static boolean sWatching;
+
+    /** The app has a receiver for PHONE_STATE: have the modem's changes reported. */
+    static synchronized void watchCalls() {
+        if (sWatching) return;
+        sWatching = true;
+        // Asking once is enough, and may wait for ModemManager.
+        final Thread t = new Thread(HostTelephony::present, "acl-calls");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** The application was made: watch if its manifest has a receiver for PHONE_STATE here. */
+    static void applicationCreated() {
+        final android.content.Context c = HostBootstrap.sAppContext;
+        if (c != null && !ManifestReceivers.receiversFor(new android.content.Intent(
+                TelephonyManager.ACTION_PHONE_STATE_CHANGED).setPackage(c.getPackageName()))
+                .isEmpty()) {
+            watchCalls();
+        }
+    }
+
+    // The number of the call that rings, for an app that the user lets know who calls.
+    private static String caller(ModemBridge.State s) {
+        final android.content.Context c = HostBootstrap.sAppContext;
+        return s.call() == TelephonyManager.CALL_STATE_RINGING && c != null
+                && HostPermissions.check(android.Manifest.permission.READ_CALL_LOG,
+                        c.getPackageName()) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                ? ModemBridge.ringingNumber() : "";
+    }
+
+    private static int sCallTold = TelephonyManager.CALL_STATE_IDLE;  // the teller's only
+
+    // PHONE_STATE, to this process: each of the app's processes hears of a call by itself.
+    private static void broadcastCall(ModemBridge.State s) {
+        final android.content.Context c = HostBootstrap.sAppContext;
+        if (c == null || s.call() == sCallTold) return;
+        sCallTold = s.call();
+        final android.content.Intent i = new android.content.Intent(
+                TelephonyManager.ACTION_PHONE_STATE_CHANGED).setPackage(c.getPackageName());
+        i.putExtra(TelephonyManager.EXTRA_STATE,
+                s.call() == TelephonyManager.CALL_STATE_RINGING
+                        ? TelephonyManager.EXTRA_STATE_RINGING
+                        : s.call() == TelephonyManager.CALL_STATE_OFFHOOK
+                                ? TelephonyManager.EXTRA_STATE_OFFHOOK
+                                : TelephonyManager.EXTRA_STATE_IDLE);
+        final String number = caller(s);
+        if (!number.isEmpty()) i.putExtra(TelephonyManager.EXTRA_INCOMING_NUMBER, number);
+        HostBootstrap.deliverBroadcast(i);
+        ManifestReceivers.deliver(i);
     }
 
     // ISms. What a method does not name here gets the default: no, none or nothing done.
@@ -284,6 +365,9 @@ final class HostTelephony {
     private static Object phone(String method, Object[] a) {
         final ModemBridge.State s = current();
         switch (method) {
+            case "getCallState":
+            case "getCallStateForSubscription":
+                return s.call();
             case "getActivePhoneType":
             case "getActivePhoneTypeForSlot":
                 return phoneType(s);
@@ -447,6 +531,7 @@ final class HostTelephony {
             synchronized (sListeners) { all = new ArrayList<>(sListeners.values()); }
             for (Listener l : all) tell(l);
             final ModemBridge.State s = current();
+            broadcastCall(s);
             final boolean same = sSubTold != null && active(sSubTold) == active(s)
                     && sSubTold.sim() == s.sim()
                     && sSubTold.simOperator().equals(s.simOperator())
@@ -516,14 +601,13 @@ final class HostTelephony {
                         if (first || active(was) != active(s))
                             l.callback.onActiveDataSubIdChanged(active(s) ? SUB_ID : NONE);
                         break;
-                    // No calls are made or taken yet, so the line is idle.
                     case TelephonyCallback.EVENT_CALL_STATE_CHANGED:
-                        if (first) l.callback.onCallStateChanged(TelephonyManager.CALL_STATE_IDLE);
+                        if (first || was.call() != s.call())
+                            l.callback.onCallStateChanged(s.call());
                         break;
                     case TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED:
-                        if (first)
-                            l.callback.onLegacyCallStateChanged(
-                                    TelephonyManager.CALL_STATE_IDLE, "");
+                        if (first || was.call() != s.call())
+                            l.callback.onLegacyCallStateChanged(s.call(), caller(s));
                         break;
                     default:
                         break;

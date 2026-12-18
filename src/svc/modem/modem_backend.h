@@ -51,6 +51,10 @@ enum class Data : int {
   kDisconnecting = 4,
 };
 
+// TelephonyManager.CALL_STATE_*, of all calls together: one that rings comes
+// before one that is made or goes on, as Android has it.
+enum class Call : int { kIdle = 0, kRinging = 1, kOffhook = 2 };
+
 // The defaults are a host with no modem.
 struct ModemState {
   bool present = false;
@@ -60,6 +64,7 @@ struct ModemState {
   int network_type = 0;  // TelephonyManager.NETWORK_TYPE_*
   int signal_percent = 0;
   Data data = Data::kDisconnected;
+  Call call = Call::kIdle;
   std::string network_operator;  // MCC and MNC, "310260"; empty when unknown
   std::string network_operator_name;
   std::string sim_operator;  // the SIM's own, which roaming does not change
@@ -128,6 +133,10 @@ class IModemBackend {
   // Called on the backend's own thread when the state changes. One sink; an
   // empty one takes it back.
   virtual void set_sink(std::function<void(const ModemState&)> on_change) = 0;
+  // The number of the call that rings, "" where there is none or it is
+  // withheld. Read when asked for and not kept, as it is private: the caller
+  // has made sure that the app may have it.
+  virtual std::string ringing_number() = 0;
   // Messages that arrive from now on, on the backend's own thread. Those the
   // modem already holds are not given, and none is deleted from it.
   virtual void set_sms_sink(SmsSink sink) = 0;
