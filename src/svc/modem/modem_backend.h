@@ -8,6 +8,9 @@
 // reads from TelephonyManager: is there a modem and a SIM, which operator, what
 // kind of network, how strong the signal.
 //
+// A received SMS is passed on only to an app that may read it. Its number and
+// text are the user's: never logged.
+//
 // What identifies the owner (the phone number, the IMEI, the SIM's IMSI and
 // ICCID) is neither read nor logged here. An app needs a permission for those.
 #ifndef ACL_SVC_MODEM_MODEM_BACKEND_H
@@ -81,6 +84,19 @@ struct MmModem {
 // The Android state of it. Nothing of D-Bus: the unit tests call it.
 ModemState to_android(const MmModem& m);
 
+// A received SMS, as ModemManager put it together from its parts.
+struct Sms {
+  std::string number;  // the sender's: a phone number or a name
+  std::string text;
+  std::string time;  // when the network took it, ISO 8601
+};
+
+struct SmsSink {
+  // Asked before a message is read. False leaves it unread.
+  std::function<bool()> wanted;
+  std::function<void(const Sms&)> deliver;
+};
+
 class IModemBackend {
  public:
   virtual ~IModemBackend() = default;
@@ -90,6 +106,9 @@ class IModemBackend {
   // Called on the backend's own thread when the state changes. One sink; an
   // empty one takes it back.
   virtual void set_sink(std::function<void(const ModemState&)> on_change) = 0;
+  // Messages that arrive from now on, on the backend's own thread. Those the
+  // modem already holds are not given, and none is deleted from it.
+  virtual void set_sms_sink(SmsSink sink) = 0;
 };
 
 // ModemManager when the system bus has it, or one that reports no modem.

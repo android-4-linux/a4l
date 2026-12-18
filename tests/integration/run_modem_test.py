@@ -31,6 +31,8 @@ SIM_PATH = ROOT + "/SIM/0"
 MODEM = BUS_NAME + ".Modem"
 GPP = MODEM + ".Modem3gpp"
 SIM = BUS_NAME + ".Sim"
+SMS = BUS_NAME + ".Sms"
+MESSAGING = MODEM + ".Messaging"
 MANAGER = "org.freedesktop.DBus.ObjectManager"
 MOCK = "org.freedesktop.DBus.Mock"
 IMSI, ICCID = "001019999999999", "8901999999999999999"
@@ -118,6 +120,27 @@ class Mock:
             MODEM, "SignalQuality",
             d.Struct((d.UInt32(percent), d.Boolean(True)), signature="ub"),
             dbus_interface="org.freedesktop.DBus.Properties")
+
+    def sms(self, n, number, text, time, state=3, kind=1, received=True):
+        """Message `n` is announced: complete (state 3) or in part (2), a received one (kind 1)
+        or a report (3), from the network or made on this host."""
+        d = self.dbus
+        path = f"{ROOT}/SMS/{n}"
+        self.at(ROOT).AddObject(path, SMS, d.Dictionary({
+            "State": d.UInt32(state), "PduType": d.UInt32(kind), "Number": d.String(number),
+            "Text": d.String(text), "Timestamp": d.String(time),
+        }, signature="sv"), d.Array([], signature="(ssss)"), dbus_interface=MOCK)
+        self.at(MODEM_PATH).EmitSignal(
+            MESSAGING, "Added", "ob",
+            d.Array([d.ObjectPath(path), d.Boolean(received)], signature="v"),
+            dbus_interface=MOCK)
+
+    def sms_whole(self, n, text):
+        """The rest of message `n` has come."""
+        d = self.dbus
+        self.at(f"{ROOT}/SMS/{n}").UpdateProperties(
+            SMS, d.Dictionary({"Text": d.String(text), "State": d.UInt32(3)}, signature="sv"),
+            dbus_interface=MOCK)
 
 
 # The steps run_modem_app_test.py takes too.

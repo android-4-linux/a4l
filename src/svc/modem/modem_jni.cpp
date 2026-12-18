@@ -20,6 +20,8 @@ constexpr std::string_view kTag = "svc.modem";
 JavaVM* g_vm = nullptr;
 jclass g_bridge = nullptr;
 jmethodID g_changed = nullptr;
+jmethodID g_sms_wanted = nullptr;
+jmethodID g_sms = nullptr;
 
 // The state changed: ModemBridge.changed() reads it, on this thread, the
 // backend's own.
@@ -78,6 +80,38 @@ void JNICALL n_state(JNIEnv* env, jclass, jintArray ints, jobjectArray texts) {
   }
 }
 
+// May the app read SMS? Asked for each message, as the user can change it.
+bool sms_wanted() {
+  JNIEnv* env = svc::thread_env(g_vm);
+  if (env == nullptr)
+    return false;
+  const jboolean yes = env->CallStaticBooleanMethod(g_bridge, g_sms_wanted);
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return false;
+  }
+  return yes == JNI_TRUE;
+}
+
+void deliver_sms(const Sms& sms) {
+  JNIEnv* env = svc::thread_env(g_vm);
+  if (env == nullptr || env->PushLocalFrame(4) != JNI_OK)
+    return;
+  jbyteArray number = bytes(env, sms.number);
+  jbyteArray text = number != nullptr ? bytes(env, sms.text) : nullptr;
+  jbyteArray time = text != nullptr ? bytes(env, sms.time) : nullptr;
+  if (time != nullptr)
+    env->CallStaticVoidMethod(g_bridge, g_sms, number, text, time);
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+  env->PopLocalFrame(nullptr);
+}
+
+// ModemBridge.nListenSms(): the app has a receiver for SMS.
+void JNICALL n_listen_sms(JNIEnv*, jclass) {
+  backend().set_sms_sink({&sms_wanted, &deliver_sms});
+}
+
 }  // namespace
 
 void register_modem_natives(JNIEnv* env) {
@@ -90,14 +124,20 @@ void register_modem_natives(JNIEnv* env) {
   const JNINativeMethod m[] = {
       {const_cast<char*>("nState"), const_cast<char*>("([I[[B)V"),
        reinterpret_cast<void*>(&n_state)},
+      {const_cast<char*>("nListenSms"), const_cast<char*>("()V"),
+       reinterpret_cast<void*>(&n_listen_sms)},
   };
   g_changed = env->GetStaticMethodID(cls, "changed", "()V");
-  if (g_changed == nullptr || env->GetJavaVM(&g_vm) != JNI_OK) {
+  if (g_changed != nullptr)
+    g_sms_wanted = env->GetStaticMethodID(cls, "smsWanted", "()Z");
+  if (g_sms_wanted != nullptr)
+    g_sms = env->GetStaticMethodID(cls, "sms", "([B[B[B)V");
+  if (g_sms == nullptr || env->GetJavaVM(&g_vm) != JNI_OK) {
     env->ExceptionClear();
     log::w(kTag, "ModemBridge is not the one this a4l was built with");
   } else {
     g_bridge = static_cast<jclass>(env->NewGlobalRef(cls));
-    if (env->RegisterNatives(cls, m, 1) != JNI_OK) {
+    if (env->RegisterNatives(cls, m, 2) != JNI_OK) {
       env->ExceptionClear();
       log::w(kTag, "RegisterNatives(ModemBridge) failed");
     }

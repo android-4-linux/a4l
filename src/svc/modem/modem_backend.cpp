@@ -14,6 +14,8 @@
 #include <cstdlib>
 #include <map>
 #include <mutex>
+#include <set>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -32,6 +34,7 @@ class NullBackend : public IModemBackend {
   const char* name() const noexcept override { return "null"; }
   ModemState snapshot() const override { return {}; }
   void set_sink(std::function<void(const ModemState&)>) override {}
+  void set_sms_sink(SmsSink) override {}
 };
 
 #if ACL_HAVE_SDBUS
@@ -41,6 +44,12 @@ constexpr const char* kRoot = "/org/freedesktop/ModemManager1";
 constexpr const char* kModem = "org.freedesktop.ModemManager1.Modem";
 constexpr const char* k3gpp = "org.freedesktop.ModemManager1.Modem.Modem3gpp";
 constexpr const char* kSim = "org.freedesktop.ModemManager1.Sim";
+constexpr const char* kSms = "org.freedesktop.ModemManager1.Sms";
+// MMSmsState and MMSmsPduType.
+constexpr std::uint32_t kSmsReceiving = 2, kSmsReceived = 3;
+constexpr std::uint32_t kPduDeliver = 1, kPduCdmaDeliver = 32;
+// Messages whose other parts have not come. More than this are not waited for.
+constexpr std::size_t kMaxPending = 64;
 // ModemManager answers from what it holds, so a longer wait means it is stuck.
 constexpr std::chrono::seconds kTimeout{2};
 
@@ -83,7 +92,30 @@ class ModemManagerBackend : public IModemBackend {
         "interface='org.freedesktop.DBus.Properties',"
         "member='PropertiesChanged',"
         "path_namespace='/org/freedesktop/ModemManager1'",
-        [this](sdbus::Message) { refresh(); });
+        [this](sdbus::Message msg) {
+          const std::string path = msg.getPath();
+          if (path.find("/SMS/") == std::string::npos)
+            refresh();
+          else if (pending_.contains(path))
+            on_sms(path);
+        });
+    conn_->addMatch(
+        "type='signal',sender='org.freedesktop.ModemManager1',"
+        "interface='org.freedesktop.ModemManager1.Modem.Messaging',"
+        "path_namespace='/org/freedesktop/ModemManager1'",
+        [this](sdbus::Message msg) {
+          const std::string_view member = msg.getMemberName();
+          sdbus::ObjectPath path;
+          if (member == "Added") {
+            bool received = false;  // false: one that this host made to send
+            msg >> path >> received;
+            if (received)
+              on_sms(path);
+          } else if (member == "Deleted") {
+            msg >> path;
+            pending_.erase(path);
+          }
+        });
     // ModemManager stopped, or started again.
     conn_->addMatch(
         "type='signal',sender='org.freedesktop.DBus',"
@@ -92,6 +124,7 @@ class ModemManagerBackend : public IModemBackend {
         [this](sdbus::Message msg) {
           std::string name, before, after;
           msg >> name >> before >> after;
+          pending_.clear();
           if (after.empty())
             publish({});
           else
@@ -117,6 +150,11 @@ class ModemManagerBackend : public IModemBackend {
   void set_sink(std::function<void(const ModemState&)> on_change) override {
     std::lock_guard<std::mutex> lk(mu_);
     sink_ = std::move(on_change);
+  }
+
+  void set_sms_sink(SmsSink sink) override {
+    std::lock_guard<std::mutex> lk(mu_);
+    sms_sink_ = std::move(sink);
   }
 
  private:
@@ -182,6 +220,56 @@ class ModemManagerBackend : public IModemBackend {
     m.sim_operator_name = read("OperatorName");
   }
 
+  // A message came, or another part of one that is waited for. It is announced
+  // with its first part, so it may not be complete.
+  void on_sms(const std::string& path) {
+    SmsSink sink;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      sink = sms_sink_;
+    }
+    if (!sink.deliver)
+      return;
+    if (!sink.wanted()) {
+      pending_.erase(path);
+      log::i(kTag, "an SMS came; the app may not read it");
+      return;
+    }
+    Props props;
+    try {
+      sdbus::createProxy(*conn_, sdbus::ServiceName{kService},
+                         sdbus::ObjectPath{path})
+          ->callMethod("GetAll")
+          .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus.Properties"})
+          .withTimeout(kTimeout)
+          .withArguments(std::string{kSms})
+          .storeResultsTo(props);
+    } catch (const sdbus::Error& e) {
+      pending_.erase(path);
+      log::w(kTag, "an SMS could not be read ({})", e.getName());
+      return;
+    }
+    const auto state = get<std::uint32_t>(props, "State");
+    if (state == kSmsReceiving) {
+      if (pending_.size() < kMaxPending)
+        pending_.insert(path);
+      return;
+    }
+    pending_.erase(path);
+    const auto type = get<std::uint32_t>(props, "PduType");
+    if (state != kSmsReceived ||
+        (type != kPduDeliver && type != kPduCdmaDeliver))
+      return;  // a report on one that was sent, or one that is stored
+    Sms sms{get<std::string>(props, "Number"), get<std::string>(props, "Text"),
+            get<std::string>(props, "Timestamp")};
+    if (sms.text.empty()) {
+      log::i(kTag, "an SMS came with data and no text; not passed on");
+      return;
+    }
+    log::i(kTag, "an SMS came");
+    sink.deliver(sms);
+  }
+
   void publish(const ModemState& s) {
     std::function<void(const ModemState&)> sink;
     {
@@ -203,6 +291,8 @@ class ModemManagerBackend : public IModemBackend {
   mutable std::mutex mu_;
   ModemState state_;
   std::function<void(const ModemState&)> sink_;
+  SmsSink sms_sink_;
+  std::set<std::string> pending_;  // the connection's thread only
 };
 
 #endif  // ACL_HAVE_SDBUS

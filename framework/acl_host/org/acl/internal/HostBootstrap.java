@@ -2525,6 +2525,7 @@ public final class HostBootstrap {
                 synchronized (receivers) {
                     receivers.add(new Object[] { r, f, this, perm, h, exported });
                 }
+                if (f.hasAction(HostSms.RECEIVED)) HostSms.listen();
             }
             android.content.Intent sticky = new android.content.Intent();
             if (f != null && f.hasAction(android.content.Intent.ACTION_BATTERY_CHANGED)) {
@@ -5228,6 +5229,7 @@ public final class HostBootstrap {
         AppServices.applicationCreated();
         AppAccounts.applicationCreated();
         ManifestReceivers.bootCompletedOnce();
+        HostSms.applicationCreated();
         return app;  // never null → Activity.getApplication() works even if app init failed
     }
 

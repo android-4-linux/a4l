@@ -52,8 +52,27 @@ final class ModemBridge {
         return s;
     }
 
-    // Called by svc/modem on its own thread.
+    private static native void nListenSms();
+
+    /** Have received SMS given to HostSms from now on. Waits for ModemManager. */
+    static void listenSms() {
+        try {
+            nListenSms();
+        } catch (UnsatisfiedLinkError e) {
+            // native not registered: no modem
+        }
+    }
+
+    // These are called by svc/modem on its own thread.
     private static void changed() {
         HostTelephony.changed();
+    }
+
+    private static boolean smsWanted() { return HostSms.allowed(); }
+
+    private static void sms(byte[] number, byte[] text, byte[] time) {
+        HostSms.received(new String(number, StandardCharsets.UTF_8),
+                new String(text, StandardCharsets.UTF_8),
+                new String(time, StandardCharsets.UTF_8));
     }
 }
