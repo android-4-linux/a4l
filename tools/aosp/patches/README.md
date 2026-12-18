@@ -218,10 +218,13 @@ Instagram and Facebook met it on their first screens. A boot image of a4l's has 
 without the patch and none with it.
 
 The patch adds the instruction, as the functions beside it have it. arm64 and the JIT are not
-affected. ART's `main` branch had the same code on 2026-12-17.
-Reported upstream as
-[issue 598258276](https://issuetracker.google.com/issues/598258276); the patch can go once ART has
-the fix and a4l builds against that ART.
+affected.
+
+ART has the fix from `android17-release` on. The release branches from `android13-release` to
+`android16-qpr2-release` do not, so the patch is needed for as long as a4l builds against one of
+those. (The public `main` branch stopped in March 2025 and does not have it either; it was
+reported upstream as [issue 598258276](https://issuetracker.google.com/issues/598258276) from
+that reading, before the Android 17 branches were checked.)
 
 ```sh
 git -C $ACL_AOSP_ROOT/art apply .../art-x86_64-class-root.patch
