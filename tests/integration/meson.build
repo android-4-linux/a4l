@@ -223,6 +223,14 @@ if py3.found() and have_sdbus
     depends : [modem_probe],
     timeout : 180,
   )
+  # The same for the SMS a modem receives: each is passed on once, when it is complete.
+  test(
+    'sms',
+    py3,
+    args : [files('run_sms_test.py'), modem_probe],
+    depends : [modem_probe],
+    timeout : 120,
+  )
 endif
 
 # Zero-copy hardware video-decode path ([[flutter-texture-bridge]] M5): FFmpeg VAAPI decode ->
@@ -775,6 +783,15 @@ if py3.found() and have_gl and have_ffmpeg
         args : [files('run_modem_app_test.py'), acl_exe, framework_android_jar],
         depends : [acl_exe],
         timeout : 300,
+      )
+      # The SMS such a modem receives reach an app that may read them, as they were sent, and
+      # no other. Needs host ART; SKIPs otherwise, which includes CI.
+      test(
+        'sms-app',
+        py3,
+        args : [files('run_sms_app_test.py'), acl_exe, framework_android_jar],
+        depends : [acl_exe],
+        timeout : 400,
       )
       # An app's network callbacks, its requests and CONNECTIVITY_ACTION follow the host's
       # network as it comes, changes and goes. Runs a private system bus with the stand-in

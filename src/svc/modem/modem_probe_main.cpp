@@ -2,10 +2,12 @@
 // Provenance: original a4l dev tool. No GPL-3.0 sources.
 //
 // Prints the host's modem as an app would see it. With a number of seconds it
-// stays that long and prints each change.
+// stays that long and prints each change. With "sms" after that it also tells
+// of each SMS that comes, by its lengths: what it says is the user's.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 #include <thread>
 
 #include "svc/modem/modem_backend.h"
@@ -32,7 +34,17 @@ int main(int argc, char** argv) {
   std::printf("MODEM: backend %s\n", backend->name());
   print(backend->snapshot());
   backend->set_sink(print);
+  if (argc > 2 && std::string_view(argv[2]) == "sms") {
+    backend->set_sms_sink(
+        {[] { return true; },
+         [](const acl::modem::Sms& m) {
+           std::printf("SMS: number %zu bytes, text %zu bytes, time %s\n",
+                       m.number.size(), m.text.size(), m.time.c_str());
+           std::fflush(stdout);
+         }});
+  }
   std::this_thread::sleep_for(std::chrono::seconds(seconds));
   backend->set_sink({});
+  backend->set_sms_sink({});
   return 0;
 }

@@ -36,13 +36,13 @@ import java.util.concurrent.Executors;
  * subscription while there is a SIM in it. With no modem the services are not published, and
  * TelephonyManager gives its own defaults.
  *
- * <p>Calls and SMS are not here yet. What identifies the owner (phone number, IMEI, the SIM's
+ * <p>Calls are not here yet, and SMS are received (HostSms) but not sent. What identifies the owner (phone number, IMEI, the SIM's
  * IMSI and ICCID) is answered with nothing: svc/modem does not read it.
  */
 final class HostTelephony {
     private HostTelephony() {}
 
-    private static final int SUB_ID = 1;  // Android counts subscriptions from 1
+    static final int SUB_ID = 1;  // Android counts subscriptions from 1
     private static final int NONE = SubscriptionManager.INVALID_SUBSCRIPTION_ID;
 
     /** The interface behind a ServiceManager name, or null: not a phone service, or no modem. */
