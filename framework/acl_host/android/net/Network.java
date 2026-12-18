@@ -16,6 +16,13 @@ public final class Network {
     // A stable non-zero handle identifying the default network (chromium's NetworkChangeNotifier
     // keys its network map on this; 0 means "no network" so we use 1). netId 1, encoded per the
     // platform's (netId << 32 | 0xfacade) scheme so it round-trips through any handle math.
+    public static Network fromNetworkHandle(long handle) {
+        if (handle != DEFAULT.getNetworkHandle()) {
+            throw new IllegalArgumentException("not a handle of a network here");
+        }
+        return DEFAULT;
+    }
+
     public long getNetworkHandle() { return (1L << 32) | 0xfacadeL; }
 
     // Host-resolver passthrough: a4l has one network, so name resolution / connections just use the

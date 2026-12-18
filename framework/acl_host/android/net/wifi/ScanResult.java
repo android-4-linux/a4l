@@ -25,6 +25,16 @@ public class ScanResult {
     /** Channel width, one of the CHANNEL_WIDTH values. */
     public int channelWidth;
 
+    /** Center of the channel, and of its second part, in MHz; 0 where not known. */
+    public int centerFreq0;
+    public int centerFreq1;
+    /** Passpoint names; empty for a network that is none, as here. */
+    public CharSequence operatorFriendlyName = "";
+    public CharSequence venueName = "";
+
+    public boolean is80211mcResponder() { return false; }
+    public boolean isPasspointNetwork() { return false; }
+
     public static final int CHANNEL_WIDTH_20MHZ = 0;
     public static final int WIFI_STANDARD_UNKNOWN = 0;
     public static final int WIFI_STANDARD_LEGACY = 1;

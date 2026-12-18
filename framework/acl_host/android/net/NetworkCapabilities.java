@@ -31,6 +31,22 @@ public final class NetworkCapabilities {
         this.capabilities = capabilities;
     }
 
+    /** What Android gives a new one: NOT_RESTRICTED, TRUSTED and NOT_VPN. */
+    public NetworkCapabilities() {
+        this(0, (1 << NET_CAPABILITY_NOT_RESTRICTED) | (1 << NET_CAPABILITY_TRUSTED)
+                | (1 << NET_CAPABILITY_NOT_VPN));
+    }
+    public NetworkCapabilities(NetworkCapabilities nc) {
+        this(nc != null ? nc.transports : 0, nc != null ? nc.capabilities : 0);
+    }
+
+    // The network in use was not asked for with a specifier, and no one app made it. Facebook's
+    // login screen reads the first.
+    public NetworkSpecifier getNetworkSpecifier() { return null; }
+    public int getOwnerUid() { return android.os.Process.INVALID_UID; }
+    public int[] getEnterpriseIds() { return new int[0]; }
+    public boolean hasEnterpriseId(int enterpriseId) { return false; }
+
     public boolean hasTransport(int transportType) {
         return (transports & (1 << transportType)) != 0;
     }

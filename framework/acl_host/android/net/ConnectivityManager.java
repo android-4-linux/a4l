@@ -236,6 +236,11 @@ public class ConnectivityManager {
     public interface OnNetworkActiveListener { void onNetworkActive(); }
     public void addDefaultNetworkActiveListener(OnNetworkActiveListener l) {}
     public void removeDefaultNetworkActiveListener(OnNetworkActiveListener l) {}
+    public ProxyInfo getDefaultProxy() {
+        final LinkProperties lp = getLinkProperties(getActiveNetwork());
+        return lp == null ? null : lp.getHttpProxy();
+    }
+
     public boolean isDefaultNetworkActive() { return getActiveNetwork() != null; }
 
     // a4l does not share the host's connection, so there is never tethering to stop.
