@@ -120,6 +120,10 @@ CHECKS = [
     " permission=android.permission.BIND_JOB_SERVICE disabled=0/1 other=0/null"
     " receiver=.Main$TickReceiver/0",
     "SERVICE: undeclared service not found=true declared found=true",
+    "SERVICE: getReceiverInfo .Main$TickReceiver missing=true service=true"
+    " process=com.acl.svc/com.acl.svc",
+    "SERVICE: getPackageInfo components plain=true service=true receiver=true mixed=false"
+    " disabled=1 receiversUnasked=true",
     "SERVICE: web link resolves=true",
     "SERVICE: own activities .Main$Asked exported=false app=true query=1"
     " scheme=.Main$Linked/true undeclared=0 other=0",

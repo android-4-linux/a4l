@@ -4005,6 +4005,37 @@ public final class HostBootstrap {
                 android.content.Intent intent, android.content.pm.PackageManager.ResolveInfoFlags flags) {
             return queryIntentActivities(intent, 0);
         }
+        // GET_SERVICES and GET_RECEIVERS: the ones the manifest declares and that are enabled
+        // (all with MATCH_DISABLED_COMPONENTS), or null for none. Firefox counts the services
+        // its tabs can run in from this list.
+        private android.content.pm.PackageInfo withComponents(
+                android.content.pm.PackageInfo info, int flags) {
+            final boolean services =
+                    (flags & android.content.pm.PackageManager.GET_SERVICES) != 0;
+            final boolean receivers =
+                    (flags & android.content.pm.PackageManager.GET_RECEIVERS) != 0;
+            if (!services && !receivers) return info;
+            final boolean all =
+                    (flags & android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS) != 0;
+            final java.util.ArrayList<android.content.pm.ServiceInfo> s =
+                    new java.util.ArrayList<>();
+            final java.util.ArrayList<android.content.pm.ActivityInfo> r =
+                    new java.util.ArrayList<>();
+            synchronized (sDeclared) {
+                for (java.util.Map.Entry<String, Declared> e : sDeclared.entrySet()) {
+                    final Declared d = e.getValue();
+                    if (!all && !d.enabled()) continue;
+                    final android.content.pm.ResolveInfo ri =
+                            resolveInfoFor(e.getKey(), d, flags);
+                    if (d.service) s.add(ri.serviceInfo); else r.add(ri.activityInfo);
+                }
+            }
+            if (services && !s.isEmpty())
+                info.services = s.toArray(new android.content.pm.ServiceInfo[0]);
+            if (receivers && !r.isEmpty())
+                info.receivers = r.toArray(new android.content.pm.ActivityInfo[0]);
+            return info;
+        }
         // An app can always query its OWN package (it is installed); other packages resolve as
         // not-installed. Returning null/throwing for the own package broke callers that read their
         // own version/appInfo on a worker (forkyz) — including the API 33 PackageInfoFlags overload,
@@ -4012,7 +4043,8 @@ public final class HostBootstrap {
         // subclass"), an uncaught crash rather than the NameNotFoundException apps guard against.
         @Override public android.content.pm.PackageInfo getPackageInfo(String p, int flags)
                 throws android.content.pm.PackageManager.NameNotFoundException {
-            if (p != null && p.equals(pkg)) return signed(ownPackageInfo(), flags);
+            if (p != null && p.equals(pkg))
+                return withComponents(signed(ownPackageInfo(), flags), flags);
             if (WEB_LINK_PACKAGE.equals(p)) return webLinkPackageInfo(flags);
             // The vendored WebView package (chromium queries it during provider init).
             if (sWebViewPackageInfo != null && "com.android.webview".equals(p)) return sWebViewPackageInfo;
@@ -4524,12 +4556,26 @@ public final class HostBootstrap {
                 throw new android.content.pm.PackageManager.NameNotFoundException(
                         component.flattenToShortString());
             }
+            if (si.name != null) si.processName = processOf(si.name, pkg);
             if (d != null && d.service) {
                 si.permission = d.permission;
                 si.enabled = d.enabled();
                 si.exported = d.exported;
             }
             return si;
+        }
+        // Facebook asks for each receiver it declares, to see which to turn on. Not found where
+        // the app declares none of that name.
+        @Override public android.content.pm.ActivityInfo getReceiverInfo(
+                android.content.ComponentName component, int flags)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            final Declared d = component != null && pkg.equals(component.getPackageName())
+                    ? sDeclared.get(component.getClassName()) : null;
+            if (d == null || d.service) {
+                throw new android.content.pm.PackageManager.NameNotFoundException(
+                        component != null ? component.flattenToShortString() : "null");
+            }
+            return resolveInfoFor(component.getClassName(), d, flags).activityInfo;
         }
         // The app's own services and receivers answer intent queries, as an installed package's do:
         // by class for an explicit Intent, by intent-filter action otherwise. Libraries gate on
@@ -4563,6 +4609,7 @@ public final class HostBootstrap {
                     ? new android.content.pm.ServiceInfo() : new android.content.pm.ActivityInfo();
             ci.packageName = pkg;
             ci.name = name;
+            ci.processName = processOf(name, pkg);
             ci.enabled = d.enabled();
             ci.exported = d.exported;
             ci.applicationInfo = getApplicationInfo(pkg, 0);
