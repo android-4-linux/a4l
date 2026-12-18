@@ -1,5 +1,5 @@
 diff --git a/Android.bp b/Android.bp
-index 9c01432326..04cabe25dc 100644
+index 9c01432326..fed317c306 100644
 --- a/Android.bp
 +++ b/Android.bp
 @@ -103,6 +103,18 @@ cc_defaults {
@@ -21,11 +21,39 @@ index 9c01432326..04cabe25dc 100644
      },
  }
  
-@@ -1756,11 +1768,270 @@ cc_library_static {
+@@ -1756,11 +1768,298 @@ cc_library_static {
        host_linux: {
          srcs: [
            "src/codec/SkRawCodec.cpp",
 +          "src/gpu/BaseDevice.cpp",
++          "src/gpu/gl/GrGLAssembleGLESInterfaceAutogen.cpp",
++          "src/gpu/gl/GrGLAssembleGLInterfaceAutogen.cpp",
++          "src/gpu/gl/GrGLAssembleHelpers.cpp",
++          "src/gpu/gl/GrGLAssembleInterface.cpp",
++          "src/gpu/gl/GrGLAssembleWebGLInterfaceAutogen.cpp",
++          "src/gpu/gl/GrGLAttachment.cpp",
++          "src/gpu/gl/GrGLBuffer.cpp",
++          "src/gpu/gl/GrGLCaps.cpp",
++          "src/gpu/gl/GrGLContext.cpp",
++          "src/gpu/gl/GrGLExtensions.cpp",
++          "src/gpu/gl/GrGLGLSL.cpp",
++          "src/gpu/gl/GrGLGpu.cpp",
++          "src/gpu/gl/GrGLGpuProgramCache.cpp",
++          "src/gpu/gl/GrGLInterfaceAutogen.cpp",
++          "src/gpu/gl/GrGLOpsRenderPass.cpp",
++          "src/gpu/gl/GrGLProgram.cpp",
++          "src/gpu/gl/GrGLProgramDataManager.cpp",
++          "src/gpu/gl/GrGLRenderTarget.cpp",
++          "src/gpu/gl/GrGLSemaphore.cpp",
++          "src/gpu/gl/GrGLTexture.cpp",
++          "src/gpu/gl/GrGLTextureRenderTarget.cpp",
++          "src/gpu/gl/GrGLTypesPriv.cpp",
++          "src/gpu/gl/GrGLUniformHandler.cpp",
++          "src/gpu/gl/GrGLUtil.cpp",
++          "src/gpu/gl/GrGLVertexArray.cpp",
++          "src/gpu/gl/builders/GrGLProgramBuilder.cpp",
++          "src/gpu/gl/builders/GrGLShaderStringBuilder.cpp",
++          "src/gpu/gl/GrGLMakeNativeInterface_none.cpp",
 +          "src/gpu/GrAHardwareBufferImageGenerator.cpp",
 +          "src/gpu/GrAHardwareBufferUtils.cpp",
 +          "src/gpu/GrAttachment.cpp",
@@ -293,10 +321,10 @@ index 9c01432326..04cabe25dc 100644
          ],
          export_include_dirs: [
 diff --git a/linux/include/config/SkUserConfig.h b/linux/include/config/SkUserConfig.h
-index eb58c4d5e0..49d644dca8 100644
+index eb58c4d5e0..df0ed4fb40 100644
 --- a/linux/include/config/SkUserConfig.h
 +++ b/linux/include/config/SkUserConfig.h
-@@ -64,7 +64,17 @@
+@@ -64,7 +64,22 @@
  #endif
  
  #ifndef SK_SUPPORT_GPU
@@ -312,6 +340,11 @@ index eb58c4d5e0..49d644dca8 100644
 +#endif
 +#ifndef SK_VULKAN
 +#define SK_VULKAN
++#endif
++// acl: and the Ganesh OpenGL ES backend, for a GPU with no Vulkan driver. Its entry
++// points come through a function acl supplies too.
++#ifndef SK_GL
++#define SK_GL
  #endif
  
  #ifndef SK_SUPPORT_PDF

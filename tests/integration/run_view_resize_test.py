@@ -23,6 +23,9 @@
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, bubblewrap and sway (Weston's
 # headless backend cannot resize a client's window). Exits 77 (skip) where any is missing.
 #
+# With ACL_PRESENT_GLES=1 in the environment every run must also say that it draws with
+# OpenGL ES, the path for a GPU without Vulkan.
+#
 # ACL_TEST_VIEWRESIZE_KEEP=<dir> keeps the APK, the runs' logs and the screenshots there.
 import glob
 import os
@@ -36,6 +39,7 @@ import threading
 import time
 
 SKIP = 77
+GLES = "acl-gpu: drawing with OpenGL ES"
 
 
 def first(*paths):
@@ -161,6 +165,7 @@ def main() -> int:
     from make_axml import build_axml  # noqa: E402
 
     keep = os.environ.get("ACL_TEST_VIEWRESIZE_KEEP", "")
+    gles = os.environ.get("ACL_PRESENT_GLES", "") == "1"
     work = tempfile.mkdtemp(prefix="a4l-viewresize-")
     sway = None
     try:
@@ -251,6 +256,8 @@ def main() -> int:
                 return SKIP, "no GPU present path here"
             if "VR: size" not in out:
                 return "the app's view never got a size", None
+            if gles and GLES not in out:
+                return "the frames were not drawn with OpenGL ES", None
             if "UnsatisfiedLinkError" in out:
                 return "a framework native is missing", None
             if "VR: package version 42 / 1.2.3" not in out:

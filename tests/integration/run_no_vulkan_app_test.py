@@ -2,10 +2,11 @@
 # Provenance: original a4l test harness; tests/fixtures/view_resize/Main.java. No GPL-3.0
 # sources.
 #
-# On a machine with no Vulkan driver a4l cannot draw an app. It is to say so and stop, with
-# the exit code of an app that could not be launched. It used to run on with no window. The
-# Vulkan loader is told of a driver that does not exist, in each way a frame is begun: on
-# the render thread, and on the app's own with ACL_PRESENT_IMMEDIATE.
+# On a machine with neither a Vulkan driver nor OpenGL ES a4l cannot draw an app. It is to say
+# so and stop, with the exit code of an app that could not be launched. It used to run on with
+# no window. The Vulkan loader is told of a driver that does not exist and OpenGL ES is given a
+# render node that does not exist, in each way a frame is begun: on the render thread, and on
+# the app's own with ACL_PRESENT_IMMEDIATE.
 #
 # Needs a host ART build (ACL_ART_HOME), the AOSP toolchain and a Wayland compositor: it
 # starts a headless Weston on its own socket. Exits 77 (skip) where any is missing.
@@ -21,7 +22,7 @@ import tempfile
 from run_notify_test import first, skip, start_weston, stop
 
 PACKAGE = "com.acl.viewresize"
-SAID = "cannot draw: Vulkan did not start"
+SAID = "cannot draw: neither Vulkan nor OpenGL ES started"
 
 
 def main():
@@ -79,7 +80,7 @@ def main():
             # The loader reads VK_DRIVER_FILES, and before 1.3.207 VK_ICD_FILENAMES.
             env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", ACL_AUDIO="null", VK_DRIVER_FILES=none,
-                       VK_ICD_FILENAMES=none, XDG_CACHE_HOME=os.path.join(work, "cache"),
+                       VK_ICD_FILENAMES=none, ACL_DRM_RENDER_NODE=none, XDG_CACHE_HOME=os.path.join(work, "cache"),
                        XDG_DATA_HOME=os.path.join(work, "data"), **extra)
             p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
                                 "--present"], env=env, stdout=subprocess.PIPE,
@@ -90,7 +91,7 @@ def main():
                 sys.stderr.write(f"FAIL: {tag}: exit code {p.returncode}, not 3, or the reason "
                                  f"not said once\n{p.stdout[-5000:]}\n")
                 return 1
-        sys.stdout.write("OK: with no Vulkan driver a4l says so and stops, on either thread\n")
+        sys.stdout.write("OK: with neither Vulkan nor OpenGL ES a4l says so and stops\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
