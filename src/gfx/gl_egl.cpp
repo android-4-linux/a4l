@@ -26,6 +26,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <EGL/egl.h>
@@ -37,6 +38,11 @@
 #include <wayland-egl.h>
 
 #include "log/log.h"
+
+// EGL_EXT_present_opaque, which older EGL headers do not have.
+#ifndef EGL_PRESENT_OPAQUE_EXT
+#define EGL_PRESENT_OPAQUE_EXT 0x31DF
+#endif
 
 namespace acl::gfx {
 namespace {
@@ -96,6 +102,23 @@ std::string egl_err_str(EGLint e) {
 }
 std::string with_egl(const std::string& what) {
   return what + " (" + egl_err_str(eglGetError()) + ")";
+}
+
+// EGL_EXT_present_opaque: a window can be presented with its alpha ignored.
+bool has_present_opaque(void* dpy) {
+  constexpr std::string_view kName = "EGL_EXT_present_opaque";
+  const char* list =
+      eglQueryString(static_cast<EGLDisplay>(dpy), EGL_EXTENSIONS);
+  std::string_view rest = list != nullptr ? list : "";
+  while (!rest.empty()) {
+    const std::size_t end = rest.find(' ');
+    if (rest.substr(0, end) == kName)
+      return true;
+    if (end == std::string_view::npos)
+      break;
+    rest.remove_prefix(end + 1);
+  }
+  return false;
 }
 
 EGLDisplay platform_display(EGLenum platform, void* native, std::string* err) {
@@ -275,9 +298,15 @@ class WaylandGlWindow final : public GlWindow {
     // EGL_BAD_MATCH).
     EGLConfig cfg = egl_config != nullptr ? static_cast<EGLConfig>(egl_config)
                                           : static_cast<EGLConfig>(cfg_);
+    // An app's window is opaque whatever its config: Android shows nothing
+    // behind it, and an app may leave any alpha in it. A compositor blends by
+    // that alpha unless told not to.
+    const EGLint opaque[] = {EGL_PRESENT_OPAQUE_EXT, EGL_TRUE, EGL_NONE};
+    const bool app_window = egl_config != nullptr && owned_surf_ == nullptr;
     EGLSurface s = eglCreateWindowSurface(
         static_cast<EGLDisplay>(dpy_), cfg,
-        reinterpret_cast<EGLNativeWindowType>(egl_win_), nullptr);
+        reinterpret_cast<EGLNativeWindowType>(egl_win_),
+        app_window && has_present_opaque(dpy_) ? opaque : nullptr);
     if (s == EGL_NO_SURFACE) {
       if (error)
         *error = with_egl("eglCreateWindowSurface(wl_egl_window) failed");

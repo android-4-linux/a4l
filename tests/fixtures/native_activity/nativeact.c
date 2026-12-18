@@ -26,7 +26,9 @@ static float g_r = 1.0f, g_g = 0.0f;
 static void draw(void) {
   if (g_surface == EGL_NO_SURFACE)
     return;
-  glClearColor(g_r, g_g, 0.0f, 1.0f);
+  // Alpha 0, as a game may leave it: on Android the window is opaque all the
+  // same, and what is behind it must not show.
+  glClearColor(g_r, g_g, 0.0f, 0.0f);
   glClear(GL_COLOR_BUFFER_BIT);
   eglSwapBuffers(g_dpy, g_surface);
 }
@@ -47,6 +49,8 @@ static void window_created(ANativeActivity* a, ANativeWindow* window) {
                           EGL_GREEN_SIZE,
                           8,
                           EGL_BLUE_SIZE,
+                          8,
+                          EGL_ALPHA_SIZE,
                           8,
                           EGL_NONE};
   EGLConfig config;

@@ -10,7 +10,8 @@
 #
 # The fixture draws its window red with EGL when the window is made, and green when a touch
 # comes up its input queue. The test runs it on a headless Weston with a timed tap
-# (ACL_TEST_TAP) and checks the log for each step and the screen for the green.
+# (ACL_TEST_TAP) and checks the log for each step and the screen for the green. The window has
+# alpha 0 all over, which must not let what is behind it through.
 #
 # Needs: a host ART build (ACL_ART_HOME), a built bionic and the AOSP clang (ACL_AOSP_ROOT),
 # Weston with its kiosk shell and weston-screenshooter, and a render node. Exits 77 (skip)
