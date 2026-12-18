@@ -9,19 +9,20 @@ modifications are reviewable (clean-room provenance). Apply into the AOSP checko
 
 ## `external-skia-host-vulkan.patch` (P2.4/S4a)
 
-Enables the **Ganesh Vulkan** backend in Android's **host** `libskia` (`linux_glibc`). By default
+Enables the **Ganesh Vulkan and OpenGL ES** backends in Android's **host** `libskia` (`linux_glibc`). By default
 the host Skia is CPU-only — `linux/include/config/SkUserConfig.h` sets `SK_SUPPORT_GPU 0`, and the
 entire GPU/Vulkan source set + `SK_VULKAN`/`SK_USE_VMA` are gated to `target: { android }` in
 `external/skia/Android.bp` (layoutlib never needed GPU). This patch:
 
-- `linux/include/config/SkUserConfig.h`: `SK_SUPPORT_GPU 1` + define `SK_VULKAN` + `SK_USE_VMA`.
-- `Android.bp`: add the GPU source set (~287 `src/gpu/*`, `src/image/*Gpu*`, `src/sksl/codegen/*`,
-  the `GrVulkanMemoryAllocator`) to the `libskia` **`host_linux`** target block, minus the GL
-  backend (`src/gpu/gl/*` — Vulkan-only host build), plus the vendored Vulkan headers on the include
-  path. Same for `skia_arch_defaults`' VMA.
+- `linux/include/config/SkUserConfig.h`: `SK_SUPPORT_GPU 1` + define `SK_VULKAN` + `SK_USE_VMA` +
+  `SK_GL`.
+- `Android.bp`: add the GPU source set (~315 `src/gpu/*`, `src/image/*Gpu*`, `src/sksl/codegen/*`,
+  the `GrVulkanMemoryAllocator`) to the `libskia` **`host_linux`** target block, with the GL backend
+  but not its EGL glue (`src/gpu/gl/egl/*`), plus the vendored Vulkan headers on the include path. Same for `skia_arch_defaults`' VMA.
 
 Skia calls Vulkan through consumer-provided function pointers (`GrVkGetProc` on `GrVkBackendContext`),
-so `libskia` links **no** Vulkan loader — a4l supplies the entrypoints. After applying:
+so `libskia` links **no** Vulkan loader — a4l supplies the entrypoints. OpenGL ES is the same: a4l
+hands Skia a `GrGLInterface` assembled from its own lookup. After applying:
 
 ```sh
 cd $ACL_AOSP_ROOT && git -C external/skia apply <this patch>   # or patch -p1

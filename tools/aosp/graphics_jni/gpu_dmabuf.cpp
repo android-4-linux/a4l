@@ -58,15 +58,8 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 #include "gpu/vk/GrVkBackendContext.h"
 #include "gpu/vk/GrVkExtensions.h"
 #include "gpu/vk/GrVkTypes.h"
+#include "gpu_gl.h"
 #include "st_frame.h"
-
-extern "C" struct AclDmabuf {
-  int fd;
-  uint32_t width, height, plane_count;
-  uint32_t offsets[4], strides[4];
-  uint64_t modifier;
-  uint32_t drm_format;
-};
 
 namespace {
 
@@ -320,9 +313,9 @@ bool make_dirs(const std::string& path) {
   return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-// The cache directory for this GPU and driver, made if missing; empty when
-// the cache is off or no directory can be had.
-std::string shader_cache_dir(VkPhysicalDevice phys) {
+// The cache directory named `id`, made if missing; empty when the cache is
+// off or no directory can be had.
+std::string shader_cache_dir(const std::string& id) {
   const char* off = std::getenv("ACL_GPU_CACHE");
   if (off != nullptr && std::strcmp(off, "0") == 0)
     return {};
@@ -335,6 +328,12 @@ std::string shader_cache_dir(VkPhysicalDevice phys) {
     base = std::string(h) + "/.cache/a4l/gpu";
   else
     return {};
+  const std::string dir = base + id;
+  return make_dirs(dir) ? dir : std::string();
+}
+
+// The cache directory for this GPU and Vulkan driver.
+std::string shader_cache_dir(VkPhysicalDevice phys) {
   VkPhysicalDeviceProperties p{};
   VKD.vkGetPhysicalDeviceProperties(phys, &p);
   // The pipeline cache UUID changes with the driver build, the version with
@@ -346,8 +345,7 @@ std::string shader_cache_dir(VkPhysicalDevice phys) {
        i < VK_UUID_SIZE && n > 0 && n + 2 < static_cast<int>(sizeof id); ++i)
     n += std::snprintf(id + n, sizeof id - static_cast<std::size_t>(n), "%02x",
                        p.pipelineCacheUUID[i]);
-  const std::string dir = base + id;
-  return make_dirs(dir) ? dir : std::string();
+  return shader_cache_dir(std::string(id));
 }
 
 // Whether Skia may draw paths into multisampled targets. ACL_GPU_MSAA=0 turns
@@ -480,6 +478,20 @@ void unborrow_canvas(void* c) {
 // Whether the present device draws a decoder's frame as it is
 // (acl_gpu_draws_yuv): set once the Skia context is made.
 std::atomic<bool> g_draws_yuv{false};
+
+// Frames are drawn with OpenGL ES (gpu_gl.h), not Vulkan: settled at the first
+// frame, when no Vulkan device can be had. Then g has the Skia context, the
+// render target and the size, and nothing of Vulkan's: no device is made for
+// anyone else either, so whatever asks for one (a WebView, a decoder's frame)
+// is refused.
+std::atomic<bool> g_gl{false};
+
+// ACL_PRESENT_GLES: 1 draws with OpenGL ES though there is Vulkan, 0 never
+// does. Unset, it is for a machine without Vulkan.
+int gles_asked() {
+  const char* v = std::getenv("ACL_PRESENT_GLES");
+  return v == nullptr || *v == '\0' ? -1 : std::strcmp(v, "0") != 0;
+}
 
 // The Wayland surface to present on, set before the device is made. Both
 // null: the dma-buf path.
@@ -807,7 +819,15 @@ bool init_device() {
 // For the Vulkan forwarder (bionic_runtime.cpp): the device, made now if no
 // frame has made it yet, and the queue lock around a WebView's own submits.
 extern "C" bool acl_gpu_vk_ensure_device() {
-  return init_device();
+  if (!g_gl && gles_asked() != 1 && init_device())
+    return true;
+  static std::once_flag said;
+  std::call_once(said, [] {
+    std::fprintf(stderr,
+                 "acl-gpu: no Vulkan device for the WebView; run without "
+                 "ACL_WEBVIEW_VULKAN to have it drawn in software\n");
+  });
+  return false;
 }
 extern "C" void acl_gpu_vk_queue_lock() {
   g_queue_mu.lock();
@@ -1148,6 +1168,8 @@ bool resize_targets(int w, int h) {
   g.direct.reset();
   g.opt = std::move(opt);
   g.frame = nullptr;  // begin_frame names the surface of the next frame
+  if (g_gl)
+    acl_gl::drop_targets(g.gr.get());
   for (Target& t : g.targets) {
     if (t.image != VK_NULL_HANDLE)
       VKD.vkDestroyImage(g.device, t.image, nullptr);
@@ -1162,13 +1184,48 @@ bool resize_targets(int w, int h) {
   return true;
 }
 
+// The first frame without Vulkan: Skia on OpenGL ES, and its render target.
+bool gles_ready(int w, int h) {
+  if (!acl_gl::open_device())
+    return false;
+  GrContextOptions options;
+  const std::string cache_dir = shader_cache_dir(acl_gl::driver_id());
+  if (!cache_dir.empty() || g_frame_stats) {
+    g_shader_cache.open(cache_dir);
+    options.fPersistentCache = &g_shader_cache;
+  }
+  g.gr = acl_gl::make_context(options);
+  if (!g.gr)
+    return false;
+  g_fmt = {VK_FORMAT_UNDEFINED, DRM_FORMAT_ARGB8888, kRGBA_8888_SkColorType};
+  g_fmt_chosen = true;
+  g_swapchain_mode = false;
+  g.opt = SkSurface::MakeRenderTarget(
+      g.gr.get(), SkBudgeted::kYes,
+      SkImageInfo::Make(w, h, g_fmt.ct, kPremul_SkAlphaType), 0,
+      kTopLeft_GrSurfaceOrigin, nullptr);
+  if (!g.opt) {
+    std::fprintf(stderr, "acl-gpu: gles: MakeRenderTarget fail\n");
+    g.gr.reset();
+    return false;
+  }
+  g.w = w;
+  g.h = h;
+  g_gl = true;
+  g.ready = true;
+  return true;
+}
+
 bool ensure_ready(int w, int h) {
+  if (g_gl && !acl_gl::make_current())
+    return false;
   if (g.ready && g.w == w && g.h == h)
     return true;
   if (g.ready)
     return resize_targets(w, h);
-  if (!init_device())
-    return false;
+  const int gles = gles_asked();
+  if (gles == 1 || !init_device())
+    return gles != 0 && gles_ready(w, h);
 
   // Skia gets its Vulkan entrypoints from the SAME dispatcher — consistent
   // dispatch.
@@ -1625,7 +1682,7 @@ extern "C" bool acl_graphics_gpu_render(int w,
     return false;
   std::memset(out, 0, sizeof(*out));
   out->fd = -1;
-  if (!ensure_ready(w, h))
+  if (!ensure_ready(w, h) || g_gl)  // a Vulkan demonstration
     return false;
   if (!g.targets[0].allocated && !make_target(g.targets[0], w, h))
     return false;
@@ -1896,6 +1953,34 @@ extern "C" bool acl_graphics_gpu_end_frame(int buffer_index, AclDmabuf* out) {
   }
   if (buffer_index < 0 || buffer_index >= kBuffers)
     buffer_index = 0;
+  if (g_gl) {
+    std::vector<uint64_t> allowed;
+    {
+      std::lock_guard<std::mutex> lk(g_allowed_mu);
+      allowed = g_allowed;
+    }
+    if (!acl_gl::make_current() ||
+        !acl_gl::target(buffer_index, g.w, g.h, allowed, g.gr.get(), out))
+      return false;
+    const Clock::time_point t0 = Clock::now();
+    acl_graphics_present_replay_onto(g.opt->getCanvas());
+    const Clock::time_point t1 = Clock::now();
+    g.opt->flush();
+    g.gr->submit(/*syncCpu=*/g_frame_stats);  // copy_into waits for both
+    const Clock::time_point t2 = Clock::now();
+    maybe_dump_frame();
+    maybe_check_frame();
+    const Clock::time_point t3 = Clock::now();
+    if (!acl_gl::copy_into(buffer_index, g.opt.get(), g.gr.get()))
+      return false;
+    if (g_frame_stats) {
+      f.replay = t1 - t0;
+      f.render = t2 - t1;
+      f.copy = Clock::now() - t3;
+      note_frame_end(f, /*swapchain=*/false);
+    }
+    return true;
+  }
   Target& t = g.targets[buffer_index];
   if (!t.allocated && !make_target(t, g.w, g.h))
     return false;

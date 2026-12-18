@@ -17,6 +17,8 @@ genrule {
         "Android.bp",
         "asset_fd.cpp",
         "gpu_dmabuf.cpp",
+        "gpu_gl.cpp",
+        "gpu_gl.h",
         "graphics_jni.cpp",
         "image_codec.cpp",
         "image_codec.h",
@@ -37,6 +39,7 @@ cc_library_shared {
     srcs: [
         "graphics_jni.cpp",
         "gpu_dmabuf.cpp",
+        "gpu_gl.cpp",  // the same on OpenGL ES, where there is no Vulkan driver
         "webview_functor.cpp",  // WebView AwDrawFn Vulkan functor -> Ganesh-Vulkan present (SkDrawable)
         "image_codec.cpp",  // the NDK's AImageDecoder, over SkAndroidCodec
         "asset_fd.cpp",  // AssetManager.openFd (host/layoutlib stubs it "Implement me")

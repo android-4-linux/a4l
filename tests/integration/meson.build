@@ -1157,6 +1157,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The same, drawn with OpenGL ES: what a GPU without a Vulkan driver gets.
+    test(
+      'view-window-resize-gles',
+      py3,
+      args : [files('run_view_resize_test.py'), acl_exe, framework_android_jar],
+      env : {'ACL_PRESENT_GLES': '1'},
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # A ViewPager2 page given its content when it is selected, as Spotify's video feed does:
     # the RecyclerView asks for a layout during its own first one, and a4l must not lose it.
     # Built against the AOSP tree's androidx prebuilts. Needs host ART; SKIPs otherwise, which
@@ -1431,6 +1441,16 @@ if py3.found() and have_gl and have_ffmpeg
       'gpu-stats',
       py3,
       args : [files('run_gpu_stats_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 600,
+      is_parallel : false,
+    )
+    # The same on OpenGL ES, whose programs are kept in the same way.
+    test(
+      'gpu-stats-gles',
+      py3,
+      args : [files('run_gpu_stats_test.py'), acl_exe, framework_android_jar],
+      env : {'ACL_PRESENT_GLES': '1'},
       depends : [acl_exe],
       timeout : 600,
       is_parallel : false,

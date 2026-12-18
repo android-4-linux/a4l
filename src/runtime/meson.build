@@ -15,6 +15,8 @@ jni_stamp_inputs = files(
   '../../tools/aosp/graphics_jni/Android.bp',
   '../../tools/aosp/graphics_jni/asset_fd.cpp',
   '../../tools/aosp/graphics_jni/gpu_dmabuf.cpp',
+  '../../tools/aosp/graphics_jni/gpu_gl.cpp',
+  '../../tools/aosp/graphics_jni/gpu_gl.h',
   '../../tools/aosp/graphics_jni/graphics_jni.cpp',
   '../../tools/aosp/graphics_jni/image_codec.cpp',
   '../../tools/aosp/graphics_jni/image_codec.h',

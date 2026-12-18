@@ -4330,9 +4330,9 @@ void run_test_taps(PresentSession* s,
 // the code of an app that could not be launched.
 [[noreturn]] void stop_without_gpu() {
   log::e(kTag,
-         "cannot draw: Vulkan did not start (the acl-gpu line above says "
-         "where). a4l draws apps with Vulkan 1.1; install the Vulkan driver "
-         "for this GPU, if it has one. Stopping.");
+         "cannot draw: neither Vulkan nor OpenGL ES started (the acl-gpu "
+         "lines above say where). a4l draws apps with Vulkan 1.1, or with "
+         "OpenGL ES; install the GPU's Mesa or vendor driver. Stopping.");
   shutdown::exit_now(3);
 }
 
