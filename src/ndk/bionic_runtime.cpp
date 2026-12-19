@@ -6339,6 +6339,13 @@ void* BionicRuntime::load_library(const char* abs_path,
       *error = "wrap_java_vm failed";
     return nullptr;
   }
+  // libbinder_ndk.so, where the library needs it: its calls are Java's Binder
+  // and Parcel, and AIBinder_new is given no JNIEnv to find them with. It keeps
+  // the first VM it is given.
+  if (void* init = symbol(h, "acl_binder_ndk_init")) {
+    RunScope scope(*this);
+    reinterpret_cast<void (*)(JavaVM*)>(init)(wvm);
+  }
   void* onload = symbol(h, "JNI_OnLoad");
   if (onload) {
     jint ver;

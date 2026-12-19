@@ -88,6 +88,37 @@ public class Main extends Activity {
         Log.i("acl", "NC: java-drm " + made);
     }
 
+    // Writes to the memory through a descriptor of its own. Its size, or -1.
+    static native int sharedMemory(android.os.SharedMemory m);
+
+    static void sharedMemory() {
+        String said = "ok";
+        try (android.os.SharedMemory m = android.os.SharedMemory.create("nc", 100)) {
+            java.nio.ByteBuffer b = m.mapReadWrite();
+            int size = sharedMemory(m);
+            if (size < 100) said = "FAIL size " + size;
+            else if (b.get(0) != 42) said = "FAIL not the same memory";
+            android.os.SharedMemory.unmap(b);
+            if (m.getSize() != 100) said = "FAIL Java's size " + m.getSize();
+            if (!m.setProtect(android.system.OsConstants.PROT_READ)
+                    || m.setProtect(android.system.OsConstants.PROT_WRITE)) {
+                said = "FAIL protection";
+            }
+            try {
+                m.mapReadWrite();
+                said = "FAIL written to when read-only";
+            } catch (android.system.ErrnoException e) {
+                // As it should be.
+            }
+            m.close();
+            if (sharedMemory(m) != -1) said = "FAIL a closed one";
+            if (sharedMemory(null) != -1) said = "FAIL none";
+        } catch (Throwable t) {
+            said = "FAIL " + t;
+        }
+        Log.i("acl", "NC: shared-memory " + said);
+    }
+
     // Native code reads and writes a Bitmap's pixels in the Bitmap's own format.
     static void draw(Bitmap.Config config, int format, byte[] first, byte[] png) {
         String name = "bitmap-" + config;
@@ -149,6 +180,7 @@ public class Main extends Activity {
             System.loadLibrary("ndkcalls");
             run(png, jpeg, f.getPath());
             natives();
+            sharedMemory();
             drm();
             // Green, in each format's bytes; the numbers are ANDROID_BITMAP_FORMAT_*.
             byte[] opaque = picture(false, Bitmap.CompressFormat.PNG);

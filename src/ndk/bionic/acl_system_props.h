@@ -46,6 +46,10 @@ static const struct acl_system_prop kAclSystemProps[] = {
     // No camera service: camera2's CameraManager has no cameras, and does not
     // look for one. A host camera is there through android.hardware.Camera.
     {"config.disable_cameraservice", "true"},
+    // Shared memory is a memfd, never /dev/ashmem. Chromium asks this property
+    // which of the two a region may be: below 202604 it asks the ashmem driver
+    // about each, and aborts where there is none.
+    {"ro.vendor.api_level", "202604"},
     {"ro.build.version.sdk", "33"},
     {"ro.build.version.release", "13"},
     {"ro.build.version.codename", "REL"},

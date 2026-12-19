@@ -13,12 +13,17 @@
 #include "runtime/framework_natives.h"
 
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>  // SYS_gettid
 #include <time.h>
 #include <unistd.h>  // syscall
 
 #include <array>
+#include <cerrno>
 #include <cstdint>
+#include <limits>
 #include <string>
 
 #include "audio/audio.h"
@@ -413,6 +418,95 @@ jlong JNICALL SyncFence_nGetSignalTime(JNIEnv*, jclass, jlong) {
   return 0;
 }
 
+// --- android.os.SharedMemory, on a memfd as ASharedMemory is
+// (acl_libandroid.c): the host has no /dev/ashmem. What ashmem calls the
+// region's protection is the memfd's seals: write access can be taken away, for
+// good.
+#ifndef F_SEAL_FUTURE_WRITE
+#define F_SEAL_FUTURE_WRITE 0x0010  // Linux 5.1
+#endif
+
+// FileDescriptor's int field. Null with an exception pending where there is
+// none.
+jfieldID fd_field(JNIEnv* env, jclass* cls) {
+  *cls = env->FindClass("java/io/FileDescriptor");
+  return *cls != nullptr ? env->GetFieldID(*cls, "descriptor", "I") : nullptr;
+}
+int fd_of(JNIEnv* env, jobject desc) {
+  jclass cls = nullptr;
+  jfieldID f = desc != nullptr ? fd_field(env, &cls) : nullptr;
+  const int fd = f != nullptr ? env->GetIntField(desc, f) : -1;
+  env->DeleteLocalRef(cls);
+  return fd;
+}
+
+void throw_errno(JNIEnv* env, const char* what, int err) {
+  jclass cls = env->FindClass("android/system/ErrnoException");
+  jmethodID init =
+      cls != nullptr ? env->GetMethodID(cls, "<init>", "(Ljava/lang/String;I)V")
+                     : nullptr;
+  jstring text = init != nullptr ? env->NewStringUTF(what) : nullptr;
+  if (text == nullptr)
+    return;  // what stopped it is pending
+  if (auto e = static_cast<jthrowable>(env->NewObject(cls, init, text, err)))
+    env->Throw(e);
+}
+
+jobject JNICALL SharedMemory_nCreate(JNIEnv* env,
+                                     jclass,
+                                     jstring name,
+                                     jint size) {
+  const std::string n = to_utf8(env, name);
+  const int fd = ::memfd_create(n.empty() ? "SharedMemory" : n.c_str(),
+                                MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  if (fd < 0 || ::ftruncate(fd, size) != 0) {
+    const int err = errno;
+    if (fd >= 0)
+      ::close(fd);
+    throw_errno(env, "SharedMemory_create", err);
+    return nullptr;
+  }
+  jclass cls = nullptr;
+  jfieldID f = fd_field(env, &cls);
+  jmethodID init =
+      f != nullptr ? env->GetMethodID(cls, "<init>", "()V") : nullptr;
+  jobject desc = init != nullptr ? env->NewObject(cls, init) : nullptr;
+  if (desc == nullptr)
+    ::close(fd);
+  else
+    env->SetIntField(desc, f, fd);
+  return desc;
+}
+
+// -1 for what is not shared memory: only a memfd has seals to ask for.
+jint JNICALL SharedMemory_nGetSize(JNIEnv* env, jclass, jobject desc) {
+  const int fd = fd_of(env, desc);
+  struct stat st{};
+  if (fd < 0 || ::fcntl(fd, F_GET_SEALS) < 0 || ::fstat(fd, &st) != 0)
+    return -1;
+  constexpr off_t kMax = std::numeric_limits<jint>::max();
+  return static_cast<jint>(st.st_size < kMax ? st.st_size : kMax);
+}
+
+// 0, or the errno.
+jint JNICALL SharedMemory_nSetProt(JNIEnv* env,
+                                   jclass,
+                                   jobject desc,
+                                   jint prot) {
+  const int fd = fd_of(env, desc);
+  const int seals = fd >= 0 ? ::fcntl(fd, F_GET_SEALS) : -1;
+  if (seals < 0)
+    return fd >= 0 ? errno : EBADF;
+  const bool read_only = (seals & (F_SEAL_FUTURE_WRITE | F_SEAL_WRITE)) != 0;
+  if ((prot & PROT_WRITE) != 0)
+    return read_only ? EINVAL : 0;  // not given back, as with ashmem
+  constexpr int kSize = F_SEAL_SHRINK | F_SEAL_GROW;
+  if (read_only || ::fcntl(fd, F_ADD_SEALS, F_SEAL_FUTURE_WRITE | kSize) == 0 ||
+      ::fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | kSize) == 0)
+    return 0;
+  return errno;
+}
+
 // Bind `n` static natives on class `name`; returns false (cleared) if the class
 // or registration is absent.
 bool bind(JNIEnv* env,
@@ -527,6 +621,18 @@ void register_acl_supplemental_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&SyncFence_nGetSignalTime)},
   };
   bind(env, "android/hardware/SyncFence", sf_m, 6);
+  const JNINativeMethod sm_m[] = {
+      {const_cast<char*>("nCreate"),
+       const_cast<char*>("(Ljava/lang/String;I)Ljava/io/FileDescriptor;"),
+       reinterpret_cast<void*>(&SharedMemory_nCreate)},
+      {const_cast<char*>("nGetSize"),
+       const_cast<char*>("(Ljava/io/FileDescriptor;)I"),
+       reinterpret_cast<void*>(&SharedMemory_nGetSize)},
+      {const_cast<char*>("nSetProt"),
+       const_cast<char*>("(Ljava/io/FileDescriptor;I)I"),
+       reinterpret_cast<void*>(&SharedMemory_nSetProt)},
+  };
+  bind(env, "android/os/SharedMemory", sm_m, 3);
   // NB: android.media.ImageReader natives are NOT registered here — its
   // <clinit> loadLibrary( "media_jni") is intercepted in jvm_vm's nativeLoad
   // override (which calls register_image_reader_natives before nativeClassInit

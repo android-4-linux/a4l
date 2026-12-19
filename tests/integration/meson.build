@@ -1256,6 +1256,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # An app's native code and Java pass Binder objects to each other and call them
+    # (libbinder_ndk, #570). Needs host ART and a built bionic; SKIPs otherwise, which includes CI.
+    test(
+      'ndk-binder',
+      py3,
+      args : [files('run_ndk_binder_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # a4l's test fling (ACL_TEST_FLING), which the scroll benchmarks drive an app with: each
     # fling reaches the view once, a Down, four Moves and an Up, while a4l presents nothing new.
     # Needs host ART; SKIPs otherwise, which includes CI.

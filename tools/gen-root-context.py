@@ -34,6 +34,10 @@ import android.content.Context;
 final class RootContext extends Context {
     private final Context d;
 
+    // ContextImpl's name for it: an app sets it by reflection to have its own class loader used
+    // (Chrome, for a split). The app context's getClassLoader answers it.
+    volatile ClassLoader mClassLoader;
+
     RootContext(Context delegate) {
         d = delegate;
     }

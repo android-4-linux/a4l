@@ -345,6 +345,36 @@ ACL_EXPORT float AMotionEvent_getHistoricalSize(const AInputEvent* e,
   (void)h;
   return AMotionEvent_getSize(e, i);
 }
+ACL_EXPORT float AMotionEvent_getHistoricalTouchMajor(const AInputEvent* e,
+                                                      size_t i,
+                                                      size_t h) {
+  (void)h;
+  return AMotionEvent_getTouchMajor(e, i);
+}
+ACL_EXPORT float AMotionEvent_getHistoricalTouchMinor(const AInputEvent* e,
+                                                      size_t i,
+                                                      size_t h) {
+  (void)h;
+  return AMotionEvent_getTouchMinor(e, i);
+}
+ACL_EXPORT float AMotionEvent_getHistoricalToolMajor(const AInputEvent* e,
+                                                     size_t i,
+                                                     size_t h) {
+  (void)h;
+  return AMotionEvent_getToolMajor(e, i);
+}
+ACL_EXPORT float AMotionEvent_getHistoricalToolMinor(const AInputEvent* e,
+                                                     size_t i,
+                                                     size_t h) {
+  (void)h;
+  return AMotionEvent_getToolMinor(e, i);
+}
+ACL_EXPORT float AMotionEvent_getHistoricalOrientation(const AInputEvent* e,
+                                                       size_t i,
+                                                       size_t h) {
+  (void)h;
+  return AMotionEvent_getOrientation(e, i);
+}
 ACL_EXPORT float AMotionEvent_getHistoricalAxisValue(const AInputEvent* e,
                                                      int32_t axis,
                                                      size_t i,
