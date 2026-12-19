@@ -25,6 +25,8 @@ import android.util.Log;
 import android.view.View;
 import android.widget.FrameLayout;
 
+import java.util.Locale;
+
 public class Main extends Activity {
     static final String TAG = "acl";
     static final int FILL = 0xFF20A040, REFILL = 0xFF2040A0, CORNER = 0xFFE02020, SQUARE = 40;
@@ -71,10 +73,15 @@ public class Main extends Activity {
         corners = new Corners(this);
         root.addView(corners, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
+        final Locale device = Locale.getDefault();
+        Locale.setDefault(new Locale("sv", "SE"));
         getApplication().registerComponentCallbacks(new ComponentCallbacks() {
             public void onConfigurationChanged(Configuration c) {
                 Log.i(TAG, "VR: application onConfigurationChanged " + c.screenWidthDp + "x"
                         + c.screenHeightDp);
+                // The device's language, whatever the app has made its own default.
+                Log.i(TAG, "VR: application language " + (device.equals(c.locale)
+                        && device.equals(c.getLocales().get(0)) ? "kept" : "lost: " + c.locale));
             }
             public void onLowMemory() {}
         });
