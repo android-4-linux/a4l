@@ -21,6 +21,9 @@ final class RemoteBinder implements IBinder {
     final BinderLink link;
     final long id;
     private final List<DeathRecipient> mRecipients = new ArrayList<>();
+    // The object's process is gone, while the link it came over is not: that of a process
+    // that passed it on.
+    private volatile boolean mGone;
 
     RemoteBinder(BinderLink link, long id) {
         this.link = link;
@@ -30,6 +33,7 @@ final class RemoteBinder implements IBinder {
     @Override
     public boolean transact(int code, Parcel data, Parcel reply, int flags)
             throws RemoteException {
+        if (mGone) throw new android.os.DeadObjectException();
         return link.call(id, code, data, reply, flags);
     }
 
@@ -59,7 +63,11 @@ final class RemoteBinder implements IBinder {
 
     @Override
     public boolean isBinderAlive() {
-        return !link.dead();
+        return !dead();
+    }
+
+    private boolean dead() {
+        return mGone || link.dead();
     }
 
     @Override
@@ -82,7 +90,7 @@ final class RemoteBinder implements IBinder {
     public void linkToDeath(DeathRecipient recipient, int flags) throws RemoteException {
         synchronized (mRecipients) {
             // As Binder: linking to an object already gone fails.
-            if (link.dead()) throw new android.os.DeadObjectException();
+            if (dead()) throw new android.os.DeadObjectException();
             mRecipients.add(recipient);
         }
     }
@@ -90,14 +98,15 @@ final class RemoteBinder implements IBinder {
     @Override
     public boolean unlinkToDeath(DeathRecipient recipient, int flags) {
         synchronized (mRecipients) {
-            return mRecipients.remove(recipient) && !link.dead();
+            return mRecipients.remove(recipient) && !dead();
         }
     }
 
-    /** The link closed: each recipient once, then none. */
+    /** The object is gone, or its link closed: each recipient once, then none. */
     void died() {
         List<DeathRecipient> run;
         synchronized (mRecipients) {
+            mGone = true;
             run = new ArrayList<>(mRecipients);
             mRecipients.clear();
         }
