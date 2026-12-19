@@ -160,7 +160,7 @@ def main():
                     args = fh.read().split(b"\0")
             except OSError:
                 continue
-            if args[0] == acl.encode() and apk.encode() in args:
+            if args[0] == PACKAGE.encode():
                 os.kill(pid, signal.SIGKILL)
         if not until(lambda: mock.made()[1] == []):
             return fail("the call went on without the app")
