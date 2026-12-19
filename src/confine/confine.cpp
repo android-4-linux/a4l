@@ -507,9 +507,10 @@ bool env_is_passed(std::string_view name) {
       "TERM",
       "MALLOC_PERTURB_",
       "MALLOC_ARENA_MAX"};
-  static constexpr std::array<std::string_view, 14> kPrefix = {
-      "ACL_",     "ANDROID_", "LC_",  "VK_",    "MESA_", "LIBGL_", "EGL_",
-      "GALLIUM_", "RADV_",    "ANV_", "INTEL_", "AMD_",  "__GL",   "LIBVA_"};
+  static constexpr std::array<std::string_view, 15> kPrefix = {
+      "ACL_",   "ANDROID_", "LC_",      "VK_",    "MESA_",
+      "LIBGL_", "EGL_",     "GALLIUM_", "RADV_",  "ANV_",
+      "INTEL_", "AMD_",     "__GL",     "LIBVA_", "PAN_"};
   // Decided by the broker for the child, never taken from the caller. The
   // Binder descriptors name descriptors of the caller's, which the child does
   // not have: it would take whatever it has under that number for one.

@@ -47,6 +47,7 @@
 #include "pkg/apk_verify.h"
 #include "pkg/art_profile.h"
 #include "pkg/manifest.h"
+#include "runtime/gpu_options.h"
 #include "runtime/jni_stamp.h"
 #include "runtime/runtime_dir.h"
 #include "runtime/system_root.h"
@@ -1045,6 +1046,10 @@ int cmd_run(const std::vector<std::string>& args) {
   // program on its types. It is read when the app's first display is made; a
   // value already set wins.
   ::setenv("allow_glsl_relaxed_es", "true", 0);
+  if (const std::string v = acl::runtime::panfrost_debug(
+          "/sys/class/drm", std::getenv("PAN_MESA_DEBUG"));
+      !v.empty())
+    ::setenv("PAN_MESA_DEBUG", v.c_str(), 1);
 
   // The app's clock: bionic takes the zone from TZ, and HostBootstrap gives it
   // to libcore from there. Neither has the device's settings, and both fell
