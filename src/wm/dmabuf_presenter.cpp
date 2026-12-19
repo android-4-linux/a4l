@@ -14,6 +14,7 @@
 // present it under an xdg_toplevel. Built only when wcs + Vulkan are both
 // present (ACL_HAVE_WCS && ACL_HAVE_VULKAN).
 
+#include "wm/ping_thread.h"
 #include "wm/present.h"
 #include "wm/present_clock.h"
 #include "wm/shell_env.h"
@@ -769,6 +770,7 @@ class DataSourceH : public CWlDataSource<DataSourceH> {
 class Presenter : public IPresenter, public wl::ime::TextInputListener {
  public:
   ~Presenter() override {
+    ping_.stop();
     presentation_.Release();
     ti_.Release();
   }  // idempotent; static path too
@@ -849,6 +851,13 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     if (const char* f = std::getenv("ACL_IME_FORCE_SHOW");
         f != nullptr && *f != '\0')
       set_ime_visible(true);
+    // From here the app's main thread reads the connection, when it is free to.
+    if (!xdg_wm_base_.IsNull() && !xdg_surface_.IsNull())
+      ping_.start(display_.Get(), xdg_wm_base_.Get()->GetProxy(), [this] {
+        const std::uint64_t one = 1;
+        [[maybe_unused]] const auto n =
+            ::write(video_wake_fd_, &one, sizeof(one));
+      });
     return true;
   }
 
@@ -964,6 +973,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       closed_ = true;
       return false;
     }
+    ping_.read();
     drain_video();  // buffer releases just dispatched may have freed a slot for
                     // a queued video frame
     presentation_.Reap();
@@ -1121,17 +1131,20 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // Present-thread: drain the wake eventfd, commit the pending video frame,
   // flush the display. Driven by the present loop's epoll on video_wake_fd() so
   // video advances independently of UI/input.
-  void pump_video() noexcept override {
+  bool pump_video() noexcept override {
     if (video_wake_fd_ >= 0) {
       std::uint64_t v;
       while (::read(video_wake_fd_, &v, sizeof(v)) > 0) {
       }
     }
+    if (ping_.took_read())
+      return dispatch();  // which has it all below
     drain_video();
     if (display_.Get() != nullptr) {
       while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
       }
     }
+    return !closed_;
   }
 
   // Set the toplevel's opaque region to the whole surface MINUS the video hole.
@@ -2691,6 +2704,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   int video_wake_fd_ = ::eventfd(
       0,
       EFD_NONBLOCK | EFD_CLOEXEC);  // decode thread -> present loop wake
+  PingThread ping_;                 // writes video_wake_fd_
   bool video_diag_ = std::getenv("ACL_VIDEO_DIAG") != nullptr;
   std::uint64_t video_enq_ = 0;
   BufferH buffer_;  // direct member: stable address for the dispatcher (static

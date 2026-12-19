@@ -436,7 +436,8 @@ class IPresenter {
   virtual int video_wake_fd() const noexcept { return -1; }
   // Present-thread: drain the eventfd + commit any pending video frame + flush.
   // Default no-op.
-  virtual void pump_video() noexcept {}
+  // False once the toplevel closes.
+  virtual bool pump_video() noexcept { return true; }
   // Activity transition (decor swap): hide the video plane and mark the
   // toplevel fully opaque again, so the new screen isn't left with a stale
   // video frame or an empty opaque-region hole. Default no-op.

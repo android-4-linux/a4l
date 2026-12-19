@@ -138,7 +138,7 @@ if have_wcs
       command : [wcs_scanner, '--mode=client-header', '--std=c++23',
                  '--emit-interface-tables', '@INPUT@', '@OUTPUT@'],
     )
-    wm_sources += [files('dmabuf_presenter.cpp'), linux_dmabuf_client_hpp,
+    wm_sources += [files('dmabuf_presenter.cpp', 'ping_thread.cpp'), linux_dmabuf_client_hpp,
                    agl_shell_client_hpp,
                    fullscreen_shell_client_hpp]
   endif
@@ -297,6 +297,18 @@ if build_tests and have_wcs
         cpp_args : ['-Wno-missing-field-initializers'],
         build_rpath : a4l_lib_rpath,
       )
+      # The compositor's ping is answered while the app keeps its main thread busy.
+      ping_thread_test = executable(
+        'ping_thread_test',
+        [files('../../tests/integration/ping_thread_test.cpp', 'ping_thread.cpp'),
+         xdg_server_hdr, xdg_protocol_code],
+        include_directories : [include_directories('.', '..'), wm_inc],
+        dependencies : [wayland_server_dep, wayland_dep, fmt_dep, dependency('threads')],
+        link_with : acl_log,
+        cpp_args : ['-Wno-missing-field-initializers'],
+        build_rpath : a4l_lib_rpath,
+      )
+      test('wm-ping-thread', ping_thread_test, timeout : 60)
       test(
         'wm-present-close',
         py3_wm,
