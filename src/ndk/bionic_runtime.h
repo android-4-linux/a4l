@@ -49,8 +49,16 @@ constexpr bool is_critical_native_flags(jint flags) {
 struct NativeGlHooks {
   void* (*get_display)(void* user) =
       nullptr;  // -> EGLDisplay (a4l's, waits for ready)
-  void* (*create_window_surface)(void* user, void* egl_config) =
-      nullptr;  // -> EGLSurface on wl_surface
+  // -> EGLSurface on wl_surface, or on what `window` is where the runtime
+  // knows it (a Surface from another process).
+  void* (*create_window_surface)(void* user,
+                                 void* egl_config,
+                                 void* window) = nullptr;
+  // Whether the run has no window of its own (a4l run --background).
+  bool (*no_window)(void* user) = nullptr;
+  // The size of a window that is not the app's one GL window. 0: not known.
+  // Called with any thread pointer, so it takes no lock.
+  int (*one_window_size)(void* window, int* w, int* h) = nullptr;
   void (*window_size)(void* user,
                       int* w,
                       int* h) = nullptr;  // the session's current pixel size

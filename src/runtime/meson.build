@@ -59,6 +59,8 @@ if have_jni
   if have_gl
     # android.media.ImageReader native underside over gfx::BufferQueue (Flutter external textures).
     runtime_sources += files('image_reader_jni.cpp')
+    # A Surface another process draws into.
+    runtime_sources += files('remote_surface.cpp')
     # android.media.MediaCodec native underside over media::CodecDecoder (zero-copy video decode).
     # Compiled whenever the GL path is, and guarded internally: the real body needs CodecDecoder,
     # which exists only with FFmpeg, and the file supplies a no-op registration otherwise. It must

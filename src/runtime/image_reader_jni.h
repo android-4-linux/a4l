@@ -23,6 +23,10 @@ namespace acl::runtime {
 // when the classes aren't on the classpath or GL is unavailable. Called from
 // register_acl_supplemental_natives.
 void register_image_reader_natives(JNIEnv* env);
+// The part of it that lets native code use a Surface as an ANativeWindow. A
+// process that receives a Surface from another may touch no media class, whose
+// initializer is what registers the rest.
+void install_surface_windows(JNIEnv* env);
 
 #if ACL_HAVE_GL
 // Resolve an android.view.Surface (created by ImageReader.getSurface) to its

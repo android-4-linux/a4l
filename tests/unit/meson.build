@@ -33,6 +33,7 @@ unit_test_sources = files(
   'modem_state_test.cpp',
   'wifi_bands_test.cpp',
   'split_validate_test.cpp',
+  'remote_surface_test.cpp',
   'gl_hold_test.cpp',
   'vsync_cap_test.cpp',
   'test_fling_test.cpp',

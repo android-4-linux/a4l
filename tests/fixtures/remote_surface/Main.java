@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l test fixture (#571); Android SDK docs (Surface, SurfaceView,
+// Service, Binder). No GPL-3.0 sources.
+//
+// What a browser does: the main process has a SurfaceView, and a process of the app's own,
+// ":gpu", draws into it. Main sends the view's Surface in a Binder call; Gpu hands it to the
+// library (remote_surface.c), which draws one color from a thread of its own. Under the view
+// is a gray window, over it a red banner.
+//
+// The test leads: each file that appears in the directory A4L_STEPS is the next step.
+//   1  the view takes the upper half of the window
+//   2  the drawing process ends in the middle of drawing; another is started and draws blue
+//   3  the view is hidden; before its Surface goes, the drawing process is asked to stop
+//   4  the view is shown again, and yellow drawn
+package com.acl.remotesurface;
+
+import android.app.Activity;
+import android.app.Service;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.os.Binder;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Parcel;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import java.io.File;
+
+public class Main extends Activity implements SurfaceHolder.Callback, ServiceConnection {
+    static final int DRAW = 1, STOP = 2, CRASH = 3;
+    static final int GREEN = 0xFF20C020, BLUE = 0xFF2020C0, YELLOW = 0xFFC0C020;
+
+    static void log(String s) {
+        Log.i("acl", "REMOTE: " + s);
+    }
+
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private SurfaceView mView;
+    private IBinder mGpu;
+    private boolean mHaveSurface;
+    private int mColor = GREEN;
+    private int mStep = 1;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF606060);
+        mView = new SurfaceView(this);
+        mView.getHolder().addCallback(this);
+        root.addView(mView, new FrameLayout.LayoutParams(-1, -1));
+        View banner = new View(this);
+        banner.setBackgroundColor(0xFFC02020);
+        root.addView(banner, new FrameLayout.LayoutParams(-1, 60, Gravity.TOP));
+        setContentView(root);
+        // A Surface that is no view's cannot be drawn into elsewhere, and reads as not valid.
+        Parcel p = Parcel.obtain();
+        new Surface(new android.graphics.SurfaceTexture(0)).writeToParcel(p, 0);
+        p.setDataPosition(0);
+        log("another Surface valid=" + Surface.CREATOR.createFromParcel(p).isValid());
+        p.recycle();
+        bind();
+        mHandler.postDelayed(this::look, 100);
+    }
+
+    private void bind() {
+        log("bind " + bindService(new Intent(this, Gpu.class), this, BIND_AUTO_CREATE));
+    }
+
+    private void look() {
+        if (new File(System.getenv("A4L_STEPS"), "" + mStep).exists()) step(mStep++);
+        mHandler.postDelayed(this::look, 100);
+    }
+
+    private void step(int n) {
+        log("step " + n);
+        if (n == 1) {
+            ViewGroup.LayoutParams lp = mView.getLayoutParams();
+            lp.height = ((View) mView.getParent()).getHeight() / 2;
+            mView.setLayoutParams(lp);
+        } else if (n == 2) {
+            mColor = BLUE;
+            call(CRASH);
+        } else if (n == 3) {
+            mView.setVisibility(View.GONE);
+        } else if (n == 4) {
+            mColor = YELLOW;
+            mView.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void call(int code) {
+        if (mGpu == null) return;
+        Parcel data = Parcel.obtain(), reply = Parcel.obtain();
+        try {
+            if (code == DRAW) {
+                data.writeInt(mColor);
+                mView.getHolder().getSurface().writeToParcel(data, 0);
+            }
+            mGpu.transact(code, data, reply, code == CRASH ? IBinder.FLAG_ONEWAY : 0);
+            if (code == DRAW) log("sent, drawing=" + reply.readInt());
+        } catch (Exception e) {
+            log("call " + code + ": " + e);
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+    }
+
+    @Override public void surfaceCreated(SurfaceHolder h) {
+        log("surfaceCreated");
+        mHaveSurface = true;
+        call(DRAW);
+    }
+    @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int ht) {
+        log("surfaceChanged " + w + "x" + ht);
+    }
+    @Override public void surfaceDestroyed(SurfaceHolder h) {
+        mHaveSurface = false;
+        long t = SystemClock.uptimeMillis();
+        call(STOP);  // as a browser: the main thread waits until nobody draws
+        log("surfaceDestroyed, stopped in " + (SystemClock.uptimeMillis() - t) + " ms");
+    }
+    @Override public void onServiceConnected(ComponentName n, IBinder b) {
+        log("connected");
+        mGpu = b;
+        if (mHaveSurface) call(DRAW);
+    }
+    @Override public void onServiceDisconnected(ComponentName n) {
+        log("disconnected");
+        mGpu = null;
+        unbindService(this);
+        bind();
+    }
+
+    /** The drawing process. */
+    public static class Gpu extends Service {
+        static {
+            System.loadLibrary("remotesurface");
+        }
+        static native boolean draw(Surface s, int color);
+        static native void stop();
+        static native void post();
+        static native int tasks();
+
+        // A native task on a HandlerThread, and one on the main thread: run by their Loopers.
+        private static void nativeTasks() {
+            android.os.HandlerThread t = new android.os.HandlerThread("native tasks");
+            t.start();
+            new Handler(t.getLooper()).post(Gpu::post);
+            for (int i = 0; i < 50 && tasks() < 1; i++) SystemClock.sleep(20);
+            log("native task on a HandlerThread ran=" + tasks());
+            new Handler(Looper.getMainLooper()).post(Gpu::post);
+            for (int i = 0; i < 50 && tasks() < 2; i++) SystemClock.sleep(20);
+            log("native tasks ran=" + tasks());
+        }
+
+        private final Binder mBinder = new Binder() {
+            @Override
+            protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
+                if (code == DRAW) {
+                    int color = data.readInt();
+                    Surface s = Surface.CREATOR.createFromParcel(data);
+                    log("pid " + android.os.Process.myPid() + " got " + s.isValid());
+                    stop();
+                    boolean ok = s.isValid() && draw(s, color);
+                    if (reply != null) reply.writeInt(ok ? 1 : 0);
+                } else if (code == STOP) {
+                    stop();
+                } else if (code == CRASH) {
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                }
+                return true;
+            }
+        };
+
+        @Override public IBinder onBind(Intent i) {
+            new Thread(Gpu::nativeTasks).start();
+            return mBinder;
+        }
+    }
+}

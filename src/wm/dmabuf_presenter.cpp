@@ -117,9 +117,14 @@ class SurfaceH : public CWlSurface<SurfaceH> {};
 class BufferH : public CWlBuffer<BufferH> {
  public:
   bool* busy = nullptr;
+  // What keeps the buffer's memory from its producer, let go with the buffer:
+  // a producer may be waiting for it, and draw no frame until it comes.
+  std::shared_ptr<void>* hold = nullptr;
   void OnRelease() override {
     if (busy != nullptr)
       *busy = false;
+    if (hold != nullptr)
+      hold->reset();
   }
 };
 // wl_surface.frame: the compositor's "ready for the next frame" tick (vsync).
@@ -383,6 +388,7 @@ class SubsurfacePlane {
     slot->buf.Get()->busy = &slot->busy;
     slot->busy = true;
     slot->hold = frame.hold;
+    slot->buf.Get()->hold = &slot->hold;
     // Arm the next-frame tick before commit — its OnDone re-sets frame_ready_,
     // which (via the readable wl fd) wakes the looper to drain + present the
     // next decoded frame.
@@ -1060,6 +1066,11 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   void hide_video() noexcept override {
     std::lock_guard<std::mutex> lk(video_mu_);
     video_hide_req_ = true;
+    // Shown after the plane was hidden, it would stay there.
+    if (video_has_pending_)
+      gfx::close_frame(&video_pending_);
+    video_pending_ = {};
+    video_has_pending_ = false;
   }
   // The video View's on-screen rect (from the Java SurfaceView layout).
   // Overrides the decode-side origin so the plane sits where the app draws its
@@ -1304,7 +1315,9 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       hide = video_hide_req_;
       video_hide_req_ = false;
       on_top = video_on_top_req_;
-      frame = video_pending_;
+      // Moved, its hold with it: kept here too, a buffer the compositor had
+      // given back stayed taken until the next frame came.
+      frame = std::exchange(video_pending_, {});
       x = video_x_;
       y = video_y_;
       w = video_w_;

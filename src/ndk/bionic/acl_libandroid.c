@@ -948,6 +948,9 @@ ACL_EXPORT void* acl_anw_unlock_post_hook = 0;  // int (*)(void* anw)
 ACL_EXPORT void* acl_anw_size_hook =
     0;  // void (*)(void* user, int* w, int* h), set by a4l
 ACL_EXPORT void* acl_anw_size_user = 0;
+// int (*)(void* w, int* width, int* height): the size of a window that is not
+// the app's one GL window (a Surface from another process), or 0.
+ACL_EXPORT void* acl_anw_one_size_hook = 0;
 static void anw_size(int* w, int* h) {
   if (acl_anw_size_hook) {
     ((void (*)(void*, int*, int*))acl_anw_size_hook)(acl_anw_size_user, w, h);
@@ -1106,16 +1109,20 @@ ACL_EXPORT int32_t ANativeWindow_getFormat(ANativeWindow* w) {
   (void)w;
   return 1;  // WINDOW_FORMAT_RGBA_8888
 }
+static void anw_size_of(ANativeWindow* w, int* ww, int* hh) {
+  if (w != &g_anw_token && acl_anw_one_size_hook &&
+      ((int (*)(void*, int*, int*))acl_anw_one_size_hook)(w, ww, hh))
+    return;
+  anw_size(ww, hh);
+}
 ACL_EXPORT int32_t ANativeWindow_getWidth(ANativeWindow* w) {
-  (void)w;
   int ww = 0, hh = 0;
-  anw_size(&ww, &hh);
+  anw_size_of(w, &ww, &hh);
   return ww;
 }
 ACL_EXPORT int32_t ANativeWindow_getHeight(ANativeWindow* w) {
-  (void)w;
   int ww = 0, hh = 0;
-  anw_size(&ww, &hh);
+  anw_size_of(w, &ww, &hh);
   return hh;
 }
 ACL_EXPORT int32_t ANativeWindow_lock(ANativeWindow* w,
