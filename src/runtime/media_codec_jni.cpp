@@ -579,7 +579,7 @@ void show_on_texture(TextureSink& sink,
       // What the reader's consumer does with it: an import says nothing of
       // its own (AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE).
       if (out != nullptr)
-        out->desc.usage |= 0x100;
+        out->native.usage = out->desc.usage |= 0x100;
     } else {
       static std::atomic<bool> said{false};
       if (!said.exchange(true))

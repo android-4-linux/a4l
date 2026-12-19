@@ -62,6 +62,7 @@ unit_test_sources = files(
   'apk_verify_test.cpp',
   'manifest_test.cpp',
   'dex_test.cpp',
+  'ahardware_buffer_test.cpp',
   'gfx_test.cpp',
   'dmabuf_frame_test.cpp',
   'sw_frame_pool_test.cpp',

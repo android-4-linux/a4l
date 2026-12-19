@@ -10326,11 +10326,12 @@ class ArtVm final : public JniVm {
     // AHardwareBuffer as an EGLImage via
     // eglCreateImageKHR(EGL_NATIVE_BUFFER_ANDROID, ahb), which host Mesa can't
     // consume. Point the forwarder's translation hook at
-    // gfx::egl_image_from_ahb (dma-buf import). The typed signature is
-    // ABI-compatible with the void*-typed hook slot (all params are pointers).
-    nhooks.egl_image_from_ahb =
+    // gfx::egl_image_from_client_buffer (dma-buf import). The typed signature
+    // is ABI-compatible with the void*-typed hook slot (all params are
+    // pointers).
+    nhooks.egl_image_from_client_buffer =
         reinterpret_cast<void* (*)(void*, const void*, const int*, void*)>(
-            &acl::gfx::egl_image_from_ahb);
+            &acl::gfx::egl_image_from_client_buffer);
     acl::ndk::set_native_gl_hooks(nhooks);
     // Back libandroid's AHardwareBuffer_{describe,acquire,release} with
     // gfx::ahb_*. The typed signatures are ABI-compatible with the void*-typed

@@ -10,6 +10,7 @@
 #if ACL_HAVE_GL
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -26,6 +27,11 @@ constexpr const char* kTag = "gfx.ahb";
 // Refcount kept in a side map so `struct AHardwareBuffer` stays a clean ABI
 // POD-ish handle (the NDK treats it as opaque). Simpler: hang an atomic count
 // next to the handle via a small wrapper.
+static_assert(offsetof(AHardwareBuffer, native) == 2 * sizeof(void*));
+static_assert(sizeof(void*) != 8 ||
+              (offsetof(NativeWindowBuffer, width) == 56 &&
+               offsetof(NativeWindowBuffer, usage) == 104 &&
+               sizeof(NativeWindowBuffer) == 168));
 struct AhbBox {
   AHardwareBuffer pub;
   std::atomic<int> refs{1};
@@ -47,6 +53,13 @@ AHardwareBuffer* ahb_create(std::shared_ptr<HardwareBuffer> hb) {
                            1,       static_cast<std::uint32_t>(d.format),
                            d.usage, f.planes[0].stride / 4u,
                            0,       0};
+  NativeWindowBuffer& n = box->pub.native;
+  n.width = static_cast<int>(d.width);
+  n.height = static_cast<int>(d.height);
+  n.stride = static_cast<int>(box->pub.desc.stride);
+  n.format = static_cast<int>(d.format);
+  n.usage = d.usage;
+  n.layer_count = 1;
   return &box->pub;  // pub is the first member — &pub == box, so box_of()
                      // round-trips
 }
@@ -145,6 +158,21 @@ void ahb_fill_color(AHardwareBuffer* ahb, std::uint32_t argb) {
     }
   }
   ahb->buffer->unlock();
+}
+
+void* egl_image_from_client_buffer(void* dpy,
+                                   const void* client,
+                                   const std::int32_t* in_attribs,
+                                   EglCreateImageFn real) {
+  if (client == nullptr ||
+      static_cast<const NativeWindowBuffer*>(client)->magic !=
+          NativeWindowBuffer::kMagic)
+    return nullptr;
+  return egl_image_from_ahb(
+      dpy,
+      reinterpret_cast<const AHardwareBuffer*>(
+          static_cast<const char*>(client) - offsetof(AHardwareBuffer, native)),
+      in_attribs, real);
 }
 
 void* egl_image_from_ahb(void* dpy,
