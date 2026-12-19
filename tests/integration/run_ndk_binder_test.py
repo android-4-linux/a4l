@@ -3,6 +3,8 @@
 #
 # libbinder_ndk in one process (#570): an object native code made with AIBinder_new, called
 # from Java, and one Java made, called from native code on a thread Java does not know.
+# Then the same between two processes, native code to native code, which also is told when the
+# other side ends.
 # Numbers, text, arrays, objects, files and errors cross both ways, the same object stays the
 # same one, and it is destroyed once nobody holds it.
 #
@@ -13,6 +15,8 @@
 import glob
 import os
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -131,7 +135,44 @@ def main() -> int:
         if bad or good != CHECKS:
             sys.stderr.write("FAIL: %d of %d parts\n%s\n" % (good, CHECKS, "\n".join(bad) or out[-5000:]))
             return 1
-        sys.stdout.write(f"OK: {good} parts of native Binder in one process\n")
+
+        # 4. Two processes, joined by a socket pair as run_binder_link_test.py joins them.
+        ends = dict(zip(("server", "client"),
+                        socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)))
+        apps, said = {}, {}
+        try:
+            for role, uid in (("server", "10001"), ("client", "10002")):
+                said[role] = open(os.path.join(work, role + ".log"), "w+", errors="replace")
+                apps[role] = subprocess.Popen(
+                    [os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off"],
+                    env=dict(env, A4L_BINDER_ROLE=role, ACL_APP_UID=uid,
+                             ACL_BINDER_LINK_FD=str(ends[role].fileno()),
+                             XDG_CACHE_HOME=os.path.join(work, role, "cache"),
+                             XDG_DATA_HOME=os.path.join(work, role, "data")),
+                    stdout=said[role], stderr=subprocess.STDOUT,
+                    pass_fds=(ends[role].fileno(),), start_new_session=True)
+            for end in ends.values():  # only the two hold the link, so one ending closes it
+                end.close()
+            apps["client"].wait(timeout=90)
+            apps["server"].wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            pass  # what is missing from the logs says so
+        finally:
+            for app in apps.values():
+                if app.poll() is None:
+                    os.killpg(app.pid, signal.SIGKILL)
+                    app.wait()
+            text = {}
+            for role, fh in said.items():
+                fh.seek(0)
+                text[role] = fh.read()
+                fh.close()
+        bad = [l for log in text.values() for l in log.splitlines() if "NB: BAD" in l]
+        if bad or text["client"].count("NB: ok ") != 2:
+            sys.stderr.write("FAIL: two processes\n%s\n" % ("\n".join(bad) or "\n".join(
+                f"--- {role}\n{log[-3000:]}" for role, log in text.items())))
+            return 1
+        sys.stdout.write(f"OK: {good} parts of native Binder in one process, and between two\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

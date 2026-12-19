@@ -20,6 +20,27 @@ public class Main extends Activity {
     static native int call(IBinder b);
     static native IBinder gift();
     static native int destroyed();
+    static native int remote(IBinder b);
+
+    // With A4L_BINDER_ROLE: the server publishes a native object and waits to be told to end;
+    // the client's native code calls it.
+    private static void twoProcesses(String role) throws Exception {
+        Class<?> sm = Class.forName("android.os.ServiceManager");
+        boolean server = "server".equals(role);
+        IBinder mine = make(server ? 10002 : 10001);  // the uid of the other side
+        if (server) {
+            sm.getMethod("addService", String.class, IBinder.class).invoke(null, "nb", mine);
+            Thread.sleep(60000);
+            return;
+        }
+        IBinder b = null;
+        for (int i = 0; i < 300 && b == null; i++) {
+            b = (IBinder) sm.getMethod("getService", String.class).invoke(null, "nb");
+            if (b == null) Thread.sleep(100);
+        }
+        check(b != null, "found");
+        check(remote(b) == 0, "native calls to another process");
+    }
 
     static final class JavaOne extends Binder {
         JavaOne() {
@@ -121,6 +142,12 @@ public class Main extends Activity {
         super.onCreate(state);
         try {
             System.loadLibrary("ndkbinder");
+            String role = System.getenv("A4L_BINDER_ROLE");
+            if (role != null) {
+                twoProcesses(role);
+                Log.i("acl", "NB: done");
+                System.exit(0);
+            }
             callBoth();
             for (int i = 0; i < 50 && destroyed() < 2; i++) {
                 Runtime.getRuntime().gc();
