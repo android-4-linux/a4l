@@ -210,6 +210,15 @@ staged from. `--prefix` is where the directory will be on the target; the boot i
 for the jars at that path. The bionic layout a4l is compiled with is written beside the
 directory, for `-Dbionic_offsets`.
 
+An app's own code is compiled for that machine here too, from the profile its APK carries, or it
+runs from the JIT there, which compiles while the app is used:
+
+```sh
+tools/compile-app.sh app.apk --runtime runtime --location /data/apps/app/base.apk --out staged
+```
+
+`--location` is where the APK is on the target; `staged/oat/` goes beside it.
+
 On the target, a4l is given the directory and works out the rest itself:
 
 ```sh

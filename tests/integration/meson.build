@@ -1422,6 +1422,19 @@ if py3.found() and have_gl and have_ffmpeg
       depends : [acl_exe],
       timeout : 600,
     )
+    # tools/compile-app.sh: an app compiled here for a machine that runs a4l from a staged
+    # runtime. Without an AOSP tree it checks the refusals, which is what CI runs; with one it
+    # stages a runtime, compiles the fixture for it at other paths, moves both there and runs
+    # the app from that code. It writes a few hundred MB in the build directory.
+    test(
+      'compile-app',
+      py3,
+      args : [files('run_compile_app_test.py'), acl_exe, meson.project_source_root(),
+              framework_android_jar],
+      depends : [acl_exe],
+      timeout : 900,
+      is_parallel : false,
+    )
     # A host jar build that fails (framework/acl_host does not compile) stops run-apk.sh with
     # the compiler's error and leaves the jars as they were, instead of starting the app with
     # none. Runs a copy of the script on a copy of the sources. Needs host ART; SKIPs
