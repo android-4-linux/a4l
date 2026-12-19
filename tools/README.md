@@ -52,6 +52,11 @@ needs and how to call it in the comment at its top; this file says which one to 
   `a4l`, and in `a4l-lib/` (a4l's rpath) a vendored `libsdbus-c++.so.2` and, from a cross build
   with `cross/arm64-glibc-clang.ini`, LLVM's `libc++.so.1`, `libc++abi.so.1` and
   `libunwind.so.1`, with their license texts.
+- **`compile-app.sh` - compile an app's own code for a board**, against the runtime staged for
+  it with `stage-runtime.sh --boot-image`. `--location` is where the APK is on the board; the
+  `oat/` directory it writes goes beside the APK there. It takes the baseline profile the APK
+  carries, or all of the code with `--filter speed`. What was compiled for another APK or
+  runtime is not used, so do it again when either changes.
 - **`pi-build.sh` - build a4l on a Raspberry Pi itself**, on Debian or Raspberry Pi OS trixie.
 - **`aosp/`** - what a4l builds inside an AOSP tree, each with its own README: the patches
   (`patches/`), host ART for arm64 glibc (`glibc-arm64/`), the bionic ART host for the

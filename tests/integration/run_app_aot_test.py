@@ -68,6 +68,64 @@ def profile_010(dex, crc):
             + packed)
 
 
+def make_fixture(work, home, root, android_jar, source=None):
+    """The fixture app in `work`: its dex file, and make_apk(name, profile) which packs an APK
+    of it. `source` takes the place of Main.java. A string instead says what is missing, or
+    (with "FAIL") what did not build."""
+    d8 = os.path.join(home, "bin", "d8")
+    zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
+    javac = first(os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/javac"),
+                  os.path.join(root, "prebuilts/jdk/jdk17/linux-x86/bin/javac"))
+    for name, tool in (("d8", d8), ("zipalign", zipalign), ("javac", javac)):
+        if not tool or not os.access(tool, os.X_OK):
+            return f"{name} not found"
+    fixtures = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "fixtures"))
+    sys.path.insert(0, fixtures)
+    from make_axml import build_axml  # noqa: E402
+
+    cls, dexdir, app = (os.path.join(work, d) for d in ("cls", "dex", "app"))
+    for d in (cls, dexdir, app):
+        os.makedirs(d)
+    java = os.path.join(fixtures, "app_aot/Main.java")
+    if source is not None:
+        java = os.path.join(work, "Main.java")
+        with open(java, "w") as fh:
+            fh.write(source)
+    p = subprocess.run([javac, "--release", "8", "-nowarn", "-cp", android_jar, "-d", cls, java],
+                       capture_output=True, text=True)
+    if p.returncode == 0:
+        p = subprocess.run([d8, "--min-api", "28", "--lib", android_jar, "--output", dexdir]
+                           + glob.glob(os.path.join(cls, "**/*.class"), recursive=True),
+                           capture_output=True, text=True)
+    if p.returncode != 0:
+        return f"FAIL: build step: {p.args[0]}\n{p.stderr}"
+    shutil.copy(os.path.join(dexdir, "classes.dex"), app)
+    with open(os.path.join(app, "classes.dex"), "rb") as fh:
+        dex = fh.read()
+    with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
+        fh.write(build_axml(utf8=True, package="com.acl.aot", launcher="com.acl.aot.Main"))
+    os.makedirs(os.path.join(app, "assets/dexopt"))
+    prof_path = os.path.join(app, "assets/dexopt/baseline.prof")
+
+    def make_apk(name, prof):
+        if os.path.exists(prof_path):
+            os.remove(prof_path)
+        files = ["AndroidManifest.xml", "classes.dex"]
+        if prof is not None:
+            with open(prof_path, "wb") as fh:
+                fh.write(prof)
+            files.append("assets/dexopt/baseline.prof")
+        unaligned = os.path.join(work, "u.apk")
+        if os.path.exists(unaligned):
+            os.remove(unaligned)
+        subprocess.run(["zip", "-X", "-0", "-q", unaligned] + files, cwd=app, check=True)
+        out = os.path.join(work, name)
+        subprocess.run([zipalign, "-f", "4", unaligned, out], check=True)
+        return out
+
+    return dex, make_apk
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         sys.stderr.write("usage: run_app_aot_test.py <a4l> <android.jar>\n")
@@ -80,62 +138,24 @@ def main() -> int:
     if not os.path.isfile(android_jar):
         return skip("no staged android.jar")
     root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
-    d8 = os.path.join(home, "bin", "d8")
     profman = os.path.join(home, "bin", "profman")
-    zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
-    javac = first(os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/javac"),
-                  os.path.join(root, "prebuilts/jdk/jdk17/linux-x86/bin/javac"))
-    for name, tool in (("d8", d8), ("profman", profman), ("zipalign", zipalign),
-                       ("javac", javac)):
-        if not tool or not os.access(tool, os.X_OK):
-            return skip(f"{name} not found")
+    if not os.access(profman, os.X_OK):
+        return skip("profman not found")
 
     def run(cmd, **kw):
         return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
-    fixtures = os.path.join(src_root, "tests/fixtures")
-    sys.path.insert(0, fixtures)
-    from make_axml import build_axml  # noqa: E402
-
     work = tempfile.mkdtemp(prefix="a4l-aot-")
     try:
         # 1. The fixture APK, and copies with no profile and with broken ones.
-        cls, dexdir, app = (os.path.join(work, d) for d in ("cls", "dex", "app"))
-        for d in (cls, dexdir, app):
-            os.makedirs(d)
-        p = run([javac, "--release", "8", "-nowarn", "-cp", android_jar, "-d", cls,
-                 os.path.join(fixtures, "app_aot/Main.java")])
-        if p.returncode == 0:
-            p = run([d8, "--min-api", "28", "--lib", android_jar, "--output", dexdir]
-                    + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
-        if p.returncode != 0:
-            sys.stderr.write(f"FAIL: build step: {p.args[0]}\n{p.stderr}\n")
-            return 1
-        shutil.copy(os.path.join(dexdir, "classes.dex"), app)
-        with open(os.path.join(app, "classes.dex"), "rb") as fh:
-            dex = fh.read()
-        with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
-            fh.write(build_axml(utf8=True, package="com.acl.aot", launcher="com.acl.aot.Main"))
+        made = make_fixture(work, home, root, android_jar)
+        if isinstance(made, str):
+            if made.startswith("FAIL"):
+                sys.stderr.write(made + "\n")
+                return 1
+            return skip(made)
+        dex, make_apk = made
         good = profile_010(dex, zlib.crc32(dex))
-        os.makedirs(os.path.join(app, "assets/dexopt"))
-        prof_path = os.path.join(app, "assets/dexopt/baseline.prof")
-
-        def make_apk(name, prof):
-            if os.path.exists(prof_path):
-                os.remove(prof_path)
-            files = ["AndroidManifest.xml", "classes.dex"]
-            if prof is not None:
-                with open(prof_path, "wb") as fh:
-                    fh.write(prof)
-                files.append("assets/dexopt/baseline.prof")
-            unaligned = os.path.join(work, "u.apk")
-            if os.path.exists(unaligned):
-                os.remove(unaligned)
-            subprocess.run(["zip", "-X", "-0", "-q", unaligned] + files, cwd=app, check=True)
-            out = os.path.join(work, name)
-            subprocess.run([zipalign, "-f", "4", unaligned, out], check=True)
-            return out
-
         apk = make_apk("app-aot.apk", good)
         bare = make_apk("bare.apk", None)
         other = make_apk("other.apk", profile_010(dex, zlib.crc32(dex) ^ 1))
