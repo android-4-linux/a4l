@@ -409,6 +409,10 @@ class IPresenter {
                              int /*y*/,
                              int /*w*/,
                              int /*h*/) noexcept {}
+  // Frames given to present_video that were committed to the compositor: one
+  // replaced by the next before its turn, or dropped, is not among them. Any
+  // thread. Negative for a presenter that does not count them.
+  virtual std::int64_t video_shown() const noexcept { return -1; }
   virtual void hide_video() noexcept {
   }  // detach the video plane's buffer. Default no-op.
   // Position the video plane at the on-screen bounds of the app's video View

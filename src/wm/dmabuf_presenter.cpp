@@ -336,10 +336,10 @@ class SubsurfacePlane {
   // commit (desync ⇒ takes effect now). Buffers stay alive until
   // wl_buffer.release; released ones are pruned so memory is bounded. MUST run
   // on the Wayland thread (the presenter marshals frames from the decode
-  // thread).
-  void present(const gfx::DmabufFrame& frame) noexcept {
+  // thread). False if the frame was dropped.
+  bool present(const gfx::DmabufFrame& frame) noexcept {
     if (!created_ || surface_.Get() == nullptr || frame.fd < 0)
-      return;
+      return false;
     // No wl_surface.frame throttle here: the decode side already paces to the
     // source timeline (input pacing) and the wake eventfd drives commits, so
     // gating on the plane's own frame callback would just drop frames whenever
@@ -357,11 +357,11 @@ class SubsurfacePlane {
             "acl.wm.dmabuf",
             "video plane: inflight FULL x{} (compositor not releasing buffers)",
             bail_full_);
-      return;  // compositor lagging — drop this frame
+      return false;  // compositor lagging — drop this frame
     }
     wl_proxy* praw = create_params_();
     if (praw == nullptr)
-      return;
+      return false;
     wl::WlPtr<BufferParamsH> params;
     params.Attach(praw);
     for (std::uint32_t i = 0; i < frame.plane_count; ++i) {
@@ -376,10 +376,10 @@ class SubsurfacePlane {
         *params.Get(), static_cast<std::int32_t>(frame.buffer_width()),
         static_cast<std::int32_t>(frame.buffer_height()), frame.drm_format, 0u);
     if (braw == nullptr)
-      return;
+      return false;
     auto slot = std::make_unique<InFlight>();
     if (!wl::SetupHandler(slot->buf, braw))
-      return;  // wires wl_buffer.release -> busy=false
+      return false;  // wires wl_buffer.release -> busy=false
     slot->buf.Get()->busy = &slot->busy;
     slot->busy = true;
     slot->hold = frame.hold;
@@ -405,6 +405,7 @@ class SubsurfacePlane {
       log::i("acl.wm.dmabuf",
              "video plane: presented {} frames (inflight={}, cb_ready arms)",
              presented_, inflight_.size());
+    return true;
   }
   void set_diag(bool d) noexcept { diag_ = d; }
 
@@ -1053,6 +1054,9 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       [[maybe_unused]] auto n = ::write(video_wake_fd_, &one, sizeof(one));
     }
   }
+  std::int64_t video_shown() const noexcept override {
+    return video_shown_.load(std::memory_order_relaxed);
+  }
   void hide_video() noexcept override {
     std::lock_guard<std::mutex> lk(video_mu_);
     video_hide_req_ = true;
@@ -1415,8 +1419,9 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       set_toplevel_opaque_hole(0, 0, 0, 0);
     else
       set_toplevel_opaque_hole(vx, vy, vw, vh);
-    video_plane_.present(frame);  // create_immed dups the fds on the wire
-    gfx::close_frame(&frame);     // drop our owned dups
+    if (video_plane_.present(frame))  // create_immed dups the fds on the wire
+      video_shown_.fetch_add(1, std::memory_order_relaxed);
+    gfx::close_frame(&frame);  // drop our owned dups
     // wl_subsurface.set_position/stacking + the opaque region are applied on
     // the PARENT commit. Commit the toplevel every video frame
     // (ACL_VIDEO_PARENT_COMMIT) so the below-placement stays applied even when
@@ -2631,6 +2636,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   std::int32_t asked_w_ = 0, asked_h_ = 0;  // the compositor's latest
   // The last video format turned away; read from the decode side.
   std::atomic<std::uint32_t> video_refused_format_{0};
+  std::atomic<std::int64_t> video_shown_{0};  // frames committed to the plane
   // The size take_resize last reported; before that, the size opened at.
   std::int32_t taken_w_ = 0, taken_h_ = 0;
   // Alternate shells (ACL_WL_SHELL): only the selected one is bound. wl_output

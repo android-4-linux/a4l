@@ -100,6 +100,7 @@
 #include "runtime/media_codec_jni.h"
 #include "runtime/native_activity_jni.h"
 #include "runtime/ndk_audio.h"
+#include "runtime/plane_stats.h"
 #include "runtime/process_proc_jni.h"
 #include "runtime/renderscript_jni.h"  // rs_jni loadLibrary -> a4l's RenderScript  // media_jni loadLibrary -> MediaCodec natives (M5)
 #include "runtime/test_fling.h"
@@ -468,6 +469,7 @@ struct GlPlane {
   std::vector<std::unique_ptr<gfx::GlWindow>> retired;
   std::chrono::steady_clock::time_point last_swap{};
   bool told_live = false;
+  acl::runtime::PlaneStats stats;  // ACL_FRAME_STATS
 };
 GlPlane g_gl_plane;
 
@@ -528,6 +530,7 @@ EGLSurface make_gl_plane_surface(EGLConfig config) {
   auto* egl = static_cast<EGLSurface>(win->egl_surface());
   g_gl_plane.window = std::move(win);
   g_gl_plane.told_live = false;
+  g_gl_plane.stats.restart();
   log::i(kTag,
          "egl10: eglCreateWindowSurface -> a {}x{} offscreen window, shown on "
          "the plane under the view tree",
@@ -568,6 +571,34 @@ bool is_gl_plane_surface(void* egl_surface) {
   return gl_plane_window_of(egl_surface) != nullptr;
 }
 
+// ACL_FRAME_STATS: one swap of the window on the plane. Under g_gl_plane.mtx.
+void gl_plane_stats(std::chrono::steady_clock::time_point begin,
+                    std::chrono::steady_clock::time_point swapped,
+                    std::chrono::steady_clock::time_point returned) {
+  const auto ns = [](std::chrono::steady_clock::time_point t) {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            t.time_since_epoch())
+            .count());
+  };
+  std::int64_t shown = -1;
+#if ACL_HAVE_VULKAN && ACL_HAVE_WCS
+  if (const wm::IPresenter* p = wm::active_video_presenter())
+    shown = p->video_shown();
+#endif
+  const auto r = g_gl_plane.stats.add(ns(begin), ns(swapped), ns(returned),
+                                      shown, /*refresh_ns=*/0);
+  if (!r)
+    return;
+  log::i(kTag,
+         "plane-stats: {} frames at {:.1f}/s, interval p50 {:.1f}ms p99 "
+         "{:.1f}ms max {:.1f}ms, {} late; app {:.1f}ms, swap {:.1f}ms, wait "
+         "{:.1f}ms avg; {} swapped, {} committed, {} pauses",
+         acl::runtime::PlaneStats::kFrames, r->fps, r->p50_ms, r->p99_ms,
+         r->max_ms, r->late, r->app_ms, r->swap_ms, r->wait_ms, r->swaps,
+         r->shown, r->pauses);
+}
+
 // eglSwapBuffers for the view's window. False if `egl_surface` is not it.
 // Runs on the app's render thread. The swap is made where the context is
 // bound, the GL donor thread pointer: a swap from the app's native code is
@@ -578,7 +609,9 @@ bool is_gl_plane_surface(void* egl_surface) {
 bool gl_plane_swap(void* egl_surface, bool on_donor) {
   using Clock = std::chrono::steady_clock;
   constexpr std::chrono::microseconds kRefresh{16667};
-  Clock::time_point due;
+  static const bool frame_stats = std::getenv("ACL_FRAME_STATS") != nullptr;
+  Clock::time_point due, begin, swapped;
+  bool timed = false;
   {
     std::lock_guard<std::mutex> lk(g_gl_plane.mtx);
     gfx::GlWindow* win = gl_plane_window_of(egl_surface);
@@ -594,6 +627,7 @@ bool gl_plane_swap(void* egl_surface, bool on_donor) {
       std::string* err;
       bool ok;
     } sa{win, &frame, &err, false};
+    begin = Clock::now();
     if (on_donor) {
       sa.ok = win->swap(&frame, &err);
     } else {
@@ -604,6 +638,8 @@ bool gl_plane_swap(void* egl_surface, bool on_donor) {
           },
           &sa);
     }
+    swapped = Clock::now();
+    timed = frame_stats && shown && sa.ok;
     if (!sa.ok) {
       static std::atomic<bool> told{false};
       if (!told.exchange(true))
@@ -641,6 +677,8 @@ bool gl_plane_swap(void* egl_surface, bool on_donor) {
   {
     std::lock_guard<std::mutex> lk(g_gl_plane.mtx);
     g_gl_plane.last_swap = Clock::now();
+    if (timed)
+      gl_plane_stats(begin, swapped, g_gl_plane.last_swap);
   }
   return true;
 }
