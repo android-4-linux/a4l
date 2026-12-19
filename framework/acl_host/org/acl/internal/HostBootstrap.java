@@ -10412,6 +10412,9 @@ public final class HostBootstrap {
             DISPLAY_W = w;
             DISPLAY_H = h;
             final android.content.res.Configuration cfg = appConfiguration();
+            // The application is handed this one, and reads the device's language from it. Not
+            // Locale.getDefault(): an app that has a language setting of its own changes that.
+            cfg.setLocales(Resources.getSystem().getConfiguration().getLocales());
             final android.util.DisplayMetrics dm = appMetrics();
             final boolean density = sResourcesDpi != 0 && sResourcesDpi != DISPLAY_DPI;
             sResourcesDpi = DISPLAY_DPI;

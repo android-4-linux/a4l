@@ -276,6 +276,8 @@ def main() -> int:
             for who in ("application", "activity", "view"):
                 if f"VR: {who} onConfigurationChanged 800x600" not in out:
                     return f"the {who} was not told of an 800x600 screen", None
+            if "VR: application language kept" not in out:
+                return "the application was not told the device's language", None
             if not re.search(r"VR: activity onConfigurationChanged 800x600 resources 800x600 "
                              r"metrics 800x600 orientation 2", out):
                 return "the resources did not say 800x600 when the activity was told", None
