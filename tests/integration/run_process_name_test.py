@@ -37,6 +37,7 @@ import glob
 import os
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -283,6 +284,31 @@ def main() -> int:
                 os.close(fd)
             if not ok:
                 return fail(f"FindPackage {pkg}: not answered as {want}", read(blog))
+        # An app that has ended is not one to link to, also when the broker reads the request
+        # before the end: it is stopped, the request is sent, the other closes, it goes on.
+        other = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        sockets.append(other)
+        other.connect(sock_path)
+        other.sendall(wire(REGISTER, BROKER_VERSION, b"com.acl.other", b"", b"", 0, 0))
+        if receive(other, 10) is None:
+            return fail("the broker did not register the second probe", read(blog))
+        statuses = []
+        for request in (5, 6):
+            if request == 6:
+                os.kill(procs[0].pid, signal.SIGSTOP)
+            probe.sendall(wire(LOOKUP, ("q", request), b"a4l.app:com.acl.other"))
+            if request == 6:
+                other.close()
+                os.kill(procs[0].pid, signal.SIGCONT)
+            got = receive(probe, 10)
+            if got is None or got[0] != LOOKED_UP:
+                return fail("the broker did not answer a lookup", read(blog))
+            statuses.append(struct.unpack("<I", got[1][8:12])[0])
+            for fd in got[2]:
+                os.close(fd)
+        if statuses != [LINK_NEW, NOT_FOUND]:
+            return fail(f"lookups of an app, and of it ended, were answered {statuses}",
+                        read(blog))
         name = f"a4l.app:{PACKAGE}:two".encode()
         probe.sendall(wire(LOOKUP, ("q", 7), name))
         statuses = []

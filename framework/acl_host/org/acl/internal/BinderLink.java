@@ -511,6 +511,9 @@ public final class BinderLink {
         static final int LINK_NEW = 0, LINK_EXISTING = 1, NOT_FOUND = 2, SELF = 3, STARTING = 4;
         // What a STARTING answer puts on a lookup's queue; the link comes after it.
         static final BinderLink[] STARTING_MARK = new BinderLink[0];
+        // The link there was is down, which the broker does not know of yet.
+        static final BinderLink[] DOWN_MARK = new BinderLink[0];
+        static final int DOWN_TRIES = 50, DOWN_WAIT_MS = 20;
         static final int MAX_NAME = 255;
         static final String APP_PREFIX = "a4l.app:";  // + package: that app (broker.h)
         static final String PROVIDER_PREFIX = "a4l.provider:";  // + authority (broker.h)
@@ -547,8 +550,23 @@ public final class BinderLink {
         /**
          * The broker's answer for {@code name}: a link, or for an app it starts, STARTING at
          * once and the link when the app registers (AppLink.await). Null: none.
+         *
+         * A process that ends closes its link to this one before its connection to the broker,
+         * and an app may bind again in between: asked again until the broker has seen the end
+         * too, and starts the process anew. For a second at most: this may be the main thread.
          */
         AppLink ask(String name) {
+            for (int i = 0; i < DOWN_TRIES; i++) {
+                final boolean[] again = new boolean[1];
+                final AppLink a = askOnce(name, again);
+                if (!again[0]) return a;
+                android.os.SystemClock.sleep(DOWN_WAIT_MS);
+            }
+            android.util.Log.w(TAG, "broker: the link to " + name + " is down");
+            return null;
+        }
+
+        private AppLink askOnce(String name, boolean[] down) {
             byte[] n = name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
             if (n.length == 0 || n.length > MAX_NAME) return null;
             long request = nextRequest.getAndIncrement();
@@ -564,6 +582,10 @@ public final class BinderLink {
                 // The broker answers at once; one that does not is not waited on for long.
                 BinderLink[] got = answer.poll(10, TimeUnit.SECONDS);
                 if (got == null) return null;
+                if (got == DOWN_MARK) {
+                    down[0] = true;
+                    return null;
+                }
                 if (got == STARTING_MARK) {
                     later = true;
                     return new AppLink(null, this, request, answer);
@@ -779,7 +801,8 @@ public final class BinderLink {
                     synchronized (pending) {
                         q = pending.get(request);
                     }
-                    if (q != null) q.add(new BinderLink[] {link});
+                    final boolean down = status == LINK_EXISTING && (link == null || link.mDead);
+                    if (q != null) q.add(down ? DOWN_MARK : new BinderLink[] {link});
                     return true;
                 }
             } catch (java.nio.BufferUnderflowException e) {

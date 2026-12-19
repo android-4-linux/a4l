@@ -129,6 +129,13 @@ bool send_to(int sock, const Writer& w, int fd = -1) {
   }
 }
 
+// Whether the other end is closed, whatever is still to be read.
+bool hung_up(int sock) {
+  pollfd p{sock, POLLRDHUP, 0};
+  return ::poll(&p, 1, 0) > 0 &&
+         (p.revents & (POLLHUP | POLLRDHUP | POLLERR)) != 0;
+}
+
 // ── The broker ─────────────────────────────────────────────────────────────
 
 struct App {
@@ -524,7 +531,14 @@ class Broker {
   bool lookup(App& app, std::uint64_t request, const std::string& name) {
     Writer w;
     w.u32(LookedUp).u64(request);
-    const std::uint32_t owner_id = owner_of(name);
+    std::uint32_t owner_id = owner_of(name);
+    // One that has ended, and whose end is read after this: an app that binds
+    // again as soon as a process of its own dies was given the dead link.
+    while (owner_id != 0 && owner_id != app.id &&
+           hung_up(apps_.at(owner_id).fd)) {
+      drop(owner_id);
+      owner_id = owner_of(name);
+    }
     if (owner_id == 0 && name.rfind(kAppPrefix, 0) == 0)
       return start(app, request, name.substr(kAppPrefix.size()));
     if (owner_id == 0)
