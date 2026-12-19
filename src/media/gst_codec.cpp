@@ -1166,6 +1166,11 @@ int GstCodec::receive_frame(gfx::DmabufFrame* out,
   return ok ? 1 : -1;
 }
 
+bool GstCodec::ended() {
+  // True only once the sink's queue is empty too.
+  return d_->eos_sent && gst_app_sink_is_eos(GST_APP_SINK(d_->sink)) != FALSE;
+}
+
 void GstCodec::flush() {
   Impl* d = d_.get();
   d->pumping([d] {

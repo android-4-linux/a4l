@@ -84,6 +84,7 @@ class DmaCodec final : public CodecEngine {
   int receive_frame(gfx::DmabufFrame* out,
                     std::int64_t* pts_us,
                     std::string* error) override;
+  bool ended() override;
   void flush() override;
 
  private:

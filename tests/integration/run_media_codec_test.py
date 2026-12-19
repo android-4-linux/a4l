@@ -32,13 +32,15 @@ SYNC_CHECKS = [
     "MC decode: frame in ImageReader 320x240",  # a decoded frame reached the consumer via queue_imported
     # Every picture comes back from a client that fills each buffer before it reads a frame. The
     # ones the decoder had no room for were dropped: YouTube's video stopped at its second frame.
-    "MC decode: fed ahead, pictures=10 frames=10 times=10",
+    # Then the stream's end: without it a player waits at the last picture.
+    "MC decode: fed ahead, pictures=10 frames=10 times=10 ended=true",
     "MC decode: PASS",
 ]
 ASYNC_CHECKS = [
     "native_start: decoder up (ASYNC)",      # setCallback -> async driver thread
     "ASYNC: onOutputFormatChanged 320x240",  # the driver delivered CB_OUTPUT_FORMAT_CHANGE
     "ASYNC: frame in ImageReader 320x240",   # onOutputBufferAvailable -> releaseOutputBuffer(render)
+    "ASYNC: played twice, frames 10/10 10/10\n",  # every picture, then the end, across a flush
     "ASYNC test: PASS",
 ]
 # The same app on a stream cropped on every side: a 352x272 picture coded,

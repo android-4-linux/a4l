@@ -954,8 +954,11 @@ struct CodecDecoder::CImpl {
   // Set: this engine decodes, and nothing above is used.
   std::unique_ptr<CodecEngine> engine;
   // Set until the first access unit, when the decoder is picked: the csd
-  // held no SPS. What configure() was given, kept for then.
+  // held no SPS, or the last decoder cannot go on after the end of a stream.
+  // What configure() was given, kept for then.
   bool pending = false;
+  bool ended = false;  // no frame is left after the end; an engine has its own
+  bool end_sent = false;  // to the engine
   std::string mime;
   std::vector<std::uint8_t> csd;
   ~CImpl() {
@@ -1054,6 +1057,8 @@ bool CodecDecoder::start(const std::string& mime,
                             std::getenv("ACL_VIDEO_DECODER") != nullptr ||
                             std::getenv("ACL_HWDEC_DEVICE") != nullptr;
   CImpl* d = d_.get();
+  d->mime = mime;
+  d->csd.assign(csd, csd + (csd != nullptr ? csd_size : 0));
   d->width = static_cast<std::uint32_t>(width > 0 ? width : 0);
   d->height = static_cast<std::uint32_t>(height > 0 ? height : 0);
   // What the stream's SPS says of its format, from the csd or, where that
@@ -1202,8 +1207,24 @@ bool CodecDecoder::start(const std::string& mime,
   return true;
 }
 
+bool CodecDecoder::ended() const {
+  return d_->engine != nullptr ? d_->engine->ended() : d_->ended;
+}
+
 void CodecDecoder::flush() {
   CImpl* d = d_.get();
+  d->ended = false;
+  if (d->engine != nullptr && d->end_sent && !d->engine->resumes_after_end()) {
+    auto next = std::make_unique<CImpl>();
+    next->pending = true;
+    next->mime = std::move(d->mime);
+    next->csd = std::move(d->csd);
+    next->width = d->width;
+    next->height = d->height;
+    d_ = std::move(next);
+    return;
+  }
+  d->end_sent = false;
   if (d->pending)
     return;
   if (d->engine != nullptr)
@@ -1219,17 +1240,24 @@ int CodecDecoder::send_packet(const std::uint8_t* data,
                               std::string* error) {
   CImpl* d = d_.get();
   if (d->pending) {
-    if (data == nullptr || size == 0)
-      return 0;  // the end, with nothing sent: nothing to drain
+    if (data == nullptr || size == 0) {
+      d->ended = true;  // the end, with nothing sent: nothing to drain
+      return 0;
+    }
     d->pending = false;
+    d->ended = false;
+    const std::string mime = std::move(d->mime);
     const std::vector<std::uint8_t> csd = std::move(d->csd);
-    if (!start(d->mime, csd.empty() ? nullptr : csd.data(), csd.size(), data,
-               size, static_cast<int>(d->width), static_cast<int>(d->height),
-               error))
+    if (!start(mime, csd.empty() ? nullptr : csd.data(), csd.size(), data, size,
+               static_cast<int>(d->width), static_cast<int>(d->height), error))
       return -1;
   }
-  if (d->engine != nullptr)
-    return d->engine->send_packet(data, size, pts_us, error);
+  if (d->engine != nullptr) {
+    const int r = d->engine->send_packet(data, size, pts_us, error);
+    if (r == 0 && (data == nullptr || size == 0))
+      d->end_sent = true;
+    return r;
+  }
   if (data == nullptr || size == 0) {  // end-of-stream: drain
     const int r = g_ff.avcodec_send_packet(d->codec, nullptr);
     if (r < 0 && r != AVERROR_EOF) {
@@ -1281,8 +1309,10 @@ int CodecDecoder::receive_frame(gfx::DmabufFrame* out,
   g_ff.av_frame_unref(d->drm_frame);
   g_ff.av_frame_unref(d->hw_frame);
   const int r = g_ff.avcodec_receive_frame(d->codec, d->hw_frame);
+  if (r == AVERROR_EOF)
+    d->ended = true;  // drained
   if (r == AVERROR(EAGAIN) || r == AVERROR_EOF)
-    return 0;  // none ready / drained
+    return 0;
   if (r < 0)
     return err("avcodec_receive_frame failed");
   if (is_sw_frame(d->hw_frame)) {
