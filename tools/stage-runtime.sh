@@ -210,7 +210,6 @@ FRES=$(first "$AOSP"/out/target/product/*/system/framework/framework-res.apk)
 need "$AOSP/external/roboto-fonts/Roboto-Regular.ttf"
 SYSXML=$(first "$AOSP"/out/target/product/*/system/etc/fonts.xml)
 [ -n "$SYSXML" ] || MISSING+=("the target's system/etc/fonts.xml and system/fonts")
-need "$A4L/tools/aosp/fonts-min.xml"
 [ "$WEBVIEW" = 0 ] || need "$AOSP/external/chromium-webview/prebuilt/$WV/webview.apk"
 [ "$BOOTIMG" = 0 ] || need "$X/bin/dex2oat64" "m build-art-host"
 for n in art bionic/libc libcore frameworks/base external/conscrypt external/icu external/roboto-fonts; do
@@ -376,12 +375,11 @@ ACL_BIONIC_ARCH="$BARCH" "$A4L/tools/stage-bionic-runtime.sh" "$R/bionic" > "$W/
 }
 
 # --- system/ ------------------------------------------------------------------
-# fonts-min.xml and not the target's own fonts.xml, for the reason tools/run-apk.sh gives.
 echo "== system/"
 SYSDIR=$(cd "$(dirname "$SYSXML")/.." && pwd)
 mkdir -p "$R/system/etc/security/cacerts"
 cp -r "$SYSDIR/fonts" "$R/system/fonts"
-cp "$A4L/tools/aosp/fonts-min.xml" "$R/system/etc/fonts.xml"
+cp "$SYSXML" "$R/system/etc/fonts.xml"
 # The same two things are read under ANDROID_ROOT, which is art/: Chromium's WebView takes
 # its font files from $ANDROID_ROOT/fonts and crashes on a worker thread without them, and
 # conscrypt (every Java HTTPS connection, and WebView's) reads $ANDROID_ROOT/etc/security/
