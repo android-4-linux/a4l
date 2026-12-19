@@ -40,7 +40,7 @@ from run_app_service_test import first, skip, start_weston
 
 SKIP = 77
 CHECKS = ("lookup", "descriptor", "echo", "nested", "identity", "fd", "back", "object",
-          "exception", "unknown", "oneway", "big", "death")
+          "exception", "unknown", "oneway", "onewayback", "big", "death")
 # Each side its own application uid, so a call's calling uid tells them apart.
 APP_UID = {"server": "10001", "client": "10002"}
 # Only where the two are separate packages: the client binds the server app's Services, and
