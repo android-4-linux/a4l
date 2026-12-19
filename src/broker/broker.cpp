@@ -658,6 +658,7 @@ class Broker {
     }
     env_s.insert(env_s.end(), l.env.begin(), l.env.end());
     env_s.push_back("ACL_BROKER=" + socket_path_);
+    without_rseq(&env_s);
     std::vector<char*> argv, envp;
     for (std::string& a : argv_s)
       argv.push_back(a.data());

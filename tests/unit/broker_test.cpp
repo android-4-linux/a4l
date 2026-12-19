@@ -132,6 +132,24 @@ TEST_CASE("broker: an account type keeps its owner", "[broker]") {
   std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("broker: a started process does not register rseq", "[broker]") {
+  std::vector<std::string> env = {"A=1"};
+  acl::broker::without_rseq(&env);
+  CHECK(env ==
+        std::vector<std::string>{"A=1", "GLIBC_TUNABLES=glibc.pthread.rseq=0"});
+  acl::broker::without_rseq(&env);
+  CHECK(env.size() == 2);
+  env = {"GLIBC_TUNABLES=glibc.malloc.check=1"};
+  acl::broker::without_rseq(&env);
+  CHECK(env[0] == "GLIBC_TUNABLES=glibc.malloc.check=1:glibc.pthread.rseq=0");
+  env = {"GLIBC_TUNABLES=glibc.pthread.rseq=1"};
+  acl::broker::without_rseq(&env);
+  CHECK(env[0] == "GLIBC_TUNABLES=glibc.pthread.rseq=1");
+  env = {"GLIBC_TUNABLES="};
+  acl::broker::without_rseq(&env);
+  CHECK(env[0] == "GLIBC_TUNABLES=glibc.pthread.rseq=0");
+}
+
 TEST_CASE("broker: what a launch record keeps", "[broker]") {
   CHECK(launch_arg_kept("--vm=art"));
   CHECK(launch_arg_kept("--framework=/a:/b"));

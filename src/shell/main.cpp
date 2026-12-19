@@ -26,6 +26,7 @@
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -1226,6 +1227,19 @@ int cmd_run(const std::vector<std::string>& args) {
                  "run: --background has no window and runs in this process: "
                  "not with --present or --split\n");
     return kUsage;
+  }
+  if (background) {
+    // No core file of a process another one waits on: that one is not told of
+    // the crash until the file is written, 17 s for Chrome's page process on a
+    // phone. 1 rather than 0, which a core_pattern that is a program ignores
+    // (core(5)).
+    const char* keep = std::getenv("ACL_BACKGROUND_CORE");
+    rlimit core{};
+    if ((keep == nullptr || std::strcmp(keep, "1") != 0) &&
+        ::getrlimit(RLIMIT_CORE, &core) == 0 && core.rlim_max > 0) {
+      core.rlim_cur = 1;
+      ::setrlimit(RLIMIT_CORE, &core);
+    }
   }
   if (net_flag_seen && !(split && split_opt.confine)) {
     std::fprintf(stderr, "run: --net applies to a confined --split only\n");

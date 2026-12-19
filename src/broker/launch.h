@@ -40,6 +40,12 @@ bool launch_arg_kept(std::string_view arg);
 // are made new for each run, nor --split's.
 bool launch_env_kept(std::string_view name);
 
+// Adds glibc.pthread.rseq=0 to GLIBC_TUNABLES in `env` (NAME=value), unless it
+// sets that one itself. glibc registers rseq(2) on each thread it starts, and
+// the seccomp filter an Android app puts on its own process need not allow
+// that: bionic does not use it. Chrome's ends the process.
+void without_rseq(std::vector<std::string>* env);
+
 // Whether a record can be written and run: an absolute APK path, and within
 // the bounds above, with no line break or NUL anywhere and every variable
 // one launch_env_kept takes.

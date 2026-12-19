@@ -76,6 +76,19 @@ bool launch_env_kept(std::string_view name) {
          std::find(kExact.begin(), kExact.end(), name) != kExact.end();
 }
 
+void without_rseq(std::vector<std::string>* env) {
+  static constexpr std::string_view kName = "GLIBC_TUNABLES=";
+  static constexpr std::string_view kRseq = "glibc.pthread.rseq=";
+  for (std::string& e : *env) {
+    if (!starts_with(e, kName))
+      continue;
+    if (e.find(kRseq) == std::string::npos)
+      e += (e.size() > kName.size() ? ":" : "") + std::string(kRseq) + "0";
+    return;
+  }
+  env->push_back(std::string(kName) + std::string(kRseq) + "0");
+}
+
 bool valid_launch(const Launch& l) {
   if (l.apk.empty() || l.apk[0] != '/' || !clean(l.apk) ||
       l.args.size() > kMaxLaunchArgs || l.env.size() > kMaxLaunchEnv)
