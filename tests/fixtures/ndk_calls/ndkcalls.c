@@ -15,6 +15,7 @@
 #include <android/sharedmem.h>
 #include <android/sharedmem_jni.h>
 #include <android/sync.h>
+#include <dlfcn.h>
 #include <drm/drm.h>
 #include <fcntl.h>
 #include <jni.h>
@@ -24,6 +25,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -536,4 +538,28 @@ JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_sharedMemory(JNIEnv* env,
     munmap(p, 100);
   }
   return size;
+}
+
+// A system library by its path on a device is the one its name gives.
+JNIEXPORT jboolean JNICALL Java_com_acl_ndkcalls_Main_systemLibrary(JNIEnv* env,
+                                                                    jclass c) {
+  (void)env;
+  (void)c;
+  void* byName = dlopen("libnativewindow.so", RTLD_NOW);
+  return byName != NULL &&
+         dlopen("/system/lib64/libnativewindow.so", RTLD_NOW) == byName &&
+         dlopen("/system/lib64/libnotthere.so", RTLD_NOW) == NULL &&
+         dlopen("/system/lib64/../libnativewindow.so", RTLD_NOW) == NULL;
+}
+
+// Leaves the process in a directory that is gone: getcwd fails from here on.
+JNIEXPORT jboolean JNICALL
+Java_com_acl_ndkcalls_Main_loseDirectory(JNIEnv* env, jclass c, jstring in) {
+  (void)c;
+  char dir[512];
+  const char* s = (*env)->GetStringUTFChars(env, in, NULL);
+  snprintf(dir, sizeof(dir), "%s/goneXXXXXX", s);
+  (*env)->ReleaseStringUTFChars(env, in, s);
+  return mkdtemp(dir) != NULL && chdir(dir) == 0 && rmdir(dir) == 0 &&
+         getcwd(dir, sizeof(dir)) == NULL;
 }

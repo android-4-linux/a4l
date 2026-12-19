@@ -140,6 +140,14 @@ public final class BluetoothAdapter {
         return new android.bluetooth.le.BluetoothLeAdvertiser();
     }
     public boolean isLe2MPhySupported() { return false; }
+    /** No LE Audio. These answer a BluetoothStatusCodes value (API 33), not a boolean. */
+    public int isLeAudioSupported() { return BluetoothStatusCodes.FEATURE_NOT_SUPPORTED; }
+    public int isLeAudioBroadcastSourceSupported() {
+        return BluetoothStatusCodes.FEATURE_NOT_SUPPORTED;
+    }
+    public int isLeAudioBroadcastAssistantSupported() {
+        return BluetoothStatusCodes.FEATURE_NOT_SUPPORTED;
+    }
     public boolean isLeCodedPhySupported() { return false; }
     public boolean isLeExtendedAdvertisingSupported() { return false; }
     public boolean isLePeriodicAdvertisingSupported() { return false; }

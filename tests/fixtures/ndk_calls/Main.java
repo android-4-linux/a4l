@@ -119,6 +119,21 @@ public class Main extends Activity {
         Log.i("acl", "NC: shared-memory " + said);
     }
 
+    static native boolean systemLibrary();
+
+    static native boolean loseDirectory(String in);
+
+    // As in a process that shut itself in a sandbox: what asks for the directory is refused.
+    static void paths(File in) {
+        String said = loseDirectory(in.getPath()) ? "ok" : "FAIL directory still there";
+        try {
+            new File("/x").toPath();
+        } catch (Throwable t) {
+            said = "FAIL " + t;
+        }
+        Log.i("acl", "NC: late-paths " + said);
+    }
+
     // Native code reads and writes a Bitmap's pixels in the Bitmap's own format.
     static void draw(Bitmap.Config config, int format, byte[] first, byte[] png) {
         String name = "bitmap-" + config;
@@ -181,12 +196,14 @@ public class Main extends Activity {
             run(png, jpeg, f.getPath());
             natives();
             sharedMemory();
+            Log.i("acl", "NC: system-library " + (systemLibrary() ? "ok" : "FAIL another one"));
             drm();
             // Green, in each format's bytes; the numbers are ANDROID_BITMAP_FORMAT_*.
             byte[] opaque = picture(false, Bitmap.CompressFormat.PNG);
             draw(Bitmap.Config.ARGB_8888, 1, new byte[] {0, -1, 0, -1}, opaque);
             draw(Bitmap.Config.RGB_565, 4, new byte[] {(byte) 0xE0, 7}, opaque);
             draw(Bitmap.Config.ALPHA_8, 8, new byte[] {-1}, opaque);
+            paths(getFilesDir());
         } catch (Exception e) {
             Log.i("acl", "NC: start FAIL " + e);
         }

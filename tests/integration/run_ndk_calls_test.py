@@ -32,7 +32,7 @@ SKIP = 77
 CASES = ["header", "decode", "scale-crop", "orientation", "file", "bad-input", "refresh-rate",
          "bitmap-ARGB_8888", "bitmap-RGB_565", "bitmap-ALPHA_8",
          "many-arguments", "missing-type", "signal-stack", "sync", "drm", "java-drm",
-         "shared-memory"]
+         "shared-memory", "system-library", "late-paths"]
 
 
 def main() -> int:
@@ -99,7 +99,7 @@ def main() -> int:
              os.path.join(fixtures, "ndk_calls/ndkcalls.c"), crtend]
             + [os.path.join(sysroot, lib) for lib in
                ("libc.so", "liblog.so", "libandroid.so", "libjnigraphics.so", "libsync.so",
-                "libmediandk.so")]
+                "libmediandk.so", "libdl.so")]
             + ["-fuse-ld=lld"])
 
         # 2. The fixture APK.
