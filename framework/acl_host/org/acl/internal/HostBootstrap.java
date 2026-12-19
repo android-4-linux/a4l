@@ -10373,6 +10373,19 @@ public final class HostBootstrap {
         return null;
     }
 
+    // The size SurfaceView.updateSurface would set, and the frame its holder reports. An app
+    // that gets the holder after surfaceChanged has the size only from getSurfaceFrame.
+    private static void setSurfaceSize(android.view.SurfaceView sv, int w, int h)
+            throws Exception {
+        Class<?> c = android.view.SurfaceView.class;
+        setIntField(c, sv, "mSurfaceWidth", w);
+        setIntField(c, sv, "mSurfaceHeight", h);
+        Object frame = getField(c, sv, "mSurfaceFrame");
+        if (frame instanceof android.graphics.Rect) {
+            ((android.graphics.Rect) frame).set(0, 0, w, h);
+        }
+    }
+
     // Inject a ready Surface into the SurfaceView, bypassing updateSurface() entirely: mark the
     // state fields and invoke the registered SurfaceHolder.Callbacks (a GLSurfaceView registers
     // itself). The GLThread then unblocks and calls eglCreateWindowSurface(holder); a4l's EGLImpl
@@ -10393,8 +10406,7 @@ public final class HostBootstrap {
             setField(c, sv, "mVisible", Boolean.TRUE);
             setField(c, sv, "mRequestedVisible", Boolean.TRUE);
             setField(c, sv, "mSurfaceCreated", Boolean.TRUE);
-            setIntField(c, sv, "mSurfaceWidth", w);
-            setIntField(c, sv, "mSurfaceHeight", h);
+            setSurfaceSize(sv, w, h);
             setIntField(c, sv, "mFormat", fmt);
             android.view.SurfaceHolder holder = sv.getHolder();
             for (android.view.SurfaceHolder.Callback cb : snapshotCallbacks(c, sv)) {
@@ -10422,8 +10434,7 @@ public final class HostBootstrap {
             android.view.SurfaceView sv = findSurfaceView(decor);
             if (sv == null) return;
             Class<?> c = android.view.SurfaceView.class;
-            setIntField(c, sv, "mSurfaceWidth", w);
-            setIntField(c, sv, "mSurfaceHeight", h);
+            setSurfaceSize(sv, w, h);
             int fmt = getIntField(c, sv, "mFormat", android.graphics.PixelFormat.RGBX_8888);
             android.view.SurfaceHolder holder = sv.getHolder();
             for (android.view.SurfaceHolder.Callback cb : snapshotCallbacks(c, sv)) {
@@ -10727,8 +10738,7 @@ public final class HostBootstrap {
             if (w != sGlPlaneW || h != sGlPlaneH) {
                 sGlPlaneW = w;
                 sGlPlaneH = h;
-                setIntField(c, sv, "mSurfaceWidth", w);
-                setIntField(c, sv, "mSurfaceHeight", h);
+                setSurfaceSize(sv, w, h);
                 int fmt = getIntField(c, sv, "mFormat", android.graphics.PixelFormat.RGBX_8888);
                 android.view.SurfaceHolder holder = sv.getHolder();
                 for (android.view.SurfaceHolder.Callback cb : snapshotCallbacks(c, sv)) {
@@ -10745,8 +10755,7 @@ public final class HostBootstrap {
         setField(c, sv, "mVisible", Boolean.TRUE);
         setField(c, sv, "mRequestedVisible", Boolean.TRUE);
         setField(c, sv, "mSurfaceCreated", Boolean.TRUE);
-        setIntField(c, sv, "mSurfaceWidth", w);
-        setIntField(c, sv, "mSurfaceHeight", h);
+        setSurfaceSize(sv, w, h);
         setIntField(c, sv, "mFormat", fmt);
         markGlPlaneSurface(sv, true);
         sGlPlaneSv = new java.lang.ref.WeakReference<>(sv);
@@ -10893,8 +10902,7 @@ public final class HostBootstrap {
                     sVideoW = w;
                     sVideoH = h;
                     Class<?> c = android.view.SurfaceView.class;
-                    setIntField(c, sv, "mSurfaceWidth", w);
-                    setIntField(c, sv, "mSurfaceHeight", h);
+                    setSurfaceSize(sv, w, h);
                     int fmt = getIntField(c, sv, "mFormat", android.graphics.PixelFormat.RGBX_8888);
                     android.view.SurfaceHolder holder = sv.getHolder();
                     for (android.view.SurfaceHolder.Callback cb : snapshotCallbacks(c, sv)) {
@@ -10931,8 +10939,7 @@ public final class HostBootstrap {
             setField(c, sv, "mVisible", Boolean.TRUE);
             setField(c, sv, "mRequestedVisible", Boolean.TRUE);
             setField(c, sv, "mSurfaceCreated", Boolean.TRUE);
-            setIntField(c, sv, "mSurfaceWidth", w);
-            setIntField(c, sv, "mSurfaceHeight", h);
+            setSurfaceSize(sv, w, h);
             setIntField(c, sv, "mFormat", fmt);
             PresentDriver.setVideoBounds(loc[0], loc[1], w, h);
             android.view.SurfaceHolder holder = sv.getHolder();

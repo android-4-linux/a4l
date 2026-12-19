@@ -22,6 +22,7 @@ import android.app.Service;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.graphics.Rect;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
@@ -184,6 +185,9 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
     }
     @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int ht) {
         log("surfaceChanged " + w + "x" + ht);
+        // What an app reads that gets the holder later.
+        Rect f = h.getSurfaceFrame();
+        log("surface frame " + (f.left == 0 && f.top == 0 && f.right == w && f.bottom == ht));
     }
     @Override public void surfaceDestroyed(SurfaceHolder h) {
         mHaveSurface = false;

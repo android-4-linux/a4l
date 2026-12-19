@@ -213,6 +213,8 @@ def main() -> int:
             return skip("run-apk.sh (vendored framework not built)", log("main")[-2000:])
         if not drew:
             return fail("the second process did not draw 60 frames")
+        if "REMOTE: surface frame true" not in log("main"):
+            return fail("the holder's surface frame is not the surface's size")
         if "REMOTE: another Surface valid=false" not in log("main"):
             return fail("a Surface that is no view's did not read as not valid")
         if not wait_for("broker", r"REMOTE: native tasks ran=2", 5):
@@ -236,6 +238,8 @@ def main() -> int:
         step(1)
         if not wait_for("broker", rf"REMOTE: window {W}x{VIEW // 2}\b", 10):
             return fail("the drawing process was not told of the view's new size")
+        if "REMOTE: surface frame false" in log("main"):
+            return fail("the holder's surface frame kept the old size")
         if bad := wrong({BANNER: RED, UPPER: GREEN, LOWER: GRAY}):
             return fail("half as high: " + bad)
 
