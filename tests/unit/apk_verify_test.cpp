@@ -164,6 +164,28 @@ TEST_CASE("certificate digests are validated and compared loosely",
   CHECK_FALSE(signer_matches(stale, lower));
 }
 
+TEST_CASE("same_signers: the same certificates, in any order, both verified",
+          "[pkg][apk_verify]") {
+  const auto signed_by = [](std::initializer_list<char> certs) {
+    SigResult r;
+    r.status = SigStatus::Verified;
+    for (const char c : certs) {
+      ApkSigner s;
+      s.cert_sha256 = std::string(64, c);
+      r.signers.push_back(s);
+    }
+    return r;
+  };
+  CHECK(same_signers(signed_by({'a'}), signed_by({'a'})));
+  CHECK(same_signers(signed_by({'a', 'b'}), signed_by({'b', 'a'})));
+  CHECK_FALSE(same_signers(signed_by({'a'}), signed_by({'b'})));
+  CHECK_FALSE(same_signers(signed_by({'a', 'b'}), signed_by({'a'})));
+  SigResult unverified = signed_by({'a'});
+  unverified.status = SigStatus::Invalid;
+  CHECK_FALSE(same_signers(unverified, signed_by({'a'})));
+  CHECK_FALSE(same_signers(SigResult{}, SigResult{}));
+}
+
 TEST_CASE("the policy admits exactly what each mode promises",
           "[pkg][verify]") {
   using S = SigStatus;

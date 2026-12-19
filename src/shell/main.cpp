@@ -328,13 +328,14 @@ bool enforces(const acl::pkg::VerifyPolicy& policy) {
 // path (--verify=warn or off): the verdict describes the file as it was read
 // here, and the runtime reads the same path again later.
 bool admit_in_place(const acl::pkg::Apk& apk,
-                    const acl::pkg::VerifyPolicy& policy) {
+                    const acl::pkg::VerifyPolicy& policy,
+                    acl::pkg::SigResult& sig) {
   if (policy.mode == acl::pkg::VerifyMode::Off) {
     acl::log::w(kTag, "signature: not checked (--verify=off)");
     return true;
   }
   const auto t0 = std::chrono::steady_clock::now();
-  const acl::pkg::SigResult sig = acl::pkg::verify_signature(apk);
+  sig = acl::pkg::verify_signature(apk);
   return report_and_admit(sig, policy, ms_since(t0));
 }
 
@@ -345,7 +346,8 @@ bool admit_in_place(const acl::pkg::Apk& apk,
 bool admit_verified_copy(std::optional<acl::pkg::Apk>& apk,
                          std::string& apk_path,
                          const acl::pkg::VerifyPolicy& policy,
-                         std::string& lib_dir) {
+                         std::string& lib_dir,
+                         acl::pkg::SigResult& sig) {
   namespace pkg = acl::pkg;
   std::string error;
   const std::string root = pkg::private_cache_root(error);
@@ -375,6 +377,112 @@ bool admit_verified_copy(std::optional<acl::pkg::Apk>& apk,
   // res.staged->lock_fd stays open on purpose: it marks the copy as in use
   // until this process exits.
   apk = std::move(res.staged->apk);
+  sig = std::move(res.sig);
+  return true;
+}
+
+// Whether `split` belongs to the app whose base APK has `base` as its manifest:
+// the same package and version, as Android asks of one it installs.
+bool split_of(const acl::pkg::Apk& split,
+              const acl::pkg::Manifest& base,
+              acl::pkg::Manifest& manifest,
+              std::string& why) {
+  acl::pkg::ZipError zerr;
+  const auto bytes = split.read("AndroidManifest.xml", zerr);
+  if (!bytes || !acl::pkg::parse_manifest(*bytes, manifest).is_ok()) {
+    why = "it has no manifest that parses";
+    return false;
+  }
+  if (manifest.package != base.package ||
+      manifest.version_code != base.version_code) {
+    why = "it is of another package or version";
+    return false;
+  }
+  return true;
+}
+
+// The name PackageManager lists a split under: the manifest's, or the file's
+// (split_config.en.apk is "config.en") where that has none or one that could
+// not be told from its neighbors in a ':'-separated list.
+std::string split_name(const acl::pkg::Manifest& manifest,
+                       const std::string& path) {
+  if (!manifest.split.empty() && manifest.split.find(':') == std::string::npos)
+    return manifest.split;
+  std::string name = std::filesystem::path(path).stem().string();
+  if (name.rfind("split_", 0) == 0)
+    name.erase(0, 6);
+  return name;
+}
+
+// The splits installed with the app, from ACL_SPLIT_APKS, held to what the
+// base APK was: the same policy, and the base's package, version and signers.
+// Their libraries and resources are the app's, so a signature that has to hold
+// for the base has to hold for them. The variable then lists those admitted,
+// the verified copies with an enforcing policy, and ACL_SPLIT_NAMES their
+// names, in the same order. One that does not belong is left out, or refuses
+// the run where the policy enforces.
+bool admit_splits(const acl::pkg::Apk& base,
+                  const acl::pkg::SigResult& base_sig,
+                  const acl::pkg::VerifyPolicy& policy,
+                  std::vector<std::string>& admitted) {
+  const char* list = std::getenv("ACL_SPLIT_APKS");
+  if (list == nullptr || *list == '\0')
+    return true;
+  acl::pkg::Manifest base_manifest;
+  acl::pkg::ZipError zerr;
+  if (const auto bytes = base.read("AndroidManifest.xml", zerr))
+    (void)acl::pkg::parse_manifest(*bytes, base_manifest);
+  const bool enforced = enforces(policy);
+  std::string names;
+  // A copy: setenv below may free what getenv returned.
+  const std::string paths(list);
+  std::string_view rest = paths;
+  while (!rest.empty()) {
+    const std::size_t colon = rest.find(':');
+    std::string path(rest.substr(0, colon));
+    rest = colon == std::string_view::npos ? std::string_view{}
+                                           : rest.substr(colon + 1);
+    if (path.empty())
+      continue;
+    const std::string given = path;
+    acl::pkg::Manifest manifest;
+    std::string why;
+    std::optional<acl::pkg::Apk> apk = acl::pkg::Apk::open(path, zerr);
+    if (!apk) {
+      why = zerr.message;
+    } else {
+      acl::pkg::SigResult sig;
+      std::string lib_dir;  // its libraries go where the base's do
+      if (enforced ? !admit_verified_copy(apk, path, policy, lib_dir, sig)
+                   : !admit_in_place(*apk, policy, sig)) {
+        acl::log::e(kTag, "split {}: not admitted", given);
+        return false;
+      }
+      if (split_of(*apk, base_manifest, manifest, why) && base_sig.verified() &&
+          !same_signers(base_sig, sig))
+        why = "the base APK's signer did not sign it";
+    }
+    if (why.empty() && enforced && path.find(':') != std::string::npos)
+      why = "the path of its verified copy has a ':'";
+    if (!why.empty()) {
+      if (enforced) {
+        acl::log::e(kTag, "split {}: {}; refusing to run", given, why);
+        return false;
+      }
+      acl::log::w(kTag, "split {}: {}; left out", given, why);
+      continue;
+    }
+    if (!admitted.empty())
+      names += ':';
+    names += split_name(manifest, given);
+    admitted.push_back(
+        std::filesystem::absolute(path).lexically_normal().string());
+  }
+  std::string joined;
+  for (const std::string& p : admitted)
+    joined += (joined.empty() ? "" : ":") + p;
+  ::setenv("ACL_SPLIT_APKS", joined.c_str(), 1);
+  ::setenv("ACL_SPLIT_NAMES", names.c_str(), 1);
   return true;
 }
 
@@ -1086,11 +1194,16 @@ int cmd_run(const std::vector<std::string>& args) {
   // With an enforcing policy the APK is replaced by a private, verified copy
   // here, before the manifest is parsed or anything is extracted.
   std::string verified_lib_dir;
+  acl::pkg::SigResult signature;
   if (enforces(verify_policy)
-          ? !admit_verified_copy(apk, apk_path, verify_policy, verified_lib_dir)
-          : !admit_in_place(*apk, verify_policy)) {
+          ? !admit_verified_copy(apk, apk_path, verify_policy, verified_lib_dir,
+                                 signature)
+          : !admit_in_place(*apk, verify_policy, signature)) {
     return kRuntimeError;
   }
+  std::vector<std::string> split_apks;
+  if (!admit_splits(*apk, signature, verify_policy, split_apks))
+    return kRuntimeError;
   // The broker stops here: the APK is admitted, and everything it supplies
   // runs in the child.
   if (!process_arg.empty() && !valid_process_arg(process_arg)) {
@@ -1120,6 +1233,8 @@ int cmd_run(const std::vector<std::string>& args) {
 #ifdef ACL_DEFAULT_ANDROID_JAR
     split_opt.ro_paths.emplace_back(ACL_DEFAULT_ANDROID_JAR);
 #endif
+    for (const std::string& p : split_apks)
+      split_opt.ro_paths.push_back(p);
     // What a4l installs for ART to load (libsoundpool.so): the app process
     // opens it from here by path (runtime/jvm_vm.cpp).
     split_opt.ro_paths.emplace_back(ACL_PKGLIBDIR);
@@ -1143,15 +1258,9 @@ int cmd_run(const std::vector<std::string>& args) {
   // where they are read from. The APKs are run as they were signed.
   std::optional<acl::pkg::Apk> abi_split;
   if (acl::pkg::Apk::select_abi(abis).empty()) {
-    const char* splits = std::getenv("ACL_SPLIT_APKS");
-    std::string_view rest = splits != nullptr ? splits : "";
-    while (!rest.empty() && !abi_split) {
-      const std::size_t colon = rest.find(':');
-      const std::string path(rest.substr(0, colon));
-      rest = colon == std::string_view::npos ? std::string_view{}
-                                             : rest.substr(colon + 1);
-      if (path.empty())
-        continue;
+    for (const std::string& path : split_apks) {
+      if (abi_split)
+        break;
       acl::pkg::ZipError split_error{};
       std::optional<acl::pkg::Apk> split =
           acl::pkg::Apk::open(path, split_error);

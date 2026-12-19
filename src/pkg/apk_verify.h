@@ -91,6 +91,10 @@ bool valid_cert_digest(std::string_view sha256_hex);
 // True if any verified signer's certificate digest equals `sha256_hex`.
 bool signer_matches(const SigResult& result, std::string_view sha256_hex);
 
+// True if both verified and the same certificates signed them, in any order.
+// Android installs a split only with a base APK its own signers signed.
+bool same_signers(const SigResult& a, const SigResult& b);
+
 // What the caller does with a result.
 //   Warn:    refuse Invalid; run anything else. A signature that is present
 //            and broken has no innocent cause, and unsigned APKs are what
