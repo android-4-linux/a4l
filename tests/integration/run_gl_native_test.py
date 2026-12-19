@@ -153,6 +153,7 @@ def main() -> int:
                    XDG_DATA_HOME=os.path.join(work, "data"))
         if plane:
             env["ACL_SURFACEVIEW"] = "plane"
+            env["ACL_FRAME_STATS"] = "1"
         if egl14:
             env["ACL_TEST_EGL14"] = "1"
         app = subprocess.Popen([os.path.join(tools, "run-apk.sh"), apk,
@@ -161,16 +162,22 @@ def main() -> int:
                                errors="replace", start_new_session=True)
         lines = []
         drawn = threading.Event()
+        timed = threading.Event()
 
         def read():
             for line in app.stdout:
                 lines.append(line)
                 if "GLNATIVE: 60 frames" in line:
                     drawn.set()
+                if "plane-stats: " in line:
+                    timed.set()
             drawn.set()
+            timed.set()
 
         threading.Thread(target=read, daemon=True).start()
         drawn.wait(80)
+        if plane and not egl14:
+            timed.wait(15)
         out = "".join(lines)
         if app.poll() == 77:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
@@ -217,6 +224,19 @@ def main() -> int:
         if "GLNATIVE: 60 frames" not in out:
             sys.stderr.write(f"FAIL: the renderer did not draw 60 frames\n{out[-4000:]}\n")
             return 1
+        # ACL_FRAME_STATS times the frames on the plane: the swaps are held to the refresh, and
+        # frames reach the compositor.
+        if plane and not egl14:
+            m_stats = re.search(r"plane-stats: 120 frames at ([0-9.]+)/s, .*; "
+                                r"(\d+) swapped, (-?\d+) committed, \d+ pauses", out)
+            if not m_stats:
+                sys.stderr.write(f"FAIL: no timing of the frames on the plane\n{out[-4000:]}\n")
+                return 1
+            rate, swapped, shown = float(m_stats[1]), int(m_stats[2]), int(m_stats[3])
+            # One frame of the series before may be committed in this one.
+            if not 0 < rate < 62 or swapped < 120 or not 0 < shown <= swapped + 1:
+                sys.stderr.write(f"FAIL: {m_stats[0]}\n")
+                return 1
         image = shot(display, work)
         if image is None:
             sys.stderr.write("FAIL: no screenshot\n")
