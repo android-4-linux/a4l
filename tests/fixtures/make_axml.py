@@ -48,6 +48,7 @@ ATTR_NAMES = [
     ("appComponentFactory", 0x0101057A),
     ("process", 0x01010011),
     ("targetActivity", 0x01010202),
+    ("isolatedSplits", 0x0101054B),
 ]
 
 
@@ -149,7 +150,7 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                permissions=None, services=None, launcher_theme=None, activities=None,
                receivers=None, label="Example", providers=None, application=None,
                component_factory=None, launcher_meta=None, uses_libraries=None,
-               application_process=None):
+               application_process=None, split=None, isolated_splits=None):
     pool = Pool()
     uri = lambda: pool.sid(ANDROID_URI)          # noqa: E731
     a = lambda name, val: _attribute(pool, uri(), pool.sid(name), val)  # noqa: E731
@@ -159,12 +160,17 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
     body = b""
     body += _node(RES_XML_START_NS,
                   struct.pack("<II", pool.sid("android"), uri()))
-    body += start_elem(pool, "manifest", [
+    manifest_attrs = [
         pkg(),
         a("versionCode", ("int", 42)),
         a("versionName", ("str", "1.2.3")),
         a("compileSdkVersion", ("int", 33)),
-    ])
+    ]
+    if split is not None:  # <manifest split="...">: a split APK of this name, not a base
+        manifest_attrs.append(_attribute(pool, NO_ENTRY, pool.sid("split"), ("str", split)))
+    if isolated_splits is not None:  # <manifest android:isolatedSplits="...">
+        manifest_attrs.append(a("isolatedSplits", ("bool", isolated_splits)))
+    body += start_elem(pool, "manifest", manifest_attrs)
     # <uses-permission android:name="..."/> — resolved by NAME (a4l has no resource-id
     # table); needed e.g. for android.permission.INTERNET so a WebView loads remote content.
     for perm in (permissions or []):
@@ -188,26 +194,27 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
         body += start_elem(pool, "uses-library", [a("name", ("str", name)),
                                                   a("required", ("bool", required))])
         body += end_elem(pool, "uses-library")
-    launcher_attrs = [a("name", ("str", launcher))]
-    if launcher_theme is not None:
-        launcher_attrs.append(a("theme", ("ref", launcher_theme)))
-    body += start_elem(pool, "activity", launcher_attrs)
-    body += start_elem(pool, "intent-filter", [])
-    body += start_elem(pool, "action",
-                       [a("name", ("str", "android.intent.action.MAIN"))])
-    body += end_elem(pool, "action")
-    body += start_elem(pool, "category",
-                       [a("name", ("str", "android.intent.category.LAUNCHER"))])
-    body += end_elem(pool, "category")
-    body += end_elem(pool, "intent-filter")
-    # <meta-data android:name="..." android:value="..."> in the launcher activity:
-    # launcher_meta is a list of (name, string value), e.g. NativeActivity's
-    # android.app.lib_name.
-    for name, value in (launcher_meta or []):
-        body += start_elem(pool, "meta-data", [a("name", ("str", name)),
-                                               a("value", ("str", value))])
-        body += end_elem(pool, "meta-data")
-    body += end_elem(pool, "activity")
+    if launcher is not None:
+        launcher_attrs = [a("name", ("str", launcher))]
+        if launcher_theme is not None:
+            launcher_attrs.append(a("theme", ("ref", launcher_theme)))
+        body += start_elem(pool, "activity", launcher_attrs)
+        body += start_elem(pool, "intent-filter", [])
+        body += start_elem(pool, "action",
+                           [a("name", ("str", "android.intent.action.MAIN"))])
+        body += end_elem(pool, "action")
+        body += start_elem(pool, "category",
+                           [a("name", ("str", "android.intent.category.LAUNCHER"))])
+        body += end_elem(pool, "category")
+        body += end_elem(pool, "intent-filter")
+        # <meta-data android:name="..." android:value="..."> in the launcher activity:
+        # launcher_meta is a list of (name, string value), e.g. NativeActivity's
+        # android.app.lib_name.
+        for name, value in (launcher_meta or []):
+            body += start_elem(pool, "meta-data", [a("name", ("str", name)),
+                                                   a("value", ("str", value))])
+            body += end_elem(pool, "meta-data")
+        body += end_elem(pool, "activity")
     body += start_elem(pool, "activity",
                        [a("name", ("str", "com.example.app.OtherActivity"))])
     body += end_elem(pool, "activity")

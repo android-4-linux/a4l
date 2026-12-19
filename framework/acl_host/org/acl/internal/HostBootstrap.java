@@ -808,8 +808,9 @@ public final class HostBootstrap {
                 if (c instanceof Integer) cookie = ((Integer) c).intValue();
             } catch (Throwable ignored) { }
         }
-        return cookie > 0 ? am.openXmlResourceParser(cookie, "AndroidManifest.xml")
-                          : am.openXmlResourceParser("AndroidManifest.xml");
+        return MergedManifest.of(am, cookie > 0
+                ? am.openXmlResourceParser(cookie, "AndroidManifest.xml")
+                : am.openXmlResourceParser("AndroidManifest.xml"));
     }
 
     private static Resources appResourcesViaSplits(String apkPath, String[] splits) {
@@ -1424,6 +1425,36 @@ public final class HostBootstrap {
                 int flags, android.os.UserHandle user)
                 throws android.content.pm.PackageManager.NameNotFoundException {
             return createPackageContext(packageName, flags);
+        }
+        // Every split's code is on the app's class path and its resources are in the app's
+        // Resources, so this context is every split's too. Android makes one for the split
+        // where the app asks for isolated splits, and fails there for one not installed, which
+        // is how such an app finds out (Chrome).
+        @Override public android.content.Context createContextForSplit(String splitName)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            if (isolatedSplits() && !java.util.Arrays.asList(splitNames()).contains(splitName))
+                throw new android.content.pm.PackageManager.NameNotFoundException(splitName);
+            return this;
+        }
+        private Boolean isolatedSplits;
+        private synchronized boolean isolatedSplits() {
+            if (isolatedSplits != null) return isolatedSplits;
+            boolean isolated = false;
+            try (android.content.res.XmlResourceParser xml =
+                    openBaseManifest(getResources().getAssets(), apkPath)) {
+                int ev = xml.next();
+                while (ev != android.content.res.XmlResourceParser.START_TAG
+                        && ev != android.content.res.XmlResourceParser.END_DOCUMENT)
+                    ev = xml.next();
+                isolated = ev == android.content.res.XmlResourceParser.START_TAG
+                        && xml.getAttributeBooleanValue(
+                                "http://schemas.android.com/apk/res/android", "isolatedSplits",
+                                false);
+            } catch (java.io.IOException | org.xmlpull.v1.XmlPullParserException e) {
+                android.util.Log.w("acl", "isolatedSplits not read: " + e);
+            }
+            isolatedSplits = isolated;
+            return isolated;
         }
         @Override public android.content.Context createCredentialProtectedStorageContext() {
             return deviceRoot() == null ? this
@@ -4488,6 +4519,9 @@ public final class HostBootstrap {
             android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
             pi.packageName = pkg;
             pi.applicationInfo = getApplicationInfo(pkg, 0);
+            // How an app tells which of its modules are installed (Play's SplitInstallManager).
+            pi.splitNames = splitNames();
+            pi.splitRevisionCodes = new int[pi.splitNames.length];
             // The manifest's own version. An app shows it, sends it in a user agent, and keys
             // migrations and caches on it; a manifest that states none reads as 1 / "1.0".
             requestedPermissions();
