@@ -768,15 +768,20 @@ public final class HostBootstrap {
 
     // Config-split APK paths for the running app (ACL_SPLIT_APKS, ':'-separated). An app-bundle
     // install is base.apk + split_config.{density,lang,abi}.apk; a4l runs the base directly and takes
-    // the splits here. Only existing files are returned.
+    // the splits here: those `a4l run` admitted (admit_splits in src/shell/main.cpp), which it
+    // lists there.
     static String[] splitApkPaths() {
-        String v = System.getenv("ACL_SPLIT_APKS");
-        if (v == null || v.isEmpty()) return new String[0];
-        java.util.List<String> out = new java.util.ArrayList<String>();
-        for (String p : v.split(":")) {
-            if (!p.isEmpty() && new java.io.File(p).isFile()) out.add(p);
-        }
-        return out.toArray(new String[0]);
+        return listed("ACL_SPLIT_APKS");
+    }
+
+    /** The names of splitApkPaths()' splits, in its order ("config.xhdpi"). */
+    static String[] splitNames() {
+        return listed("ACL_SPLIT_NAMES");
+    }
+
+    private static String[] listed(String variable) {
+        final String v = System.getenv(variable);
+        return v == null || v.isEmpty() ? new String[0] : v.split(":");
     }
 
     // Build the app's Resources through the framework's ResourcesManager so base.apk + its config
@@ -1220,17 +1225,11 @@ public final class HostBootstrap {
             ai.sourceDir = apkPath;
             ai.publicSourceDir = apkPath;
             // An app bundle's splits, as PackageManager lists them for an installed one: the
-            // paths, and each split's name (split_config.x86_64.apk is "config.x86_64"). A
-            // loader looks for the libraries in the ABI split there.
+            // paths, and each split's name. A loader looks for the libraries in the ABI
+            // split there.
             final String[] splits = splitApkPaths();
             if (splits.length > 0) {
-                final String[] names = new String[splits.length];
-                for (int i = 0; i < splits.length; i++) {
-                    String n = new java.io.File(splits[i]).getName();
-                    if (n.endsWith(".apk")) n = n.substring(0, n.length() - 4);
-                    if (n.startsWith("split_")) n = n.substring(6);
-                    names[i] = n;
-                }
+                final String[] names = splitNames();
                 ai.splitSourceDirs = splits;
                 ai.splitPublicSourceDirs = splits;
                 ai.splitNames = names;

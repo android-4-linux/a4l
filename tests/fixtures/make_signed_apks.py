@@ -20,6 +20,8 @@ import sys
 import tempfile
 import zipfile
 
+from make_axml import build_axml
+
 MAGIC = b"APK Sig Block 42"
 V2, V3, V31 = 0x7109871A, 0xF05368C0, 0x1B93AD61
 PADDING_ID = 0x42726577
@@ -80,7 +82,7 @@ def base_zip(big=False, comment=b""):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         entries = [
-            ("AndroidManifest.xml", b"<manifest/>", zipfile.ZIP_STORED),
+            ("AndroidManifest.xml", build_axml(), zipfile.ZIP_STORED),
             ("classes.dex", b"dex\n035\x00" + bytes(64), zipfile.ZIP_DEFLATED),
             ("lib/x86_64/libfoo.so", b"\x7fELF-x86_64", zipfile.ZIP_STORED),
         ]

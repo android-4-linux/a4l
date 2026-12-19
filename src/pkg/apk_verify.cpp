@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -109,6 +110,18 @@ bool signer_matches(const SigResult& result, std::string_view sha256_hex) {
   return std::ranges::any_of(result.signers, [&](const ApkSigner& s) {
     return s.cert_sha256 == want;
   });
+}
+
+bool same_signers(const SigResult& a, const SigResult& b) {
+  if (!a.verified() || !b.verified())
+    return false;
+  const auto digests = [](const SigResult& r) {
+    std::set<std::string> out;
+    for (const ApkSigner& s : r.signers)
+      out.insert(s.cert_sha256);
+    return out;
+  };
+  return digests(a) == digests(b);
 }
 
 bool parse_verify_mode(std::string_view name, VerifyMode& out) noexcept {

@@ -159,6 +159,42 @@ def main() -> int:
           not os.path.exists(os.path.join(cache, "a4l", "verified")),
           "--verify=warn made a copy:\n" + out)
 
+    # --- a split is held to what the base APK is held to ---
+    # All the signed fixtures are the same package and version. ok-v2-and-v3 has the base's
+    # signer, ok-v31-rotated another one.
+    def splits(*names):
+        return {"ACL_SPLIT_APKS": ":".join(os.path.join(apk_dir, n) for n in names)}
+
+    same, foreign = "ok-v2-and-v3.apk", "ok-v31-rotated.apk"
+    both = pin + "," + signers[foreign]
+    for mode in (["--verify=require"], ["--signer=" + pin]):
+        expect(OK, *run, *mode, signed, env=splits(same))
+        for bad in (foreign, unsigned, broken, "missing.apk"):
+            expect(REFUSED, *run, *mode, signed, env=splits(bad))
+            expect(REFUSED, *run, *mode, signed, env=splits(same, bad))
+    # Each signer is pinned, but they are not one app's.
+    out = expect(REFUSED, *run, "--signer=" + both, signed, env=splits(foreign))
+    check("did not sign it" in out, "a split of another signer, not told as such:\n" + out)
+    # The reporting modes leave one that does not belong out, and still refuse a broken one.
+    out = expect(OK, *run, signed, env=splits(foreign))
+    check("did not sign it; left out" in out, "a foreign split was not left out:\n" + out)
+    expect(REFUSED, *run, signed, env=splits(broken))
+    expect(OK, *run, "--verify=off", signed, env=splits(broken))
+    # Its libraries: run with the base's own absent, they come from the split, if it is one.
+    shutil.rmtree(cache, ignore_errors=True)
+    for package, taken in (("com.example.app", True), ("com.example.other", False)):
+        base, split = (os.path.join(scratch, n) for n in ("nolib.apk", "lib.apk"))
+        for path, pkg, lib in ((base, "com.example.app", False), (split, package, True)):
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("AndroidManifest.xml", build_axml(package=pkg))
+                z.writestr("classes.dex", b"dex\n035\x00" + bytes(64))
+                if lib:
+                    z.writestr("lib/x86_64/libsplit.so", b"\x7fELF")
+                    z.writestr("lib/arm64-v8a/libsplit.so", b"\x7fELF")
+        out = expect(OK, *run, base, env={"ACL_SPLIT_APKS": split})
+        check(("native libs: from the split" in out) == taken,
+              f"a split of {package}: taken should be {taken}:\n{out}")
+
     # --- a manifest's package name cannot steer extraction out of the cache ---
     shutil.rmtree(cache, ignore_errors=True)
     for hostile in ["../../../escaped", "/" + os.path.join(scratch, "abs"),

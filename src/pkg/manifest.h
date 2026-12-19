@@ -57,6 +57,7 @@ struct Activity {
 
 struct Manifest {
   std::string package;
+  std::string split;  // <manifest split>, the split's name; empty in a base APK
   std::optional<std::uint32_t> version_code;
   std::string version_name;
   std::optional<std::int32_t> min_sdk;

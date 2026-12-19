@@ -123,6 +123,7 @@ if python3.found()
     signed_apks = custom_target(
       'signed-apks',
       input : files('../fixtures/make_signed_apks.py'),
+      depend_files : files('../fixtures/make_axml.py'),
       output : 'signed-apks.manifest',
       command : [python3, '@INPUT@', signed_apks_dir, '@OUTPUT@'],
     )
