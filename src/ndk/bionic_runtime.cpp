@@ -44,8 +44,10 @@
 #include <cstring>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -1432,8 +1434,8 @@ unsigned acl_egl_presentation_time_android(void* dpy, void* sur, long long t) {
 // in bionic's pthread_getspecific. Mesa is given a4l's callback instead, which
 // finds the bionic thread the donor is lent to, calls the app's on it, and
 // comes back. A message on a thread with no bionic side is dropped: there is
-// no thread pointer to run the app's code under. (glDebugMessageCallback, GL's
-// own, is not forwarded at all; see tools/gen-gl-forwarders.py.)
+// no thread pointer to run the app's code under. glDebugMessageCallback, GL's
+// own, is below.
 using EglDebugProc = void (*)(unsigned error,
                               const char* command,
                               int type,
@@ -1487,6 +1489,101 @@ int acl_egl_debug_message_control_khr(EglDebugProc callback,
   g_app_egl_debug.store(callback, std::memory_order_release);
   return g_mesa_egl_debug_control(
       callback != nullptr ? &acl_egl_debug_callback : nullptr, attribs);
+}
+
+// glDebugMessageCallback, which the forwarders leave out
+// (tools/gen-gl-forwarders.py) and an app gets by name. GL keeps a callback for
+// each context, so the app's callback and its argument go to Mesa as the
+// argument of a4l's own. Each pair is kept for the life of the process: a
+// context may call it until the context is gone, and an app has a few.
+using GlDebugProc = void (*)(unsigned source,
+                             unsigned type,
+                             unsigned id,
+                             unsigned severity,
+                             int length,
+                             const char* message,
+                             const void* user);
+using GlDebugCallback = void (*)(GlDebugProc, const void*);
+std::atomic<GlDebugCallback> g_mesa_gl_debug_callback{nullptr};
+using AppGlDebug = std::pair<GlDebugProc, const void*>;
+
+// Mesa's callback, as acl_egl_debug_callback above.
+void acl_gl_debug_callback(unsigned source,
+                           unsigned type,
+                           unsigned id,
+                           unsigned severity,
+                           int length,
+                           const char* message,
+                           const void* user) {
+  const auto* app = static_cast<const AppGlDebug*>(user);
+  const std::uintptr_t donor = get_fs();
+  const std::uintptr_t bionic = bionic_fs_for_gl_donor(donor);
+  if (app == nullptr || bionic == 0)
+    return;
+  set_fs(bionic);
+  app->first(source, type, id, severity, length, message, app->second);
+  set_fs(donor);
+}
+
+void acl_gl_debug_message_callback(GlDebugProc callback, const void* user) {
+  const GlDebugCallback mesa =
+      g_mesa_gl_debug_callback.load(std::memory_order_acquire);
+  if (callback == nullptr) {
+    mesa(nullptr, nullptr);
+    return;
+  }
+  static std::mutex mu;
+  static std::set<AppGlDebug> pairs;  // a set's elements do not move
+  const AppGlDebug* app = nullptr;
+  {
+    std::lock_guard<std::mutex> lk(mu);
+    app = &*pairs.emplace(callback, user).first;
+  }
+  mesa(&acl_gl_debug_callback, app);
+}
+
+// eglSetBlobCacheFuncsANDROID: the app's store of compiled shaders, which Mesa
+// calls while it compiles. Called as the debug callbacks are, and on a thread
+// with no bionic side (one of Mesa's own) not at all: nothing is stored, or
+// nothing found. The functions get no argument of the app's, and EGL takes
+// them once for a display, so the first pair is kept.
+using BlobSet = void (*)(const void* key, long ksize, const void* v, long n);
+using BlobGet = long (*)(const void* key, long ksize, void* v, long n);
+std::atomic<BlobSet> g_app_blob_set{nullptr};
+std::atomic<BlobGet> g_app_blob_get{nullptr};
+void (*g_mesa_egl_set_blob_cache)(void*, BlobSet, BlobGet) = nullptr;
+
+void acl_egl_blob_set(const void* key, long ksize, const void* v, long n) {
+  const std::uintptr_t donor = get_fs();
+  const std::uintptr_t bionic = bionic_fs_for_gl_donor(donor);
+  const BlobSet app = g_app_blob_set.load(std::memory_order_acquire);
+  if (app == nullptr || bionic == 0)
+    return;
+  set_fs(bionic);
+  app(key, ksize, v, n);
+  set_fs(donor);
+}
+
+long acl_egl_blob_get(const void* key, long ksize, void* v, long n) {
+  const std::uintptr_t donor = get_fs();
+  const std::uintptr_t bionic = bionic_fs_for_gl_donor(donor);
+  const BlobGet app = g_app_blob_get.load(std::memory_order_acquire);
+  if (app == nullptr || bionic == 0)
+    return 0;
+  set_fs(bionic);
+  const long size = app(key, ksize, v, n);
+  set_fs(donor);
+  return size;
+}
+
+void acl_egl_set_blob_cache_funcs(void* dpy, BlobSet set, BlobGet get) {
+  if (set != nullptr && get != nullptr) {
+    BlobSet none = nullptr;
+    if (g_app_blob_set.compare_exchange_strong(none, set))
+      g_app_blob_get.store(get, std::memory_order_release);
+  }
+  g_mesa_egl_set_blob_cache(dpy, set != nullptr ? &acl_egl_blob_set : nullptr,
+                            get != nullptr ? &acl_egl_blob_get : nullptr);
 }
 
 // eglQueryDebugKHR: the app asking for its callback is given its own.
@@ -1575,6 +1672,8 @@ void* acl_egl_create_context(void* dpy,
   return ctx;
 }
 
+void* const* g_egl_bridge_fns = nullptr;  // libEGL.so's table, once filled
+
 void* acl_egl_get_proc_address(const char* name) {
   if (g_mesa_egl_gpa == nullptr || name == nullptr)
     return nullptr;
@@ -1606,6 +1705,32 @@ void* acl_egl_get_proc_address(const char* name) {
         reinterpret_cast<void*>(&acl_egl_get_native_client_buffer_android));
   if (std::strcmp(name, "eglCreateImageKHR") == 0)
     return gl_jit_wrap(reinterpret_cast<void*>(&acl_egl_create_image_khr));
+  if (std::strcmp(name, "eglSetBlobCacheFuncsANDROID") == 0) {
+    g_mesa_egl_set_blob_cache =
+        reinterpret_cast<decltype(g_mesa_egl_set_blob_cache)>(
+            g_mesa_egl_gpa(name));
+    return g_mesa_egl_set_blob_cache == nullptr
+               ? nullptr
+               : gl_jit_wrap(
+                     reinterpret_cast<void*>(&acl_egl_set_blob_cache_funcs));
+  }
+  if (std::strcmp(name, "glDebugMessageCallback") == 0 ||
+      std::strcmp(name, "glDebugMessageCallbackKHR") == 0) {
+    auto real = reinterpret_cast<GlDebugCallback>(g_mesa_egl_gpa(name));
+    if (real == nullptr)
+      return nullptr;
+    g_mesa_gl_debug_callback.store(real, std::memory_order_release);
+    return gl_jit_wrap(reinterpret_cast<void*>(&acl_gl_debug_message_callback));
+  }
+  // What libEGL.so forwards is the same function by name: a4l's own where it
+  // has one (windows, swaps, the display).
+  if (g_egl_bridge_fns != nullptr) {
+    for (int i = 0; i < kEglSymCount; ++i) {
+      if (std::strcmp(kEglForwardSyms[i], name) == 0 &&
+          g_egl_bridge_fns[i] != nullptr)
+        return gl_jit_wrap(g_egl_bridge_fns[i]);
+    }
+  }
   void* mesa = g_mesa_egl_gpa(name);
   if (mesa == nullptr && std::strcmp(name, "eglPresentationTimeANDROID") == 0)
     mesa = reinterpret_cast<void*>(&acl_egl_presentation_time_android);
@@ -2258,6 +2383,36 @@ void* acl_egl_create_image_khr(void* dpy,
 // eglGetDisplay override: hand back a4l's EGLDisplay so the app's EGL shares
 // a4l's one Wayland connection (its window surface will live on a4l's
 // wl_surface). The display_id arg is ignored.
+bool run_has_no_window() {
+  return g_native_gl_hooks.no_window != nullptr &&
+         g_native_gl_hooks.no_window(g_native_gl_hooks.user);
+}
+
+void* g_mesa_egl_query_string = nullptr;
+// eglQueryString. In a run without a window the display's extensions are told
+// without EGL_ANDROID_native_fence_sync. Chromium's GPU process takes it as
+// the sign that it can show its frames through ASurfaceControl, of which a4l
+// has the names only (acl_libandroid.c); without it the process draws into an
+// EGL window on the Surface it was sent, which a4l shows. Chromium also goes by
+// the EGL driver's name: see acl_no_native_fence, set where GL is wired.
+const char* acl_native_egl_query_string(void* dpy, int name) {
+  using Query = const char* (*)(void*, int);
+  const char* s = reinterpret_cast<Query>(g_mesa_egl_query_string)(dpy, name);
+  constexpr int kExtensions = 0x3055;
+  if (s == nullptr || dpy == nullptr || name != kExtensions ||
+      !run_has_no_window())
+    return s;
+  static std::mutex mu;
+  static std::map<const char*, std::string> told;  // a string for each display
+  std::lock_guard<std::mutex> lk(mu);
+  const auto [it, added] = told.try_emplace(s, s);
+  if (added) {
+    constexpr std::string_view kFence = "EGL_ANDROID_native_fence_sync";
+    if (const auto at = it->second.find(kFence); at != std::string::npos)
+      it->second.erase(at, kFence.size());
+  }
+  return it->second.c_str();
+}
 void* acl_native_egl_get_display(void*) {
   void* d = g_native_gl_hooks.get_display != nullptr
                 ? g_native_gl_hooks.get_display(g_native_gl_hooks.user)
@@ -2267,16 +2422,16 @@ void* acl_native_egl_get_display(void*) {
   return d;
 }
 // eglCreateWindowSurface override: a wl_egl_window-backed EGLSurface on a4l's
-// session wl_surface, matching the app's chosen config. Ignores the
-// ANativeWindow identity (one GL surface = the toplevel), exactly as the egl10
-// create_window_surface hook does. Args: dpy, config, win, attribs.
+// session wl_surface, matching the app's chosen config. Any ANativeWindow but
+// one from another process is that one GL surface, as in the egl10
+// create_window_surface hook. Args: dpy, config, win, attribs.
 void* acl_native_egl_create_window_surface(void*,
                                            void* config,
-                                           void*,
+                                           void* window,
                                            const void*) {
   return g_native_gl_hooks.create_window_surface != nullptr
              ? g_native_gl_hooks.create_window_surface(g_native_gl_hooks.user,
-                                                       config)
+                                                       config, window)
              : nullptr;
 }
 // Offscreen surfaces where the display has no pbuffer configs (see
@@ -2298,6 +2453,22 @@ bool offscreen_on_window() {
 // engine was given is a window config, and its pbuffer is made an offscreen
 // window too (Mesa 25.0's Wayland platform, under Chromium's GPU thread).
 std::atomic<bool> g_pbuffer_on_window{false};
+// eglGetConfigAttrib. Where a pbuffer is made an offscreen window, a window's
+// config is one for pbuffers too, and says so: Chromium's EGL goes through the
+// display's configs itself, for one that does both.
+void* g_mesa_egl_get_config_attrib = nullptr;
+unsigned int acl_native_egl_get_config_attrib(void* dpy,
+                                              void* config,
+                                              int attribute,
+                                              int* value) {
+  using Fn = unsigned int (*)(void*, void*, int, int*);
+  const unsigned int ok = reinterpret_cast<Fn>(g_mesa_egl_get_config_attrib)(
+      dpy, config, attribute, value);
+  if (ok != 0u && attribute == kEglSurfaceType && value != nullptr &&
+      (*value & kEglWindowBit) != 0 && offscreen_on_window())
+    *value |= kEglPbufferBit;
+  return ok;
+}
 // Mesa's eglChooseConfig, with the configs a window can be made for first.
 unsigned int choose_ordered(void* dpy,
                             const int* attribs,
@@ -2655,7 +2826,7 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
   // above). Keep Mesa's real one for it to delegate to.
   g_mesa_egl_gpa = reinterpret_cast<void* (*)(const char*)>(
       dlsym(megl, "eglGetProcAddress"));
-  for (int i = 0; i < 20; ++i) {
+  for (int i = 0; i < kEglSymCount; ++i) {
     if (std::strcmp(kEglForwardSyms[i], "eglGetProcAddress") == 0)
       egl_b.fns[i] = reinterpret_cast<void*>(&acl_egl_get_proc_address);
     // The engine calls eglCreateImageKHR DIRECTLY (linked, not via
@@ -2694,7 +2865,7 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
   // pointed at host Mesa (the headless-probe path, which opens its own Wayland
   // connection).
   if (g_native_gl_hooks.get_display != nullptr) {
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < kEglSymCount; ++i) {
       if (std::strcmp(kEglForwardSyms[i], "eglGetDisplay") == 0)
         egl_b.fns[i] = reinterpret_cast<void*>(&acl_native_egl_get_display);
       else if (std::strcmp(kEglForwardSyms[i], "eglCreateWindowSurface") == 0)
@@ -2721,6 +2892,13 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
       } else if (std::strcmp(kEglForwardSyms[i], "eglDestroySurface") == 0) {
         g_mesa_egl_destroy_surface = egl_b.fns[i];
         egl_b.fns[i] = reinterpret_cast<void*>(&acl_native_egl_destroy_surface);
+      } else if (std::strcmp(kEglForwardSyms[i], "eglGetConfigAttrib") == 0) {
+        g_mesa_egl_get_config_attrib = egl_b.fns[i];
+        egl_b.fns[i] =
+            reinterpret_cast<void*>(&acl_native_egl_get_config_attrib);
+      } else if (std::strcmp(kEglForwardSyms[i], "eglQueryString") == 0) {
+        g_mesa_egl_query_string = egl_b.fns[i];
+        egl_b.fns[i] = reinterpret_cast<void*>(&acl_native_egl_query_string);
       }
     }
     // Let ANativeWindow_getWidth/Height (in the loaded libandroid.so) report
@@ -2738,6 +2916,9 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
           *s = reinterpret_cast<void*>(g_native_gl_hooks.window_size);
         if (void** u = static_cast<void**>(rt->symbol(h, "acl_anw_size_user")))
           *u = g_native_gl_hooks.user;
+        if (void** o =
+                static_cast<void**>(rt->symbol(h, "acl_anw_one_size_hook")))
+          *o = reinterpret_cast<void*>(g_native_gl_hooks.one_window_size);
       }
     }
   }
@@ -2759,6 +2940,16 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
     *slot = b;
     return true;
   };
+  if (run_has_no_window()) {
+    std::string err;
+    void* h =
+        rt->load((std::string(sysroot) + "/libacl_sysprops.so").c_str(), &err);
+    if (int* f = h != nullptr
+                     ? static_cast<int*>(rt->symbol(h, "acl_no_native_fence"))
+                     : nullptr)
+      *f = 1;
+  }
+  g_egl_bridge_fns = egl_b.fns;
   const bool e = wire("libEGL.so", "acl_gl_egl_bridge", &egl_b);
   const bool g = wire("libGLESv2.so", "acl_gl_gles_bridge", &gles_b);
   // libGLESv3.so and libGLESv1_CM.so are the same forwarder under the other
@@ -6098,6 +6289,8 @@ namespace {
 int (*g_bridge_fd_fn)() = nullptr;
 void (*g_bridge_pump_fn)() = nullptr;
 bool ensure_looper_bridge_syms() {
+  static std::mutex mu;  // any thread with a Java Looper may be the first
+  std::lock_guard<std::mutex> lk(mu);
   if (g_bridge_fd_fn != nullptr && g_bridge_pump_fn != nullptr)
     return true;
   BionicRuntime* rt = BionicRuntime::get();
@@ -6107,8 +6300,12 @@ bool ensure_looper_bridge_syms() {
   std::string err;
   void* la = rt->load((std::string(sysroot) + "/libandroid.so").c_str(), &err,
                       /*global=*/true);
-  if (la == nullptr)
+  if (la == nullptr) {
+    static bool told = false;
+    if (!std::exchange(told, true))
+      log::w(kTag, "looper bridge: {}", err);
     return false;
+  }
   g_bridge_fd_fn =
       reinterpret_cast<int (*)()>(rt->symbol(la, "acl_looper_bridge_fd"));
   g_bridge_pump_fn =
@@ -6140,8 +6337,11 @@ int main_looper_bridge_fd() {
 }
 void main_looper_bridge_pump() {
 #if defined(__x86_64__) || defined(__aarch64__)
-  if (g_bridge_pump_fn == nullptr)
-    return;  // fd side resolves the symbols first
+  // main_looper_bridge_fd resolves them first in a run with a window. In one
+  // without (a browser's GPU process) the first pump is another thread's, and
+  // left unresolved its Looper woke for ever for tasks nobody ran.
+  if (BionicRuntime::get() == nullptr || !ensure_looper_bridge_syms())
+    return;
   BionicRuntime::RunScope scope(*BionicRuntime::get());
   g_bridge_pump_fn();
 #endif

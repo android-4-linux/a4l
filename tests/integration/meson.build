@@ -702,6 +702,18 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # An app's second process draws into a SurfaceView of its first, as a browser's GPU process
+    # does: on the screen, through a resize, a crash and a hidden view (#571). Needs what
+    # native-egl-under-views needs; SKIPs otherwise, which includes CI.
+    test(
+      'remote-surface',
+      py3,
+      args : [files('run_remote_surface_test.py'), acl_exe, meson.project_source_root(),
+              framework_android_jar],
+      depends : [acl_exe],
+      timeout : 420,
+      is_parallel : false,
+    )
     # A GLSurfaceView's context made current by Java's EGL, used by the app's native GL on
     # the GL thread, as a game's renderer does: the version string, frames, and green on the
     # screen. Needs what native-egl-under-views needs; SKIPs otherwise, which includes CI.

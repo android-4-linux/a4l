@@ -83,6 +83,7 @@
 #include "gfx/egl_blit.h"  // ACL_PRESENT_EGL: an EGL window the frame is drawn to
 #include "gfx/gl_egl.h"  // GLSurfaceView: host GL device (EGLImpl get_display)
 #include "gfx/surface_texture_gl.h"  // SurfaceTexture frames in the app's GL
+#include "runtime/remote_surface.h"
 #endif
 #include "log/log.h"
 #include "log/shutdown.h"
@@ -209,6 +210,15 @@ struct GlPresentSession {
   // immediately and take the gbm fallback, instead of blocking the full 10s
   // timeout.
   bool no_gl_session = false;
+  // A run with no window (run_background), for which no_gl_session is set from
+  // its start. It may come to show an Activity, and that one may be GL's.
+  bool no_window = false;
+  // Whoever publishes a session, with the lock held.
+  void published() {
+    if (no_window)
+      no_gl_session = no_window = false;
+    ready = true;
+  }
   // A --split child (ADR-0009 C3): there is no wl_surface in this process.
   // The window is a gbm surface on `device`, and each swapped buffer goes to
   // the broker through `split_presenter` (owned by the PresentSession).
@@ -472,6 +482,74 @@ struct GlPlane {
   acl::runtime::PlaneStats stats;  // ACL_FRAME_STATS
 };
 GlPlane g_gl_plane;
+
+// Before the presenter goes: no frame of another process reaches it after.
+void end_plane_surface() {
+  plane_surface_end(0);
+}
+
+// Surface.nativeWriteToParcel: int 1 and the producer's end of a socket, or
+// int 0.
+void JNICALL surface_write_to_parcel(JNIEnv* env,
+                                     jclass,
+                                     jlong handle,
+                                     jobject parcel) {
+  jclass pc = env->FindClass("android/os/Parcel");
+  jclass pfd = env->FindClass("android/os/ParcelFileDescriptor");
+  if (pc == nullptr || pfd == nullptr)
+    return;  // with its exception
+  const int fd = plane_surface_export(handle);
+  env->CallVoidMethod(parcel, env->GetMethodID(pc, "writeInt", "(I)V"),
+                      static_cast<jint>(fd >= 0 ? 1 : 0));
+  if (fd < 0)
+    return;
+  jobject owned = env->CallStaticObjectMethod(
+      pfd,
+      env->GetStaticMethodID(pfd, "adoptFd",
+                             "(I)Landroid/os/ParcelFileDescriptor;"),
+      static_cast<jint>(fd));
+  if (owned == nullptr) {
+    ::close(fd);
+    return;
+  }
+  // The Parcel takes a descriptor of its own.
+  jobject raw = env->CallObjectMethod(
+      owned,
+      env->GetMethodID(pfd, "getFileDescriptor", "()Ljava/io/FileDescriptor;"));
+  if (raw != nullptr && env->ExceptionCheck() == JNI_FALSE)
+    env->CallVoidMethod(parcel,
+                        env->GetMethodID(pc, "writeFileDescriptor",
+                                         "(Ljava/io/FileDescriptor;)V"),
+                        raw);
+  jthrowable thrown = env->ExceptionOccurred();
+  env->ExceptionClear();
+  env->CallVoidMethod(owned, env->GetMethodID(pfd, "close", "()V"));
+  env->ExceptionClear();
+  if (thrown != nullptr)
+    env->Throw(thrown);
+}
+
+// Surface.nativeReadFromParcel: what mNativeObject is to be.
+jlong JNICALL surface_read_from_parcel(JNIEnv* env,
+                                       jclass,
+                                       jlong,
+                                       jobject parcel) {
+  jclass pc = env->FindClass("android/os/Parcel");
+  jclass pfd = env->FindClass("android/os/ParcelFileDescriptor");
+  if (pc == nullptr || pfd == nullptr)
+    return 0;
+  if (env->CallIntMethod(parcel, env->GetMethodID(pc, "readInt", "()I")) != 1)
+    return 0;
+  jobject owned = env->CallObjectMethod(
+      parcel, env->GetMethodID(pc, "readFileDescriptor",
+                               "()Landroid/os/ParcelFileDescriptor;"));
+  if (owned == nullptr || env->ExceptionCheck() == JNI_TRUE)
+    return 0;
+  const jint fd =
+      env->CallIntMethod(owned, env->GetMethodID(pfd, "detachFd", "()I"));
+  install_surface_windows(env);
+  return env->ExceptionCheck() == JNI_TRUE ? 0 : remote_surface_adopt(fd);
+}
 
 // The window `egl_surface` is, on the plane or retired; null if neither.
 // Under g_gl_plane.mtx.
@@ -1271,11 +1349,11 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
     // The present loop watches the main thread's NDK ALooper; tell it there is
     // one now, in case this is the app's first native library and the loop is
     // already running.
-    if (jclass pd = env->FindClass("org/acl/internal/PresentDriver")) {
-      if (jmethodID m =
-              env->GetStaticMethodID(pd, "onNativeLibraryLoaded", "()V"))
-        env->CallStaticVoidMethod(pd, m);
-      env->DeleteLocalRef(pd);
+    // Not FindClass: it looks in the loader of whoever loads the library.
+    if (g_present_driver_cls != nullptr) {
+      if (jmethodID m = env->GetStaticMethodID(g_present_driver_cls,
+                                               "onNativeLibraryLoaded", "()V"))
+        env->CallStaticVoidMethod(g_present_driver_cls, m);
     }
     if (env->ExceptionCheck())
       env->ExceptionClear();
@@ -3960,6 +4038,26 @@ jlong JNICALL PresentDriver_nMaybeDeliverVsync(JNIEnv* env, jclass, jlong sp) {
   s->deliver_vsync(env, static_cast<jlong>(s->presenter->frame_time_ns()));
   return 0;
 }
+#if ACL_HAVE_GL
+// The plane is a SurfaceView's of this size, whose Surface holds `handle`:
+// another process the app sends that Surface to draws on it. Present thread.
+void begin_plane_surface(PresentSession* s, jlong handle, int w, int h) {
+  if (s == nullptr || !s->presenter)
+    return;
+  wm::IPresenter* p = s->presenter.get();
+  constexpr std::uint32_t kDrmXrgb8888 = 0x34325258;  // 'XR24'
+  PlaneSink sink;
+  // The place is the view's, which the presenter was told (set_video_bounds).
+  sink.show = [p](const gfx::DmabufFrame& f) {
+    p->present_video(f, 0, 0, static_cast<int>(f.width),
+                     static_cast<int>(f.height));
+  };
+  sink.hide = [p] { p->hide_video(); };
+  plane_surface_begin(handle, w, h,
+                      s->pf_refresh_ns.load(std::memory_order_relaxed),
+                      p->modifiers_for(kDrmXrgb8888), std::move(sink));
+}
+#endif
 // Create a real MediaCodec-decodable producer Surface handle (a ReaderCtx over
 // a BufferQueue) for an app's on-screen video SurfaceView (e.g. media3
 // PlayerView's content SurfaceView). HostBootstrap assigns this to the
@@ -3970,13 +4068,21 @@ jlong JNICALL PresentDriver_nMaybeDeliverVsync(JNIEnv* env, jclass, jlong sp) {
 // so 0,0 (→64×64) is fine. Returns the ReaderCtx as a jlong (0 on failure).
 jlong JNICALL PresentDriver_nMakeVideoSurface(JNIEnv* env,
                                               jclass,
-                                              jlong /*sp*/,
+                                              jlong sp,
                                               jint w,
-                                              jint h) {
+                                              jint h,
+                                              jlong again) {
 #if ACL_HAVE_GL
-  return static_cast<jlong>(image_reader_make_producer(env, static_cast<int>(w),
-                                                       static_cast<int>(h)));
+  const jlong handle = again != 0
+                           ? again
+                           : image_reader_make_producer(
+                                 env, static_cast<int>(w), static_cast<int>(h));
+  if (handle != 0)
+    begin_plane_surface(reinterpret_cast<PresentSession*>(sp), handle, w, h);
+  return handle;
 #else
+  (void)again;
+  (void)sp;
   (void)env;
   (void)w;
   (void)h;
@@ -3997,6 +4103,18 @@ void JNICALL PresentDriver_nSetVideoBounds(JNIEnv*,
     return;
   s->presenter->set_video_bounds(static_cast<int>(x), static_cast<int>(y),
                                  static_cast<int>(w), static_cast<int>(h));
+#if ACL_HAVE_GL
+  plane_surface_resize(static_cast<int>(w), static_cast<int>(h));
+#endif
+}
+// The SurfaceView whose Surface held `handle` has no surface any more.
+void JNICALL PresentDriver_nPlaneSurfaceGone(JNIEnv*, jclass, jlong handle) {
+#if ACL_HAVE_GL
+  if (handle != 0)
+    plane_surface_end(handle);
+#else
+  (void)handle;
+#endif
 }
 // Where a SurfaceView that an engine draws GL into is, its size, whether its
 // plane goes over the app's surface, and whether the view asked for a format
@@ -4018,6 +4136,7 @@ void JNICALL PresentDriver_nSetGlPlane(JNIEnv*,
   constexpr std::uint32_t kDrmXrgb8888 = 0x34325258;  // 'XR24'
   constexpr std::uint32_t kDrmArgb8888 = 0x34325241;  // 'AR24'
   if (w <= 0 || h <= 0) {
+    plane_surface_end(1);
     if (g_gl_plane.w.exchange(0) > 0)
       s->presenter->hide_video();
     g_gl_plane.h.store(0);
@@ -4046,6 +4165,11 @@ void JNICALL PresentDriver_nSetGlPlane(JNIEnv*,
   }
   g_gl_plane.x.store(static_cast<int>(x));
   g_gl_plane.y.store(static_cast<int>(y));
+  // 1 is HostBootstrap.GL_PLANE_SURFACE, what the view's Surface holds.
+  if (g_gl_plane.w.load() == 0)
+    begin_plane_surface(s, 1, static_cast<int>(w), static_cast<int>(h));
+  else
+    plane_surface_resize(static_cast<int>(w), static_cast<int>(h));
   g_gl_plane.w.store(static_cast<int>(w));
   g_gl_plane.h.store(static_cast<int>(h));
   s->presenter->set_video_bounds(static_cast<int>(x), static_cast<int>(y),
@@ -4996,6 +5120,7 @@ void JNICALL PresentDriver_nClose(JNIEnv* env, jclass, jlong sp) {
   // go while it is still open.
   s->egl_blit.reset();
 #endif
+  end_plane_surface();
   s->presenter.reset();  // tears down the surface + disconnects
   if (s->view != nullptr)
     env->DeleteGlobalRef(s->view);
@@ -5062,6 +5187,7 @@ PresentSession* create_gl_session_core(JavaVM* vm,
   if (!dev) {
     log::w(kTag, "GL session: {} failed: {}",
            split ? "CreateGbm" : "CreateWayland", err);
+    end_plane_surface();
     s->presenter.reset();
     delete s;
     return nullptr;
@@ -5076,7 +5202,7 @@ PresentSession* create_gl_session_core(JavaVM* vm,
         split ? s->presenter->modifiers() : std::vector<std::uint64_t>{};
     g_gl_session.w = w;
     g_gl_session.h = h;
-    g_gl_session.ready = true;
+    g_gl_session.published();
   }
   g_gl_session.cv.notify_all();
   s->vsync_fd = ::timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
@@ -5321,6 +5447,7 @@ void JNICALL PresentDriver_nGlClose(JNIEnv* env, jclass, jlong sp) {
   }
   if (s->vsync_fd >= 0)
     ::close(s->vsync_fd);
+  end_plane_surface();
   s->presenter.reset();
   if (s->view != nullptr)
     env->DeleteGlobalRef(s->view);
@@ -5397,8 +5524,10 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nTraverse)},
       {const_cast<char*>("nViewInvalidated"), const_cast<char*>("()V"),
        reinterpret_cast<void*>(PresentDriver_nViewInvalidated)},
-      {const_cast<char*>("nMakeVideoSurface"), const_cast<char*>("(JII)J"),
+      {const_cast<char*>("nMakeVideoSurface"), const_cast<char*>("(JIIJ)J"),
        reinterpret_cast<void*>(PresentDriver_nMakeVideoSurface)},
+      {const_cast<char*>("nPlaneSurfaceGone"), const_cast<char*>("(J)V"),
+       reinterpret_cast<void*>(PresentDriver_nPlaneSurfaceGone)},
       {const_cast<char*>("nSetVideoBounds"), const_cast<char*>("(JIIII)V"),
        reinterpret_cast<void*>(PresentDriver_nSetVideoBounds)},
       {const_cast<char*>("nSetGlPlane"), const_cast<char*>("(JIIIIZZ)V"),
@@ -6012,6 +6141,15 @@ class JniVm : public Vm {
   Error run_background() override {
     if (env_ == nullptr)
       return Error::of(Status::NotStarted, "run_background before start()");
+#if ACL_HAVE_GL
+    // What native code draws here is for another process's window
+    // (runtime/remote_surface.h) or for none: its EGL is the offscreen
+    // device's, not one made for a window of this run's.
+    {
+      std::lock_guard<std::mutex> lk(g_gl_session.mtx);
+      g_gl_session.no_gl_session = g_gl_session.no_window = !g_gl_session.ready;
+    }
+#endif
     jclass boot = env_->FindClass("org/acl/internal/HostBootstrap");
     jmethodID run = boot != nullptr
                         ? env_->GetStaticMethodID(boot, "runBackground", "()V")
@@ -6417,7 +6555,7 @@ class JniVm : public Vm {
         g_gl_session.wl_surface = wl_surface;
         g_gl_session.w = cw > 0 ? cw : w;
         g_gl_session.h = ch > 0 ? ch : h;
-        g_gl_session.ready = true;
+        g_gl_session.published();
       }
       g_gl_session.cv.notify_all();
       log::i(kTag,
@@ -8783,6 +8921,20 @@ class ArtVm final : public JniVm {
                "android.view.Surface.nativeIsValid/nativeRelease/"
                "nativeSetFrameRate/"
                "nativeCreateFromSurfaceTexture bound");
+#if ACL_HAVE_GL
+      // A Surface in a Parcel (runtime/remote_surface.h). One that is not the
+      // plane's is written as none, and is read as one that is not valid.
+      const JNINativeMethod parcel[] = {
+          {const_cast<char*>("nativeWriteToParcel"),
+           const_cast<char*>("(JLandroid/os/Parcel;)V"),
+           reinterpret_cast<void*>(&surface_write_to_parcel)},
+          { const_cast<char*>("nativeReadFromParcel"),
+            const_cast<char*>("(JLandroid/os/Parcel;)J"),
+            reinterpret_cast<void*>(&surface_read_from_parcel) }};
+      if (env->RegisterNatives(sf, parcel, 2) != JNI_OK &&
+          env->ExceptionCheck() == JNI_TRUE)
+        env->ExceptionClear();
+#endif
       // Surface.destroy() is what a SurfaceView calls on its Surface when it
       // is taken out of its window, and release() follows it. Unbound, taking
       // out a view with a SurfaceView under it threw UnsatisfiedLinkError from
@@ -9826,6 +9978,12 @@ class ArtVm final : public JniVm {
         if (handle != 0)
           return make_st_producer_surface(handle, config);
       }
+      // One from another process: that process shows what is drawn into it.
+      if (const auto* remote = reinterpret_cast<const void*>(
+              image_reader_surface_native_object(env, surface));
+          remote_surface_is(remote))
+        return static_cast<EGLSurface>(remote_surface_create_egl(
+            remote, acl_fallback_gbm_device(), config));
       if (image_reader_queue_from_surface(env, surface) != nullptr)
         return unshown();
       // Route (a): the app's GLThread asks for a window surface on its
@@ -9885,6 +10043,7 @@ class ArtVm final : public JniVm {
       // window under the view tree, or a producer.
       return split_gl_swap(egl_surface) ||
              gl_plane_swap(egl_surface, /*on_donor=*/false) ||
+             remote_surface_swap(egl_surface, &acl_gl_run_on_donor) ||
              st_readback_and_swap(egl_surface);
     };
     // Surfaces whose context is bound where the app's native GL looks for
@@ -9892,6 +10051,7 @@ class ArtVm final : public JniVm {
     // GL present window of an app with native GL.
     hooks.is_surfacetexture_surface = [](void* egl_surface, void*) -> bool {
       if (is_gl_plane_surface(egl_surface) ||
+          remote_surface_is_egl(egl_surface) ||
           is_gl_present_native_surface(egl_surface))
         return true;
       std::lock_guard<std::mutex> lk(g_st_gl_mtx);
@@ -9903,6 +10063,7 @@ class ArtVm final : public JniVm {
     // engine that sets up offscreen first), or a --split child's device.
     hooks.surface_destroyed = [](void* egl_surface, void*) {
       gl_plane_surface_destroyed(egl_surface);
+      remote_surface_egl_destroyed(egl_surface);
       st_surface_destroyed(egl_surface);
     };
     hooks.create_offscreen_surface = [](EGLDisplay display, EGLConfig config,
@@ -10020,7 +10181,10 @@ class ArtVm final : public JniVm {
              "native egl: get_display has no app JavaVM -> engine BAD_DISPLAY");
       return nullptr;
     };
-    nhooks.create_window_surface = [](void*, void* cfg) -> void* {
+    nhooks.create_window_surface = [](void*, void* cfg, void* window) -> void* {
+      if (remote_surface_is(window))
+        return remote_surface_create_egl(window, acl_fallback_gbm_device(),
+                                         cfg);
       std::lock_guard<std::mutex> lk(g_gl_session.mtx);
       if (g_gl_session.device == nullptr ||
           (g_gl_session.wl_surface == nullptr && !g_gl_session.split)) {
@@ -10060,6 +10224,13 @@ class ArtVm final : public JniVm {
                                 : "acl's toplevel wl_surface");
       return egl;
     };
+    nhooks.no_window = [](void*) -> bool {
+      std::lock_guard<std::mutex> lk(g_gl_session.mtx);
+      return g_gl_session.no_window;
+    };
+    nhooks.one_window_size = [](void* win, int* w, int* h) {
+      return remote_surface_size(win, w, h) ? 1 : 0;
+    };
     nhooks.window_size =
         [](void*, int* w,
            int* h) {  // captureless + lock-free: safe under bionic %fs
@@ -10082,6 +10253,7 @@ class ArtVm final : public JniVm {
     nhooks.swap_surface = [](void* egl_surface, void*) -> bool {
       return split_gl_swap(egl_surface) ||
              gl_plane_swap(egl_surface, /*on_donor=*/true) ||
+             remote_surface_swap(egl_surface, nullptr) ||
              st_readback_and_swap(egl_surface);
     };
     // A --split child renders on Mesa's gbm platform, which has window
@@ -10096,6 +10268,7 @@ class ArtVm final : public JniVm {
     };
     nhooks.surface_destroyed = [](void* egl_surface, void*) {
       gl_plane_surface_destroyed(egl_surface);
+      remote_surface_egl_destroyed(egl_surface);
       st_surface_destroyed(egl_surface);
     };
     nhooks.order_configs = [](void*, void* dpy, void** configs, int count) {

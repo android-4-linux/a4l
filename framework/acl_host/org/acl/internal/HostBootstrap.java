@@ -5997,6 +5997,7 @@ public final class HostBootstrap {
         if (sTopDecor == null || sTopDecor.get() != top) {
             sTopDecor = new java.lang.ref.WeakReference<>(top);
         }
+        releaseHiddenViews();
         boolean surfaced = maybeInjectVideoSurface(top);
         maybeLogVideoPlayer(top);
         prepareTextureViews(top);
@@ -10530,6 +10531,56 @@ public final class HostBootstrap {
     private static java.lang.ref.WeakReference<android.view.SurfaceView> sGlPlaneSv;
     private static int sGlPlaneW, sGlPlaneH;
 
+    // A SurfaceView the app has hidden, or taken out of its window, has no surface on Android:
+    // who draws into it is told, and what it showed goes. One that was never shown keeps the
+    // one it was given early (planeSurfaceView). Before a frame, main thread.
+    private static void releaseHiddenViews() {
+        final android.view.SurfaceView video = sVideoSv != null ? sVideoSv.get() : null;
+        if (video != null && wasHidden(video)) {
+            fillPlaneHole(video);
+            releaseVideoSurface();
+        }
+        final android.view.SurfaceView gl = sGlPlaneSv != null ? sGlPlaneSv.get() : null;
+        if (gl != null && wasHidden(gl)) {
+            fillPlaneHole(gl);
+            releaseGlPlane();
+        }
+    }
+
+    // The SurfaceViews that have been shown.
+    private static final java.util.Set<android.view.SurfaceView> sShownOnce =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+    // Whether the view was on screen and is not now.
+    private static boolean wasHidden(android.view.SurfaceView sv) {
+        if (!canShow(sv)) return sShownOnce.contains(sv);
+        sShownOnce.add(sv);
+        return false;
+    }
+
+    private static boolean canShow(android.view.View view) {
+        if (!view.isAttachedToWindow()) return false;
+        for (Object v = view; v instanceof android.view.View;
+                v = ((android.view.View) v).getParent()) {
+            if (((android.view.View) v).getVisibility() != android.view.View.VISIBLE) return false;
+        }
+        return true;
+    }
+
+    // {handle, width, height} of the surface each video view was given last. The same one is
+    // given again to a view that is shown again: its buffers are never freed, as a decoder may
+    // still hold it.
+    private static final java.util.WeakHashMap<android.view.SurfaceView, long[]> sVideoHandles =
+            new java.util.WeakHashMap<>();
+
+    private static long videoSurfaceFor(android.view.SurfaceView sv, int w, int h) {
+        final long[] had = sVideoHandles.get(sv);
+        final long again = had != null && had[1] == w && had[2] == h ? had[0] : 0L;
+        final long handle = PresentDriver.makeVideoSurface(w, h, again);
+        if (handle != 0L) sVideoHandles.put(sv, new long[] {handle, w, h});
+        return handle;
+    }
+
     // The Activity that holds a player's SurfaceView is no longer shown: the view is told its
     // surface is gone, as on Android, where that is what makes a player stop drawing to it.
     // Not told, a player went on decoding, and its pictures went on to the plane under the
@@ -10540,6 +10591,15 @@ public final class HostBootstrap {
         final android.view.SurfaceView sv = sVideoSv != null ? sVideoSv.get() : null;
         sVideoSv = null;
         if (sv == null) return;
+        // First: another process that draws into it is told now, and the callbacks below may
+        // wait for that process to stop.
+        try {
+            final Object surf = getField(android.view.SurfaceView.class, sv, "mSurface");
+            final Object held = getField(android.view.Surface.class, surf, "mNativeObject");
+            if (held instanceof Long) PresentDriver.planeSurfaceGone((Long) held);
+        } catch (Exception e) {
+            android.util.Log.w("acl", "releaseVideoSurface: " + e);
+        }
         try {
             Class<?> c = android.view.SurfaceView.class;
             android.view.SurfaceHolder holder = sv.getHolder();
@@ -10736,7 +10796,7 @@ public final class HostBootstrap {
     // page's, with no size, ahead of the one its Shorts play in. The first one found was taken,
     // whatever it was, so a Short had sound and no picture. Now the first on screen is. With
     // none, the one that has the plane keeps it, or the first with a size gets it: an app may
-    // hide its view until the first frame is up.
+    // hide its view until the first frame is up. Not one it has shown and hidden since.
     private static android.view.SurfaceView planeSurfaceView(android.view.View decor) {
         final android.view.SurfaceView[] sized = new android.view.SurfaceView[1];
         final android.view.SurfaceView shown =
@@ -10751,7 +10811,9 @@ public final class HostBootstrap {
             android.graphics.Rect seen, android.view.SurfaceView[] sized) {
         if (v instanceof android.view.SurfaceView) {
             if (v.getWidth() <= 0 || v.getHeight() <= 0) return null;
-            if (sized[0] == null) sized[0] = (android.view.SurfaceView) v;
+            if (sized[0] == null && !wasHidden((android.view.SurfaceView) v)) {
+                sized[0] = (android.view.SurfaceView) v;
+            }
             return v.isShown() && v.getGlobalVisibleRect(seen)
                     ? (android.view.SurfaceView) v : null;
         }
@@ -10825,7 +10887,7 @@ public final class HostBootstrap {
                 android.util.Log.i("acl.mc", "video view chain:" + chain);
             }
             releaseVideoSurface();  // another view's, which is not the one shown now
-            final long handle = PresentDriver.makeVideoSurface(w, h);
+            final long handle = videoSurfaceFor(sv, w, h);
             if (handle == 0L) return;
             Class<?> c = android.view.SurfaceView.class;
             android.view.Surface surf = (android.view.Surface) getField(c, sv, "mSurface");

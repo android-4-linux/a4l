@@ -30,6 +30,7 @@
 #include "gfx/buffer_queue.h"
 #include "log/log.h"
 #include "ndk/bionic_runtime.h"
+#include "runtime/remote_surface.h"
 
 namespace acl::runtime {
 namespace {
@@ -107,6 +108,9 @@ void* anw_from_surface(void* jsurface) {
     env->ExceptionClear();
     return nullptr;
   }
+  // One from another process is a window too (eglCreateWindowSurface).
+  if (auto* remote = reinterpret_cast<void*>(no); remote_surface_is(remote))
+    return remote;
   auto* ctx = reinterpret_cast<ReaderCtx*>(no);
   return reader_live(ctx) ? ctx : nullptr;
 }
@@ -469,11 +473,27 @@ bool bind(JNIEnv* env, const char* cls, const JNINativeMethod* m, int n) {
 }
 }  // namespace
 
+void install_surface_windows(JNIEnv* env) {
+  env->GetJavaVM(
+      &g_anw_vm);  // for the ANativeWindow_fromSurface producer resolve
+  if (jclass sf = env->FindClass("android/view/Surface"); sf != nullptr) {
+    g_surface_ctx_fid = env->GetFieldID(sf, "mNativeObject",
+                                        "J");  // producer resolve (fromSurface)
+    env->DeleteLocalRef(sf);
+  }
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+  // Back libandroid's ANativeWindow_* (producer side) with these readers'
+  // BufferQueues. Setting the host ops is enough; the loader points
+  // ANativeWindow_fromSurface/lock/unlockAndPost at %fs-aware trampolines that
+  // call them (bionic_runtime), and the trampolines self-guard until this runs.
+  ndk::set_anw_ops(&anw_from_surface, &anw_lock, &anw_unlock_post);
+}
+
 void register_image_reader_natives(JNIEnv* env) {
   if (env == nullptr)
     return;
-  env->GetJavaVM(
-      &g_anw_vm);  // for the ANativeWindow_fromSurface producer resolve
+  install_surface_windows(env);
   jclass rc = env->FindClass("android/media/ImageReader");
   if (rc == nullptr) {
     env->ExceptionClear();
@@ -507,8 +527,6 @@ void register_image_reader_natives(JNIEnv* env) {
     g_surface_cls = static_cast<jclass>(env->NewGlobalRef(sf));
     g_surface_ctor =
         env->GetMethodID(sf, "<init>", "(J)V");  // private, pure-Java
-    g_surface_ctx_fid = env->GetFieldID(sf, "mNativeObject",
-                                        "J");  // producer resolve (fromSurface)
     if (env->ExceptionCheck())
       env->ExceptionClear();
     env->DeleteLocalRef(sf);
@@ -582,12 +600,6 @@ void register_image_reader_natives(JNIEnv* env) {
                  ? "ImageReader + SurfaceImage + PublicFormatUtils natives "
                    "bound (consumer path)"
                  : "ImageReader native bind incomplete");
-
-  // Back libandroid's ANativeWindow_* (producer side) with these readers'
-  // BufferQueues. Setting the host ops is enough; the loader points
-  // ANativeWindow_fromSurface/lock/unlockAndPost at %fs-aware trampolines that
-  // call them (bionic_runtime), and the trampolines self-guard until this runs.
-  ndk::set_anw_ops(&anw_from_surface, &anw_lock, &anw_unlock_post);
 }
 
 gfx::BufferQueue* image_reader_queue_from_surface(JNIEnv* env,

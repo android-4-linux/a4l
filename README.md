@@ -71,11 +71,8 @@ tested with the real ModemManager and a pretend modem, not yet with a real one. 
 call is not carried, a call that comes in cannot be answered, and short numbers are refused:
 **a4l cannot make emergency calls.**
 
-Not there yet: installing from the Play Store, native code that uses `libbinder_ndk`
-([#570](https://github.com/android-4-linux/a4l/issues/570)), a `Surface` passed between processes
-([#571](https://github.com/android-4-linux/a4l/issues/571)), and confinement of an app's native
-code. An app that checks its own integrity
-will usually refuse to start. [`docs/app-corpus-status.md`](docs/app-corpus-status.md) has the
+Not there yet: installing from the Play Store, and confinement of an app's native code. An app
+that checks its own integrity will usually refuse to start. [`docs/app-corpus-status.md`](docs/app-corpus-status.md) has the
 F-Droid corpus app by app, and [`SECURITY.md`](SECURITY.md) says what a4l does and does not
 check about an APK.
 

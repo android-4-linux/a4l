@@ -37,6 +37,14 @@
 
 #define ACL_PROP_COUNT (sizeof(kAclSystemProps) / sizeof(kAclSystemProps[0]))
 
+// Set by the runtime in a run without a window (bionic_runtime.cpp), before the
+// app's GL can be used. The name of the EGL driver is then told, as that of the
+// emulator's: its native fences cannot be used either, and Chromium, whose own
+// EGL always has the function for them, asks for this name to find that out.
+ACL_EXPORT int acl_no_native_fence = 0;
+static const struct acl_system_prop kAclNoFence = {"ro.hardware.egl",
+                                                   "emulation"};
+
 static const struct acl_system_prop* acl_prop_of(const prop_info* pi) {
   return (const struct acl_system_prop*)pi;
 }
@@ -58,6 +66,8 @@ ACL_EXPORT const prop_info* __system_property_find(const char* name) {
     if (strcmp(kAclSystemProps[i].key, name) == 0)
       return (const prop_info*)&kAclSystemProps[i];
   }
+  if (acl_no_native_fence && strcmp(kAclNoFence.key, name) == 0)
+    return (const prop_info*)&kAclNoFence;
   return NULL;
 }
 

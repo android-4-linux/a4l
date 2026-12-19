@@ -81,8 +81,11 @@ public final class PresentDriver {
 
     // Video HW-plane: create a MediaCodec-decodable producer Surface handle (ReaderCtx) for an app's
     // on-screen video SurfaceView, and position the wl_subsurface plane at that view's on-screen rect.
-    private static native long nMakeVideoSurface(long s, int w, int h);
+    private static native long nMakeVideoSurface(long s, int w, int h, long again);
     private static native void nSetVideoBounds(long s, int x, int y, int w, int h);
+    private static native void nPlaneSurfaceGone(long handle);
+    /** The view whose Surface held {@code handle} has none now: who draws into it is told. */
+    public static void planeSurfaceGone(long handle) { nPlaneSurfaceGone(handle); }
     private static native int nVideoWakeFd(long s);   // decode-thread -> present-loop wake eventfd (-1 if none)
     private static native void nPumpVideo(long s);     // drain the wake fd + commit the pending video frame
     private static native void nSetVideoPunchHole(long s, long renderNode, boolean on);  // clear SurfaceView rect
@@ -93,10 +96,13 @@ public final class PresentDriver {
         if (s != 0L && renderNode != 0L) nSetVideoPunchHole(s, renderNode, on);
     }
 
-    /** Make a real producer Surface handle (Surface.mNativeObject) for a video SurfaceView; 0 on fail. */
-    public static long makeVideoSurface(int w, int h) {
+    /**
+     * Make a real producer Surface handle (Surface.mNativeObject) for a video SurfaceView; 0 on
+     * fail. With {@code again} not 0 it is that one, made before for the same view.
+     */
+    public static long makeVideoSurface(int w, int h, long again) {
         final long s = sSession;
-        return s != 0L ? nMakeVideoSurface(s, w, h) : 0L;
+        return s != 0L ? nMakeVideoSurface(s, w, h, again) : 0L;
     }
 
     /** Position the video HW-plane at the video View's on-screen rect (app-surface coords). */
