@@ -46,12 +46,24 @@ public class Main extends Activity {
         finish();
     }
 
+    /** All of /proc/self/cmdline without the NULs after it: the process name, as on Android. */
+    static String commandLine() {
+        try {
+            return new String(java.nio.file.Files.readAllBytes(
+                    java.nio.file.Paths.get("/proc/self/cmdline")),
+                    java.nio.charset.StandardCharsets.UTF_8).replaceAll("\0+$", "");
+        } catch (java.io.IOException e) {
+            return e.toString();
+        }
+    }
+
     public static class App extends Application {
         @Override public void onCreate() {
             super.onCreate();
             log("app process=" + Application.getProcessName()
                     + " argv0=" + android.os.Process.myProcessName()
-                    + " info=" + getApplicationInfo().processName);
+                    + " info=" + getApplicationInfo().processName
+                    + " cmdline=" + commandLine());
             log("ids inet=" + android.os.Process.getGidForName("inet")
                     + " app=" + android.os.Process.getUidForName("u0_a7")
                     + " none=" + android.os.Process.getGidForName("no such group"));

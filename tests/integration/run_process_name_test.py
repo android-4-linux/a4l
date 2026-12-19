@@ -26,6 +26,8 @@
 # has every component in ":projection" and ends a run under another name. Its launch record
 # starts the other processes, the main one too. Not apart, such a run stays the main process.
 #
+# /proc/self/cmdline is the process name alone, as on Android.
+#
 # The runs are in the background (--background), so no compositor is needed.
 #
 # Needs: a host ART build (ACL_ART_HOME) and the AOSP toolchain. Exits 77 (skip) where either
@@ -184,7 +186,7 @@ def main() -> int:
         if rc == 77:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         lines = own(out)
-        main_name = f"app process={PACKAGE} argv0={PACKAGE} info={PACKAGE}"
+        main_name = f"app process={PACKAGE} argv0={PACKAGE} info={PACKAGE} cmdline={PACKAGE}"
         if main_name not in lines:
             return fail(f"the main run did not report \"{main_name}\"", out)
         # Process.getGidForName and getUidForName have Android's numbers, not the host's.
@@ -205,7 +207,7 @@ def main() -> int:
         rc, out = run_app(["--process=:two"])
         lines = own(out)
         two = f"{PACKAGE}:two"
-        two_name = f"app process={two} argv0={two} info={two}"
+        two_name = f"app process={two} argv0={two} info={two} cmdline={two}"
         if two_name not in lines:
             return fail(f"the :two run did not report \"{two_name}\"", out)
         if "provider two" not in lines:
@@ -425,7 +427,7 @@ def main() -> int:
                     break
                 time.sleep(0.05)
             rc, out = run_app(args, what, ACL_BROKER=sock3, ACL_PROCESSES="split")
-            want = f"app process={proc} argv0={proc} info={proc}"
+            want = f"app process={proc} argv0={proc} info={proc} cmdline={proc}"
             if want not in own(out) or rc != 0:
                 return fail(f"split, the run did not report \"{want}\" ({rc})", out)
             # Its record starts the main process, by name.
@@ -469,7 +471,7 @@ def main() -> int:
         for pid in children:
             # Only while it is still this test's run: the pid may have been reused.
             try:
-                with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                with open(f"/proc/{pid}/environ", "rb") as fh:
                     mine = work.encode() in fh.read()
                 if mine:
                     os.killpg(pid, 15)

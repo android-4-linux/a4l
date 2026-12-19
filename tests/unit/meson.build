@@ -55,6 +55,7 @@ unit_test_sources = files(
   'time_zone_test.cpp',
   'jni_stamp_test.cpp',
   'runtime_dir_test.cpp',
+  'gpu_options_test.cpp',
   'system_root_test.cpp',
   'keysym_text_test.cpp',
   'apk_stage_test.cpp',

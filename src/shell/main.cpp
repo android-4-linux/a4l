@@ -47,6 +47,7 @@
 #include "pkg/apk_verify.h"
 #include "pkg/art_profile.h"
 #include "pkg/manifest.h"
+#include "runtime/gpu_options.h"
 #include "runtime/jni_stamp.h"
 #include "runtime/runtime_dir.h"
 #include "runtime/system_root.h"
@@ -61,6 +62,21 @@ extern char** environ;
 // The directory --runtime (or ACL_RUNTIME) named, for the app broker's launch
 // record: use_runtime_dir takes the option out of the arguments.
 static std::string g_runtime_dir;
+// The bytes main's arguments are in, which /proc/self/cmdline shows.
+static char* g_args_begin = nullptr;
+static std::size_t g_args_size = 0;
+
+// Make /proc/self/cmdline the app's process name alone, as Android does. Native
+// code has no other way to ask which of the app's processes it is in: Firefox's
+// media process ends where it does not find ":media" there. Nothing reads the
+// arguments after this: main has them as strings. A name that does not fit is
+// left out, since part of one could be another process's.
+static void show_process_name(const std::string& name) {
+  if (g_args_begin == nullptr || name.empty() || name.size() >= g_args_size)
+    return;
+  std::memset(g_args_begin, 0, g_args_size);
+  std::memcpy(g_args_begin, name.data(), name.size());
+}
 
 namespace {
 
@@ -1030,6 +1046,10 @@ int cmd_run(const std::vector<std::string>& args) {
   // program on its types. It is read when the app's first display is made; a
   // value already set wins.
   ::setenv("allow_glsl_relaxed_es", "true", 0);
+  if (const std::string v = acl::runtime::panfrost_debug(
+          "/sys/class/drm", std::getenv("PAN_MESA_DEBUG"));
+      !v.empty())
+    ::setenv("PAN_MESA_DEBUG", v.c_str(), 1);
 
   // The app's clock: bionic takes the zone from TZ, and HostBootstrap gives it
   // to libcore from there. Neither has the device's settings, and both fell
@@ -1384,8 +1404,11 @@ int cmd_run(const std::vector<std::string>& args) {
         manifest.package, process_name, apk_path, run_args,
         process_arg.empty() || process_name.empty());
     // On its own it hosts every component after all.
-    if (!registered && process_arg.empty())
+    if (!registered && process_arg.empty()) {
       ::unsetenv("ACL_PROCESS");
+      process_name.clear();
+    }
+    show_process_name(process_name.empty() ? manifest.package : process_name);
   }
 
   // Resolve the launch class: explicit --main wins, else the manifest launcher.
@@ -2016,6 +2039,12 @@ int main(int argc, char** argv) {
   if (!args.empty() && args.front() == "run") {
     if (const int rc = use_runtime_dir(argv, args); rc >= 0)
       return rc;
+  }
+  // The arguments lie one after another, each with its NUL.
+  if (argc > 0) {
+    g_args_begin = argv[0];
+    g_args_size = static_cast<std::size_t>(argv[argc - 1] - argv[0]) +
+                  std::strlen(argv[argc - 1]) + 1;
   }
   // Before any other thread: SIGTERM and SIGINT go to one thread of a4l's
   // own from here on, never to one inside a device driver (log/shutdown.h).
