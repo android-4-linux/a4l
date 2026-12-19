@@ -46,6 +46,22 @@ public class Feature extends Activity {
         } catch (NameNotFoundException | ClassNotFoundException e) {
             Main.log("the split's context: " + e);
         }
+        // An app may put its own class loader on the context under every wrapper, by the name
+        // ContextImpl has for it (Chrome does, for a split).
+        try {
+            Context base = getApplication();
+            while (base instanceof android.content.ContextWrapper)
+                base = ((android.content.ContextWrapper) base).getBaseContext();
+            final ClassLoader mine = new ClassLoader(getClassLoader()) {};
+            final java.lang.reflect.Field f = base.getClass().getDeclaredField("mClassLoader");
+            f.setAccessible(true);
+            f.set(base, mine);
+            Main.log("own class loader " + (getApplication().getClassLoader() == mine
+                    && base.getClassLoader() == mine ? "used" : "not used"));
+            f.set(base, null);
+        } catch (ReflectiveOperationException e) {
+            Main.log("own class loader: " + e);
+        }
         try {
             createContextForSplit("absent");
             Main.log("absent split given");

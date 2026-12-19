@@ -21,7 +21,8 @@ from run_service_holds_app_test import logged, run_fixture
 
 PACKAGE = "com.acl.feature"
 WANT = ["launcher onCreate", "asset of the split", "splits [feature]", "context loads Data",
-        "absent split refused", "provider feature/type", "service started", "receiver heard",
+        "own class loader used", "absent split refused", "provider feature/type",
+        "service started", "receiver heard",
         "second onResume"]
 
 

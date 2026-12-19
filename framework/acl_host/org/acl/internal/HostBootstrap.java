@@ -1159,8 +1159,8 @@ public final class HostBootstrap {
         // with "while it is a ContextWrapper, take its base", so a base that is the
         // Application, whose own base is this context, never ends: that loop held Spotify's
         // main thread at full load. On Android the chain ends at a ContextImpl.
-        private android.content.Context root;
-        @Override public android.content.Context getBaseContext() {
+        private RootContext root;
+        @Override public synchronized android.content.Context getBaseContext() {
             if (root == null) root = new RootContext(this);
             return root;
         }
@@ -3188,9 +3188,13 @@ public final class HostBootstrap {
         }
         // The app classloader (HostBootstrap is injected on the app classpath, so its loader
         // sees the app classes) — resource/XML inflation resolves app classes through this.
-        @Override public ClassLoader getClassLoader() {
-            return getClass().getClassLoader();
+        @Override public synchronized ClassLoader getClassLoader() {
+            final ClassLoader own = root != null ? root.mClassLoader : null;
+            return own != null ? own : getClass().getClassLoader();
         }
+        // How important the service's process is to this app. a4l ranks no processes.
+        @Override public void updateServiceGroup(android.content.ServiceConnection c, int group,
+                int importance) {}
         // No Binder/PMS (ADR-3) → a defaulted PackageManager (StubPackageManager) with the
         // app-meaningful bits: getPackageInfo throws NameNotFoundException (queries resolve as
         // "not installed"), getPackageName is the app's.
