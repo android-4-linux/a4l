@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l test fixture for tests/integration/run_feature_split_test.py.
+// Compiled against AOSP android.jar stubs (Apache-2.0). No GPL-3.0 sources.
+//
+// The classes in the feature split: the app's launcher Activity, a second Activity, a Service,
+// a receiver and a provider, all declared in the split's manifest only, as Chrome declares its
+// own. The launcher reaches each of them, and the split's asset, and asks for the split's
+// Context and for that of a split that is not installed.
+//
+// Logs "FEATURE:" lines.
+package com.acl.feature;
+
+import android.app.Activity;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager.NameNotFoundException;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.IBinder;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.util.Arrays;
+
+public class Feature extends Activity {
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Main.log("launcher onCreate");
+        try (BufferedReader r = new BufferedReader(
+                new InputStreamReader(getAssets().open("feature.txt")))) {
+            Main.log(r.readLine());
+        } catch (IOException e) {
+            Main.log("no asset: " + e);
+        }
+        try {
+            Main.log("splits " + Arrays.toString(
+                    getPackageManager().getPackageInfo(getPackageName(), 0).splitNames));
+            final Context c = createContextForSplit("feature");
+            Main.log("context loads " + c.getClassLoader()
+                    .loadClass("com.acl.feature.Feature$Data").getSimpleName());
+        } catch (NameNotFoundException | ClassNotFoundException e) {
+            Main.log("the split's context: " + e);
+        }
+        try {
+            createContextForSplit("absent");
+            Main.log("absent split given");
+        } catch (NameNotFoundException e) {
+            Main.log("absent split refused");
+        }
+        Main.log("provider " + getContentResolver().getType(
+                Uri.parse("content://com.acl.feature.data/x")));
+        startService(new Intent(this, Work.class));
+    }
+
+    public static class Work extends Service {
+        @Override public int onStartCommand(Intent intent, int flags, int startId) {
+            Main.log("service started");
+            sendBroadcast(new Intent("com.acl.feature.HEARD").setPackage(getPackageName()));
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        @Override public IBinder onBind(Intent intent) {
+            return null;
+        }
+    }
+
+    public static class Heard extends BroadcastReceiver {
+        @Override public void onReceive(Context context, Intent intent) {
+            Main.log("receiver heard");
+            context.startActivity(new Intent(context, Second.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        }
+    }
+
+    public static class Second extends Activity {
+        @Override protected void onResume() {
+            super.onResume();
+            Main.log("second onResume");
+            finish();
+        }
+    }
+
+    public static class Data extends ContentProvider {
+        @Override public boolean onCreate() {
+            return true;
+        }
+
+        @Override public String getType(Uri uri) {
+            return "feature/type";
+        }
+
+        @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) {
+            return null;
+        }
+
+        @Override public Uri insert(Uri uri, ContentValues values) {
+            return null;
+        }
+
+        @Override public int delete(Uri uri, String selection, String[] args) {
+            return 0;
+        }
+
+        @Override public int update(Uri u, ContentValues v, String s, String[] a) {
+            return 0;
+        }
+    }
+}

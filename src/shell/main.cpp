@@ -414,6 +414,13 @@ std::string split_name(const acl::pkg::Manifest& manifest,
   return name;
 }
 
+// One of the app's splits, as admitted.
+struct Split {
+  std::string path;
+  acl::pkg::Manifest manifest;
+  bool has_code = false;  // a classes.dex: a feature split's
+};
+
 // The splits installed with the app, from ACL_SPLIT_APKS, held to what the
 // base APK was: the same policy, and the base's package, version and signers.
 // Their libraries and resources are the app's, so a signature that has to hold
@@ -424,7 +431,7 @@ std::string split_name(const acl::pkg::Manifest& manifest,
 bool admit_splits(const acl::pkg::Apk& base,
                   const acl::pkg::SigResult& base_sig,
                   const acl::pkg::VerifyPolicy& policy,
-                  std::vector<std::string>& admitted) {
+                  std::vector<Split>& admitted) {
   const char* list = std::getenv("ACL_SPLIT_APKS");
   if (list == nullptr || *list == '\0')
     return true;
@@ -475,12 +482,14 @@ bool admit_splits(const acl::pkg::Apk& base,
     if (!admitted.empty())
       names += ':';
     names += split_name(manifest, given);
+    const bool has_code = apk->find("classes.dex") != nullptr;
     admitted.push_back(
-        std::filesystem::absolute(path).lexically_normal().string());
+        {std::filesystem::absolute(path).lexically_normal().string(),
+         std::move(manifest), has_code});
   }
   std::string joined;
-  for (const std::string& p : admitted)
-    joined += (joined.empty() ? "" : ":") + p;
+  for (const Split& s : admitted)
+    joined += (joined.empty() ? "" : ":") + s.path;
   ::setenv("ACL_SPLIT_APKS", joined.c_str(), 1);
   ::setenv("ACL_SPLIT_NAMES", names.c_str(), 1);
   return true;
@@ -1201,7 +1210,7 @@ int cmd_run(const std::vector<std::string>& args) {
           : !admit_in_place(*apk, verify_policy, signature)) {
     return kRuntimeError;
   }
-  std::vector<std::string> split_apks;
+  std::vector<Split> split_apks;
   if (!admit_splits(*apk, signature, verify_policy, split_apks))
     return kRuntimeError;
   // The broker stops here: the APK is admitted, and everything it supplies
@@ -1233,8 +1242,8 @@ int cmd_run(const std::vector<std::string>& args) {
 #ifdef ACL_DEFAULT_ANDROID_JAR
     split_opt.ro_paths.emplace_back(ACL_DEFAULT_ANDROID_JAR);
 #endif
-    for (const std::string& p : split_apks)
-      split_opt.ro_paths.push_back(p);
+    for (const Split& s : split_apks)
+      split_opt.ro_paths.push_back(s.path);
     // What a4l installs for ART to load (libsoundpool.so): the app process
     // opens it from here by path (runtime/jvm_vm.cpp).
     split_opt.ro_paths.emplace_back(ACL_PKGLIBDIR);
@@ -1258,7 +1267,7 @@ int cmd_run(const std::vector<std::string>& args) {
   // where they are read from. The APKs are run as they were signed.
   std::optional<acl::pkg::Apk> abi_split;
   if (acl::pkg::Apk::select_abi(abis).empty()) {
-    for (const std::string& path : split_apks) {
+    for (const auto& [path, split_manifest, has_code] : split_apks) {
       if (abi_split)
         break;
       acl::pkg::ZipError split_error{};
@@ -1307,6 +1316,14 @@ int cmd_run(const std::vector<std::string>& args) {
   } else {
     acl::log::w(kTag, "no AndroidManifest.xml: [{}] {}",
                 acl::pkg::zip_status_name(merr.status), merr.message);
+  }
+
+  // What the feature splits declare is the app's: the launcher may be in one
+  // (Chrome's is).
+  for (const Split& s : split_apks) {
+    manifest.activities.insert(manifest.activities.end(),
+                               s.manifest.activities.begin(),
+                               s.manifest.activities.end());
   }
 
   // With ACL_BROKER set, the app registers with the app broker before the VM
@@ -1391,6 +1408,12 @@ int cmd_run(const std::vector<std::string>& args) {
   // real DEX/OAT cache is a later step (needs the framework boot classpath).
   r::VmConfig cfg;
   cfg.classpath = {apk_path};
+  // The feature splits' code, after the base's, as Android has them on the one
+  // class path of an app that does not ask for isolated splits.
+  for (const Split& s : split_apks) {
+    if (s.has_code)
+      cfg.classpath.push_back(s.path);
+  }
   cfg.classpath.insert(cfg.classpath.end(), extra_classpath.begin(),
                        extra_classpath.end());
   // Shared libraries the platform provides (<uses-library>), from the

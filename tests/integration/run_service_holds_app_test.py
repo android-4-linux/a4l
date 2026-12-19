@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
 from run_gl_surfaceview_test import first, start_weston
 from run_video_plane_test import skip
@@ -28,9 +29,31 @@ from run_video_plane_test import skip
 PACKAGE = "com.acl.hold"
 
 
-def run_fixture(acl, android_jar, fixture, package, activities, services, check) -> int:
+def add_feature(work, base, package, feature, run, javac, d8, source, build_axml) -> str:
+    """A bundle (.apks) of `base` and a feature split made from `source`; its path."""
+    cls, dexdir = os.path.join(work, "feature-cls"), os.path.join(work, "feature-dex")
+    for d in (cls, dexdir):
+        os.makedirs(d)
+    run(javac + [cls, source])
+    run(d8 + [dexdir] + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
+    split = os.path.join(work, "split_feature.apk")
+    with zipfile.ZipFile(split, "w") as z:
+        z.writestr("AndroidManifest.xml", build_axml(package=package, split="feature", **feature))
+        z.write(os.path.join(dexdir, "classes.dex"), "classes.dex")
+        z.writestr("assets/feature.txt", "asset of the split")
+    bundle = os.path.join(work, "app.apks")
+    with zipfile.ZipFile(bundle, "w") as z:
+        z.write(base, "base.apk")
+        z.write(split, "split_feature.apk")
+    return bundle
+
+
+def run_fixture(acl, android_jar, fixture, package, activities, services, check,
+                feature=None) -> int:
     """Builds tests/fixtures/<fixture>/Main.java, runs it until it ends, and returns the
-    test's exit status: check(lines, rc) gives the failure, or None."""
+    test's exit status: check(lines, rc) gives the failure, or None. With `feature`, what
+    build_axml takes for a split's manifest, the app is a bundle: a base APK with no launcher,
+    and the split, with the classes of Feature.java and an asset, feature.txt."""
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     home = os.environ.get("ACL_ART_HOME", "")
     if not home or not os.path.isdir(home):
@@ -71,7 +94,9 @@ def run_fixture(acl, android_jar, fixture, package, activities, services, check)
         run(["cp", os.path.join(dexdir, "classes.dex"), appdir])
         with open(os.path.join(appdir, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(
-                utf8=True, package=package, launcher=f"{package}.Main",
+                utf8=True, package=package,
+                launcher=f"{package}.Main" if feature is None else None,
+                isolated_splits=None if feature is None else True,
                 activities=[(f"{package}.Main${a}", None) for a in activities],
                 services=[(f"{package}.Main${s}", []) for s in services]))
         unaligned = os.path.join(work, "u.apk")
@@ -79,6 +104,11 @@ def run_fixture(acl, android_jar, fixture, package, activities, services, check)
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
              os.path.join(appdir, "AndroidManifest.xml"), os.path.join(appdir, "classes.dex")])
         run([zipalign, "-f", "4", unaligned, apk])
+        if feature is not None:
+            apk = add_feature(work, apk, package, feature, run, [
+                javac, "--release", "8", "-cp", android_jar + ":" + cls, "-d"],
+                [d8, "--min-api", "24", "--lib", android_jar, "--classpath", cls, "--output"],
+                os.path.join(fixtures, fixture, "Feature.java"), build_axml)
 
         weston, display = start_weston(runtime_dir, work)
         if weston is None:
