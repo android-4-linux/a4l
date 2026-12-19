@@ -21,6 +21,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -28,6 +29,7 @@
 
 #include "ipc/ipc.h"
 #include "runtime/remote_surface.h"
+#include "wm/split_validate.h"
 
 namespace ipc = acl::ipc;
 namespace rt = acl::runtime;
@@ -323,6 +325,161 @@ TEST_CASE("remote surface: the producer's side", "[remote_surface]") {
   m.surface_ready.modifier_count = 1000000;  // and sends none
   REQUIRE(a.send(m));
   CHECK(rt::remote_surface_adopt(::dup(b.native_handle())) == 0);
+}
+
+TEST_CASE("remote surface: passed on", "[remote_surface]") {
+  Owner owner;
+  const auto first =
+      rt::remote_surface_adopt(rt::plane_surface_export(kHandle));
+  REQUIRE(first != 0);
+  const auto* p = reinterpret_cast<const void*>(first);
+  // Sizes it did not read are not the next holder's.
+  for (int i = 1; i < 50; ++i)
+    rt::plane_surface_resize(64 + i, 32);
+  const int fd = rt::remote_surface_forward(p);
+  REQUIRE(fd >= 0);
+  CHECK(rt::remote_surface_forward(p) == -1);  // it has only one end to give
+  CHECK(rt::remote_surface_forward(&owner) == -1);
+  const auto second = rt::remote_surface_adopt(fd);
+  REQUIRE(second != 0);
+  CHECK(second != first);
+  const auto* q = reinterpret_cast<const void*>(second);
+  int w = 0, h = 0;
+  CHECK(within(2000, [&] {
+    return rt::remote_surface_size(q, &w, &h) && w == 113 && h == 32;
+  }));
+  rt::plane_surface_resize(90, 45);
+  CHECK(within(2000, [&] {
+    return rt::remote_surface_size(q, &w, &h) && w == 90 && h == 45;
+  }));
+  CHECK(rt::remote_surface_video_open(q) == nullptr);  // not for video
+  // Not for ever.
+  std::int64_t at = second;
+  int times = 0;
+  while (at != 0 && times < 100) {
+    ++times;
+    at = rt::remote_surface_adopt(
+        rt::remote_surface_forward(reinterpret_cast<const void*>(at)));
+  }
+  CHECK(times == 16);
+}
+
+TEST_CASE("remote surface: video for a SurfaceTexture", "[remote_surface]") {
+  const int buf = real_dmabuf(4);
+  if (buf < 0)
+    SKIP("no /dev/udmabuf for this user");
+  struct Shown {
+    std::mutex mu;
+    std::vector<std::shared_ptr<void>> held;
+    std::atomic<int> frames{0};
+    std::atomic<std::int64_t> at{0};
+    std::atomic<std::uint32_t> crop_y{0};
+    void release_all() {
+      std::lock_guard<std::mutex> lk(mu);
+      held.clear();
+    }
+  } shown;
+  const auto make = [&shown] {
+    return rt::texture_surface_export(
+        [&shown](const acl::gfx::DmabufFrame& f, std::int64_t ts) {
+          std::lock_guard<std::mutex> lk(shown.mu);
+          shown.held.push_back(f.hold);
+          shown.at = ts;
+          shown.crop_y = f.crop_y;
+          ++shown.frames;
+        });
+  };
+  acl::gfx::DmabufFrame f;
+  f.fd = buf;
+  f.width = 64;
+  f.height = 32;
+  f.crop_y = 2;
+  f.drm_format = 0x3231564e;  // NV12
+  f.plane_count = 2;
+  f.planes[0].stride = 64;
+  f.planes[1].stride = 64;
+  f.planes[1].offset = 64 * 34;
+
+  SECTION("frames, their time and their release, after being passed on") {
+    const auto page = rt::remote_surface_adopt(make());
+    REQUIRE(page != 0);
+    const auto media = rt::remote_surface_adopt(
+        rt::remote_surface_forward(reinterpret_cast<const void*>(page)));
+    REQUIRE(media != 0);
+    const auto* p = reinterpret_cast<const void*>(media);
+    auto codec = rt::remote_surface_video_open(p);
+    REQUIRE(codec != nullptr);
+    CHECK(rt::remote_surface_forward(p) == -1);  // in use
+    auto hold = std::make_shared<int>(1);
+    f.hold = hold;
+    REQUIRE(rt::remote_surface_video_send(p, f, 12345678901));
+    f.hold.reset();
+    REQUIRE(within(2000, [&] { return shown.frames == 1; }));
+    CHECK(shown.at == 12345678901);
+    CHECK(shown.crop_y == 2);
+    CHECK(hold.use_count() == 2);
+    shown.release_all();
+    CHECK(within(2000, [&] { return hold.use_count() == 1; }));
+    // An owner that keeps every frame is sent no more than it may have.
+    f.hold = hold;
+    int sent = 0;
+    while (sent < 20 && rt::remote_surface_video_send(p, f, sent))
+      ++sent;
+    f.hold.reset();
+    CHECK(sent == 7);
+    REQUIRE(within(2000, [&] { return shown.frames == 8; }));
+    shown.release_all();
+    CHECK(within(2000, [&] { return hold.use_count() == 1; }));
+    CHECK(rt::remote_surface_video_send(p, f, 1));
+    // The app lets go of the Surface while a codec still has it.
+    rt::remote_surface_released(p);
+    CHECK(rt::remote_surface_video_send(p, f, 2));
+    codec.reset();
+    CHECK(
+        within(2000, [&] { return !rt::remote_surface_video_send(p, f, 3); }));
+    shown.release_all();
+  }
+  SECTION("what is no frame is cut off") {
+    ipc::Channel c(make());
+    ipc::Message m;
+    int second = -1;
+    REQUIRE(acl::wm::video_message(f, &m, &second));
+    const std::int64_t ts = 1;
+    const auto extra = std::as_bytes(std::span(&ts, 1));
+    SECTION("no timestamp") {
+      REQUIRE(c.send(m, {}, buf));
+    }
+    SECTION("larger than its buffer") {
+      m.extra_len = sizeof(ts);
+      m.video.h = 4096;
+      REQUIRE(c.send(m, extra, buf));
+    }
+    SECTION("no buffer") {
+      m.extra_len = sizeof(ts);
+      REQUIRE(c.send(m, extra));
+    }
+    SECTION("a window's frame") {
+      REQUIRE(c.send(frame(0), {}, buf));
+    }
+    CHECK(cut_off(c));
+    CHECK(shown.frames == 0);
+  }
+  SECTION("the plane's end does not end it") {
+    ipc::Channel c(make());
+    {
+      Owner owner;
+      ipc::Channel plane = producer();
+      rt::plane_surface_end(kHandle);
+      CHECK(cut_off(plane));
+    }
+    ipc::Message again;
+    again.type = ipc::MsgType::SurfaceReady;
+    ipc::Received r;
+    REQUIRE(next(c, ipc::MsgType::SurfaceReady, &r));
+    REQUIRE(c.send(again));
+    CHECK(next(c, ipc::MsgType::SurfaceReady, &r));
+  }
+  ::close(buf);
 }
 
 #endif  // ACL_HAVE_GL

@@ -139,6 +139,42 @@ bool video_format_accepted(std::uint32_t drm_format) noexcept {
          drm_format == kXbgr8888;
 }
 
+bool video_message(const gfx::DmabufFrame& frame,
+                   ipc::Message* m,
+                   int* second) noexcept {
+  if (frame.fd < 0 || frame.plane_count == 0 ||
+      frame.plane_count > ipc::kMaxPlanes)
+    return false;
+  m->type = ipc::MsgType::VideoFrame;
+  ipc::VideoFrame& v = m->video;
+  // A decoder may keep luma and chroma in a buffer each. The datagram carries
+  // two descriptors, and each plane says which it is in.
+  *second = -1;
+  for (std::uint32_t i = 0; i < frame.plane_count; ++i) {
+    const int fd = frame.plane_fd(i);
+    if (fd != frame.fd) {
+      if (*second >= 0 && fd != *second)
+        return false;
+      *second = fd;
+      v.buffer[i] = 1;
+    }
+    v.stride[i] = frame.planes[i].stride;
+    v.offset[i] = frame.planes[i].offset;
+  }
+  v.w = frame.width;
+  v.h = frame.height;
+  v.crop_x = frame.crop_x;
+  v.crop_y = frame.crop_y;
+  v.dest = {0, 0, static_cast<std::int32_t>(frame.width),
+            static_cast<std::int32_t>(frame.height)};
+  v.drm_format = frame.drm_format;
+  v.plane_count = frame.plane_count;
+  v.modifier = frame.modifier;
+  v.yuv_matrix = frame.yuv_matrix;
+  v.yuv_full_range = frame.yuv_full_range ? 1 : 0;
+  return true;
+}
+
 FrameVerdict check_video_frame(const ipc::VideoFrame& v,
                                std::span<const BufferFacts> buffers,
                                const VideoLimits& limits) noexcept {

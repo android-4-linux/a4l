@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 
+#include "gfx/dmabuf_frame.h"
 #include "ipc/ipc.h"
 
 namespace acl::wm {
@@ -91,6 +92,14 @@ bool video_format_accepted(std::uint32_t drm_format) noexcept;
 FrameVerdict check_video_frame(const ipc::VideoFrame& frame,
                                std::span<const BufferFacts> buffers,
                                const VideoLimits& limits) noexcept;
+
+// `frame` as a VideoFrame message without an id, at the origin in its own
+// size: a caller with a place on a window sets that. The message
+// carries frame.fd and, where it is not -1, `*second`. False for a frame in
+// more buffers than that.
+bool video_message(const gfx::DmabufFrame& frame,
+                   ipc::Message* m,
+                   int* second) noexcept;
 
 // True if the rectangle has an area and lies within kMaxVideoCoord, so that
 // the arithmetic done on it cannot overflow.

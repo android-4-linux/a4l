@@ -772,6 +772,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The same with the GL context made and used by native code, as a browser does.
+    test(
+      'surface-texture-gl-native',
+      py3,
+      args : [files('run_surface_texture_gl_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      env : ['ACL_TEST_STGL_NATIVE=1'],
+      timeout : 300,
+      is_parallel : false,
+    )
     # Bitmaps given to GL by GLUtils: premultiplied, and in the Bitmap's own format.
     test(
       'glutils-bitmap',
@@ -1117,6 +1127,17 @@ if py3.found() and have_gl and have_ffmpeg
       args : [files('run_texture_view_test.py'), acl_exe, framework_android_jar],
       depends : [acl_exe],
       env : ['ACL_TEST_VIDEO_CODEC=hevc10'],
+      timeout : 300,
+      is_parallel : false,
+    )
+    # The same with the codec in another process (#571): the Surface goes to it over Binder,
+    # through a process that only passes it on.
+    test(
+      'texture-view-video-remote',
+      py3,
+      args : [files('run_texture_view_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      env : ['ACL_TEST_VIDEO_REMOTE=1'],
       timeout : 300,
       is_parallel : false,
     )

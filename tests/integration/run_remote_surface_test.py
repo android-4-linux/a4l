@@ -216,8 +216,10 @@ def main() -> int:
             return fail("the second process did not draw 60 frames")
         if "REMOTE: surface frame true" not in log("main"):
             return fail("the holder's surface frame is not the surface's size")
-        if "REMOTE: another Surface valid=false" not in log("main"):
-            return fail("a Surface that is no view's did not read as not valid")
+        if "REMOTE: ImageReader Surface valid=false" not in log("main"):
+            return fail("an ImageReader's Surface did not read as not valid")
+        if "REMOTE: SurfaceTexture Surface valid=true" not in log("main"):
+            return fail("a SurfaceTexture's Surface did not read as valid")
         if not wait_for("broker", r"REMOTE: native tasks ran=2", 5):
             return fail("native tasks on threads with a Java Looper did not run")
         if not wait_for("main", r"REMOTE: bound by handler=true while main waited=true", 8):

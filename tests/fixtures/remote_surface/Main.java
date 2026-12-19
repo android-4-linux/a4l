@@ -67,14 +67,26 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
         banner.setBackgroundColor(0xFFC02020);
         root.addView(banner, new FrameLayout.LayoutParams(-1, 60, Gravity.TOP));
         setContentView(root);
-        // A Surface that is no view's cannot be drawn into elsewhere, and reads as not valid.
-        Parcel p = Parcel.obtain();
-        new Surface(new android.graphics.SurfaceTexture(0)).writeToParcel(p, 0);
-        p.setDataPosition(0);
-        log("another Surface valid=" + Surface.CREATOR.createFromParcel(p).isValid());
-        p.recycle();
+        // An ImageReader's Surface cannot be drawn into elsewhere, and reads as not valid. A
+        // SurfaceTexture's can be decoded into.
+        android.media.ImageReader reader = android.media.ImageReader.newInstance(
+                64, 64, android.graphics.PixelFormat.RGBA_8888, 2);
+        log("ImageReader Surface valid=" + throughParcel(reader.getSurface()));
+        log("SurfaceTexture Surface valid="
+                + throughParcel(new Surface(new android.graphics.SurfaceTexture(0))));
         bind();
         mHandler.postDelayed(this::look, 100);
+    }
+
+    private static boolean throughParcel(Surface s) {
+        Parcel p = Parcel.obtain();
+        s.writeToParcel(p, 0);
+        p.setDataPosition(0);
+        Surface read = Surface.CREATOR.createFromParcel(p);
+        boolean valid = read.isValid();
+        read.release();
+        p.recycle();
+        return valid;
     }
 
     private void bind() {

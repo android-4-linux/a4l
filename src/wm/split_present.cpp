@@ -408,41 +408,17 @@ class SplitPresenter final : public IPresenter {
         frame.plane_count > ipc::kMaxPlanes)
       return;
     ipc::Message m;
-    m.type = ipc::MsgType::VideoFrame;
-    ipc::VideoFrame& v = m.video;
-    // A decoder may keep luma and chroma in a buffer each. The datagram
-    // carries two descriptors, and each plane says which it is in. A frame
-    // spread over more is not sent.
     int second = -1;
-    for (std::uint32_t i = 0; i < frame.plane_count; ++i) {
-      const int fd = frame.plane_fd(i);
-      if (fd == frame.fd)
-        continue;
-      if (second >= 0 && fd != second) {
-        if (!multi_buffer_told_.exchange(true))
-          log::w(kTag,
-                 "video frames in more than {} buffers are not carried to "
-                 "the broker; this video is not shown",
-                 ipc::kMaxVideoBuffers);
-        return;
-      }
-      second = fd;
-      v.buffer[i] = 1;
+    if (!video_message(frame, &m, &second)) {
+      if (!multi_buffer_told_.exchange(true))
+        log::w(kTag,
+               "video frames in more than {} buffers are not carried to "
+               "the broker; this video is not shown",
+               ipc::kMaxVideoBuffers);
+      return;
     }
-    v.w = frame.width;
-    v.h = frame.height;
-    v.crop_x = frame.crop_x;
-    v.crop_y = frame.crop_y;
-    v.drm_format = frame.drm_format;
-    v.plane_count = frame.plane_count;
-    v.modifier = frame.modifier;
-    for (std::uint32_t i = 0; i < frame.plane_count; ++i) {
-      v.stride[i] = frame.planes[i].stride;
-      v.offset[i] = frame.planes[i].offset;
-    }
+    ipc::VideoFrame& v = m.video;
     v.dest = {x, y, w, h};
-    v.yuv_matrix = frame.yuv_matrix;
-    v.yuv_full_range = frame.yuv_full_range ? 1 : 0;
     // The broker and the compositor are told nothing of a decoder's surface
     // pool; the datagram carries only the descriptor. The surface is kept
     // here until the broker says it is done with the frame (VideoReleased),

@@ -18,6 +18,9 @@
 # says which way its frames went. The fixture plays each loop on a new codec, as a player does
 # when it seeks; the converted runs must make one converter and share it.
 #
+# ACL_TEST_VIDEO_REMOTE=1 decodes in another process: the Surface goes through one process that
+# only passes it on to the one with the codec, over Binder, and the frames come back.
+#
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, ffmpeg with libx264 (libx265 for
 # HEVC), a decoder for the codec (any of a4l's, software included), a render node, and a Wayland
 # compositor. It starts a
@@ -32,6 +35,7 @@ import glob
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -92,6 +96,23 @@ def start_weston(runtime_dir, log_path):
             time.sleep(0.1)
         proc.kill()
     return None, "no headless Weston could be started"
+
+
+def stop(broker, said, work):
+    """Ends the broker and the processes it started for the fixture in `work`."""
+    for pid in re.findall(r": started it, pid (\d+)", said):  # each in a session of its own
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as fh:
+                if work.encode() in fh.read():
+                    os.killpg(int(pid), signal.SIGKILL)
+        except OSError:
+            pass
+    broker.terminate()
+    try:
+        broker.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        broker.kill()
+        broker.wait()
 
 
 def read_ppm(path):
@@ -169,6 +190,7 @@ def main() -> int:
         sys.stderr.write(f"ACL_TEST_VIDEO_SIZE={size}: <w>x<h>, each a multiple of 4\n")
         return 2
     cw, ch = int(m.group(1)), int(m.group(2))
+    remote = os.environ.get("ACL_TEST_VIDEO_REMOTE", "") == "1"
     if codec not in CODECS:
         sys.stderr.write(f"ACL_TEST_VIDEO_CODEC={codec}: one of {', '.join(CODECS)}\n")
         return 2
@@ -199,7 +221,15 @@ def main() -> int:
     fixtures = os.path.join(src_root, "tests/fixtures")
     keep = os.environ.get("ACL_TEST_TEXTURE_KEEP", "")
     work = tempfile.mkdtemp(prefix="a4l-texture-")
-    weston = None
+    weston = broker = None
+    broker_log = os.path.join(work, "broker.log")
+
+    def broker_said():
+        if not os.path.exists(broker_log):
+            return ""
+        with open(broker_log, errors="replace") as fh:
+            return fh.read()
+
     try:
         # 1. The clip: four solid quadrants, no B-frames, an access unit delimiter before each
         #    frame so the fixture can cut the stream into frames.
@@ -219,6 +249,10 @@ def main() -> int:
             return skip(f"ffmpeg could not encode the fixture clip as {codec}", g.stderr)
         with open(os.path.join(app, "assets/mime"), "w") as fh:
             fh.write(mime)
+        assets = ["assets/clip", "assets/mime"]
+        if remote:
+            open(os.path.join(app, "assets/remote"), "w").close()
+            assets.append("assets/remote")
 
         # 2. The fixture APK.
         sys.path.insert(0, fixtures)
@@ -234,12 +268,15 @@ def main() -> int:
         run(["cp", os.path.join(dexdir, "classes.dex"), app])
         with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(utf8=True, package="com.acl.textureview",
-                                launcher="com.acl.textureview.Main"))
+                                launcher="com.acl.textureview.Main",
+                                services=[(f"com.acl.textureview.Main${c}", [],
+                                           {"process": p})
+                                          for c, p in (("Page", ":page"), ("Media", ":media"))]))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "texture-view.apk")
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
              os.path.join(app, "AndroidManifest.xml"), os.path.join(app, "classes.dex")])
-        run(["zip", "-X", "-0", "-q", unaligned, "assets/clip", "assets/mime"], cwd=app)
+        run(["zip", "-X", "-0", "-q", unaligned] + assets, cwd=app)
         run([zipalign, "-f", "4", unaligned, apk])
         if keep:
             os.makedirs(keep, exist_ok=True)
@@ -252,6 +289,12 @@ def main() -> int:
             if weston is None:
                 return skip(display)
 
+        extra = {}
+        if remote:
+            os.mkdir(os.path.join(work, "run"), 0o700)
+            sock = os.path.join(work, "run", "broker.sock")
+            extra = {"ACL_BROKER": sock, "ACL_PROCESSES": "split"}
+
         total = FRAMES * LOOPS
         notes = []
         for tag, vary in (("as it is", {}),
@@ -259,14 +302,30 @@ def main() -> int:
                           ("copied", {"ACL_SURFACETEXTURE_CONVERT": "1",
                                       "ACL_SURFACETEXTURE_COPY": "1"})):
             frame = os.path.join(work, f"frame-{tag.replace(' ', '-')}.ppm")
-            env = dict(os.environ, **vary, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="90",
+            env = dict(os.environ, **vary, **extra, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="90",
                        ACL_BIN=acl, ACL_PRESENT_GPU="1", ACL_GPU_DUMP=frame,
                        XDG_CACHE_HOME=os.path.join(work, f"cache-{tag}"),
                        XDG_DATA_HOME=os.path.join(work, f"data-{tag}"))
+            if remote:  # one for each run: it starts the other processes with its environment
+                with open(broker_log, "w") as fh:
+                    broker = subprocess.Popen(
+                        [acl, "broker", "--socket=" + sock,
+                         "--uids=" + os.path.join(work, "uids")],
+                        env={k: v for k, v in env.items()
+                             if k not in ("ACL_BROKER", "ACL_GPU_DUMP")},
+                        stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+                for _ in range(100):
+                    if os.path.exists(sock):
+                        break
+                    time.sleep(0.05)
             p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk,
                                 "--verify=off", "--present"],
                                env=env, capture_output=True, text=True, timeout=240)
             out = p.stdout + p.stderr
+            if remote:
+                stop(broker, broker_said(), work)
+                broker = None
+                out += "\n--- the broker and the processes it started\n" + broker_said()
             if keep:
                 with open(os.path.join(keep, f"run-{tag.replace(' ', '-')}.log"), "w") as fh:
                     fh.write(out)
@@ -292,6 +351,10 @@ def main() -> int:
             rendered, updated = int(m.group(2)), int(m.group(3))
             if "frames go to a SurfaceTexture" not in out:
                 return fail("the decoder's frames did not go to the SurfaceTexture")
+            if remote and ("TEXTURE: page got valid=true" not in out
+                           or "TEXTURE: media got valid=true" not in out
+                           or "other_process=true" not in out):
+                return fail("the Surface did not reach the codec through two processes")
             if rendered != total:
                 return fail(f"the app rendered {rendered} of {total} frames")
             # The listener runs when the TextureView draws a new frame; a frame that arrives
@@ -332,7 +395,7 @@ def main() -> int:
                       f"{made[0][2]} ms)" if vary else "")
             notes.append(f"{tag}{way}: {rendered} frames, {updated} updates, picture right"
                          f"{shared}")
-        sys.stdout.write("OK: " + "; ".join(notes) + "\n")
+        sys.stdout.write("OK: " + ("decoded in another process; " if remote else "") + "; ".join(notes) + "\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
@@ -344,6 +407,8 @@ def main() -> int:
         sys.stderr.write(f"FAIL: timed out\n{out[-4000:]}\n")
         return 1
     finally:
+        if broker is not None:
+            stop(broker, broker_said(), work)
         if weston is not None:
             weston.terminate()
             try:

@@ -648,7 +648,11 @@ jlong image_reader_texture_from_surface(JNIEnv* env, jobject surface) {
     env->ExceptionClear();
     return 0;
   }
-  auto* ctx = reinterpret_cast<ReaderCtx*>(no);
+  return image_reader_texture_of(no);
+}
+
+jlong image_reader_texture_of(jlong native_object) {
+  auto* ctx = reinterpret_cast<ReaderCtx*>(native_object);
   return reader_live(ctx) ? ctx->surface_texture_id : 0;
 }
 

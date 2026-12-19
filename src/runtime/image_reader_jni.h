@@ -51,6 +51,8 @@ jlong image_reader_make_producer(JNIEnv* env,
 // (new Surface(SurfaceTexture)), or 0 for any other surface. A decoder writing
 // to such a surface sends its frames to that SurfaceTexture, by this id.
 jlong image_reader_texture_from_surface(JNIEnv* env, jobject surface);
+// The same by what that Surface holds in mNativeObject.
+jlong image_reader_texture_of(jlong native_object);
 
 // What `surface` holds in Surface.mNativeObject, as it is: a reader's context,
 // the token a4l gives the Surface of a GL view on the plane

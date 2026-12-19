@@ -9,8 +9,14 @@
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
 
+#include <atomic>
+
 #include "gfx/ahardware_buffer.h"
 #include "gfx/dmabuf_frame.h"
+#include "log/log.h"
+
+// Runs fn(arg) where the app's native GL finds its context (ndk/).
+extern "C" void acl_gl_run_on_donor(void (*fn)(void*), void* arg);
 
 namespace acl::gfx {
 namespace {
@@ -28,28 +34,39 @@ struct Bound {
 
 namespace {
 
-// Bind `f` to the external texture `tex` of the current context.
-void* bind_frame(int tex, const DmabufFrame& f) {
+// One try at a bind, where the app's context may be current.
+struct Bind {
+  int tex;
+  AHardwareBuffer* ahb;
+  Bound* bound = nullptr;
+  const char* failed = nullptr;
+  int error = 0;
+};
+
+// Binds to the external texture of the context current on this thread pointer.
+// May run on the donor's, so it logs nothing.
+void bind_here(void* arg) {
+  Bind& b = *static_cast<Bind*>(arg);
   const EGLDisplay dpy = eglGetCurrentDisplay();
-  if (dpy == EGL_NO_DISPLAY || eglGetCurrentContext() == EGL_NO_CONTEXT ||
-      tex <= 0 || f.fd < 0)
-    return nullptr;
+  if (dpy == EGL_NO_DISPLAY || eglGetCurrentContext() == EGL_NO_CONTEXT)
+    return;
   static const auto create = reinterpret_cast<EglCreateImageFn>(
       eglGetProcAddress("eglCreateImageKHR"));
   static const auto destroy =
       reinterpret_cast<DestroyImageFn>(eglGetProcAddress("eglDestroyImageKHR"));
   static const auto target = reinterpret_cast<ImageTargetFn>(
       eglGetProcAddress("glEGLImageTargetTexture2DOES"));
-  if (create == nullptr || destroy == nullptr || target == nullptr)
-    return nullptr;
-  AHardwareBuffer* ahb = ahb_import(f);  // its own copy of the descriptors
-  if (ahb == nullptr)
-    return nullptr;
+  if (create == nullptr || destroy == nullptr || target == nullptr) {
+    b.failed = "no dma-buf import";
+    return;
+  }
   const auto image =
-      static_cast<EGLImageKHR>(egl_image_from_ahb(dpy, ahb, nullptr, create));
-  ahb_release(ahb);  // the image holds the memory
-  if (image == EGL_NO_IMAGE_KHR)
-    return nullptr;
+      static_cast<EGLImageKHR>(egl_image_from_ahb(dpy, b.ahb, nullptr, create));
+  if (image == EGL_NO_IMAGE_KHR) {
+    b.failed = "eglCreateImageKHR";
+    b.error = eglGetError();
+    return;
+  }
   // An error the app left pending would read as this bind's; Android's
   // consumer clears them before binding too.
   for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {
@@ -57,15 +74,43 @@ void* bind_frame(int tex, const DmabufFrame& f) {
   // The app's binding of GL_TEXTURE_EXTERNAL_OES is left as it was.
   GLint was = 0;
   glGetIntegerv(GL_TEXTURE_BINDING_EXTERNAL_OES, &was);
-  glBindTexture(GL_TEXTURE_EXTERNAL_OES, static_cast<GLuint>(tex));
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, static_cast<GLuint>(b.tex));
   target(GL_TEXTURE_EXTERNAL_OES, static_cast<GLeglImageOES>(image));
-  const bool ok = glGetError() == GL_NO_ERROR;
+  const GLenum error = glGetError();
   glBindTexture(GL_TEXTURE_EXTERNAL_OES, static_cast<GLuint>(was));
-  if (!ok) {
+  if (error != GL_NO_ERROR) {
     destroy(dpy, image);
-    return nullptr;
+    b.failed = "glEGLImageTargetTexture2DOES";
+    b.error = static_cast<int>(error);
+    return;
   }
-  return new Bound{dpy, image, destroy};
+  b.bound = new Bound{dpy, image, destroy};
+}
+
+// Bind `f` to the external texture `tex` of the app's current context. That of
+// an app that draws from Java is current on the thread's own thread pointer,
+// that of one that draws from native code (Firefox) on the donor.
+void* bind_frame(int tex, const DmabufFrame& f) {
+  if (tex <= 0 || f.fd < 0)
+    return nullptr;
+  AHardwareBuffer* ahb = ahb_import(f);  // its own copy of the descriptors
+  if (ahb == nullptr)
+    return nullptr;
+  Bind b{tex, ahb};
+  bind_here(&b);
+  if (b.bound == nullptr && b.failed == nullptr)
+    acl_gl_run_on_donor(&bind_here, &b);
+  ahb_release(ahb);  // the image holds the memory
+  if (b.bound == nullptr) {
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true))
+      log::w("acl.gfx",
+             "a {}x{} frame (format 0x{:x}, modifier 0x{:x}) is not bound to "
+             "the app's texture: {} (0x{:x})",
+             f.width, f.height, f.drm_format, f.modifier,
+             b.failed != nullptr ? b.failed : "no context is current", b.error);
+  }
+  return b.bound;
 }
 
 }  // namespace
