@@ -36,8 +36,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>A call blocks its thread until the reply. A call the other side makes while it is
  * answering one of ours (a callback in the middle of our call) is run on our waiting thread,
  * as Binder runs it, so a lock that thread holds is still held. Oneway calls run in the order
- * they were sent, one at a time. When the socket closes, every call waiting on it fails with
- * DeadObjectException and each proxy's death recipients run.
+ * they were sent, one at a time, and never on a waiting thread. When the socket closes, every
+ * call waiting on it fails with DeadObjectException and each proxy's death recipients run.
  *
  * <p>One thread at a time reads the socket: whichever holds the receive slot, a looper or a
  * caller waiting for its reply. A looper that reads a call lets the slot go and runs the call
@@ -872,7 +872,9 @@ public final class BinderLink {
         final long callId = mNextCall.getAndIncrement();
         final long me = sThread.get();
         final long[] answering = sAnswering.get();
-        final long nestedIn = answering != null && answering[0] == linkId() ? answering[1] : 0;
+        // A oneway call is inside no other: the waiting thread may hold locks it needs.
+        final long nestedIn = !oneway && answering != null && answering[0] == linkId()
+                ? answering[1] : 0;
 
         List<Integer> fds = new ArrayList<>();
         byte[] msg = flatten(data, fds, CALL_HEAD);
@@ -1078,6 +1080,10 @@ public final class BinderLink {
             return null;
         }
         Incoming in = (Incoming) m;
+        if ((in.flags & IBinder.FLAG_ONEWAY) != 0) {
+            mOneway.execute(() -> answer(in));
+            return null;
+        }
         if (in.nestedIn != 0) {
             // A callback: ours is the thread waiting on the call it is made inside.
             Waiter w;
@@ -1089,10 +1095,6 @@ public final class BinderLink {
                 w.queue.add(in);
                 return null;
             }
-        }
-        if ((in.flags & IBinder.FLAG_ONEWAY) != 0) {
-            mOneway.execute(() -> answer(in));
-            return null;
         }
         if (self == null) return in;
         mPool.execute(() -> answer(in));  // a caller does not run others' calls
@@ -1199,7 +1201,9 @@ public final class BinderLink {
         Parcel reply = Parcel.obtain();
         int status = OK;
         long[] before = sAnswering.get();
-        sAnswering.set(new long[] {linkId(), in.callerThread});
+        // The sender of a oneway call does not wait for it, so a call made while answering one
+        // is no callback into that thread, whatever it waits for by then.
+        sAnswering.set(oneway ? null : new long[] {linkId(), in.callerThread});
         // The call runs as the other side's, as Binder runs it with the caller's identity; a
         // callback into our own call gets the same, as it comes from the other side too.
         final long identity = android.os.Binder.clearCallingIdentity();

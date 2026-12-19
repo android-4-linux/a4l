@@ -20,6 +20,10 @@
 //   exception  an exception thrown in the server is thrown in the client
 //   unknown    a code the server does not take makes transact return false
 //   oneway     fifty oneway calls all run, in the order sent
+//   onewayback oneway calls the server makes while it answers the client's call run in the
+//              order sent and not on the client's calling thread, whose lock they can need; and
+//              a call the server makes while it answers a oneway call does not run on the
+//              thread that sent it, which is in another call by then
 //   big        a payload larger than one datagram
 //   bind       (two packages only) bindService to the server app's Services: an exported one
 //              connects and is called, with the client as the caller; one not exported, and
@@ -86,7 +90,7 @@ public class Main extends Activity {
     static final String DESCRIPTOR = "com.acl.blink.IEcho";
     static final int ECHO = 1, CALLBACK = 2, FD = 3, ONEWAY = 4, ORDER = 5, BACK = 6,
             OBJECT = 7, THROW = 8, EXIT = 9, WHO = 10, PENDING = 11, SEND = 12,
-            UNKNOWN = 500;
+            ONEWAYS_BACK = 13, SLOW = 14, UNKNOWN = 500;
 
     private static void report(String name, String failure) {
         Log.i("acl", "BLINK: " + name + (failure == null ? " ok" : " FAIL " + failure));
@@ -264,6 +268,27 @@ public class Main extends Activity {
                     }
                     return true;
                 }
+                case ONEWAYS_BACK: {
+                    // The first from another thread, the rest inside the caller's call. With
+                    // the call itself oneway: one plain call back.
+                    IBinder cb = data.readStrongBinder();
+                    if ((flags & FLAG_ONEWAY) != 0) {
+                        callBack(cb, 0, 0);
+                        return true;
+                    }
+                    Thread t = new Thread(() -> callBack(cb, 0, FLAG_ONEWAY));
+                    t.start();
+                    try {
+                        t.join();
+                    } catch (InterruptedException e) {
+                        return false;
+                    }
+                    for (int i = 1; i < 10; i++) callBack(cb, i, FLAG_ONEWAY);
+                    return true;
+                }
+                case SLOW:
+                    android.os.SystemClock.sleep(data.readInt());
+                    return true;
                 case THROW:
                     throw new IllegalStateException("thrown in the server");
                 case EXIT:
@@ -273,6 +298,20 @@ public class Main extends Activity {
                 default:
                     return super.onTransact(code, data, reply, flags);
             }
+        }
+    }
+
+    private static void callBack(IBinder cb, int i, int flags) {
+        Parcel d = Parcel.obtain();
+        Parcel r = flags == 0 ? Parcel.obtain() : null;
+        try {
+            d.writeInt(i);
+            cb.transact(1, d, r, flags);
+        } catch (RemoteException e) {
+            Log.i("acl", "BLINK: server FAIL callback " + i + ": " + e);
+        } finally {
+            d.recycle();
+            if (r != null) r.recycle();
         }
     }
 
@@ -288,6 +327,55 @@ public class Main extends Activity {
 
     private static boolean call(IBinder s, int code, Parcel d, Parcel r) throws RemoteException {
         return s.transact(code, d, r, 0);
+    }
+
+    /** Null when calls the server makes back run where and when Binder runs them. */
+    private static String onewayBackCheck(IBinder s) throws Exception {
+        final Thread caller = Thread.currentThread();
+        final List<Integer> ran = new ArrayList<>();
+        final String[] wrong = {null};
+        final CountDownLatch all = new CountDownLatch(10), one = new CountDownLatch(1);
+        Binder cb = new Binder() {
+            @Override
+            protected boolean onTransact(int c, Parcel cd, Parcel cr, int f) {
+                int i = cd.readInt();
+                // Slow enough for the ones after it to overtake it, were they run elsewhere.
+                if (i == 0) android.os.SystemClock.sleep(100);
+                synchronized (ran) {
+                    ran.add(i);
+                    if (Thread.currentThread() == caller)
+                        wrong[0] = "call " + i + " ran on the waiting thread";
+                }
+                ((f & FLAG_ONEWAY) != 0 ? all : one).countDown();
+                return true;
+            }
+        };
+        Parcel d = Parcel.obtain();
+        Parcel r = Parcel.obtain();
+        try {
+            d.writeStrongBinder(cb);
+            call(s, ONEWAYS_BACK, d, r);
+            if (!all.await(5, TimeUnit.SECONDS)) return "not all ran in 5 s: " + ran;
+            synchronized (ran) {
+                if (wrong[0] != null) return wrong[0] + ", order " + ran;
+                for (int i = 0; i < 10; i++) if (ran.get(i) != i) return "order " + ran;
+            }
+            // The call back comes while this thread waits in the slow call.
+            d = fresh(d);
+            r = fresh(r);
+            d.writeStrongBinder(cb);
+            s.transact(ONEWAYS_BACK, d, null, IBinder.FLAG_ONEWAY);
+            d = fresh(d);
+            d.writeInt(500);
+            call(s, SLOW, d, r);
+            if (!one.await(5, TimeUnit.SECONDS)) return "the call back did not run in 5 s";
+            synchronized (ran) {
+                return wrong[0] == null ? null : "from a oneway call: " + wrong[0];
+            }
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
     }
 
     private void check() throws Exception {
@@ -440,6 +528,8 @@ public class Main extends Activity {
         boolean inOrder = order != null && order.length == 50;
         for (int i = 0; inOrder && i < 50; i++) inOrder = order[i] == i;
         report("oneway", inOrder ? null : "got " + Arrays.toString(order));
+
+        report("onewayback", onewayBackCheck(s));
 
         // big
         byte[] big = new byte[300 * 1024];
