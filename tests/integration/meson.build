@@ -629,6 +629,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # An app that starts its next Activity a moment after its last one finished: it is shown, and
+    # the app ends once no more come. Needs what clear-task-hop needs; SKIPs otherwise.
+    test(
+      'late-start',
+      py3,
+      args : [files('run_late_start_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # A SurfaceView that asks to be over its window and is clear where it draws nothing,
     # in a translucent Activity (a Flutter screen with a clear background): the screen
     # underneath shows there, read off a headless Weston's screen. Needs what

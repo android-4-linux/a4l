@@ -28,11 +28,9 @@ from run_video_plane_test import skip
 PACKAGE = "com.acl.hold"
 
 
-def main() -> int:
-    if len(sys.argv) != 3:
-        sys.stderr.write("usage: run_service_holds_app_test.py <a4l> <android.jar>\n")
-        return 2
-    acl, android_jar = sys.argv[1], sys.argv[2]
+def run_fixture(acl, android_jar, fixture, package, activities, services, check) -> int:
+    """Builds tests/fixtures/<fixture>/Main.java, runs it until it ends, and returns the
+    test's exit status: check(lines, rc) gives the failure, or None."""
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     home = os.environ.get("ACL_ART_HOME", "")
     if not home or not os.path.isdir(home):
@@ -57,7 +55,7 @@ def main() -> int:
         subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
 
     fixtures = os.path.join(src_root, "tests/fixtures")
-    work = tempfile.mkdtemp(prefix="a4l-service-hold-")
+    work = tempfile.mkdtemp(prefix="a4l-" + fixture.replace("_", "-") + "-")
     weston = app = None
     lines = []
     try:
@@ -67,15 +65,15 @@ def main() -> int:
         for d in (cls, appdir, dexdir):
             os.makedirs(d)
         run([javac, "--release", "8", "-cp", android_jar, "-d", cls,
-             os.path.join(fixtures, "service_holds_app/Main.java")])
+             os.path.join(fixtures, fixture, "Main.java")])
         run([d8, "--min-api", "24", "--lib", android_jar, "--output", dexdir]
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
         run(["cp", os.path.join(dexdir, "classes.dex"), appdir])
         with open(os.path.join(appdir, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(
-                utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
-                activities=[(f"{PACKAGE}.Main$Back", None)],
-                services=[(f"{PACKAGE}.Main$Hold", [])]))
+                utf8=True, package=package, launcher=f"{package}.Main",
+                activities=[(f"{package}.Main${a}", None) for a in activities],
+                services=[(f"{package}.Main${s}", []) for s in services]))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "hold.apk")
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
@@ -108,26 +106,10 @@ def main() -> int:
         if rc == 77:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
 
-        def fail(why):
-            own = "".join(line for line in lines if "HOLD:" in line)
-            sys.stderr.write(f"FAIL: {why}\nThe fixture's log:\n{own}\n{out[-6000:]}\n")
+        why = check(lines, rc)
+        if why:
+            sys.stderr.write(f"FAIL: {why}\n{out[-6000:]}\n")
             return 1
-
-        own = [line.split("HOLD: ", 1)[1].strip() for line in lines if "HOLD: " in line]
-        want = ["main onCreate", "hold started", "main onDestroy", "back onResume",
-                "back finishing", "hold stopping", "hold onDestroy"]
-        got = [w for w in own if w in want]
-        if got != want:
-            return fail(f"the fixture logged {got}, not {want}")
-        held = [line for line in lines if "a started service keeps the app running" in line]
-        if len(held) != 2:
-            return fail(f"the app was held {len(held)} times, not twice (after Main and Back)")
-        if not any("task empty and no started service -> exit" in line for line in lines):
-            return fail("the app did not end once the Service stopped")
-        if rc != 0:
-            return fail(f"the app did not exit by itself with 0 (rc {rc})")
-        sys.stdout.write("OK: a started Service kept the app with no Activity, its screen was "
-                         "shown, and the app ended when the Service stopped\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
@@ -141,6 +123,39 @@ def main() -> int:
                 except (OSError, subprocess.TimeoutExpired):
                     proc.kill()
         shutil.rmtree(work, ignore_errors=True)
+
+
+def logged(lines, tag, want):
+    """The fixture's lines that are in want, and the failure if they are not just those."""
+    own = [line.split(tag, 1)[1].strip() for line in lines if tag in line]
+    got = [w for w in own if w in want]
+    return None if got == want else f"the fixture logged {got}, not {want}; all of it: {own}"
+
+
+def check(lines, rc):
+    why = logged(lines, "HOLD: ", ["main onCreate", "hold started", "main onDestroy",
+                                   "back onResume", "back finishing", "hold stopping",
+                                   "hold onDestroy"])
+    if why:
+        return why
+    held = [line for line in lines if "a started service keeps the app running" in line]
+    if len(held) != 2:
+        return f"the app was held {len(held)} times, not twice (after Main and Back)"
+    if not any("task empty and no started service -> exit" in line for line in lines):
+        return "the app did not end once the Service stopped"
+    if rc != 0:
+        return f"the app did not exit by itself with 0 (rc {rc})"
+    sys.stdout.write("OK: a started Service kept the app with no Activity, its screen was "
+                     "shown, and the app ended when the Service stopped\n")
+    return None
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        sys.stderr.write("usage: run_service_holds_app_test.py <a4l> <android.jar>\n")
+        return 2
+    return run_fixture(sys.argv[1], sys.argv[2], "service_holds_app", PACKAGE, ["Back"],
+                       ["Hold"], check)
 
 
 if __name__ == "__main__":
