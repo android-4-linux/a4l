@@ -16,16 +16,16 @@ AOSP subset. a4l is clean-room C++23 and Apache-2.0; it shares no source with th
 that came before it.
 
 It is meant for a Linux product that needs an Android app it does not own: an IVI head unit, a
-kiosk, a panel, a workstation. It runs on x86-64 and arm64.
+kiosk, a panel, a workstation. It runs on x86-64 and arm64, Linux phones included.
 
 ## What runs
 
 Seen on an x86-64 desktop and on Raspberry Pi 4 and 5 boards, as of 2026-12-18; not every app on
-each. The corpus row is a headless count from 2026-12-01.
+each. For the PinePhone Pro see below the table. The corpus row is a headless count from 2026-12-01.
 
 | App | What works |
 |---|---|
-| Google Maps | The map; on x86-64 and the Pi 5 also Google sign-in. Needs Play services beside it |
+| Google Maps | The map; on x86-64 and the Pi 5 also Google sign-in; on the PinePhone Pro pan, zoom, rotate and tilt. Needs Play services beside it |
 | YouTube | Home, Shorts, sound and seeking, on x86-64. Longer videos stop after about a minute |
 | Sonos | Sign-in and everything tried |
 | Pandora | Everything tried |
@@ -46,7 +46,9 @@ tested.
 <img src="docs/pinephone-pro.png" width="270" alt="A test app of a4l's on a PinePhone Pro: a button that counted 14 taps, and finger strokes drawn over a moving circle">
 
 A test app on a PinePhone Pro, in Plasma Mobile, at 60 frames a second. Its GPU has no Vulkan
-driver, so Skia draws with OpenGL ES.
+driver, so Skia draws with OpenGL ES. Twenty apps drew their first screen there on 2026-12-18,
+signed out, among them Google Maps, YouTube, Firefox, WhatsApp, Spotify and Teams. What works past
+that screen has not been checked, except for Maps.
 
 By toolkit:
 
