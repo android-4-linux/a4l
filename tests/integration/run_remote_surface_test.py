@@ -117,7 +117,8 @@ def main() -> int:
         shutil.copy(os.path.join(dexdir, "classes.dex"), app)
         with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
-                                services=[(f"{PACKAGE}.Main$Gpu", [], {"process": ":gpu"})]))
+                                services=[(f"{PACKAGE}.Main$Gpu", [], {"process": ":gpu"}),
+                                          (f"{PACKAGE}.Main$Page", [], {"process": ":page"})]))
         unaligned, apk = os.path.join(work, "u.apk"), os.path.join(work, "remote.apk")
         run(["zip", "-X", "-0", "-q", unaligned, "AndroidManifest.xml", "classes.dex",
              "lib/x86_64/libremotesurface.so"], cwd=app)
@@ -200,11 +201,21 @@ def main() -> int:
             return fail("the app's shader store was not called on its own thread pointer")
         if not wait_for("broker", r"REMOTE: surface control offered=0", 5):
             return fail("a process without a window was offered ASurfaceControl")
+        # A Binder object of a third process, handed to the drawing one.
+        for name, line in (
+                ("broker", "answered=true by its process=true unknown code=false ping=true"),
+                ("main", "same object back=true another process=true"),
+                ("broker", "gone, alive=false call=DeadObjectException")):
+            if not wait_for(name, "REMOTE: passed on: " + line, 20):
+                got = re.findall(r"REMOTE: (passed on: .*)", log("main") + log("broker"))
+                return fail(f"a third process's Binder object, '{line}': {got}")
         drew = wait_for("broker", r"60 frames of ff20c020", 20)
         if main_run.poll() == 77:
             return skip("run-apk.sh (vendored framework not built)", log("main")[-2000:])
         if not drew:
             return fail("the second process did not draw 60 frames")
+        if "REMOTE: surface frame true" not in log("main"):
+            return fail("the holder's surface frame is not the surface's size")
         if "REMOTE: another Surface valid=false" not in log("main"):
             return fail("a Surface that is no view's did not read as not valid")
         if not wait_for("broker", r"REMOTE: native tasks ran=2", 5):
@@ -228,6 +239,8 @@ def main() -> int:
         step(1)
         if not wait_for("broker", rf"REMOTE: window {W}x{VIEW // 2}\b", 10):
             return fail("the drawing process was not told of the view's new size")
+        if "REMOTE: surface frame false" in log("main"):
+            return fail("the holder's surface frame kept the old size")
         if bad := wrong({BANNER: RED, UPPER: GREEN, LOWER: GRAY}):
             return fail("half as high: " + bad)
 

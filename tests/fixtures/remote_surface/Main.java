@@ -12,6 +12,9 @@
 //   2  the drawing process ends in the middle of drawing; another is started and draws blue
 //   3  the view is hidden; before its Surface goes, the drawing process is asked to stop
 //   4  the view is shown again, and yellow drawn
+//
+// Main also hands Gpu the Binder of a third process, ":page", as a browser does with its
+// pages': Gpu calls it, gives it back, and hears of that process's end.
 package com.acl.remotesurface;
 
 import android.app.Activity;
@@ -19,6 +22,7 @@ import android.app.Service;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.graphics.Rect;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
@@ -37,7 +41,7 @@ import android.widget.FrameLayout;
 import java.io.File;
 
 public class Main extends Activity implements SurfaceHolder.Callback, ServiceConnection {
-    static final int DRAW = 1, STOP = 2, CRASH = 3;
+    static final int DRAW = 1, STOP = 2, CRASH = 3, PASS = 4, WHO = 5;
     static final int GREEN = 0xFF20C020, BLUE = 0xFF2020C0, YELLOW = 0xFFC0C020;
 
     static void log(String s) {
@@ -106,6 +110,34 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
         t.quitSafely();
     }
 
+    private void passOn(IBinder gpu) {
+        bindService(new Intent(this, Page.class), new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName n, IBinder page) {
+                new Thread(() -> passOn(gpu, page)).start();
+            }
+            @Override public void onServiceDisconnected(ComponentName n) {
+                unbindService(this);
+            }
+        }, BIND_AUTO_CREATE);
+    }
+
+    private static void passOn(IBinder gpu, IBinder page) {
+        Parcel data = Parcel.obtain(), reply = Parcel.obtain();
+        try {
+            page.transact(WHO, Parcel.obtain(), reply, 0);
+            int pid = reply.readInt();
+            data.writeInt(pid);
+            data.writeStrongBinder(page);
+            reply.setDataSize(0);
+            gpu.transact(PASS, data, reply, 0);
+            log("passed on: same object back=" + (reply.readStrongBinder() == page)
+                    + " another process=" + (pid != android.os.Process.myPid()));
+            page.transact(CRASH, Parcel.obtain(), null, IBinder.FLAG_ONEWAY);
+        } catch (Exception e) {
+            log("passed on: " + e);
+        }
+    }
+
     private void look() {
         if (new File(System.getenv("A4L_STEPS"), "" + mStep).exists()) step(mStep++);
         mHandler.postDelayed(this::look, 100);
@@ -153,6 +185,9 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
     }
     @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int ht) {
         log("surfaceChanged " + w + "x" + ht);
+        // What an app reads that gets the holder later.
+        Rect f = h.getSurfaceFrame();
+        log("surface frame " + (f.left == 0 && f.top == 0 && f.right == w && f.bottom == ht));
     }
     @Override public void surfaceDestroyed(SurfaceHolder h) {
         mHaveSurface = false;
@@ -163,7 +198,10 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
     @Override public void onServiceConnected(ComponentName n, IBinder b) {
         log("connected");
         mGpu = b;
-        if (!mBoundByHandler) bindByHandler();
+        if (!mBoundByHandler) {
+            bindByHandler();
+            passOn(b);
+        }
         if (mHaveSurface) call(DRAW);
     }
     @Override public void onServiceDisconnected(ComponentName n) {
@@ -171,6 +209,22 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
         mGpu = null;
         unbindService(this);
         bind();
+    }
+
+    /** A third process. */
+    public static class Page extends Service {
+        private final Binder mBinder = new Binder() {
+            @Override
+            protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
+                if (code == CRASH) android.os.Process.killProcess(android.os.Process.myPid());
+                if (code != WHO) return false;
+                reply.writeInt(android.os.Process.myPid());
+                return true;
+            }
+        };
+        @Override public IBinder onBind(Intent i) {
+            return mBinder;
+        }
     }
 
     /** The drawing process. */
@@ -205,10 +259,36 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
             log("native tasks ran=" + tasks());
         }
 
+        private static void passedOn(Parcel data, Parcel reply) {
+            int pid = data.readInt();
+            IBinder page = data.readStrongBinder();
+            Parcel who = Parcel.obtain();
+            try {
+                page.linkToDeath(() -> {
+                    String call = "answered";
+                    try {
+                        page.transact(WHO, Parcel.obtain(), Parcel.obtain(), 0);
+                    } catch (android.os.RemoteException e) {
+                        call = e.getClass().getSimpleName();
+                    }
+                    log("passed on: gone, alive=" + page.isBinderAlive() + " call=" + call);
+                }, 0);
+                boolean known = page.transact(WHO, Parcel.obtain(), who, 0);
+                log("passed on: answered=" + known + " by its process=" + (who.readInt() == pid)
+                        + " unknown code=" + page.transact(99, Parcel.obtain(), who, 0)
+                        + " ping=" + page.pingBinder());
+            } catch (android.os.RemoteException e) {
+                log("passed on: " + e);
+            }
+            reply.writeStrongBinder(page);
+        }
+
         private final Binder mBinder = new Binder() {
             @Override
             protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
-                if (code == DRAW) {
+                if (code == PASS) {
+                    passedOn(data, reply);
+                } else if (code == DRAW) {
                     int color = data.readInt();
                     Surface s = Surface.CREATOR.createFromParcel(data);
                     log("pid " + android.os.Process.myPid() + " got " + s.isValid());

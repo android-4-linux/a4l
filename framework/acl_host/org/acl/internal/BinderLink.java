@@ -53,23 +53,31 @@ import java.util.concurrent.atomic.AtomicLong;
  * are in their hellos. All run as the same host user, so the uid tells apps apart; it does not
  * keep one from another.
  *
+ * <p>An object of another process is passed on to a third one only among the processes of one
+ * app: this process gives it out as its own and forwards the calls, which then carry this
+ * process's pid, and tells the third one when the object's process ends. Between apps it is
+ * refused: the calls would carry this app's uid in place of the caller's.
+ *
  * <p>Not yet: reference counts (an object given out is kept while the link lives), a time
- * limit on calls, a binder passed on from one link to another (refused).
+ * limit on calls.
  */
 public final class BinderLink {
     static final String TAG = "acl.binder";
 
     // Wire. Every message: u32 type, then the fields of that type, little-endian.
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private static final int MSG_HELLO = 1;  // u32 version, u32 uid, u32 pid
     private static final int MSG_CALL = 2;   // u64 call, u64 target, u32 code, u32 flags,
                                              // u64 thread, u64 nestedIn, parcel
     private static final int MSG_REPLY = 3;  // u64 call, u32 status, parcel
+    private static final int MSG_GONE = 4;   // u64 id: an object of the sender's that it had
+                                             // passed on, whose process has ended
     // Reply status.
     private static final int OK = 0;
     private static final int UNKNOWN_TRANSACTION = 1;  // onTransact returned false
     private static final int NO_TARGET = 2;            // the target id was never given out
     private static final int FAILED = 3;               // the call could not be made
+    private static final int GONE = 4;                 // the target's own process has ended
     // Object kinds on the wire, in a parcel's object list.
     private static final int OBJ_SENDERS = 1;    // an object of the sender's, by its id
     private static final int OBJ_RECEIVERS = 2;  // an object of the receiver's, by its id
@@ -921,6 +929,7 @@ public final class BinderLink {
                 Reply r = (Reply) next;
                 if (r.status != OK) closeAll(r.fds);
                 if (r.status == UNKNOWN_TRANSACTION) return false;
+                if (r.status == GONE) throw new android.os.DeadObjectException();
                 if (r.status != OK)
                     throw new android.os.RemoteException("a4l binder: call failed (" + r.status + ")");
                 if (reply != null) unflatten(reply, r.msg, r.at, r.fds);
@@ -1150,6 +1159,13 @@ public final class BinderLink {
                 r.fds = got;
                 return r;
             }
+            if (type == MSG_GONE) {
+                closeAll(got);
+                final RemoteBinder r = proxy(b.getLong());
+                // After the oneway calls that came before it, as at the end of a link.
+                mOneway.execute(r::died);
+                return null;
+            }
             android.util.Log.w(TAG, "link: unknown message " + type);
         } catch (RuntimeException | OutOfMemoryError e) {
             android.util.Log.w(TAG, "link: bad message", e);
@@ -1197,7 +1213,7 @@ public final class BinderLink {
                 status = FAILED;
             } else if (in.target == 0) {
                 status = root(in.code, data, reply);
-            } else if (in.code == IBinder.PING_TRANSACTION) {
+            } else if (in.code == IBinder.PING_TRANSACTION && !(target instanceof RemoteBinder)) {
                 status = OK;
             } else {
                 try {
@@ -1206,7 +1222,10 @@ public final class BinderLink {
                         status = UNKNOWN_TRANSACTION;
                 } catch (RuntimeException | android.os.RemoteException e) {
                     // As Binder.execTransact: the exception goes back in the reply.
-                    if (oneway) {
+                    if (target instanceof RemoteBinder && e instanceof android.os.RemoteException) {
+                        // Passed on, and the call did not reach it or failed there.
+                        status = e instanceof android.os.DeadObjectException ? GONE : FAILED;
+                    } else if (oneway) {
                         android.util.Log.w(TAG, "oneway call " + in.code + " threw", e);
                     } else {
                         if (TRACE) android.util.Log.w(TAG, "call " + in.code + " threw", e);
@@ -1363,7 +1382,7 @@ public final class BinderLink {
                 if (obj instanceof RemoteBinder && ((RemoteBinder) obj).link == this) {
                     b.putInt(e + 4, OBJ_RECEIVERS).putLong(e + 8, ((RemoteBinder) obj).id);
                 } else if (obj instanceof RemoteBinder) {
-                    throw new IllegalArgumentException("a binder from another link");
+                    b.putInt(e + 4, OBJ_SENDERS).putLong(e + 8, passOn((RemoteBinder) obj));
                 } else if (obj != null) {
                     b.putInt(e + 4, OBJ_SENDERS).putLong(e + 8, export(obj));
                 } else {
@@ -1419,6 +1438,32 @@ public final class BinderLink {
         } finally {
             if (!handedOver) closeAll(fds);
         }
+    }
+
+    /** The id here for an object of a third process; see the class comment. */
+    private long passOn(RemoteBinder r) {
+        final int me = android.os.Process.myUid();
+        if (r.link.mPeerUid != me || mPeerUid != me)
+            throw new IllegalArgumentException("a binder of another app's, or for one");
+        final boolean known;
+        final long id;
+        synchronized (mExports) {
+            known = mExportIds.containsKey(r);
+            id = export(r);
+        }
+        if (!known) {
+            try {
+                r.linkToDeath(() -> sayGone(id), 0);
+            } catch (android.os.RemoteException e) {
+                sayGone(id);  // gone already: the other side gets it so
+            }
+        }
+        return id;
+    }
+
+    private void sayGone(long id) {
+        // If it cannot be sent the link is at its end, and takes every object with it.
+        send(array(message(MSG_GONE, 8).putLong(id)), null);
     }
 
     private long export(IBinder b) {
