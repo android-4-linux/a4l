@@ -2690,6 +2690,15 @@ public class Main extends Activity {
         Intent undeclared = new Intent().setComponent(
                 new ComponentName(getPackageName(), "com.acl.svc.NotDeclared"));
         boolean undeclaredBound = bindService(undeclared, NONE, BIND_AUTO_CREATE);
+        // No autofill, and the answer is not waited for (AutofillManager gives up after 5 s).
+        long asked = android.os.SystemClock.uptimeMillis();
+        android.view.autofill.AutofillManager autofill =
+                getSystemService(android.view.autofill.AutofillManager.class);
+        boolean fills = autofill != null
+                && (autofill.isAutofillSupported() || autofill.hasEnabledAutofillServices());
+        long waited = android.os.SystemClock.uptimeMillis() - asked;
+        log("autofill=" + fills + " after " + waited + " ms");
+        expect(autofill != null && !fills && waited < 2000, "autofill was waited for");
         log("refused other=" + otherBound + " implicit=" + implicitBound + "/" + implicitStarted
                 + " undeclared=" + undeclaredBound);
         expect(!otherBound && !implicitBound && implicitStarted == null && !undeclaredBound,

@@ -4195,10 +4195,11 @@ jint JNICALL PresentDriver_nVideoWakeFd(JNIEnv*, jclass, jlong sp) {
 }
 // Present-thread: drain the wake eventfd + commit the pending video frame +
 // flush.
-void JNICALL PresentDriver_nPumpVideo(JNIEnv*, jclass, jlong sp) {
+jboolean JNICALL PresentDriver_nPumpVideo(JNIEnv*, jclass, jlong sp) {
   auto* s = reinterpret_cast<PresentSession*>(sp);
-  if (s != nullptr && s->presenter)
-    s->presenter->pump_video();
+  return s == nullptr || !s->presenter || s->presenter->pump_video()
+             ? JNI_TRUE
+             : JNI_FALSE;
 }
 // Mark the video SurfaceView's RenderNode as a hole-punch: the graphics_jni
 // walk clears its rect to transparent so the video wl_subsurface (stacked below
@@ -5534,7 +5535,7 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nSetGlPlane)},
       {const_cast<char*>("nVideoWakeFd"), const_cast<char*>("(J)I"),
        reinterpret_cast<void*>(PresentDriver_nVideoWakeFd)},
-      {const_cast<char*>("nPumpVideo"), const_cast<char*>("(J)V"),
+      {const_cast<char*>("nPumpVideo"), const_cast<char*>("(J)Z"),
        reinterpret_cast<void*>(PresentDriver_nPumpVideo)},
       {const_cast<char*>("nSetVideoPunchHole"), const_cast<char*>("(JJZ)V"),
        reinterpret_cast<void*>(PresentDriver_nSetVideoPunchHole)},

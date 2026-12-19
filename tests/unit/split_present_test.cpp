@@ -282,9 +282,10 @@ class FakePresenter final : public wm::IPresenter {
       ++world_.video_violations;
     world_.video_bounds.push_back({x, y, w, h});
   }
-  void pump_video() noexcept override {
+  bool pump_video() noexcept override {
     std::lock_guard<std::mutex> lock(world_.mu);
     ++world_.video_pumps;
+    return true;
   }
   void reset_video_overlay() noexcept override {
     std::lock_guard<std::mutex> lock(world_.mu);

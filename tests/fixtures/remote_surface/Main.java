@@ -47,7 +47,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private SurfaceView mView;
     private IBinder mGpu;
-    private boolean mHaveSurface;
+    private boolean mHaveSurface, mBoundByHandler;
     private int mColor = GREEN;
     private int mStep = 1;
 
@@ -75,6 +75,35 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
 
     private void bind() {
         log("bind " + bindService(new Intent(this, Gpu.class), this, BIND_AUTO_CREATE));
+    }
+
+    // As Chromium binds its GPU process: told on a thread of its own, which the main thread
+    // waits for.
+    private void bindByHandler() {
+        mBoundByHandler = true;
+        android.os.HandlerThread t = new android.os.HandlerThread("launcher");
+        t.start();
+        java.util.concurrent.CountDownLatch told = new java.util.concurrent.CountDownLatch(1);
+        ServiceConnection c = new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName n, IBinder b) {
+                log("told on " + Thread.currentThread().getName());
+                told.countDown();
+            }
+            @Override public void onServiceDisconnected(ComponentName n) {}
+        };
+        try {
+            boolean bound = (Boolean) android.content.Context.class.getDeclaredMethod(
+                    "bindServiceAsUser", Intent.class, ServiceConnection.class, int.class,
+                    Handler.class, android.os.UserHandle.class).invoke(getBaseContext(),
+                    new Intent(this, Gpu.class), c, BIND_AUTO_CREATE,
+                    new Handler(t.getLooper()), android.os.Process.myUserHandle());
+            log("bound by handler=" + bound + " while main waited="
+                    + told.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            unbindService(c);
+        } catch (Exception e) {
+            log("bound by handler: " + e + " " + e.getCause());
+        }
+        t.quitSafely();
     }
 
     private void look() {
@@ -134,6 +163,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
     @Override public void onServiceConnected(ComponentName n, IBinder b) {
         log("connected");
         mGpu = b;
+        if (!mBoundByHandler) bindByHandler();
         if (mHaveSurface) call(DRAW);
     }
     @Override public void onServiceDisconnected(ComponentName n) {
@@ -152,6 +182,16 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
         static native void stop();
         static native void post();
         static native int tasks();
+        static native boolean sandbox();
+        static native long coreLimit();
+
+        // A thread started under a filter that does not allow rseq(2).
+        private static void sandboxed() {
+            log("core limit=" + coreLimit());
+            boolean on = sandbox();
+            Thread t = new Thread(() -> log("thread under the filter=" + on + " ran"));
+            t.start();
+        }
 
         // A native task on a HandlerThread, and one on the main thread: run by their Loopers.
         private static void nativeTasks() {
@@ -186,6 +226,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, ServiceCon
 
         @Override public IBinder onBind(Intent i) {
             new Thread(Gpu::nativeTasks).start();
+            new Thread(Gpu::sandboxed).start();
             return mBinder;
         }
     }

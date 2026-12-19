@@ -87,7 +87,7 @@ public final class PresentDriver {
     /** The view whose Surface held {@code handle} has none now: who draws into it is told. */
     public static void planeSurfaceGone(long handle) { nPlaneSurfaceGone(handle); }
     private static native int nVideoWakeFd(long s);   // decode-thread -> present-loop wake eventfd (-1 if none)
-    private static native void nPumpVideo(long s);     // drain the wake fd + commit the pending video frame
+    private static native boolean nPumpVideo(long s);  // drain the wake fd + commit the pending video frame; false once closed
     private static native void nSetVideoPunchHole(long s, long renderNode, boolean on);  // clear SurfaceView rect
 
     /** Mark a video SurfaceView's RenderNode as a transparent hole so the video plane shows behind the UI. */
@@ -424,7 +424,8 @@ public final class PresentDriver {
             mq.addOnFileDescriptorEventListener(fd0, 0x1 /*EVENT_INPUT*/,
                 new MessageQueue.OnFileDescriptorEventListener() {
                     @Override public int onFileDescriptorEvents(FileDescriptor fd, int events) {
-                        nPumpVideo(s);
+                        if (!nPumpVideo(s)) { quitLooper(looper, s); return 0; }
+                        clockVsync(s, handler, vsyncRetry[0]);  // a frame callback may have come
                         return EVENT_INPUT;
                     }
                 });

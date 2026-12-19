@@ -208,6 +208,14 @@ def main() -> int:
             return fail("a Surface that is no view's did not read as not valid")
         if not wait_for("broker", r"REMOTE: native tasks ran=2", 5):
             return fail("native tasks on threads with a Java Looper did not run")
+        if not wait_for("main", r"REMOTE: bound by handler=true while main waited=true", 8):
+            return fail("a bind with a Handler was not answered on the Handler's thread")
+        if "REMOTE: told on launcher" not in log("main"):
+            return fail("a bind with a Handler was answered on another thread")
+        if not wait_for("broker", r"REMOTE: thread under the filter=true ran", 5):
+            return fail("a thread did not start under a filter that does not allow rseq")
+        if not re.search(r"REMOTE: core limit=[01]\n", log("broker")):
+            return fail("a process the broker started writes a core file when it crashes")
         took = int(re.search(r"60 frames of ff20c020 in (\d+) ms", log("broker")).group(1))
         if took < 700 or took > 4000:
             return fail(f"60 frames took {took} ms: not at the screen's rate")

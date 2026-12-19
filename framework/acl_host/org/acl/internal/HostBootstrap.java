@@ -1870,7 +1870,7 @@ public final class HostBootstrap {
                             Class.forName("android.view.autofill.AutofillManager")
                                     .getDeclaredConstructor(android.content.Context.class, iafm);
                     c.setAccessible(true);
-                    return c.newInstance(this, noop(iafm));
+                    return c.newInstance(this, noAutofill(iafm));
                 } catch (Throwable t) {
                     return null;
                 }
@@ -2936,6 +2936,14 @@ public final class HostBootstrap {
         @Override public boolean bindServiceAsUser(android.content.Intent service,
                 android.content.ServiceConnection conn, int flags, android.os.UserHandle user) {
             return AppServices.bind(this, service, conn, flags, null);
+        }
+        // Chromium calls this one by reflection, and blocks its main thread until the
+        // connection is reported on the handler's thread.
+        @Override public boolean bindServiceAsUser(android.content.Intent service,
+                android.content.ServiceConnection conn, int flags, android.os.Handler handler,
+                android.os.UserHandle user) {
+            if (handler == null) throw new IllegalArgumentException("handler must not be null.");
+            return AppServices.bind(this, service, conn, flags, handler::post);
         }
         @Override public void unbindService(android.content.ServiceConnection conn) {
             AppServices.unbind(conn);
@@ -8909,6 +8917,27 @@ public final class HostBootstrap {
                         android.util.Log.i("acl.binder", "no-op service: " + iface.getName()
                                 + "." + method.getName());
                     return defaultValue(method.getReturnType());
+                });
+    }
+
+    /**
+     * The autofill service of a device that has none. It answers the receiver a call hands it:
+     * AutofillManager blocks its caller, the main thread for most, 5 s for an answer.
+     */
+    private static Object noAutofill(Class<?> iface) {
+        final Object none = noop(iface);
+        return java.lang.reflect.Proxy.newProxyInstance(
+                iface.getClassLoader(), new Class<?>[]{iface},
+                (p, method, a) -> {
+                    Object last = a == null || a.length == 0 ? null : a[a.length - 1];
+                    if (last instanceof com.android.internal.os.IResultReceiver) {
+                        // 0 is no, none and no flags; a session has an id of its own for none.
+                        ((com.android.internal.os.IResultReceiver) last).send(
+                                "startSession".equals(method.getName())
+                                        ? android.view.autofill.AutofillManager.NO_SESSION : 0,
+                                null);
+                    }
+                    return method.invoke(none, a);
                 });
     }
 

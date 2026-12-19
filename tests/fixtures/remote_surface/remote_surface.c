@@ -7,10 +7,16 @@
 // made again when the window has another size, as a browser's is.
 #include <android/log.h>
 #include <jni.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <pthread.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -90,6 +96,28 @@ JNIEXPORT jint JNICALL
 Java_com_acl_remotesurface_Main_00024Gpu_tasks(JNIEnv* env, jclass c) {
   (void)env, (void)c;
   return g_tasks;
+}
+
+// A filter such as a browser's sandbox puts on its process, here for the
+// calling thread and those it starts: rseq(2), which bionic does not use, ends
+// it.
+JNIEXPORT jboolean JNICALL
+Java_com_acl_remotesurface_Main_00024Gpu_sandbox(JNIEnv* env, jclass c) {
+  (void)env, (void)c;
+  struct sock_filter f[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_rseq, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
+  struct sock_fprog p = {sizeof f / sizeof f[0], f};
+  return prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 &&
+         prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p, 0, 0) == 0;
+}
+JNIEXPORT jlong JNICALL
+Java_com_acl_remotesurface_Main_00024Gpu_coreLimit(JNIEnv* env, jclass c) {
+  struct rlimit r = {0, 0};
+  (void)env, (void)c;
+  return getrlimit(RLIMIT_CORE, &r) == 0 ? (jlong)r.rlim_cur : -1;
 }
 
 // A GL debug message, whose callback reads a value of its own thread's.
