@@ -466,13 +466,6 @@ if [ -z "${ACL_NO_SYSTEM:-}" ] && command -v bwrap >/dev/null 2>&1; then
     SANDBOX+=(--ro-bind "$SYSDIR" /system \
               --ro-bind "$SYSDIR/fonts" "$HOME_DIR/fonts" \
               --ro-bind "$SYSDIR/fonts" /fonts)
-    # The AOSP target's own fonts.xml is version 23 and maps sans-serif to a VARIABLE Roboto that
-    # the engine's Skia yields no glyphs from (all default text renders blank). Override it with a
-    # minimal config pointing at the STATIC faces in the same fonts dir. Opt out with ACL_AOSP_FONTS=1.
-    FONTS_MIN="$ACLROOT/tools/aosp/fonts-min.xml"
-    if [ -z "${ACL_AOSP_FONTS:-}" ] && [ -f "$FONTS_MIN" ]; then
-      SANDBOX+=(--ro-bind "$FONTS_MIN" /system/etc/fonts.xml)
-    fi
     # Dart's HttpClient (Flutter NetworkImage, dart:io TLS) loads its trusted roots on Android from
     # /system/etc/security/cacerts, which the AOSP target ships empty — so every HTTPS fetch fails
     # its cert check (network images never load). Bind the CA store gen-cacerts.sh already built

@@ -22,6 +22,7 @@
 # Usage: stage_runtime_test.py <source_root>
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -110,6 +111,15 @@ def main():
                     "art/fonts/Roboto-Regular.ttf", "licenses/art.NOTICE"):
             if not os.path.isfile(os.path.join(staged, rel)):
                 return fail(f"the staged directory has no {rel}")
+        # Native engines find a font by the list and then by the name in its file.
+        fonts = open(os.path.join(staged, "system/etc/fonts.xml"), encoding="utf-8").read()
+        named = set(re.findall(r"[\w-]+\.(?:ttf|otf|ttc)", fonts))
+        for name in ("Roboto-Regular.ttf", "NotoColorEmoji.ttf", "NotoSansCJK-Regular.ttc"):
+            if name not in named:
+                return fail(f"fonts.xml does not name {name}")
+        for name in sorted(named):
+            if not os.path.isfile(os.path.join(staged, "system/fonts", name)):
+                return fail(f"fonts.xml names {name}, which is not in system/fonts")
         if not os.path.isfile(staged + ".bionic-offsets.h"):
             return fail("no bionic layout header beside the staged directory")
         if os.path.islink(os.path.join(staged, "art", "fonts")) is False:
