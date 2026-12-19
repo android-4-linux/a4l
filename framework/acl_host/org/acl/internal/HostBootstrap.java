@@ -292,6 +292,9 @@ public final class HostBootstrap {
         // runs. On a4l the app runs as the host user; a uid-1000 user collides with SYSTEM_UID, so
         // WebViewFactory and other myUid()==SYSTEM_UID gates misfire. See AclOs.
         AclOs.install();
+        // Asks for the working directory once. On Android the zygote has done it; a process
+        // that shut itself in a sandbox first (Chrome's, for pages) is refused, for good.
+        java.nio.file.FileSystems.getDefault();
         BluetoothBridge.setBroadcaster(HostBootstrap::deliverBroadcast);
         // Reflective: this file compiles against the framework's ConnectivityManager.
         try {
