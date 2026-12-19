@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -21,6 +22,7 @@
 
 #include "ipc/ipc.h"
 #include "log/log.h"
+#include "runtime/plane_stats.h"
 #include "wm/split_validate.h"
 
 namespace acl::runtime {
@@ -207,6 +209,7 @@ struct Remote {
   // so a window outlives its surface until the next is made.
   std::unique_ptr<gfx::GlWindow> retired;
   Clock::time_point last_swap{};
+  PlaneStats stats;  // ACL_FRAME_STATS
   bool told_failure = false;
 };
 std::atomic<Remote*> g_remotes{nullptr};
@@ -458,6 +461,27 @@ std::pair<Remote*, std::unique_lock<std::mutex>> of_egl(const void* egl) {
   }
   return {nullptr, std::unique_lock<std::mutex>()};
 }
+
+// ACL_FRAME_STATS: one swap, with r.mu held. What the owner shows is not known
+// here; a frame it has not given back yet is in the wait.
+void count_swap(Remote& r, Clock::time_point begin, Clock::time_point swapped) {
+  const auto ns = [](Clock::time_point t) {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            t.time_since_epoch())
+            .count());
+  };
+  const auto s = r.stats.add(ns(begin), ns(swapped), ns(r.last_swap),
+                             /*shown_total=*/-1, r.refresh_ns.load());
+  if (!s)
+    return;
+  log::i(kTag,
+         "remote-stats: {} frames at {:.1f}/s, interval p50 {:.1f}ms p99 "
+         "{:.1f}ms max {:.1f}ms, {} late; app {:.1f}ms, swap {:.1f}ms, wait "
+         "{:.1f}ms avg; {} swapped, {} pauses",
+         PlaneStats::kFrames, s->fps, s->p50_ms, s->p99_ms, s->max_ms, s->late,
+         s->app_ms, s->swap_ms, s->wait_ms, s->swaps, s->pauses);
+}
 }  // namespace
 
 bool remote_surface_is_egl(const void* egl_surface) {
@@ -474,6 +498,8 @@ void remote_surface_egl_destroyed(void* egl_surface) {
 
 bool remote_surface_swap(void* egl_surface,
                          void (*run)(void (*fn)(void*), void* arg)) {
+  static const bool frame_stats = std::getenv("ACL_FRAME_STATS") != nullptr;
+  const auto begin = Clock::now();
   auto [r, lk] = of_egl(egl_surface);
   if (r == nullptr)
     return false;
@@ -521,6 +547,8 @@ bool remote_surface_swap(void* egl_surface,
     take_back(*r);
   }
   r->last_swap = Clock::now();
+  if (frame_stats && s.ok)
+    count_swap(*r, begin, now);
   return true;
 }
 
