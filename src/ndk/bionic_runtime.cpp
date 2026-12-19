@@ -1398,6 +1398,16 @@ void* gl_jit_wrap(void* mesa) {
   return p;
 }
 
+// eglSwapBuffersWithDamageKHR and ...EXT, one function in Mesa, which an app
+// gets by name. A surface whose swap a4l makes itself is swapped whole: the
+// damage is a hint. Mesa's own would not give such a frame to anyone.
+std::atomic<unsigned (*)(void*, void*, const int*, int)> g_mesa_swap_damage{
+    nullptr};
+unsigned acl_egl_swap_buffers_with_damage(void* dpy,
+                                          void* surface,
+                                          const int* rects,
+                                          int n);
+
 // Replacement for eglGetProcAddress installed into the EGL bridge slot: resolve
 // `name` in host Mesa, then hand back a %fs-swapping trampoline instead of the
 // raw dispatch pointer. Runs under the donor %fs (the forwarder swapped before
@@ -1697,6 +1707,16 @@ void* acl_egl_get_proc_address(const char* name) {
     return g_mesa_egl_query_debug == nullptr
                ? nullptr
                : gl_jit_wrap(reinterpret_cast<void*>(&acl_egl_query_debug_khr));
+  }
+  if (std::strcmp(name, "eglSwapBuffersWithDamageKHR") == 0 ||
+      std::strcmp(name, "eglSwapBuffersWithDamageEXT") == 0) {
+    auto real = reinterpret_cast<unsigned (*)(void*, void*, const int*, int)>(
+        g_mesa_egl_gpa(name));
+    if (real == nullptr)
+      return nullptr;
+    g_mesa_swap_damage.store(real, std::memory_order_release);
+    return gl_jit_wrap(
+        reinterpret_cast<void*>(&acl_egl_swap_buffers_with_damage));
   }
   // The engine imports an AHardwareBuffer as an EGLImage via these two;
   // translate to a dma-buf import.
@@ -2641,6 +2661,17 @@ unsigned int acl_native_egl_swap_buffers(void* dpy, void* surface) {
              ? reinterpret_cast<unsigned int (*)(void*, void*)>(
                    g_mesa_egl_swap)(dpy, surface)
              : 0u;
+}
+
+unsigned acl_egl_swap_buffers_with_damage(void* dpy,
+                                          void* surface,
+                                          const int* rects,
+                                          int n) {
+  if (g_native_gl_hooks.swap_surface != nullptr &&
+      g_native_gl_hooks.swap_surface(surface, g_native_gl_hooks.user))
+    return 1u;  // EGL_TRUE
+  return g_mesa_swap_damage.load(std::memory_order_acquire)(dpy, surface, rects,
+                                                            n);
 }
 
 // dlopen host Mesa, resolve the ABI-ordered symbols into two bridges, and write

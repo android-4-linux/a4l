@@ -46,6 +46,7 @@ static EGLSurface (*p_create_window_surface)(EGLDisplay,
 extern unsigned eglDestroySurface(EGLDisplay, EGLSurface);
 extern unsigned eglMakeCurrent(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
 static unsigned (*p_swap_buffers)(EGLDisplay, EGLSurface);
+static unsigned (*p_swap_damage)(EGLDisplay, EGLSurface, const EGLint*, EGLint);
 extern void* eglGetProcAddress(const char*);
 extern unsigned eglGetConfigAttrib(EGLDisplay, EGLConfig, EGLint, EGLint*);
 extern int __system_property_get(const char*, char*);
@@ -234,6 +235,9 @@ static void* render(void* unused) {
   *(void**)&p_create_window_surface =
       eglGetProcAddress("eglCreateWindowSurface");
   *(void**)&p_swap_buffers = eglGetProcAddress("eglSwapBuffers");
+  // The swap that names what changed, which an app has by name only.
+  *(void**)&p_swap_damage = eglGetProcAddress("eglSwapBuffersWithDamageKHR");
+  SAY("swap with damage offered=%d", p_swap_damage != 0);
   const char* (*query)(EGLDisplay, EGLint);
   *(void**)&query = eglGetProcAddress("eglQueryString");
   EGLint type = 0;
@@ -275,7 +279,9 @@ static void* render(void* unused) {
                  1.0f);
     glClear(0x4000);
     const long before = now_ms();
-    if (!p_swap_buffers(d, s)) {
+    const EGLint all[4] = {0, 0, w, h};
+    if (!(p_swap_damage != 0 ? p_swap_damage(d, s, all, 1)
+                             : p_swap_buffers(d, s))) {
       SAY("FAILED at eglSwapBuffers (0x%x)", (unsigned)eglGetError());
       break;
     }
