@@ -129,6 +129,7 @@ if [ "${ACL_BIONIC_ARCH:-x86_64}" = "arm64" ]; then
       "libmediandk.so:acl_libmediandk.c:$SYS/libandroid.so" \
       "libnativewindow.so:acl_libnativewindow.c:$SYS/libandroid.so" \
       "libaaudio.so:acl_libaaudio.c:$SYS/libandroid.so" \
+      "libbinder_ndk.so:acl_libbinder_ndk.c:--target=aarch64-linux-android33 -fvisibility=hidden -I$AOSP/frameworks/native/libs/binder/ndk/include_ndk $SYS/liblog.so -Wl,--version-script=$HERE/../src/ndk/bionic/acl_libbinder_ndk.map" \
       "libsync.so:acl_libsync.c:" \
       "libwebviewchromium_plat_support.so:acl_libwebviewchromium_plat_support.c:" \
       "libOpenSLES.so:acl_libopensles.c:-fvisibility=hidden $SYS/libandroid.so -Wl,--version-script=$HERE/../src/ndk/bionic/acl_libopensles.map" \
@@ -264,6 +265,7 @@ for pair in "libEGL.so:acl_egl_fwd.c:" "libGLESv2.so:acl_gles_fwd.c:$SYS/libEGL.
             "libmediandk.so:acl_libmediandk.c:$SYS/libandroid.so" \
             "libnativewindow.so:acl_libnativewindow.c:$SYS/libandroid.so" \
             "libaaudio.so:acl_libaaudio.c:$SYS/libandroid.so" \
+            "libbinder_ndk.so:acl_libbinder_ndk.c:--target=x86_64-linux-android33 -fvisibility=hidden -I$AOSP/frameworks/native/libs/binder/ndk/include_ndk $SYS/liblog.so -Wl,--version-script=$HERE/../src/ndk/bionic/acl_libbinder_ndk.map" \
             "libsync.so:acl_libsync.c:" \
             "libwebviewchromium_plat_support.so:acl_libwebviewchromium_plat_support.c:" \
             "$VK_LIB"; do
