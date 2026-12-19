@@ -12,6 +12,8 @@
 #include <android/imagedecoder.h>
 #include <android/log.h>
 #include <android/looper.h>
+#include <android/sharedmem.h>
+#include <android/sharedmem_jni.h>
 #include <android/sync.h>
 #include <drm/drm.h>
 #include <fcntl.h>
@@ -517,4 +519,21 @@ JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_signalStack(JNIEnv* env,
     return -1;
   const stack_t s = {.ss_sp = p + GUARD, .ss_size = SIZE};
   return sigaltstack(&s, NULL) == 0 ? gettid() : -1;
+}
+
+JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_sharedMemory(JNIEnv* env,
+                                                               jclass c,
+                                                               jobject m) {
+  (void)c;
+  const int fd = ASharedMemory_dupFromJava(env, m);
+  if (fd < 0)
+    return -1;
+  const jint size = (jint)ASharedMemory_getSize(fd);
+  char* p = mmap(NULL, 100, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  close(fd);
+  if (p != MAP_FAILED) {
+    p[0] = 42;
+    munmap(p, 100);
+  }
+  return size;
 }

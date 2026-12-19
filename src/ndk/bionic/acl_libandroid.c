@@ -1691,6 +1691,21 @@ ACL_EXPORT int ASharedMemory_create(const char* name, size_t size) {
   }
   return fd;
 }
+// The descriptor of an android.os.SharedMemory, the caller's to close. -1 for
+// none, or for one already closed.
+ACL_EXPORT int ASharedMemory_dupFromJava(JNIEnv* env, jobject shared) {
+  if (env == NULL || shared == NULL)
+    return -1;
+  jclass c = (*env)->GetObjectClass(env, shared);
+  jmethodID get = (*env)->GetMethodID(env, c, "getFd", "()I");
+  const int fd = get != NULL ? (*env)->CallIntMethod(env, shared, get) : -1;
+  (*env)->DeleteLocalRef(env, c);
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+    return -1;
+  }
+  return fd >= 0 ? fcntl(fd, F_DUPFD_CLOEXEC, 0) : -1;
+}
 ACL_EXPORT size_t ASharedMemory_getSize(int fd) {
   struct stat st;
   return fstat(fd, &st) == 0 ? (size_t)st.st_size : 0;
