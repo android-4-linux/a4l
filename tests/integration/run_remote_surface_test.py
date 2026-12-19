@@ -133,6 +133,7 @@ def main() -> int:
         os.mkdir(os.path.dirname(sock), 0o700)
         env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="120", ACL_BIN=acl,
                    A4L_STEPS=steps, ACL_PRESENT_GPU="1",
+                   ACL_FRAME_STATS="1",
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))
         for name in ("ACL_PROCESS", "ACL_BROKER", "ACL_BROKER_FD", "ACL_APP_UID"):
@@ -253,6 +254,11 @@ def main() -> int:
             return fail("nothing was drawn when the view was shown again")
         if bad := wrong({BANNER: RED, UPPER: YELLOW, LOWER: GRAY}):
             return fail("shown again: " + bad)
+        stats = [float(v) for v in re.findall(r"remote-stats: 120 frames at ([0-9.]+)/s",
+                                              "" if not wait_for("broker", "remote-stats: ", 5)
+                                              else log("broker"))]
+        if not stats or not all(30 < v < 75 for v in stats):
+            return fail(f"ACL_FRAME_STATS of the drawing process: {stats}")
         if "REMOTE: FAILED" in log("broker"):
             return fail("a drawing process reported an error")
         longest = max(map(int, re.findall(r"longest swap (\d+) ms", log("broker"))), default=0)
