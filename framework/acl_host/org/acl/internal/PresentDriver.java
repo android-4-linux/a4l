@@ -329,10 +329,12 @@ public final class PresentDriver {
                 // The Activity on top now, which is not the one this loop was started
                 // with once the app has started another: its SurfaceView is the one to back,
                 // or that of an Activity on screen under it.
-                final View shown = HostBootstrap.currentTopDecorView();
-                final View top = shown != null ? shown : decor;
-                HostBootstrap.prepareWindows(top);
-                nTraverse(s);
+                if (!HostBootstrap.keepsLastPicture()) {
+                    final View shown = HostBootstrap.currentTopDecorView();
+                    final View top = shown != null ? shown : decor;
+                    HostBootstrap.prepareWindows(top);
+                    nTraverse(s);
+                }
                 postTraversal(choreo, postCallback, traversal[0]);
                 // Clocked here too, where no compositor event may come to clock the next
                 // traversal: nothing was committed (the idle gate found nothing changed, or a

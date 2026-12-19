@@ -5703,7 +5703,7 @@ public final class HostBootstrap {
     // LauncherActivity) can synchronously start the real Activity and finish() itself DURING its
     // onCreate — before the presenter opens — so the entry activity is already gone and its decor
     // would show a frozen splash. Presenting the live top shows the real screen.
-    // A blank window while no Activity is left and a started Service runs on.
+    // A blank window while no Activity is left and the app runs on.
     private static void showNothing() {
         if (sAppContext == null) return;
         try {
@@ -6244,6 +6244,76 @@ public final class HostBootstrap {
         }
     }
 
+    // How long the app runs on with no Activity before it ends. Android keeps the process, and
+    // the app may start its next Activity a moment after its last one finished, from another
+    // thread or a posted task (Teams finishes its welcome screen, then opens its sign-in).
+    private static final long EMPTY_TASK_WAIT_MS = 1000;
+
+    // The wait under way, or null, and the Handler it is posted on: only the one that posted
+    // it can take it back (main thread).
+    private static Runnable sEmptyWait;
+    private static android.os.Handler sEmptyWaitHandler;
+
+    /**
+     * Whether the window keeps its last picture: no Activity is left, and one may come yet or
+     * the app ends in a moment. Drawn, the window would turn black in between. Main thread.
+     */
+    static boolean keepsLastPicture() {
+        return sEmptyWait != null && sTask.isEmpty();
+    }
+
+    /**
+     * The last Activity has finished: keeps the app where something still runs for it, and
+     * ends it otherwise, once {@code waited} for an Activity that comes late. Main thread.
+     */
+    private static void taskEmptied(boolean waited) {
+        // Started for another app while this one ran in the background: that app may
+        // use it still (a Service it binds), so only the window goes. Once unused it
+        // ends as it would have without one (runBackground).
+        if (sBackground && sForOtherApp) {
+            System.out.println("acl activity-stack: task empty (root finished); in the"
+                    + " background again");
+            sForOtherApp = false;
+            PresentDriver.closeWindow();
+            return;
+        }
+        if (AppServices.anyStarted()) {
+            // Unless a started Service runs on: Android keeps its process, and the
+            // Service may start an Activity again (Zoom's launcher finishes once a
+            // meeting link has started ConfService, which opens the meeting screen).
+            // The window shows nothing meanwhile: the finished Activity's views are
+            // not left on it to take input.
+            System.out.println("acl activity-stack: task empty (root finished); a started"
+                    + " service keeps the app running");
+            sHeldByService = true;
+            showNothing();
+            return;
+        }
+        if (sStartedElsewhere && splitProcesses()) {
+            System.out.println("acl activity-stack: task empty (root finished); the"
+                    + " app's other processes keep it running");
+            holdForOtherProcesses();
+            return;
+        }
+        if (waited) {
+            System.out.println("acl activity-stack: task empty (root finished) -> exit");
+            System.exit(0);
+            return;
+        }
+        // Takes the finished Activity's views off the window, so that they get no input; it is
+        // not drawn (keepsLastPicture).
+        showNothing();
+        if (sEmptyWaitHandler == null)
+            sEmptyWaitHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        // An Activity may have come and finished within an earlier wait: it gets its own.
+        if (sEmptyWait != null) sEmptyWaitHandler.removeCallbacks(sEmptyWait);
+        sEmptyWait = () -> {
+            sEmptyWait = null;
+            if (sTask.isEmpty()) taskEmptied(true);
+        };
+        sEmptyWaitHandler.postDelayed(sEmptyWait, EMPTY_TASK_WAIT_MS);
+    }
+
     // Set while finishRecord takes an Activity off the task and brings back the one under it.
     // An Activity that one starts meanwhile, from onActivityResult, onRestart, onStart or
     // onResume, is started when finishRecord is done. On Android startActivity only asks:
@@ -6275,37 +6345,8 @@ public final class HostBootstrap {
                 return;
             }
             final ActivityRecord next = sTask.peek();
-            if (next == null) {  // the root finished -> the task (and this single-app process) is done
-                // Started for another app while this one ran in the background: that app may
-                // use it still (a Service it binds), so only the window goes. Once unused it
-                // ends as it would have without one (runBackground).
-                if (sBackground && sForOtherApp) {
-                    System.out.println("acl activity-stack: task empty (root finished); in the"
-                            + " background again");
-                    sForOtherApp = false;
-                    PresentDriver.closeWindow();
-                    return;
-                }
-                if (AppServices.anyStarted()) {
-                    // Unless a started Service runs on: Android keeps its process, and the
-                    // Service may start an Activity again (Zoom's launcher finishes once a
-                    // meeting link has started ConfService, which opens the meeting screen).
-                    // The window shows nothing meanwhile: the finished Activity's views are
-                    // not left on it to take input.
-                    System.out.println("acl activity-stack: task empty (root finished); a started"
-                            + " service keeps the app running");
-                    sHeldByService = true;
-                    showNothing();
-                    return;
-                }
-                if (sStartedElsewhere && splitProcesses()) {
-                    System.out.println("acl activity-stack: task empty (root finished); the"
-                            + " app's other processes keep it running");
-                    holdForOtherProcesses();
-                    return;
-                }
-                System.out.println("acl activity-stack: task empty (root finished) -> exit");
-                System.exit(0);
+            if (next == null) {  // the root finished -> the task is done
+                taskEmptied(false);
                 return;
             }
             // Started again if it was stopped, which one under a translucent Activity was
