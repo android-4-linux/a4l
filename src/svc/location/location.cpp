@@ -9,11 +9,14 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <exception>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -63,22 +66,62 @@ bool parse_latlon(const char* s, LocationFix* out) {
   return true;
 }
 
-// A source that emits a single fixed fix on start (ACL_LOCATION_LATLON) —
-// deterministic for the probe and Tier A tests, and a stand-in where the host
-// has no GeoClue2.
+// One fixed point (ACL_LOCATION_LATLON), on start and then each second with the
+// time it is then, as a receiver at rest reports it: Play services does not
+// pass on a fix that is too old. Deterministic for the probe and Tier A tests,
+// and a stand-in where the host has no GeoClue2.
 class SyntheticSource final : public LocationSource {
  public:
   explicit SyntheticSource(const LocationFix& fix) : fix_(fix) {}
+  ~SyntheticSource() override { stop(); }
   const char* name() const override { return "synthetic"; }
   bool start(LocationSink sink) override {
-    if (sink)
-      sink(fix_);
+    if (!sink || run_ != nullptr)
+      return true;
+    sink(now());
+    run_ = std::make_shared<Run>();
+    // Not joined: at exit it may be in a call into a VM that has ended.
+    std::thread([run = run_, fix = fix_, sink = std::move(sink)]() mutable {
+      std::unique_lock<std::mutex> lock(run->m);
+      while (!run->cv.wait_for(lock, std::chrono::seconds(1),
+                               [&run] { return run->stopped; })) {
+        lock.unlock();
+        fix.timestamp_ms = unix_ms();
+        sink(fix);
+        lock.lock();
+      }
+    }).detach();
     return true;
   }
-  void stop() override {}
+  void stop() override {
+    if (run_ == nullptr)
+      return;
+    {
+      const std::lock_guard<std::mutex> lock(run_->m);
+      run_->stopped = true;
+    }
+    run_->cv.notify_one();
+    run_.reset();
+  }
 
  private:
+  struct Run {
+    std::mutex m;
+    std::condition_variable cv;
+    bool stopped = false;
+  };
+  static std::int64_t unix_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+  }
+  LocationFix now() const {
+    LocationFix fix = fix_;
+    fix.timestamp_ms = unix_ms();
+    return fix;
+  }
   LocationFix fix_;
+  std::shared_ptr<Run> run_;
 };
 
 // A source that yields nothing — GeoClue2 absent and no override.

@@ -20,6 +20,7 @@
 
 #include "acl_config.h"
 #include "log/log.h"
+#include "wm/shown_window.h"
 
 #if ACL_HAVE_SDBUS
 #include <sdbus-c++/sdbus-c++.h>
@@ -248,6 +249,8 @@ Answer show_dialog(const std::string& device,
       log::i(kTag, "no desktop dialog to ask about the {} with", device);
       return Answer::kNone;
     }
+    // Over the app's window: a dialog from before it would be behind it.
+    wm::shown_window().await(std::chrono::seconds(30));
     auto conn = sdbus::createSessionBusConnection();
     const sdbus::ServiceName service{backend};
     const sdbus::ObjectPath handle{
@@ -259,6 +262,7 @@ Answer show_dialog(const std::string& device,
         {"deny_label", sdbus::Variant{std::string{"Don't Allow"}}},
         {"grant_label", sdbus::Variant{std::string{"Allow"}}},
         {"icon", sdbus::Variant{std::string{q->icon}}},
+        {"modal", sdbus::Variant{true}},
     };
     const std::string title =
         "Allow " + dialog_name(label, app) + " to " + q->use + "?";
@@ -268,7 +272,7 @@ Answer show_dialog(const std::string& device,
       desktop->callMethod("AccessDialog")
           .onInterface(sdbus::InterfaceName{kAccess})
           .withTimeout(kPatience)
-          .withArguments(handle, app, std::string{}, title,
+          .withArguments(handle, app, wm::shown_window().parent(), title,
                          "Android app: " + app, std::string{q->body}, options)
           .storeResultsTo(response, results);
     } catch (const sdbus::Error& e) {

@@ -2,18 +2,25 @@
 // Provenance: original a4l test code. No GPL-3.0 sources.
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "svc/location/fallback_source.h"
+#include "svc/location/location.h"
 #include "svc/location/replay_source.h"
 
 using acl::svc::location::LocationFix;
 using acl::svc::location::LocationSink;
 using acl::svc::location::LocationSource;
 using acl::svc::location::make_fallback_source;
+using acl::svc::location::make_location_source;
 using acl::svc::location::parse_replay_spec;
 using acl::svc::location::replay_gap_ms;
 using acl::svc::location::ReplayOptions;
@@ -92,6 +99,42 @@ TEST_CASE("the replay waits the recorded gap, or a second",
   CHECK(replay_gap_ms(1000, 61001) == 1000);  // a pause in the recording
   CHECK(replay_gap_ms(1000, 1000) == 1000);   // the same time twice
   CHECK(replay_gap_ms(5000, 1000) == 1000);   // back in time
+}
+
+TEST_CASE("the fixed point repeats with the time it is, until stopped",
+          "[location][synthetic]") {
+  REQUIRE(::setenv("ACL_LOCATION_LATLON", "1.5,2.5,7", 1) == 0);
+  const auto source = make_location_source();
+  ::unsetenv("ACL_LOCATION_LATLON");
+  REQUIRE(std::string_view(source->name()) == "synthetic");
+  // Shared: the source's thread may still hold the sink after stop().
+  struct Seen {
+    std::mutex m;
+    std::condition_variable cv;
+    std::vector<LocationFix> fixes;
+  };
+  const auto seen = std::make_shared<Seen>();
+  REQUIRE(source->start([seen](const LocationFix& f) {
+    const std::lock_guard<std::mutex> lock(seen->m);
+    seen->fixes.push_back(f);
+    seen->cv.notify_all();
+  }));
+  std::unique_lock<std::mutex> lock(seen->m);
+  CHECK(seen->fixes.size() == 1);
+  REQUIRE(seen->cv.wait_for(lock, std::chrono::seconds(20),
+                            [&] { return seen->fixes.size() >= 3; }));
+  CHECK(seen->fixes[2].latitude == 1.5);
+  CHECK(seen->fixes[2].longitude == 2.5);
+  CHECK(seen->fixes[2].accuracy_m == 7.0);
+  CHECK(seen->fixes[2].timestamp_ms >= seen->fixes[0].timestamp_ms + 1500);
+  lock.unlock();
+  source->stop();
+  lock.lock();
+  const std::size_t after = seen->fixes.size();
+  // One may have been on its way.
+  seen->cv.wait_for(lock, std::chrono::milliseconds(2500),
+                    [&] { return seen->fixes.size() > after + 1; });
+  CHECK(seen->fixes.size() <= after + 1);
 }
 
 TEST_CASE("auto delivers gpsd's fixes and GeoClue's only after silence",

@@ -42,6 +42,7 @@
 #endif
 
 #include "log/log.h"
+#include "wm/shown_window.h"
 
 namespace acl::share {
 namespace {
@@ -466,7 +467,7 @@ std::optional<std::vector<std::string>> choose(const Ask& ask) {
     desktop->callMethod(ask.save ? "SaveFile" : "OpenFile")
         .withTimeout(kCallTimeout)
         .onInterface(sdbus::InterfaceName{"org.freedesktop.portal.FileChooser"})
-        .withArguments(std::string{} /*parent_window*/, ask.title, options)
+        .withArguments(wm::shown_window().parent(), ask.title, options)
         .storeResultsTo(handle);
     if (std::string{handle} != expected)
       moved = watch_request(*conn, std::string{handle}, answer);

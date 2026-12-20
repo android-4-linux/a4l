@@ -73,6 +73,14 @@ if have_wcs
     command : [wcs_scanner, '--mode=client-header', '--std=c++23',
                '--emit-interface-tables', '@INPUT@', '@OUTPUT@'],
   )
+  # xdg-foreign: the window's handle, for a dialog of the desktop's to be attached to it.
+  xdg_foreign_client_hpp = custom_target(
+    'wm-xdg-foreign-client-header',
+    input : xdg_foreign_xml,
+    output : 'xdg_foreign_v2_client.hpp',
+    command : [wcs_scanner, '--mode=client-header', '--std=c++23',
+               '--emit-interface-tables', '@INPUT@', '@OUTPUT@'],
+  )
   # ivi-shell's ivi_application (a numeric surface id, and a configure with the size the
   # compositor's controller gives it). Both presenters take the role with ACL_WL_SHELL=ivi.
   # No wcs framework wrapper, so --emit-interface-tables. The XML is vendored (MIT).
@@ -97,6 +105,7 @@ if have_wcs
                  xdg_shell_client_hpp, presentation_time_client_hpp,
                  text_input_v3_client_hpp, fractional_scale_client_hpp,
                  viewporter_client_hpp, xdg_output_client_hpp,
+                 xdg_foreign_client_hpp,
                  color_representation_client_hpp]
   # include_directories('.') resolves to BOTH src/wm (source) and build/src/wm
   # (where the generated headers land); wcs_dep supplies the wl/ framework headers.

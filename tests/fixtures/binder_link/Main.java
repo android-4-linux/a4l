@@ -168,6 +168,8 @@ public class Main extends Activity {
 
     public static class ApartClosed extends Open {}
 
+    private static final String CAMERA = "android.permission.CAMERA";
+
     static final class Echo extends Binder {
         final List<Integer> order = new ArrayList<>();
         final Context ctx;
@@ -246,6 +248,9 @@ public class Main extends Activity {
                     reply.writeInt(uid);
                     reply.writeInt(Binder.getCallingPid());
                     reply.writeString(pkgs == null || pkgs.length == 0 ? null : pkgs[0]);
+                    reply.writeInt(ctx.checkSelfPermission(CAMERA));
+                    reply.writeInt(ctx.checkCallingPermission(CAMERA));
+                    reply.writeInt(ctx.checkPermission(CAMERA, Binder.getCallingPid(), uid));
                     return true;
                 }
                 case PENDING: {
@@ -428,6 +433,11 @@ public class Main extends Activity {
         call(s, WHO, d, r);
         int serverUid = r.readInt(), seenUid = r.readInt(), seenPid = r.readInt();
         String seenPkg = r.readString();
+        // The store has a yes for the server and nothing for this app.
+        int its = r.readInt(), calling = r.readInt(), byUid = r.readInt();
+        if (System.getenv("A4L_BINDER_STORE") != null)
+            report("caller", its == 0 && calling == -1 && byUid == -1 ? null
+                    : "camera: the server " + its + ", its caller " + calling + ", by uid " + byUid);
         String want = System.getenv("ACL_APP_UID");
         String idFail = null;
         if (want != null && Process.myUid() != Integer.parseInt(want))

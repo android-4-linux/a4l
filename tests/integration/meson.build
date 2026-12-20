@@ -1383,8 +1383,9 @@ if py3.found() and have_gl and have_ffmpeg
     test(
       'binder-broker',
       py3,
-      args : [files('run_binder_link_test.py'), acl_exe, framework_android_jar, '--broker'],
-      depends : [acl_exe],
+      args : [files('run_binder_link_test.py'), acl_exe, framework_android_jar, '--broker']
+             + (have_sdbus ? [permission_stub] : []),
+      depends : have_sdbus ? [acl_exe, permission_stub] : [acl_exe],
       timeout : 300,
       is_parallel : false,
     )

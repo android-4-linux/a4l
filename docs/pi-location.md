@@ -18,7 +18,7 @@ An app's `android.location.LocationManager` is fed by one source (`src/svc/locat
 GeoClue2 is there only where a4l was built with sdbus-c++.
 
 `ACL_LOCATION_LATLON=lat,lon[,accuracy]` overrides all of them with one fixed point,
-delivered once. It is for tests.
+delivered each second as from a receiver at rest. It is for tests.
 
 `auto` uses every fix gpsd gives, and a GeoClue2 fix only when gpsd has given none yet, or
 none for more than 5 s. A desktop that has gpsd installed often has its socket listening with no receiver

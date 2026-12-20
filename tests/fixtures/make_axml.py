@@ -150,7 +150,8 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                permissions=None, services=None, launcher_theme=None, activities=None,
                receivers=None, label="Example", providers=None, application=None,
                component_factory=None, launcher_meta=None, uses_libraries=None,
-               application_process=None, split=None, isolated_splits=None):
+               application_process=None, split=None, isolated_splits=None,
+               target_sdk=33):
     pool = Pool()
     uri = lambda: pool.sid(ANDROID_URI)          # noqa: E731
     a = lambda name, val: _attribute(pool, uri(), pool.sid(name), val)  # noqa: E731
@@ -178,7 +179,7 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
         body += end_elem(pool, "uses-permission")
     body += start_elem(pool, "uses-sdk", [
         a("minSdkVersion", ("int", 24)),
-        a("targetSdkVersion", ("int", 33)),
+        a("targetSdkVersion", ("int", target_sdk)),
     ])
     body += end_elem(pool, "uses-sdk")
     app_attrs = [a("label", ("str", label))]

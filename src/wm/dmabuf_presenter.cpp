@@ -20,6 +20,7 @@
 #include "wm/shell_env.h"
 #include "wm/split_present.h"
 #include "wm/toplevel_bounds.h"
+#include "wm/toplevel_export.h"
 #include "wm/touch_pointer.h"
 #include "wm/video_geometry.h"
 
@@ -1805,6 +1806,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     }
     registry_.OnGlobal([this](wl::CRegistry&, std::uint32_t name,
                               std::string_view iface, std::uint32_t ver) {
+      if (export_.see(iface, name, ver))
+        return;
       if (iface == wl_compositor_traits::interface_name) {
         comp_name_ = name;
         comp_ver_ = ver;
@@ -2090,6 +2093,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     taken_h_ = h_;
     xdg_toplevel_.Get()->SetTitle(title_.c_str());
     xdg_toplevel_.Get()->SetAppId(app_id_.c_str());
+    export_.run(registry_, surface_.Get()->GetProxy());
     return true;
   }
 
@@ -2658,6 +2662,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   wl::WlPtr<SurfaceH> surface_;
   wl::WlPtr<wl::XdgSurfaceHandler<Presenter>> xdg_surface_;
   wl::WlPtr<ToplevelH> xdg_toplevel_;
+  ToplevelExport export_;  // after the window: goes before it
   static constexpr std::int32_t kMaxToplevelDim = 16384;
   std::int32_t asked_w_ = 0, asked_h_ = 0;  // the compositor's latest
   // The last video format turned away; read from the decode side.

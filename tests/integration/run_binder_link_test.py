@@ -37,6 +37,7 @@ import tempfile
 import time
 
 from run_app_service_test import first, skip, start_weston
+from run_notify_test import start_bus
 
 SKIP = 77
 CHECKS = ("lookup", "descriptor", "echo", "nested", "identity", "fd", "back", "object",
@@ -104,11 +105,12 @@ def build_native(home, fixtures, app) -> bool:
 
 
 def main() -> int:
-    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != "--broker"):
+    if len(sys.argv) not in (3, 4, 5) or (len(sys.argv) > 3 and sys.argv[3] != "--broker"):
         sys.stderr.write("usage: run_binder_link_test.py <a4l> <android.jar> [--broker]\n")
         return 2
     acl, android_jar = sys.argv[1], sys.argv[2]
-    use_broker = len(sys.argv) == 4
+    use_broker = len(sys.argv) > 3
+    stub_exe = sys.argv[4] if len(sys.argv) == 5 else None
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     home = os.environ.get("ACL_ART_HOME", "")
     if not home or not os.path.isdir(home):
@@ -187,6 +189,27 @@ def main() -> int:
                     z, [(signer.V2, signer.block_value(signer.signer(z, key, [0x0201])))]))
             server_cert = key.cert_sha256
 
+        store = {}
+        if stub_exe:
+            # A desktop permission store with the camera for the server only.
+            bus, address = start_bus(work)
+            if bus is None:
+                return skip(address)
+            store = {"DBUS_SESSION_BUS_ADDRESS": address, "A4L_BINDER_STORE": "1"}
+            stub = subprocess.Popen([stub_exe, os.path.join(work, "none"), "2"],
+                                    env=dict(os.environ, **store), stdout=subprocess.DEVNULL)
+            procs.extend([stub, bus])  # ended in this order
+            name = "org.freedesktop.impl.portal.PermissionStore"
+            for _ in range(50):
+                if subprocess.run(["busctl", "--address=" + address, "call", name,
+                                   "/org/freedesktop/impl/portal/PermissionStore", name,
+                                   "SetPermission", "sbssas", "devices", "true", "camera",
+                                   PKG + ".server", "1", "yes"], capture_output=True).returncode == 0:
+                    break
+                time.sleep(0.1)
+            else:
+                sys.stderr.write("FAIL: the stand-in store did not start\n")
+                return 1
         broker_sock = os.path.join(work, "run", "broker.sock")
         uids_file = os.path.join(work, "uids")
         if use_broker:
@@ -218,6 +241,9 @@ def main() -> int:
             env = dict(os.environ)
             env.pop("ACL_BROKER", None)
             env.pop("ACL_APP_UID", None)
+            if store:
+                env.pop("ACL_ALLOW_DEVICES", None)
+                env.update(store)
             env.update(WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", A4L_BINDER_ROLE=role,
                        A4L_BINDER_SERVER_CERT=server_cert,
@@ -293,7 +319,8 @@ def main() -> int:
                              f"{out['client'][-4000:]}\n--- server\n{out['server'][-4000:]}\n")
             return 1
         failed = re.findall(r"BLINK: (\S+ FAIL.*)", out["client"] + out["server"])
-        checks = CHECKS + (BROKER_CHECKS if use_broker else ())
+        checks = CHECKS + (BROKER_CHECKS if use_broker else ()) \
+            + (("caller",) if store else ())
         missing = [n for n in checks if f"BLINK: {n} ok" not in out["client"]
                    and not any(f.startswith(n + " ") for f in failed)]
         failed += [f"{n}: not logged" for n in missing]
