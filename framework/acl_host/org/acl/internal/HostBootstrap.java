@@ -2303,11 +2303,10 @@ public final class HostBootstrap {
                 // (Telegram's onStart -> GroupCallPip.updateVisibility -> canDrawOverlays). Back it
                 // with a proxy: checkOperation etc. return MODE_ALLOWED, which is 0 == the default int,
                 // so defaultValue answers every op-mode query as allowed (a desktop app may draw
-                // overlays / note ops freely). noteOp/startOp likewise default; no per-op policy here.
+                // overlays / note ops freely). No per-op policy here.
                 try {
                     Class<?> iao = Class.forName("com.android.internal.app.IAppOpsService");
-                    Object svc = java.lang.reflect.Proxy.newProxyInstance(iao.getClassLoader(),
-                            new Class<?>[]{iao}, (p, m, a) -> defaultValue(m.getReturnType()));
+                    Object svc = makeAppOpsHandler(iao);
                     java.lang.reflect.Constructor<?> c = android.app.AppOpsManager.class
                             .getDeclaredConstructor(android.content.Context.class, iao);
                     c.setAccessible(true);
@@ -9960,6 +9959,24 @@ public final class HostBootstrap {
     private static final java.util.Map<android.os.IBinder, Long> sWakeLocks =
             java.util.Collections.synchronizedMap(new java.util.HashMap<>());
 
+    // IAppOpsService: every op is allowed, which is 0, the default. noteOp and startOp have an
+    // object for the answer, and AppOpsManager reads its mode: with null in its place the app got
+    // a NullPointerException (Play services' location service ended with one).
+    private static Object makeAppOpsHandler(Class<?> iface) {
+        return java.lang.reflect.Proxy.newProxyInstance(iface.getClassLoader(),
+                new Class<?>[]{iface}, (p, m, a) -> {
+                    if (m.getReturnType() != android.app.SyncNotedAppOp.class)
+                        return defaultValue(m.getReturnType());
+                    int op = 0;  // the first number: a client's IBinder may come before it
+                    for (Object arg : a) {
+                        if (arg instanceof Integer) { op = (Integer) arg; break; }
+                    }
+                    return new android.app.SyncNotedAppOp(
+                            android.app.AppOpsManager.MODE_ALLOWED, op, null,
+                            sAppContext == null ? "" : sAppContext.getPackageName());
+                });
+    }
+
     private static Object makePowerHandler(Class<?> iface) {
         return java.lang.reflect.Proxy.newProxyInstance(
                 iface.getClassLoader(), new Class<?>[]{iface},
@@ -10287,6 +10304,7 @@ public final class HostBootstrap {
                                 : "activity".equals(name) ? makeActivityManagerHandler(iface)
                                 : "window".equals(name) ? makeWindowManagerHandler(iface)
                                 : "location".equals(name) ? AclLocationManager.newService()
+                                : "appops".equals(name) ? makeAppOpsHandler(iface)
                                 : "phone".equals(name) || "isub".equals(name)
                                         || "isms".equals(name) || "telecom".equals(name)
                                         ? HostTelephony.newService(iface)
