@@ -24,6 +24,7 @@ public class Main extends Activity {
     private int ticks;
     private int pauses;
     private int resumes;
+    private int starts;
 
     private static void log(String s) { System.out.println("PERM: " + s); }
 
@@ -55,6 +56,11 @@ public class Main extends Activity {
     @Override protected void onPause() {
         super.onPause();
         pauses++;
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        starts++;
     }
 
     @Override protected void onResume() {
@@ -96,7 +102,7 @@ public class Main extends Activity {
         }
         log("from settings " + result + " READ_SMS=" + checkSelfPermission(P + "READ_SMS")
                 + " rationale " + shouldShowRequestPermissionRationale(P + "READ_SMS")
-                + " resumed " + resumes);
+                + " resumed " + resumes + " started " + starts);
         openCamera("after");
         // What Play services' location service needs: an answer it can read, and the class of
         // the listener it makes for a Wi-Fi scanner that is not there.

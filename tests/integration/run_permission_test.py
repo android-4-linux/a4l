@@ -69,7 +69,7 @@ ASK_CHECKS = [line for lines in (
      "PERM: paused 1 resumed 1 at 5", "PERM: ticks 5 many"),
     ("PERM: request 6 RECORD_AUDIO=0/0", "PERM: paused 1 resumed 2 at 6"),
     ("PERM: request 7 SEND_SMS=-1/-1 rationale false", "PERM: settings page true",
-     "PERM: from settings 0 READ_SMS=0 rationale false resumed 3"),
+     "PERM: from settings 0 READ_SMS=0 rationale false resumed 3 started 2"),
     ("PERM: after camera: Camera initialization failed", "PERM: op 0 scan listener there",
      "PERM: PASS")) for line in lines]
 MIC = f"STUB: dialog {ASK_PACKAGE} | Allow Ask Test to use the microphone? | " \

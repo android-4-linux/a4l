@@ -155,13 +155,13 @@ public final class HostPermissions {
             @Override public void run() {
                 try {
                     if (names != null) {
-                        int[] before = results(names, pkg);
-                        if (newlyGranted(before, request(names, pkg, label(app, pkg),
-                                new java.util.HashSet<>(java.util.Arrays.asList(names)), true)))
-                            HostBootstrap.permissionsChanged();
+                        HostBootstrap.settingsPageOpened();
+                        request(names, pkg, label(app, pkg),
+                                new java.util.HashSet<>(java.util.Arrays.asList(names)), true);
                     }
                 } finally {
                     sPageOpen.set(false);
+                    HostBootstrap.settingsPageClosed();
                     done.run();
                 }
             }

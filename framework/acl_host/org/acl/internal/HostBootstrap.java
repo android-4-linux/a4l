@@ -6153,6 +6153,24 @@ public final class HostBootstrap {
         new android.os.Handler(android.os.Looper.getMainLooper())
                 .post(() -> resumeTop(pauseTop(null)));
     }
+    /**
+     * The app's settings page opens over it. On Android that page covers the app: the Activity
+     * under it is paused and stopped until the user is back (settingsPageClosed). Maps finds a
+     * permission given there only when it has been in the background. Any thread.
+     */
+    static void settingsPageOpened() {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            final ActivityRecord top = pauseTop(null);
+            if (top != null) stop(top);
+        });
+    }
+    /** The user is back: started and resumed. Any thread. */
+    static void settingsPageClosed() {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            syncShown();
+            resumeTop(sTask.peek());
+        });
+    }
     private static void stop(ActivityRecord r) {
         if (!r.started) return;
         safeLifecycle(r.activity, "onStop");
