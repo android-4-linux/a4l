@@ -12,6 +12,15 @@
 
 #include <jni.h>
 
+#include "acl_config.h"
+
+#if ACL_HAVE_GL
+#include <cstdint>
+#include <functional>
+
+#include "gfx/dmabuf_frame.h"
+#endif
+
 namespace acl::runtime {
 
 // Register a4l's native underside for android.media.MediaCodec over
@@ -29,6 +38,14 @@ void register_media_codec_list_natives(JNIEnv* env);
 // file's duration, size, rotation and tracks. It makes no pictures. No-op
 // without FFmpeg.
 void register_media_metadata_retriever_natives(JNIEnv* env);
+
+#if ACL_HAVE_GL
+// What shows decoded frames on the SurfaceTexture with this id
+// (image_reader_texture_of), as a codec here does. Empty without a decoder in
+// this build.
+std::function<void(const gfx::DmabufFrame&, std::int64_t)> surface_texture_feed(
+    jlong st_id);
+#endif
 
 }  // namespace acl::runtime
 

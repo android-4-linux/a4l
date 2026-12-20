@@ -46,6 +46,7 @@
 #include "media/timed_release.h"
 #include "media/video_decoder.h"
 #include "runtime/image_reader_jni.h"
+#include "runtime/remote_surface.h"
 #include "wm/present.h"  // wm::active_video_presenter (route decoded video to the HW plane)
 
 namespace acl::runtime {
@@ -154,6 +155,14 @@ struct TextureSink {
   bool said_yuv = false;  // frames going as they are was logged
 };
 
+// A Surface for video that came from another process
+// (runtime/remote_surface.h), kept open while a codec or a frame on its way
+// uses it.
+struct RemoteSink {
+  void* surface = nullptr;
+  std::shared_ptr<void> open;
+};
+
 // One MediaCodec instance's decode state.
 struct CodecCtx {
   std::string name;  // codec name or MIME (native_setup)
@@ -189,6 +198,8 @@ struct CodecCtx {
   // sink_mu.
   std::mutex sink_mu;
   std::shared_ptr<TextureSink> sink;
+  // Set when it came from another process. Under sink_mu.
+  RemoteSink remote;
   bool started = false;
 
   struct InBuf {
@@ -307,6 +318,12 @@ std::shared_ptr<TextureSink> texture_sink(CodecCtx* ctx) {
   return ctx->sink;
 }
 
+// The other process's Surface this codec's frames go to; none: no `open`.
+RemoteSink remote_sink(CodecCtx* ctx) {
+  std::lock_guard<std::mutex> lk(ctx->sink_mu);
+  return ctx->remote;
+}
+
 void warm_converter(jlong st, std::uint32_t w, std::uint32_t h);
 
 // Point the codec at `surface`: its ImageReader queue, and its SurfaceTexture
@@ -320,7 +337,14 @@ void set_output(JNIEnv* env, CodecCtx* ctx, jobject surface) {
       std::memory_order_release);
   const jlong st =
       surface != nullptr ? image_reader_texture_from_surface(env, surface) : 0;
+  RemoteSink remote;
+  if (surface != nullptr) {
+    remote.surface = reinterpret_cast<void*>(
+        image_reader_surface_native_object(env, surface));
+    remote.open = remote_surface_video_open(remote.surface);
+  }
   std::lock_guard<std::mutex> lk(ctx->sink_mu);
+  std::swap(ctx->remote, remote);
   if (st == 0) {
     ctx->sink.reset();
   } else if (ctx->sink == nullptr || ctx->sink->st != st) {
@@ -334,7 +358,8 @@ void set_output(JNIEnv* env, CodecCtx* ctx, jobject surface) {
 // Whether the codec keeps each decoded frame as it is, for the video plane or
 // a SurfaceTexture, instead of importing it for an ImageReader.
 bool keeps_frames(CodecCtx* ctx) {
-  return texture_sink(ctx) != nullptr || video_plane_for(ctx) != nullptr;
+  return remote_sink(ctx).open != nullptr || texture_sink(ctx) != nullptr ||
+         video_plane_for(ctx) != nullptr;
 }
 
 // What graphics_jni takes a frame for a SurfaceTexture as (the
@@ -1201,9 +1226,10 @@ void JNICALL MC_native_configure(JNIEnv* env,
     ctx->mime = ctx->name;  // createDecoderByType(mime)
   log::i(kTag,
          "native_configure mime='{}' {}x{} csd={}B surface_queue={} "
-         "surface_texture={}",
+         "surface_texture={} other_process={}",
          ctx->mime, ctx->width, ctx->height, ctx->csd.size(),
-         ctx->out_queue != nullptr, texture_sink(ctx) != nullptr);
+         ctx->out_queue != nullptr, texture_sink(ctx) != nullptr,
+         remote_sink(ctx).open != nullptr);
 }
 
 void JNICALL MC_native_start(JNIEnv* env, jobject thiz) {
@@ -1647,7 +1673,18 @@ void JNICALL MC_releaseOutputBuffer(JNIEnv* env,
                1000);
   std::shared_ptr<TextureSink> sink =
       plane && render == JNI_TRUE ? texture_sink(ctx) : nullptr;
-  if (sink != nullptr) {
+  RemoteSink remote =
+      plane && render == JNI_TRUE ? remote_sink(ctx) : RemoteSink{};
+  if (remote.open != nullptr) {
+    // Another process's, sent at the time the app asked for.
+    static const bool now = std::getenv("ACL_VIDEO_RELEASE_NOW") != nullptr;
+    const std::int64_t ts = updatePTS == JNI_TRUE ? timeNs : rel_pts * 1000;
+    ctx->present.at(now ? 0 : timeNs, [remote = std::move(remote), plane_frame,
+                                       ts](bool due) {
+      if (due)
+        remote_surface_video_send(remote.surface, plane_frame, ts);
+    });
+  } else if (sink != nullptr) {
     // A SurfaceTexture, at the time the app asked for. Its timestamp is that
     // time when the app gave one, and the frame's presentation time
     // otherwise, as on Android.
@@ -1853,6 +1890,16 @@ bool bind(JNIEnv* env, jclass c, const JNINativeMethod* m, int n) {
 }
 }  // namespace
 
+std::function<void(const gfx::DmabufFrame&, std::int64_t)> surface_texture_feed(
+    jlong st_id) {
+  if (st_id == 0)
+    return {};
+  return [sink = std::make_shared<TextureSink>(st_id)](
+             const gfx::DmabufFrame& frame, std::int64_t ts_ns) {
+    show_on_texture(*sink, frame, ts_ns);
+  };
+}
+
 void register_media_codec_natives(JNIEnv* env) {
   if (env == nullptr)
     return;
@@ -2000,5 +2047,9 @@ void register_media_codec_natives(JNIEnv* env) {
 // point has to stay linkable.
 namespace acl::runtime {
 void register_media_codec_natives(JNIEnv*) {}
+std::function<void(const gfx::DmabufFrame&, std::int64_t)> surface_texture_feed(
+    jlong) {
+  return {};
+}
 }  // namespace acl::runtime
 #endif

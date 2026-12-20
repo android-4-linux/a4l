@@ -13,6 +13,9 @@
 // top left to bottom right, inside a border its stream crops away; a crop not applied shows the
 // border at the picture's edges or moves the edges between quadrants. Logs one line at the end
 // with the totals and the matrix, and exits.
+//
+// With assets/native, the context, the drawing and the reading back are libstgl.so's
+// (stgl_native.c) and only updateTexImage is called from Java.
 package com.acl.stgl;
 
 import android.app.Activity;
@@ -69,6 +72,11 @@ public class Main extends Activity implements SurfaceTexture.OnFrameAvailableLis
         {PW / 4, PH / 2 - 4, RED}, {PW / 4, PH / 2 + 4, BLUE}};
     static final int TOLERANCE = 40;
 
+    static native int nSetUp(int w, int h, String vs, String fs);
+    static native void nDraw(float[] matrix);
+    static native int nRead(int x, int y);
+
+    private boolean inNative;
     private Handler gl;
     private SurfaceTexture st;
     private int program, aPos, aTex, uM;
@@ -113,6 +121,20 @@ public class Main extends Activity implements SurfaceTexture.OnFrameAvailableLis
     // On the GL thread: an EGL14 context current on a pbuffer, the program, and a
     // SurfaceTexture on a new external texture whose frames arrive on this thread.
     private Surface setUpGl() {
+        try {
+            getAssets().open("native").close();
+            inNative = true;
+        } catch (java.io.IOException e) {
+            inNative = false;
+        }
+        if (inNative) {
+            System.loadLibrary("stgl");
+            final int t = nSetUp(PW, PH, VS, FS);
+            if (t == 0) throw new IllegalStateException("native GL");
+            st = new SurfaceTexture(t);
+            st.setOnFrameAvailableListener(this, gl);
+            return new Surface(st);
+        }
         EGLDisplay d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
         int[] ver = new int[2];
         if (!EGL14.eglInitialize(d, ver, 0, ver, 1)) throw new IllegalStateException("eglInitialize");
@@ -178,6 +200,35 @@ public class Main extends Activity implements SurfaceTexture.OnFrameAvailableLis
         st.getTransformMatrix(matrix);
         timestamp = st.getTimestamp();
         matrixSeen = matrix[0] + "," + matrix[5] + "," + matrix[12] + "," + matrix[13];
+        if (inNative) nDraw(matrix);
+        else draw();
+        ByteBuffer px = ByteBuffer.allocateDirect(4);
+        StringBuilder got = new StringBuilder();
+        boolean ok = true;
+        for (Object[] p : PROBES) {
+            int x = (Integer) p[0], y = (Integer) p[1];
+            int[] want = (int[]) p[2];
+            px.clear();
+            int rgb;
+            if (inNative) {
+                rgb = nRead(x, PH - 1 - y);
+            } else {
+                GLES20.glReadPixels(x, PH - 1 - y, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px);
+                rgb = (px.get(0) & 0xff) << 16 | (px.get(1) & 0xff) << 8 | px.get(2) & 0xff;
+            }
+            int r = rgb >> 16, g = rgb >> 8 & 0xff, bl = rgb & 0xff;
+            boolean hit = Math.abs(r - want[0]) <= TOLERANCE && Math.abs(g - want[1]) <= TOLERANCE
+                    && Math.abs(bl - want[2]) <= TOLERANCE;
+            if (!hit) got.append(x).append(',').append(y).append('=');
+            got.append(r).append(',').append(g).append(',').append(bl).append(' ');
+            ok &= hit;
+        }
+        updated++;
+        if (ok) right++;
+        last = got.toString().trim();
+    }
+
+    private void draw() {
         GLES20.glViewport(0, 0, PW, PH);
         GLES20.glClearColor(0, 0, 0, 1);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
@@ -188,24 +239,6 @@ public class Main extends Activity implements SurfaceTexture.OnFrameAvailableLis
         GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, UV);
         GLES20.glEnableVertexAttribArray(aTex);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-        ByteBuffer px = ByteBuffer.allocateDirect(4);
-        StringBuilder got = new StringBuilder();
-        boolean ok = true;
-        for (Object[] p : PROBES) {
-            int x = (Integer) p[0], y = (Integer) p[1];
-            int[] want = (int[]) p[2];
-            px.clear();
-            GLES20.glReadPixels(x, PH - 1 - y, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px);
-            int r = px.get(0) & 0xff, g = px.get(1) & 0xff, bl = px.get(2) & 0xff;
-            boolean hit = Math.abs(r - want[0]) <= TOLERANCE && Math.abs(g - want[1]) <= TOLERANCE
-                    && Math.abs(bl - want[2]) <= TOLERANCE;
-            if (!hit) got.append(x).append(',').append(y).append('=');
-            got.append(r).append(',').append(g).append(',').append(bl).append(' ');
-            ok &= hit;
-        }
-        updated++;
-        if (ok) right++;
-        last = got.toString().trim();
     }
 
     // The stream's MIME type: assets/mime, or H.264 where there is none.

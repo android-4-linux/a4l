@@ -13,6 +13,16 @@
 // with the DRM modifiers the plane takes), SurfaceResize, PresentState (the
 // screen's refresh), FrameReleased. Producer to owner: PresentFrame, and
 // nothing else. The owner trusts none of it: wm::check_frame.
+//
+// A SurfaceTexture's Surface goes to another process too, for a video decoder
+// there: Firefox decodes in one process what another draws. Its producer sends
+// VideoFrame (extra: the frame's timestamp, an int64 in nanoseconds) and gets
+// VideoReleased, and cannot draw into it with EGL.
+//
+// A process that only passes a Surface on, as Firefox's page process does,
+// gives up its end: it stops reading, asks the owner with a SurfaceReady of
+// its own to say the first messages again, and writes the socket to the
+// Parcel.
 #ifndef ACL_RUNTIME_REMOTE_SURFACE_H
 #define ACL_RUNTIME_REMOTE_SURFACE_H
 
@@ -22,6 +32,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "gfx/dmabuf_frame.h"
@@ -56,10 +67,31 @@ void plane_surface_end(std::int64_t handle);
 // send and close. -1 if that is not the plane's, or too many are open.
 int plane_surface_export(std::int64_t handle);
 
+// A producer's end for a SurfaceTexture, for the caller to send and close; -1
+// if too many are open. `show` gets each frame and its timestamp on a thread
+// of the producer's. The descriptors are only good during the call; whoever
+// keeps the buffer keeps the frame's hold. It ends with the producer.
+using VideoSink = std::function<void(const gfx::DmabufFrame&, std::int64_t)>;
+int texture_surface_export(VideoSink show);
+
 // ── The producer ───────────────────────────────────────────────────────────
 
 // Takes the end a Parcel brought. The handle for Surface.mNativeObject, or 0.
 std::int64_t remote_surface_adopt(int fd);
+// Gives `window` up to another process: the socket, for the caller to send and
+// close. -1 if it is not one, or was drawn into here.
+int remote_surface_forward(const void* window);
+// The Java Surface has let go of it. One for video ends with that, or with the
+// last remote_surface_video_open.
+void remote_surface_released(const void* window);
+// For a decoder: keeps `window` open until the last copy goes. Null if it is
+// not a Surface for video.
+std::shared_ptr<void> remote_surface_video_open(const void* window);
+// Sends a decoded frame, whose hold is kept until the owner is done with it.
+// False if it was not sent: the owner has ended, or has too many.
+bool remote_surface_video_send(const void* window,
+                               const gfx::DmabufFrame& frame,
+                               std::int64_t timestamp_ns);
 // Whether `window` is such a handle. Any thread, with any thread pointer.
 bool remote_surface_is(const void* window);
 // The owner's size for it. False if `window` is not one. As above.

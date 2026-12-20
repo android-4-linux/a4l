@@ -488,6 +488,19 @@ void end_plane_surface() {
   plane_surface_end(0);
 }
 
+// The producer's end of a socket for the Surface that holds `handle`: the
+// SurfaceView's on the plane, one another process gave this one, or a
+// SurfaceTexture's. -1 for any other.
+int export_surface(jlong handle) {
+  int fd = plane_surface_export(handle);
+  if (fd < 0)
+    fd = remote_surface_forward(reinterpret_cast<void*>(handle));
+  if (fd < 0)
+    fd = texture_surface_export(
+        surface_texture_feed(image_reader_texture_of(handle)));
+  return fd;
+}
+
 // Surface.nativeWriteToParcel: int 1 and the producer's end of a socket, or
 // int 0.
 void JNICALL surface_write_to_parcel(JNIEnv* env,
@@ -498,7 +511,7 @@ void JNICALL surface_write_to_parcel(JNIEnv* env,
   jclass pfd = env->FindClass("android/os/ParcelFileDescriptor");
   if (pc == nullptr || pfd == nullptr)
     return;  // with its exception
-  const int fd = plane_surface_export(handle);
+  const int fd = export_surface(handle);
   env->CallVoidMethod(parcel, env->GetMethodID(pc, "writeInt", "(I)V"),
                       static_cast<jint>(fd >= 0 ? 1 : 0));
   if (fd < 0)
@@ -8877,7 +8890,8 @@ class ArtVm final : public JniVm {
     // Surface (a4l's ImageReader producer Surface, mNativeObject = ReaderCtx).
     // Surface(long) is pure-Java on a4l, so these natives are otherwise absent;
     // an unbound nativeIsValid kills the ExoPlayer:Playback thread. A non-null
-    // handle is valid; release is a no-op (the ImageReader owns the buffers).
+    // handle is valid; release is a no-op (the ImageReader owns the buffers),
+    // but for a Surface of another process.
     if (jclass sf = find_class_optional(env, "android/view/Surface")) {
       const JNINativeMethod m[] = {
           {const_cast<char*>("nativeIsValid"), const_cast<char*>("(J)Z"),
@@ -8885,7 +8899,13 @@ class ArtVm final : public JniVm {
              return p != 0 ? JNI_TRUE : JNI_FALSE;
            })},
           {const_cast<char*>("nativeRelease"), const_cast<char*>("(J)V"),
-           reinterpret_cast<void*>(+[](JNIEnv*, jclass, jlong) {})},
+           reinterpret_cast<void*>(+[](JNIEnv*, jclass, jlong p) {
+#if ACL_HAVE_GL
+             remote_surface_released(reinterpret_cast<void*>(p));
+#else
+             (void)p;
+#endif
+           })},
           // ExoPlayer's VideoFrameReleaseHelper hints the display frame rate;
           // a4l presents on wp_presentation, so accept + ignore it (0 =
           // NO_ERROR).

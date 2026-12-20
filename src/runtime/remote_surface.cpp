@@ -5,11 +5,14 @@
 #if ACL_HAVE_GL
 
 #include <fcntl.h>
+#include <poll.h>
+#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -35,8 +38,13 @@ using Clock = std::chrono::steady_clock;
 
 // Producers at once. An app's parcel can be written and never read.
 constexpr int kMaxExports = 16;
+// Times one Surface can be passed on.
+constexpr int kMaxForwards = 16;
 // Frames a producer may have with the owner. A gbm window has four buffers.
 constexpr int kMaxWithOwner = 8;
+// SurfaceReady.ok: what the Surface takes.
+constexpr std::uint32_t kTakesFrames = 1;
+constexpr std::uint32_t kTakesVideo = 2;
 
 // One producer. Shared by its thread and by the frames that are in use.
 struct Export {
@@ -45,6 +53,7 @@ struct Export {
   std::mutex send_mu;
   std::atomic<int> with_owner{0};
   std::atomic<bool> ended{false};
+  VideoSink video;  // a SurfaceTexture's; empty for the plane's
 
   // Never waits: a producer that does not read is cut off.
   void send(const ipc::Message& m, std::span<const std::byte> extra = {}) {
@@ -91,23 +100,88 @@ ipc::Message size_message(int w, int h) {
 
 void say_released(Export& e, std::uint32_t buffer) {
   ipc::Message m;
-  m.type = ipc::MsgType::FrameReleased;
-  m.released.buffer_id = buffer;
+  if (e.video) {
+    m.type = ipc::MsgType::VideoReleased;
+    m.u32 = buffer;
+  } else {
+    m.type = ipc::MsgType::FrameReleased;
+    m.released.buffer_id = buffer;
+  }
   e.with_owner.fetch_sub(1);
   e.send(m);
 }
 
+// Closes what came with a message.
+struct Fds {
+  ipc::Received& r;
+  ~Fds() {
+    if (r.fd0 >= 0)
+      ::close(r.fd0);
+    if (r.fd1 >= 0)
+      ::close(r.fd1);
+  }
+};
+
+// A decoded frame from `e`. False ends it. Owns the received descriptors.
+bool take_video(const std::shared_ptr<Export>& e, ipc::Received& r) {
+  const Fds fds{r};
+  std::int64_t timestamp_ns = 0;
+  if (r.msg.type != ipc::MsgType::VideoFrame ||
+      r.extra.size() != sizeof(timestamp_ns)) {
+    log::w(kTag, "a decoder sent something that is no frame; it is cut off");
+    return false;
+  }
+  std::memcpy(&timestamp_ns, r.extra.data(), sizeof(timestamp_ns));
+  const ipc::VideoFrame& v = r.msg.video;
+  if (e->with_owner.fetch_add(1) >= kMaxWithOwner) {
+    log::w(kTag, "a decoder sends without waiting; it is cut off");
+    return false;
+  }
+  wm::BufferFacts facts[ipc::kMaxVideoBuffers];
+  std::size_t buffers = 0;
+  for (const int fd : {r.fd0, r.fd1})
+    if (fd >= 0)
+      facts[buffers++] = wm::inspect_buffer(fd);
+  // Which layouts can be sampled is the driver's to say, at the import.
+  wm::VideoLimits limits;
+  limits.have_surface = true;
+  limits.modifiers = std::span(&v.modifier, 1);
+  const wm::FrameVerdict verdict =
+      wm::check_video_frame(v, std::span(facts, buffers), limits);
+  if (verdict != wm::FrameVerdict::Ok) {
+    log::w(kTag, "a decoder's frame is refused ({}); it is cut off",
+           wm::verdict_name(verdict));
+    return false;
+  }
+  gfx::DmabufFrame f;
+  f.fd = r.fd0;
+  f.width = v.w;
+  f.height = v.h;
+  f.crop_x = v.crop_x;
+  f.crop_y = v.crop_y;
+  f.plane_count = v.plane_count;
+  for (std::uint32_t i = 0; i < v.plane_count; ++i) {
+    f.planes[i].stride = v.stride[i];
+    f.planes[i].offset = v.offset[i];
+    if (v.buffer[i] == 1)
+      f.planes[i].fd = r.fd1;
+  }
+  f.modifier = v.modifier;
+  f.drm_format = v.drm_format;
+  f.mem_size = facts[0].size;
+  f.modifier_tiled = v.modifier != 0;
+  f.yuv_matrix =
+      v.yuv_matrix <= 255 ? static_cast<std::uint8_t>(v.yuv_matrix) : 2;
+  f.yuv_full_range = v.yuv_full_range == 1;
+  f.hold = std::shared_ptr<void>(
+      nullptr, [e, id = v.id](void*) { say_released(*e, id); });
+  e->video(f, timestamp_ns);
+  return true;
+}
+
 // A frame from `e`. False ends it. Owns the received descriptors.
 bool take_frame(const std::shared_ptr<Export>& e, ipc::Received& r) {
-  struct Fds {
-    ipc::Received& r;
-    ~Fds() {
-      if (r.fd0 >= 0)
-        ::close(r.fd0);
-      if (r.fd1 >= 0)
-        ::close(r.fd1);
-    }
-  } fds{r};
+  const Fds fds{r};
   if (r.msg.type != ipc::MsgType::PresentFrame || r.fd1 >= 0) {
     log::w(kTag, "a producer sent something that is no frame; it is cut off");
     return false;
@@ -163,11 +237,20 @@ bool take_frame(const std::shared_ptr<Export>& e, ipc::Received& r) {
   return true;
 }
 
+void greet(Export& e);
+
 void serve(const std::shared_ptr<Export>& e) {
   ipc::Received r;
+  int greetings = 0;
   while (!e->ended.load() && e->channel.recv(r)) {
-    if (!take_frame(e, r))
+    if (r.msg.type == ipc::MsgType::SurfaceReady) {
+      const Fds fds{r};
+      if (++greetings > kMaxForwards)
+        break;
+      greet(*e);  // the producer passed it on
+    } else if (!(e->video ? take_video(e, r) : take_frame(e, r))) {
       break;
+    }
   }
   e->end();
   Plane& p = plane();
@@ -175,10 +258,70 @@ void serve(const std::shared_ptr<Export>& e) {
   std::erase(p.exports, e);
 }
 
-// With p.mu held.
+// The first messages of a producer's end. For the plane's, also with p.mu
+// held by the caller: greet() takes it.
+void greet_locked(Export& e, const Plane& p) {
+  ipc::Message ready;
+  ready.type = ipc::MsgType::SurfaceReady;
+  ready.surface_ready.ok = e.video ? kTakesVideo : kTakesFrames;
+  if (e.video) {
+    e.send(ready);
+    e.send(size_message(1, 1));  // a decoder's frames have their own
+    return;
+  }
+  ready.surface_ready.modifier_count =
+      static_cast<std::uint32_t>(p.modifiers.size());
+  const auto extra = std::as_bytes(std::span(p.modifiers));
+  ready.extra_len = static_cast<std::uint32_t>(extra.size());
+  e.send(ready, extra);
+  e.send(size_message(p.w, p.h));
+  ipc::Message state;
+  state.type = ipc::MsgType::PresentState;
+  state.present_state.refresh_ns = p.refresh_ns;
+  e.send(state);
+}
+void greet(Export& e) {
+  Plane& p = plane();
+  std::lock_guard<std::mutex> lk(p.mu);
+  greet_locked(e, p);
+}
+
+// A new producer's end: its thread runs, and the descriptor is the caller's.
+// With p.mu held. -1 on failure.
+int open_export(Plane& p, VideoSink video) {
+  const auto same = [&video](const auto& e) {
+    return static_cast<bool>(e->video) == static_cast<bool>(video);
+  };
+  if (std::count_if(p.exports.begin(), p.exports.end(), same) >= kMaxExports) {
+    log::w(kTag, "a {}'s Surface is with {} producers; no more",
+           video ? "SurfaceTexture" : "view", kMaxExports);
+    return -1;
+  }
+  auto [mine, theirs] = ipc::Channel::make_pair();
+  if (!mine.valid())
+    return -1;
+  auto e = std::make_shared<Export>();
+  e->id = p.next_id++;
+  e->channel = std::move(mine);
+  e->channel.set_send_nonblocking(true);
+  e->video = std::move(video);
+  greet_locked(*e, p);
+  const int fd = ::fcntl(theirs.native_handle(), F_DUPFD_CLOEXEC, 0);
+  if (fd < 0 || e->ended.load()) {
+    if (fd >= 0)
+      ::close(fd);
+    return -1;
+  }
+  p.exports.push_back(e);
+  std::thread(serve, e).detach();
+  return fd;
+}
+
+// With p.mu held. A SurfaceTexture's producers are not the plane's.
 void end_locked(Plane& p) {
   for (const auto& e : p.exports)
-    e->end();
+    if (!e->video)
+      e->end();
   if (p.live && p.writer != 0)
     p.sink.hide();
   p.live = false;
@@ -189,6 +332,10 @@ void end_locked(Plane& p) {
 // ── The producer ───────────────────────────────────────────────────────────
 
 constexpr int kBuffers = 4;  // what a gbm window rotates
+// How long a Surface that was passed on waits for its owner to greet.
+constexpr int kGreetingMs = 1000;
+// Messages it skips until then: sizes its last holder did not read.
+constexpr int kMaxUnread = 1024;
 constexpr std::chrono::milliseconds kWait{100};
 
 // Never freed, so that a pointer an app kept is still known for what it was:
@@ -202,6 +349,10 @@ struct Remote {
   std::atomic<std::uint32_t> refresh_ns{16'666'667};
   std::atomic<bool> closed{false};
   std::atomic<std::uint32_t> released{0};  // bit i: buffer i came back
+  bool video = false;                      // takes decoded frames, and only
+  // The reader's: `wake` ends it without ending the socket.
+  int wake = -1;
+  std::thread reader;
 
   std::mutex mu;  // the rest
   std::unique_ptr<gfx::GlWindow> window;
@@ -211,6 +362,11 @@ struct Remote {
   Clock::time_point last_swap{};
   PlaneStats stats;  // ACL_FRAME_STATS
   bool told_failure = false;
+  // Video: frames the owner has, by id, and who still needs the Surface.
+  std::vector<std::pair<std::uint32_t, std::shared_ptr<void>>> with_owner;
+  std::uint32_t next_frame = 1;
+  int decoders = 0;
+  bool java_released = false;
 };
 std::atomic<Remote*> g_remotes{nullptr};
 
@@ -250,9 +406,59 @@ bool hear(Remote& r, ipc::Received& m) {
       if (m.msg.released.buffer_id < kBuffers)
         r.released.fetch_or(1u << m.msg.released.buffer_id);
       return true;
+    case ipc::MsgType::VideoReleased: {
+      std::shared_ptr<void> done;  // dropped outside the lock
+      std::lock_guard<std::mutex> lk(r.mu);
+      const auto it =
+          std::find_if(r.with_owner.begin(), r.with_owner.end(),
+                       [&m](const auto& f) { return f.first == m.msg.u32; });
+      if (it != r.with_owner.end()) {
+        done = std::move(it->second);
+        r.with_owner.erase(it);
+      }
+      return true;
+    }
     default:
       return false;
   }
+}
+
+// The producer's end of the socket until the owner ends it, or `wake`.
+void listen(Remote* r) {
+  ipc::Received in;
+  for (;;) {
+    pollfd fds[2] = {{r->channel.native_handle(), POLLIN, 0},
+                     {r->wake, POLLIN, 0}};
+    if (::poll(fds, 2, -1) < 0) {
+      if (errno == EINTR)
+        continue;
+      break;
+    }
+    if (fds[1].revents != 0)
+      return;  // passed on: the socket is remote_surface_forward's
+    if (!r->channel.recv(in, /*nonblock=*/true)) {
+      if (errno == EAGAIN || errno == EINTR)
+        continue;
+      break;
+    }
+    if (!hear(*r, in))
+      break;
+  }
+  r->closed.store(true);
+  std::vector<std::pair<std::uint32_t, std::shared_ptr<void>>> frames;
+  std::lock_guard<std::mutex> lk(r->mu);  // a swap sends under it
+  frames.swap(r->with_owner);
+  r->channel.close();
+  ::close(std::exchange(r->wake, -1));
+  if (r->reader.joinable())  // not being passed on
+    r->reader.detach();
+}
+
+// Nobody here needs a video Surface any more: the owner hears the end. With
+// r.mu held.
+void end_if_unused(Remote& r) {
+  if (r.video && r.java_released && r.decoders == 0 && !r.closed.load())
+    ::shutdown(r.channel.native_handle(), SHUT_RDWR);
 }
 
 // With r.mu held.
@@ -327,40 +533,15 @@ int plane_surface_export(std::int64_t handle) {
   std::lock_guard<std::mutex> lk(p.mu);
   if (!p.live || handle != p.handle || handle == 0)
     return -1;
-  if (p.exports.size() >= kMaxExports) {
-    log::w(kTag, "the view's Surface is with {} producers; no more",
-           kMaxExports);
+  return open_export(p, {});
+}
+
+int texture_surface_export(VideoSink show) {
+  if (!show)
     return -1;
-  }
-  auto [mine, theirs] = ipc::Channel::make_pair();
-  if (!mine.valid())
-    return -1;
-  auto e = std::make_shared<Export>();
-  e->id = p.next_id++;
-  e->channel = std::move(mine);
-  e->channel.set_send_nonblocking(true);
-  ipc::Message ready;
-  ready.type = ipc::MsgType::SurfaceReady;
-  ready.surface_ready.ok = 1;
-  ready.surface_ready.modifier_count =
-      static_cast<std::uint32_t>(p.modifiers.size());
-  const auto extra = std::as_bytes(std::span(p.modifiers));
-  ready.extra_len = static_cast<std::uint32_t>(extra.size());
-  e->send(ready, extra);
-  e->send(size_message(p.w, p.h));
-  ipc::Message state;
-  state.type = ipc::MsgType::PresentState;
-  state.present_state.refresh_ns = p.refresh_ns;
-  e->send(state);
-  const int fd = ::fcntl(theirs.native_handle(), F_DUPFD_CLOEXEC, 0);
-  if (fd < 0 || e->ended.load()) {
-    if (fd >= 0)
-      ::close(fd);
-    return -1;
-  }
-  p.exports.push_back(e);
-  std::thread(serve, e).detach();
-  return fd;
+  Plane& p = plane();
+  std::lock_guard<std::mutex> lk(p.mu);
+  return open_export(p, std::move(show));
 }
 
 std::int64_t remote_surface_adopt(int fd) {
@@ -368,10 +549,26 @@ std::int64_t remote_surface_adopt(int fd) {
     return 0;
   auto r = std::make_unique<Remote>();
   r->channel = ipc::Channel(fd);
-  // Sent before the descriptor was, so they are here: no wait.
+  // Sent before the descriptor was, so they are here: no wait. For a Surface
+  // that was passed on they are on their way, behind what its last holder did
+  // not read.
   ipc::Received m;
-  if (!r->channel.recv(m, /*nonblock=*/true) ||
-      m.msg.type != ipc::MsgType::SurfaceReady ||
+  const auto until = Clock::now() + std::chrono::milliseconds(kGreetingMs);
+  const auto next = [&] {
+    while (!r->channel.recv(m, /*nonblock=*/true)) {
+      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+          until - Clock::now());
+      pollfd p{r->channel.native_handle(), POLLIN, 0};
+      if (errno != EAGAIN || left.count() <= 0 ||
+          ::poll(&p, 1, static_cast<int>(left.count())) <= 0)
+        return false;
+    }
+    return true;
+  };
+  bool ready = next();
+  for (int old = 0; ready && m.msg.type != ipc::MsgType::SurfaceReady; ++old)
+    ready = old < kMaxUnread && hear(*r, m) && next();
+  if (!ready || m.msg.type != ipc::MsgType::SurfaceReady ||
       m.extra.size() !=
           m.msg.surface_ready.modifier_count * sizeof(std::uint64_t) ||
       m.msg.surface_ready.modifier_count > ipc::kMaxModifiers) {
@@ -380,25 +577,98 @@ std::int64_t remote_surface_adopt(int fd) {
   }
   r->modifiers.resize(m.msg.surface_ready.modifier_count);
   std::memcpy(r->modifiers.data(), m.extra.data(), m.extra.size());
-  while (r->w.load() == 0 && r->channel.recv(m, /*nonblock=*/true))
+  r->video = m.msg.surface_ready.ok == kTakesVideo;
+  while (r->w.load() == 0 && next())
     if (!hear(*r, m))
       return 0;
   if (r->w.load() == 0)
+    return 0;
+  r->wake = ::eventfd(0, EFD_CLOEXEC);
+  if (r->wake < 0)
     return 0;
   Remote* raw = r.release();
   raw->next = g_remotes.load();
   while (!g_remotes.compare_exchange_weak(raw->next, raw)) {
   }
-  std::thread([raw] {
-    ipc::Received in;
-    while (raw->channel.recv(in))
-      if (!hear(*raw, in))
-        break;
-    raw->closed.store(true);
-    std::lock_guard<std::mutex> lk(raw->mu);  // a swap sends under it
-    raw->channel.close();
-  }).detach();
+  std::lock_guard<std::mutex> lk(raw->mu);
+  raw->reader = std::thread(listen, raw);
   return reinterpret_cast<std::int64_t>(raw);
+}
+
+int remote_surface_forward(const void* window) {
+  Remote* r = remote_of(window);
+  if (r == nullptr)
+    return -1;
+  std::thread reader;
+  {
+    std::lock_guard<std::mutex> lk(r->mu);
+    if (r->closed.load() || r->window != nullptr || r->retired != nullptr ||
+        r->decoders != 0 || !r->with_owner.empty() || !r->reader.joinable())
+      return -1;
+    const std::uint64_t one = 1;
+    if (::write(r->wake, &one, sizeof(one)) != sizeof(one))
+      return -1;
+    reader = std::move(r->reader);
+  }
+  reader.join();
+  std::lock_guard<std::mutex> lk(r->mu);
+  if (r->closed.exchange(true))
+    return -1;  // the owner ended it meanwhile
+  ::close(std::exchange(r->wake, -1));
+  ipc::Message again;
+  again.type = ipc::MsgType::SurfaceReady;
+  const int fd = r->channel.send(again)
+                     ? ::fcntl(r->channel.native_handle(), F_DUPFD_CLOEXEC, 0)
+                     : -1;
+  r->channel.close();
+  return fd;
+}
+
+void remote_surface_released(const void* window) {
+  Remote* r = remote_of(window);
+  if (r == nullptr)
+    return;
+  std::lock_guard<std::mutex> lk(r->mu);
+  r->java_released = true;
+  end_if_unused(*r);
+}
+
+std::shared_ptr<void> remote_surface_video_open(const void* window) {
+  Remote* r = remote_of(window);
+  if (r == nullptr || !r->video)
+    return nullptr;
+  std::lock_guard<std::mutex> lk(r->mu);
+  if (r->closed.load())
+    return nullptr;
+  ++r->decoders;
+  return std::shared_ptr<void>(r, [](void* p) {
+    auto* remote = static_cast<Remote*>(p);
+    std::lock_guard<std::mutex> l(remote->mu);
+    --remote->decoders;
+    end_if_unused(*remote);
+  });
+}
+
+bool remote_surface_video_send(const void* window,
+                               const gfx::DmabufFrame& frame,
+                               std::int64_t timestamp_ns) {
+  Remote* r = remote_of(window);
+  ipc::Message m;
+  int second = -1;
+  if (r == nullptr || !r->video || !wm::video_message(frame, &m, &second))
+    return false;
+  m.extra_len = sizeof(timestamp_ns);
+  std::lock_guard<std::mutex> lk(r->mu);
+  if (r->closed.load() || r->with_owner.size() >= kMaxWithOwner - 1)
+    return false;
+  m.video.id = r->next_frame++;
+  // Kept before the send, so that the answer cannot come first.
+  r->with_owner.emplace_back(m.video.id, frame.hold);
+  if (r->channel.send(m, std::as_bytes(std::span(&timestamp_ns, 1)), frame.fd,
+                      second))
+    return true;
+  r->with_owner.pop_back();
+  return false;
 }
 
 bool remote_surface_is(const void* window) {
@@ -420,7 +690,7 @@ void* remote_surface_create_egl(const void* window,
                                 gfx::GlDevice* dev,
                                 void* config) {
   Remote* r = remote_of(window);
-  if (r == nullptr || dev == nullptr || r->closed.load())
+  if (r == nullptr || dev == nullptr || r->closed.load() || r->video)
     return nullptr;
   // What other Surfaces' last windows still hold goes too: they may have
   // ended, with no next window to make.

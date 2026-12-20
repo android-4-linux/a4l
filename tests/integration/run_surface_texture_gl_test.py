@@ -20,6 +20,8 @@
 # (skip) where any of these is missing.
 #
 # ACL_TEST_VIDEO_CODEC picks the clip's codec: h264 (the default), hevc, or hevc10 (HEVC Main 10).
+# ACL_TEST_STGL_NATIVE=1: native code has the GL context, as in a browser's compositor, and only
+# updateTexImage is called from Java. Needs a built bionic too.
 import glob
 import os
 import re
@@ -59,6 +61,38 @@ def first(*paths):
 def skip(why, out=""):
     sys.stdout.write(f"SKIP: {why}\n{out}")
     return SKIP
+
+
+def build_native(root, src_root, work, app):
+    """Builds stgl_native.c into app/lib. None, or why it cannot be built here."""
+    inter = os.path.join(root, "out/soong/.intermediates/bionic/libc")
+    clang = os.path.join(root, "prebuilts/clang/host/linux-x86/clang-r450784d/bin/clang")
+    libc = os.path.join(inter, "libc/android_x86_64_shared/libc.so")
+    begin = os.path.join(inter, "crtbegin_so/android_x86_64/crtbegin_so.o")
+    end = os.path.join(
+        inter, "crtend_so/android_x86_64/obj/bionic/libc/arch-common/bionic/crtend_so.o")
+    for f in (clang, libc, begin, end):
+        if not os.path.exists(f):
+            return f"no built bionic ({os.path.basename(f)})"
+    # a4l's own libEGL.so and libGLESv2.so, for the library to link.
+    stage = os.path.join(work, "bionic-runtime")
+    p = subprocess.run([os.path.join(src_root, "tools/stage-bionic-runtime.sh"), stage],
+                       env=dict(os.environ, ACL_AOSP_ROOT=root), capture_output=True, text=True)
+    if p.returncode != 0:
+        return "stage-bionic-runtime failed"
+    lib = os.path.join(app, "lib/x86_64")
+    os.makedirs(lib)
+    subprocess.run([clang, "--target=x86_64-linux-android31", "-fPIC", "-shared", "-nostdlib",
+                    "-O1", "-Wall", "-Werror", "-Wl,-soname,libstgl.so", "-I",
+                    os.path.join(root, "libnativehelper/include_jni"), "-o",
+                    os.path.join(lib, "libstgl.so"), begin,
+                    os.path.join(src_root, "tests/fixtures/surface_texture_gl/stgl_native.c"),
+                    end, libc, os.path.join(stage, "bionic/libEGL.so"),
+                    os.path.join(stage, "bionic/libGLESv2.so"), "-fuse-ld=lld"],
+                   check=True, capture_output=True, text=True)
+    with open(os.path.join(app, "assets/native"), "w", encoding="ascii"):
+        pass
+    return None
 
 
 def main() -> int:
@@ -117,6 +151,12 @@ def main() -> int:
         with open(os.path.join(app, "assets/mime"), "w") as fh:
             fh.write(mime)
 
+        native = os.environ.get("ACL_TEST_STGL_NATIVE") == "1"
+        if native:
+            why = build_native(root, src_root, work, app)
+            if why is not None:
+                return skip(why)
+
         sys.path.insert(0, fixtures)
         from make_axml import build_axml  # noqa: E402
         cls = os.path.join(work, "cls")
@@ -135,7 +175,8 @@ def main() -> int:
         apk = os.path.join(work, "surface-texture-gl.apk")
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
              os.path.join(app, "AndroidManifest.xml"), os.path.join(app, "classes.dex")])
-        run(["zip", "-X", "-0", "-q", unaligned, "assets/clip", "assets/mime"], cwd=app)
+        run(["zip", "-X", "-0", "-q", unaligned, "assets/clip", "assets/mime"]
+            + (["assets/native", "lib/x86_64/libstgl.so"] if native else []), cwd=app)
         run([zipalign, "-f", "4", unaligned, apk])
         keep = os.environ.get("ACL_TEST_STGL_KEEP", "")
         if keep:
