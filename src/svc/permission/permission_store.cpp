@@ -61,6 +61,34 @@ Access decode(const std::vector<std::string>& permissions) noexcept {
   return Access::kNo;
 }
 
+namespace {
+// The store's accuracies, in order, and the least one each device needs.
+constexpr std::string_view kAccuracies[] = {"NONE",         "COUNTRY", "CITY",
+                                            "NEIGHBORHOOD", "STREET",  "EXACT"};
+int least_accuracy(std::string_view device) noexcept {
+  return device == "location"         ? 1
+         : device == "location-city"  ? 2
+         : device == "location-area"  ? 3
+         : device == "location-exact" ? 5
+                                      : -1;
+}
+}  // namespace
+
+bool is_location(std::string_view device) noexcept {
+  return least_accuracy(device) > 0;
+}
+
+Access decode_location(std::string_view device,
+                       const std::vector<std::string>& permissions) noexcept {
+  if (permissions.size() < 2)
+    return Access::kUnset;
+  const int least = least_accuracy(device);
+  for (int i = 0; i < static_cast<int>(std::size(kAccuracies)); ++i)
+    if (kAccuracies[i] == permissions[0])
+      return least > 0 && i >= least ? Access::kYes : Access::kNo;
+  return Access::kNo;
+}
+
 bool listed(std::string_view list, std::string_view device) noexcept {
   if (device.empty())
     return false;
@@ -84,14 +112,17 @@ Access query_store(const std::string& device, const std::string& app) noexcept {
         *conn,
         sdbus::ServiceName{"org.freedesktop.impl.portal.PermissionStore"},
         sdbus::ObjectPath{"/org/freedesktop/impl/portal/PermissionStore"});
+    const bool location = is_location(device);
+    const std::string table = location ? "location" : "devices";
     std::vector<std::string> permissions;
     store->callMethod("GetPermission")
         .onInterface(
             sdbus::InterfaceName{"org.freedesktop.impl.portal.PermissionStore"})
         .withTimeout(std::chrono::seconds(2))
-        .withArguments(std::string{"devices"}, device, app)
+        .withArguments(table, location ? table : device, app)
         .storeResultsTo(permissions);
-    return decode(permissions);
+    return location ? decode_location(device, permissions)
+                    : decode(permissions);
   } catch (const sdbus::Error& e) {
     // The store answers NotFound for a table or a device nothing was ever set
     // in, which is an app with no entry.
@@ -120,7 +151,8 @@ DeviceAccess::DeviceAccess(std::string allow, Query query, Now now)
 bool DeviceAccess::allowed(const std::string& device, const std::string& app) {
   if (device.empty() || app.empty())
     return false;
-  if (listed(allow_, device))
+  if (listed(allow_, device) ||
+      (is_location(device) && listed(allow_, "location")))
     return true;
   const std::lock_guard<std::mutex> lock(mutex_);
   const auto at = now_();
@@ -135,9 +167,17 @@ bool DeviceAccess::allowed(const std::string& device, const std::string& app) {
   // Under the lock: a second thread asking the same question waits for this
   // answer and does not make its own call.
   const Access access = query_(device, app);
-  if (it == cache_.end() || it->second.access != access) {
+  // One line for location's entry, not one for each accuracy.
+  const bool tell = device != "location-area" && device != "location-city";
+  if (tell && (it == cache_.end() || it->second.access != access)) {
     if (access == Access::kYes) {
       log::i(kTag, "{} may use the {}", app, device);
+    } else if (is_location(device)) {
+      log::i(kTag,
+             "{} may not use the {} (store: {}); to allow it: flatpak "
+             "permission-set location location {} EXACT 0, or "
+             "ACL_ALLOW_DEVICES=location",
+             app, device, name(access), app);
     } else {
       log::i(kTag,
              "{} may not use the {} (store: {}); to allow it: flatpak "
@@ -156,7 +196,9 @@ void DeviceAccess::answered(const std::string& device,
                             bool allow) {
   const std::lock_guard<std::mutex> lock(mutex_);
   const auto key = std::make_pair(device, app);
-  cache_.erase(key);
+  // All of the app's: one entry answers for every accuracy of location.
+  std::erase_if(cache_,
+                [&app](const auto& e) { return e.first.second == app; });
   if (allow)
     said_yes_.insert(key);
   else

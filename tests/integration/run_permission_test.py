@@ -21,7 +21,12 @@
 # a permission the manifest does not have, the answer stored and in force at once, and the
 # app's main thread running while the user is asked.
 #
-# Usage: run_permission_test.py <a4l> <android.jar> <acl-permission-stub> [ask]
+# With "area" and "before" it is tests/fixtures/permission_location/Main.java. "area": the app
+# may ask for the approximate position only, and gets no other. "before": the app has data from
+# before a4l asked about the camera and the position, so a4l asks at its next start, and only at
+# that one, though the first dialog is closed without an answer.
+#
+# Usage: run_permission_test.py <a4l> <android.jar> <acl-permission-stub> [ask|area|before]
 import glob
 import os
 import shutil
@@ -77,13 +82,50 @@ ASK_SEEN = [
 ]
 
 
+LOCATION_PACKAGE = "com.acl.permissionlocation"
+PERMISSION = "android.permission."
+COMMON = {"permissions": ["RECORD_AUDIO", "CAMERA"], "answers": None, "seen": None,
+          "label": "Example", "before": False}
+# answers: the user's, as acl-permission-stub takes them. seen: the dialogs and the changes to
+# the store, in order.
+CASES = {
+    "store": {"package": PACKAGE, "fixture": "permission", "checks": CHECKS},
+    "ask": {"package": ASK_PACKAGE, "fixture": "permission_ask", "label": "Ask Test",
+            "permissions": ["RECORD_AUDIO", "CAMERA", "READ_SMS", "RECEIVE_SMS"],
+            "answers": "2100", "checks": ASK_CHECKS, "seen": ASK_SEEN},
+    "area": {"package": LOCATION_PACKAGE, "fixture": "permission_location",
+             "permissions": ["ACCESS_COARSE_LOCATION"], "answers": "0",
+             "checks": ["PERM: before fine -1 coarse -1 last refused satellites refused",
+                        "PERM: request 0",
+                        "PERM: after fine -1 coarse 0 last answered satellites refused",
+                        "PERM: fix exact false within its accuracy true accuracy 2000",
+                        "PERM: PASS"],
+             "seen": [f"STUB: dialog {LOCATION_PACKAGE} | Allow Example to use your approximate "
+                      f"location? | Android app: {LOCATION_PACKAGE} | It is told the area you are "
+                      "in, about 2 km wide. -> 0",
+                      f"STUB: set location location {LOCATION_PACKAGE} NEIGHBORHOOD create=1"]},
+    "before": {"package": LOCATION_PACKAGE, "fixture": "permission_location", "before": True,
+               "permissions": ["CAMERA", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"],
+               "answers": "20",
+               "checks": ["PERM: after fine 0 coarse 0 last answered satellites answered",
+                          "PERM: fix exact true within its accuracy true accuracy 5",
+                          "PERM: PASS"],
+               "seen": [f"STUB: dialog {LOCATION_PACKAGE} | Allow Example to use the camera? | "
+                        f"Android app: {LOCATION_PACKAGE} |  -> 2",
+                        f"STUB: dialog {LOCATION_PACKAGE} | Allow Example to use your location? | "
+                        f"Android app: {LOCATION_PACKAGE} |  -> 0",
+                        f"STUB: set location location {LOCATION_PACKAGE} EXACT create=1"]},
+}
+
+
 def main():
-    ask = sys.argv[4:] == ["ask"]
-    if len(sys.argv) != 4 and not ask:
+    name = sys.argv[4] if len(sys.argv) == 5 else "store"
+    if len(sys.argv) not in (4, 5) or name not in CASES:
         sys.stderr.write("usage: run_permission_test.py <a4l> <android.jar> "
-                         "<acl-permission-stub> [ask]\n")
+                         "<acl-permission-stub> [ask|area|before]\n")
         return 2
-    package = ASK_PACKAGE if ask else PACKAGE
+    case = dict(COMMON, **CASES[name])
+    package = case["package"]
     acl, android_jar, stub_exe = sys.argv[1], sys.argv[2], sys.argv[3]
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     home = os.environ.get("ACL_ART_HOME", "")
@@ -118,17 +160,14 @@ def main():
         for d in (app, cls, dexdir):
             os.makedirs(d)
         run([javac, "--release", "8", "-cp", android_jar, "-d", cls,
-             os.path.join(fixtures, "permission_ask/Main.java" if ask else "permission/Main.java")])
+             os.path.join(fixtures, case["fixture"], "Main.java")])
         run([d8, "--min-api", "26", "--lib", android_jar, "--output", dexdir]
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
         run(["cp", os.path.join(dexdir, "classes.dex"), app])
         with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(utf8=True, package=package, launcher=f"{package}.Main",
-                                label="Ask Test" if ask else "Example",
-                                permissions=["android.permission.RECORD_AUDIO",
-                                             "android.permission.CAMERA"]
-                                + (["android.permission.READ_SMS",
-                                    "android.permission.RECEIVE_SMS"] if ask else [])))
+                                label=case["label"],
+                                permissions=[PERMISSION + p for p in case["permissions"]]))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "permission.apk")
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
@@ -144,7 +183,7 @@ def main():
         data = os.path.join(work, "data")
         grant = os.path.join(data, "a4l", package, "files", "grant")
         stub_log = os.path.join(work, "stub.log")
-        if ask:
+        if case["answers"]:
             # A desktop of the test's own, so that no dialog of the real one is found.
             conf = os.path.join(work, "config", "xdg-desktop-portal")
             portals = os.path.join(work, "share", "xdg-desktop-portal", "portals")
@@ -159,7 +198,8 @@ def main():
             bus_env["XDG_DATA_DIRS"] = os.path.join(work, "share") + ":" + (
                 os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share")
         with open(stub_log, "wb") as log:
-            stub = subprocess.Popen([stub_exe, grant] + (["2100"] if ask else []),
+            answers = [case["answers"]] if case["answers"] else []
+            stub = subprocess.Popen([stub_exe, grant] + answers,
                                     env=bus_env, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=True)
         for _ in range(50):
@@ -179,28 +219,32 @@ def main():
                 return skip(display)
 
         env = dict(bus_env, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
-                   ACL_PRESENT_GPU="1",
+                   ACL_PRESENT_GPU="1", ACL_LOCATION_LATLON="10.004,20.004,5",
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=data)
-        p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
-                            "--present"], env=env, capture_output=True, text=True, timeout=240)
-        out = p.stdout + p.stderr
-        if p.returncode == SKIP:
-            return skip("run-apk.sh (vendored framework not built)", out[-2000:])
-        story = "\n".join(ln for ln in out.splitlines()
-                          if "PERM: " in ln or "permission" in ln.lower())
-        pos = 0
-        for c in ASK_CHECKS if ask else CHECKS:
-            at = out.find(c, pos)
-            if at < 0:
-                sys.stderr.write(f"FAIL: missing '{c}'\n{story}\n{out[-4000:]}\n")
-                return 1
-            pos = at + len(c)
+        if case["before"]:
+            os.makedirs(os.path.join(data, "a4l", package, "files"), mode=0o700)
+        for _ in range(2 if case["before"] else 1):
+            p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
+                                "--present"], env=env, capture_output=True, text=True,
+                               timeout=120)
+            out = p.stdout + p.stderr
+            if p.returncode == SKIP:
+                return skip("run-apk.sh (vendored framework not built)", out[-2000:])
+            story = "\n".join(ln for ln in out.splitlines()
+                              if "PERM: " in ln or "permission" in ln.lower())
+            pos = 0
+            for c in case["checks"]:
+                at = out.find(c, pos)
+                if at < 0:
+                    sys.stderr.write(f"FAIL: missing '{c}'\n{story}\n{out[-4000:]}\n")
+                    return 1
+                pos = at + len(c)
         with open(stub_log) as fh:
             seen = [ln.strip() for ln in fh if ln.startswith("STUB: ") and "ready" not in ln]
-        if ask:
+        if case["seen"]:
             changed = [ln for ln in seen if not ln.startswith("STUB: get ")]
-            if changed != ASK_SEEN:
+            if changed != case["seen"]:
                 sys.stderr.write("FAIL: the desktop saw\n  " + "\n  ".join(seen)
                                  + f"\n{story}\n")
                 return 1

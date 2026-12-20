@@ -17,6 +17,9 @@ public final class HostPermissions {
     private HostPermissions() {}
 
     // Bound by svc/permission (register_permission_natives).
+    static final String FINE = "android.permission.ACCESS_FINE_LOCATION";
+    static final String COARSE = "android.permission.ACCESS_COARSE_LOCATION";
+
     private static native boolean nDeviceAllowed(String device, String app);
     private static native boolean nDeviceRequest(String device, String app, String label);
 
@@ -28,6 +31,12 @@ public final class HostPermissions {
                 return "microphone";
             case "android.permission.CAMERA":
                 return "camera";
+            // The portal's entry is an accuracy: fine needs EXACT, the other two any.
+            case FINE:
+                return "location-exact";
+            case COARSE:
+            case "android.permission.ACCESS_BACKGROUND_LOCATION":
+                return "location";
             // The user's messages, sign-in codes among them.
             case "android.permission.READ_SMS":
             case "android.permission.RECEIVE_SMS":
@@ -52,14 +61,17 @@ public final class HostPermissions {
     public static int check(String permission, String pkg) {
         String device = device(permission);
         if (device == null) return android.content.pm.PackageManager.PERMISSION_GRANTED;
-        boolean allowed;
+        return allowed(device, pkg) ? android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    : android.content.pm.PackageManager.PERMISSION_DENIED;
+    }
+
+    /** Whether the store allows the app {@code pkg} the device. */
+    static boolean allowed(String device, String pkg) {
         try {
-            allowed = pkg != null && nDeviceAllowed(device, pkg);
+            return pkg != null && nDeviceAllowed(device, pkg);
         } catch (Throwable t) {
-            allowed = false;  // native not registered
+            return false;  // native not registered
         }
-        return allowed ? android.content.pm.PackageManager.PERMISSION_GRANTED
-                       : android.content.pm.PackageManager.PERMISSION_DENIED;
     }
 
     /** Whether the user may have to be asked about one of {@code names} (see {@link #request}). */
@@ -84,14 +96,65 @@ public final class HostPermissions {
                          java.util.Set<String> declared) {
         java.util.Set<String> asked = new java.util.HashSet<>();
         for (String name : names) {
-            if (!asks(name, pkg, declared) || !asked.add(device(name))) continue;
+            if (!asks(name, pkg, declared)) continue;
+            String device = device(name);
+            // One question about location, for the most the app can ever ask.
+            if (device.startsWith("location"))
+                device = declared.contains(FINE) ? "location-exact" : "location";
+            if (!asked.add(device)) continue;
             try {
-                nDeviceRequest(device(name), pkg, label);
+                nDeviceRequest(device, pkg, label);
             } catch (Throwable t) {
                 android.util.Log.w("acl", "permission dialog: " + t);  // stays denied
             }
         }
         return results(names, pkg);
+    }
+
+    // Granted to every app before a4l asked about them.
+    private static final String[] ONCE_GRANTED = {"android.permission.CAMERA", FINE, COARSE};
+
+    /**
+     * Asks, on a thread of its own, about what the app {@code pkg} had without the user being
+     * asked: once where its data is from such a time, and at each start, until there is an
+     * answer, for an app made for Android before 6, which never asks itself. The file
+     * {@code asked} says that it was done. Whichever of the app's processes makes it asks.
+     */
+    static void askAtStart(android.content.Context app, String pkg, boolean mainProcess,
+                           java.io.File asked) {
+        if (!markAsked(asked)
+                && !(mainProcess && app.getApplicationInfo().targetSdkVersion < 23)) return;
+        final java.util.Set<String> declared = new java.util.HashSet<>(java.util.Arrays.asList(
+                HostBootstrap.AppPackageManager.requestedPermissions()));
+        Thread asking = new Thread("a4l-permission") {
+            @Override public void run() {
+                if (mustAsk(ONCE_GRANTED, pkg, declared))
+                    request(ONCE_GRANTED, pkg, label(app, pkg), declared);
+            }
+        };
+        asking.setDaemon(true);
+        asking.start();
+    }
+
+    /** True when the file was not there. */
+    static boolean markAsked(java.io.File asked) {
+        try {
+            return asked.createNewFile();
+        } catch (java.io.IOException e) {
+            android.util.Log.w("acl", "permissions: " + e);
+            return false;
+        }
+    }
+
+    /** The app's name for the dialog. */
+    static String label(android.content.Context app, String pkg) {
+        try {
+            CharSequence title = app.getApplicationInfo().loadLabel(app.getPackageManager());
+            if (title != null) return title.toString();
+        } catch (Throwable t) {
+            // the package name stands in
+        }
+        return pkg;
     }
 
     /** The result for each of {@code names} as it stands: nobody is asked. */

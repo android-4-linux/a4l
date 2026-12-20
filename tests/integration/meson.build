@@ -935,7 +935,9 @@ if py3.found() and have_gl and have_ffmpeg
     endif
     # The microphone permission follows the desktop's permission store: denied while the
     # store has no entry for the app, granted a moment after it says yes, at every place an
-    # app reads it. And the user is asked where the store has no answer (permission-ask).
+    # app reads it. And the user is asked where the store has no answer (permission-ask), an
+    # approximate position is all an app can get that may ask for no more (permission-area),
+    # and apps from before a4l asked are asked about (permission-before).
     # Runs a private session bus with a stand-in store and a headless Weston.
     # Needs host ART and sdbus-c++; SKIPs otherwise, which includes CI.
     if have_sdbus
@@ -945,7 +947,8 @@ if py3.found() and have_gl and have_ffmpeg
         dependencies : [sdbus_dep],
         install : false,
       )
-      foreach t : [['permission-store', []], ['permission-ask', ['ask']]]
+      foreach t : [['permission-store', []], ['permission-ask', ['ask']],
+                   ['permission-area', ['area']], ['permission-before', ['before']]]
         test(
           t[0],
           py3,

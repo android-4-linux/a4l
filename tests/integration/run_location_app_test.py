@@ -154,7 +154,8 @@ def main() -> int:
         shutil.copy(os.path.join(dexdir, "classes.dex"), app)
         with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(utf8=True, package="com.acl.locapp",
-                                launcher="com.acl.locapp.Main"))
+                                launcher="com.acl.locapp.Main",
+                                permissions=["android.permission.ACCESS_FINE_LOCATION"]))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "locapp.apk")
         run(["zip", "-X", "-0", "-q", unaligned, "AndroidManifest.xml", "classes.dex"],
@@ -170,7 +171,8 @@ def main() -> int:
         env = dict(os.environ)
         env.pop("ACL_LOCATION_LATLON", None)
         env.update(WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="30", ACL_BIN=acl,
-                   ACL_PRESENT_GPU="1", ACL_LOCATION="gpsd",
+                   ACL_PRESENT_GPU="1", ACL_ALLOW_DEVICES="location",
+                   ACL_LOCATION="gpsd",
                    ACL_GPSD=f"127.0.0.1:{gpsd.port}",
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))

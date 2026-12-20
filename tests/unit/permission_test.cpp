@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "svc/permission/access_dialog.h"
 #include "svc/permission/permission_store.h"
@@ -257,4 +258,43 @@ TEST_CASE("permission: an answer counts at once", "[permission]") {
   access.answered("camera", "com.example", false);
   access.answered("microphone", "com.example", true);
   CHECK_FALSE(access.allowed("microphone", "com.example"));
+}
+
+TEST_CASE("permission: location's accuracies", "[permission]") {
+  using acl::permission::decode_location;
+  const auto all = [](const std::vector<std::string>& entry) {
+    std::string s;
+    for (const char* d :
+         {"location", "location-city", "location-area", "location-exact"})
+      s += std::string(s.empty() ? "" : " ") +
+           acl::permission::name(decode_location(d, entry));
+    return s;
+  };
+  CHECK(all({"NONE", "0"}) == "no no no no");
+  CHECK(all({"COUNTRY", "0"}) == "yes no no no");
+  CHECK(all({"CITY", "0"}) == "yes yes no no");
+  CHECK(all({"NEIGHBORHOOD", "0"}) == "yes yes yes no");
+  CHECK(all({"STREET", "0"}) == "yes yes yes no");
+  CHECK(all({"EXACT", "123"}) == "yes yes yes yes");
+  CHECK(all({"exact", "0"}) == "no no no no");
+  CHECK(all({"EXACT"}) == "unset unset unset unset");
+  CHECK(all({}) == "unset unset unset unset");
+  CHECK(decode_location("camera", {"EXACT", "0"}) == Access::kNo);
+
+  // One entry: an answer about one accuracy is an answer about all.
+  std::vector<std::string> entry;
+  DeviceAccess access("", [&](const std::string& d, const std::string&) {
+    return decode_location(d, entry);
+  });
+  CHECK_FALSE(access.allowed("location", "com.example"));
+  CHECK_FALSE(access.allowed("location-exact", "com.example"));
+  entry = {"NEIGHBORHOOD", "0"};
+  access.answered("location", "com.example", true);
+  CHECK(access.allowed("location", "com.example"));
+  CHECK_FALSE(access.allowed("location-exact", "com.example"));
+  DeviceAccess listed("location", [](const std::string&, const std::string&) {
+    return Access::kNo;
+  });
+  CHECK(listed.allowed("location-exact", "com.example"));
+  CHECK_FALSE(listed.allowed("camera", "com.example"));
 }

@@ -3065,6 +3065,9 @@ public final class HostBootstrap {
             return ensurePrivate(new java.io.File(xdgHome("XDG_CACHE_HOME", ".cache"), "a4l/" + pkg));
         }
         private static final String DEVICE_DIR = "user_de";
+        // There once the user was asked about what apps had before a4l asked, and in the data
+        // directory of every app that is newer than that (HostPermissions.askAtStart).
+        static final String ASKED = ".a4l-permissions";
         private java.io.File deviceDir;
         private boolean deviceDecided;
         // The device-protected storage: a directory in the data directory, so that one directory
@@ -3084,7 +3087,10 @@ public final class HostBootstrap {
             if (deviceDecided) return;
             final java.io.File d = new java.io.File(ensurePrivate(data), DEVICE_DIR);
             final String[] there = data.list((in, name) -> !"external".equals(name));
-            if (there != null && there.length == 0) mkdirPrivate(d);
+            if (there != null && there.length == 0) {
+                mkdirPrivate(d);
+                HostPermissions.markAsked(new java.io.File(data, ASKED));  // it asks itself
+            }
             deviceDir = d.isDirectory() ? d : null;
             deviceDecided = true;
         }
@@ -3970,9 +3976,12 @@ public final class HostBootstrap {
         }
         private final String pkg;
         AppPackageManager(String pkg) { this.pkg = pkg; }
-        // The one package is this app; the store is not asked about a name the app made up.
+        // The store is not asked about a name the app made up. About another app that is
+        // installed it is: Play services looks at the permission of the app it answers.
         @Override public int checkPermission(String permName, String packageName) {
-            if (pkg.equals(packageName)) return HostPermissions.check(permName, pkg);
+            if (pkg.equals(packageName) || HostPermissions.device(permName) != null
+                    && otherPackage(packageName) != null)
+                return HostPermissions.check(permName, packageName);
             return HostPermissions.device(permName) == null
                     ? android.content.pm.PackageManager.PERMISSION_GRANTED
                     : android.content.pm.PackageManager.PERMISSION_DENIED;
@@ -5271,6 +5280,9 @@ public final class HostBootstrap {
         installContentProviders(base, pkg);
         // The files the user chose in an earlier run open again (HostFiles).
         HostFiles.installAtStart(base);
+        if (pkg != null && base instanceof AppContext)
+            HostPermissions.askAtStart(base, pkg, pkg.equals(processName(pkg)),
+                    new java.io.File(base.getDataDir(), AppContext.ASKED));
         // Run the app's own init (sets its singleton). A failure here (unsupported API, missing
         // native lib — e.g. React Native's SoLoader) must NOT discard the Application: the
         // Activity still needs a non-null getApplication(). Log and continue with the object.
@@ -7657,13 +7669,7 @@ public final class HostBootstrap {
                         HostPermissions.results(names, pkg));
                 return true;
             }
-            CharSequence title = null;
-            try {
-                title = a.getApplicationInfo().loadLabel(a.getPackageManager());
-            } catch (Throwable t) {
-                // the package name stands in
-            }
-            final String label = title != null ? title.toString() : pkg;
+            final String label = HostPermissions.label(a, pkg);
             Thread asking = new Thread("a4l-permission") {
                 @Override public void run() {
                     answerPermissionRequest(a, target, requestCode, names,
