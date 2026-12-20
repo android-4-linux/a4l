@@ -58,6 +58,22 @@ TEST_CASE("permission: only yes allows", "[permission]") {
   }
 }
 
+TEST_CASE("permission: Play services has the position unless it is denied",
+          "[permission]") {
+  for (const Access a : {Access::kUnset, Access::kNo, Access::kAsk,
+                         Access::kUnavailable, Access::kYes}) {
+    DeviceAccess access(
+        "", [a](const std::string&, const std::string&) { return a; });
+    const bool may = a == Access::kYes || a == Access::kUnset;
+    CHECK(access.allowed("location", "com.google.android.gms") == may);
+    CHECK(access.allowed("location-exact", "com.google.android.gms") == may);
+    CHECK(access.allowed("camera", "com.google.android.gms") ==
+          (a == Access::kYes));
+    CHECK(access.allowed("location", "com.google.android.gms.x") ==
+          (a == Access::kYes));
+  }
+}
+
 TEST_CASE("permission: the allow list needs no store", "[permission]") {
   int calls = 0;
   DeviceAccess access("microphone",

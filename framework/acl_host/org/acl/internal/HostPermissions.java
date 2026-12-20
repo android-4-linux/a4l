@@ -111,52 +111,28 @@ public final class HostPermissions {
         return results(names, pkg);
     }
 
-    // Granted to every app before a4l asked about them.
-    private static final String[] ONCE_GRANTED = {"android.permission.CAMERA", FINE, COARSE};
-
-    // Play services finds the position for the apps that use it, and never asks: on Android it
-    // has the permission from the system.
-    private static final String PLAY_SERVICES = "com.google.android.gms";
+    // Android gives these to an app made for a version before 6 when it is installed.
+    private static final String[] AT_INSTALL = {"android.permission.CAMERA", FINE, COARSE};
 
     /**
-     * Asks, on a thread of its own, about what the app {@code pkg} had without the user being
-     * asked: once where its data is from such a time, and at each start, until there is an
-     * answer, for an app that never asks itself, which is one made for Android before 6, and
-     * Play services, about the position. The file {@code asked} says that it was done.
+     * Any other app is asked about when it asks itself, and at no other time. One made for
+     * Android before 6 never does: the user is asked at its start, until there is an answer,
+     * on a thread of its own.
      */
-    static void askAtStart(android.content.Context app, String pkg, java.io.File asked) {
-        final boolean playServices = PLAY_SERVICES.equals(pkg);
-        if (!markAsked(asked) && !playServices
-                && app.getApplicationInfo().targetSdkVersion >= 23) return;
-        final String[] names = playServices ? new String[] {FINE, COARSE} : ONCE_GRANTED;
+    static void askAtStart(android.content.Context app, String pkg) {
+        if (app.getApplicationInfo().targetSdkVersion >= 23) return;
         final java.util.Set<String> declared = new java.util.HashSet<>(java.util.Arrays.asList(
                 HostBootstrap.AppPackageManager.requestedPermissions()));
         Thread asking = new Thread("a4l-permission") {
             @Override public void run() {
-                // One of the app's processes at a time: the next one finds the answer.
-                try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(asked, "rw");
-                     java.nio.channels.FileLock lock = f.getChannel().lock()) {
-                    int[] before = results(names, pkg);
-                    if (mustAsk(names, pkg, declared)
-                            && newlyGranted(before, request(names, pkg, label(app, pkg), declared)))
-                        HostBootstrap.permissionsChanged();
-                } catch (java.io.IOException e) {
-                    android.util.Log.w("acl", "permissions: " + e);
-                }
+                int[] before = results(AT_INSTALL, pkg);
+                if (mustAsk(AT_INSTALL, pkg, declared) && newlyGranted(before,
+                        request(AT_INSTALL, pkg, label(app, pkg), declared)))
+                    HostBootstrap.permissionsChanged();
             }
         };
         asking.setDaemon(true);
         asking.start();
-    }
-
-    /** True when the file was not there. */
-    static boolean markAsked(java.io.File asked) {
-        try {
-            return asked.createNewFile();
-        } catch (java.io.IOException e) {
-            android.util.Log.w("acl", "permissions: " + e);
-            return false;
-        }
     }
 
     /** The app's name for the dialog. */

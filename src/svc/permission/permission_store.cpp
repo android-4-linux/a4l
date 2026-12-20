@@ -166,7 +166,13 @@ bool DeviceAccess::allowed(const std::string& device, const std::string& app) {
     return allows(it->second.access);
   // Under the lock: a second thread asking the same question waits for this
   // answer and does not make its own call.
-  const Access access = query_(device, app);
+  Access access = query_(device, app);
+  // Play services finds the position for other apps and never asks: Android
+  // gives it the permission. Each of those apps is asked about itself, and an
+  // entry of the user's for Play services counts.
+  if (access == Access::kUnset && is_location(device) &&
+      app == "com.google.android.gms")
+    access = Access::kYes;
   // One line for location's entry, not one for each accuracy.
   const bool tell = device != "location-area" && device != "location-city";
   if (tell && (it == cache_.end() || it->second.access != access)) {

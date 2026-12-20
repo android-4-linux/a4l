@@ -88,14 +88,14 @@ ASK_SEEN = [
 LOCATION_PACKAGE = "com.acl.permissionlocation"
 PERMISSION = "android.permission."
 COMMON = {"permissions": ["RECORD_AUDIO", "CAMERA"], "answers": None, "seen": None,
-          "label": "Example", "before": False}
+          "label": "Example", "before": False, "data": False, "target": 33}
 # answers: the user's, as acl-permission-stub takes them. seen: the dialogs and the changes to
 # the store, in order.
 CASES = {
     "store": {"package": PACKAGE, "fixture": "permission", "checks": CHECKS},
     "ask": {"package": ASK_PACKAGE, "fixture": "permission_ask", "label": "Ask Test",
             "permissions": ["RECORD_AUDIO", "CAMERA", "READ_SMS", "RECEIVE_SMS"],
-            "answers": "2100", "checks": ASK_CHECKS, "seen": ASK_SEEN},
+            "answers": "2100", "data": True, "checks": ASK_CHECKS, "seen": ASK_SEEN},
     "area": {"package": LOCATION_PACKAGE, "fixture": "permission_location",
              "permissions": ["ACCESS_COARSE_LOCATION"], "answers": "0",
              "checks": ["PERM: before fine -1 coarse -1 last refused satellites refused",
@@ -108,13 +108,15 @@ CASES = {
                       "in, about 2 km wide. -> 0",
                       f"STUB: set location location {LOCATION_PACKAGE} NEIGHBORHOOD create=1"]},
     "before": {"package": LOCATION_PACKAGE, "fixture": "permission_location", "before": True,
+               "target": 22, "data": True,
                "permissions": ["CAMERA", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"],
-               "answers": "20",
+               "answers": "10",
                "checks": ["PERM: after fine 0 coarse 0 last answered satellites answered",
                           "PERM: fix exact true within its accuracy true accuracy 5",
                           "PERM: PASS"],
                "seen": [f"STUB: dialog {LOCATION_PACKAGE} | Allow Example to use the camera? | "
-                        f"Android app: {LOCATION_PACKAGE} |  -> 2",
+                        f"Android app: {LOCATION_PACKAGE} |  -> 1",
+                        f"STUB: set devices camera {LOCATION_PACKAGE} no create=1",
                         f"STUB: dialog {LOCATION_PACKAGE} | Allow Example to use your location? | "
                         f"Android app: {LOCATION_PACKAGE} |  -> 0",
                         f"STUB: set location location {LOCATION_PACKAGE} EXACT create=1"]},
@@ -169,7 +171,7 @@ def main():
         run(["cp", os.path.join(dexdir, "classes.dex"), app])
         with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(utf8=True, package=package, launcher=f"{package}.Main",
-                                label=case["label"],
+                                label=case["label"], target_sdk=case["target"],
                                 permissions=[PERMISSION + p for p in case["permissions"]]))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "permission.apk")
@@ -225,7 +227,8 @@ def main():
                    ACL_PRESENT_GPU="1", ACL_LOCATION_LATLON="10.004,20.004,5",
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=data)
-        if case["before"]:
+        # Data the app has had for a while does not make a4l ask in its place.
+        if case["data"]:
             os.makedirs(os.path.join(data, "a4l", package, "files"), mode=0o700)
         for start in range(2 if case["before"] else 1):
             p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",

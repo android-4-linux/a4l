@@ -3071,9 +3071,6 @@ public final class HostBootstrap {
             return ensurePrivate(new java.io.File(xdgHome("XDG_CACHE_HOME", ".cache"), "a4l/" + pkg));
         }
         private static final String DEVICE_DIR = "user_de";
-        // There once the user was asked about what apps had before a4l asked, and in the data
-        // directory of every app that is newer than that (HostPermissions.askAtStart).
-        static final String ASKED = ".a4l-permissions";
         private java.io.File deviceDir;
         private boolean deviceDecided;
         // The device-protected storage: a directory in the data directory, so that one directory
@@ -3093,10 +3090,7 @@ public final class HostBootstrap {
             if (deviceDecided) return;
             final java.io.File d = new java.io.File(ensurePrivate(data), DEVICE_DIR);
             final String[] there = data.list((in, name) -> !"external".equals(name));
-            if (there != null && there.length == 0) {
-                mkdirPrivate(d);
-                HostPermissions.markAsked(new java.io.File(data, ASKED));  // it asks itself
-            }
+            if (there != null && there.length == 0) mkdirPrivate(d);
             deviceDir = d.isDirectory() ? d : null;
             deviceDecided = true;
         }
@@ -5286,9 +5280,9 @@ public final class HostBootstrap {
         installContentProviders(base, pkg);
         // The files the user chose in an earlier run open again (HostFiles).
         HostFiles.installAtStart(base);
-        if (pkg != null && base instanceof AppContext)
-            HostPermissions.askAtStart(base, pkg,
-                    new java.io.File(base.getDataDir(), AppContext.ASKED));
+        // Of the app's processes, the main one.
+        if (pkg != null && base instanceof AppContext && pkg.equals(processName(pkg)))
+            HostPermissions.askAtStart(base, pkg);
         // Run the app's own init (sets its singleton). A failure here (unsupported API, missing
         // native lib — e.g. React Native's SoLoader) must NOT discard the Application: the
         // Activity still needs a non-null getApplication(). Log and continue with the object.
