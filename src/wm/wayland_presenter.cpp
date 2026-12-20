@@ -22,6 +22,7 @@
 #include "wm/present_clock.h"
 #include "wm/shell_env.h"
 #include "wm/split_present.h"
+#include "wm/toplevel_export.h"
 #include "wm/touch_pointer.h"
 
 #include <algorithm>
@@ -331,6 +332,8 @@ class Presenter : public wl::ime::TextInputListener {
     }
     registry_.OnGlobal([this](wl::CRegistry&, uint32_t name,
                               std::string_view iface, uint32_t ver) {
+      if (export_.see(iface, name, ver))
+        return;
       if (iface == wl_compositor_traits::interface_name) {
         comp_name_ = name;
         comp_ver_ = ver;
@@ -490,6 +493,7 @@ class Presenter : public wl::ime::TextInputListener {
       xdg_toplevel_.Get()->app_ = this;
       xdg_toplevel_.Get()->SetTitle(title_.c_str());
       xdg_toplevel_.Get()->SetAppId(app_id_.c_str());
+      export_.run(registry_, surface_.Get()->GetProxy());
     }
 
     if (ime_bound_) {  // enable text input on this surface's seat
@@ -1002,6 +1006,7 @@ class Presenter : public wl::ime::TextInputListener {
   wl::WlPtr<SurfaceH> surface_;
   wl::WlPtr<wl::XdgSurfaceHandler<Presenter>> xdg_surface_;
   wl::WlPtr<wl::XdgToplevelHandler<Presenter>> xdg_toplevel_;
+  ToplevelExport export_;       // after the window: goes before it
   wl::WlPtr<IviAppH> ivi_app_;  // ACL_WL_SHELL=ivi
   wl::WlPtr<IviSurfaceH> ivi_surface_;
   std::uint32_t ivi_name_ = 0, ivi_ver_ = 0;

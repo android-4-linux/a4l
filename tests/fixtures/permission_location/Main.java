@@ -21,6 +21,7 @@ public class Main extends Activity implements LocationListener {
     private static final String COARSE = "android.permission.ACCESS_COARSE_LOCATION";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LocationManager manager;
+    private boolean resumed;
     private boolean allowedInResume;
 
     private static void log(String s) { System.out.println("PERM: " + s); }
@@ -67,6 +68,8 @@ public class Main extends Activity implements LocationListener {
     @Override protected void onResume() {
         super.onResume();
         allowedInResume = checkSelfPermission(FINE) == PackageManager.PERMISSION_GRANTED;
+        if (!resumed) log("allowed in the first onResume " + allowedInResume);
+        resumed = true;
     }
 
     // Resumed again if the user allowed it after the first time: that is when apps look.

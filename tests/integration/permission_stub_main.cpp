@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
     stored[id + " " + app] = permissions;
   };
   auto access = [&answers](const sdbus::ObjectPath&, const std::string& app,
-                           const std::string&, const std::string& title,
+                           const std::string& parent, const std::string& title,
                            const std::string& subtitle, const std::string& body,
                            const std::map<std::string, sdbus::Variant>&)
       -> std::tuple<std::uint32_t, std::map<std::string, sdbus::Variant>> {
@@ -70,6 +70,7 @@ int main(int argc, char** argv) {
       response = static_cast<std::uint32_t>(answers[0] - '0');
       answers.erase(0, 1);
     }
+    std::printf("STUB: parent \"%s\"\n", parent.c_str());
     std::printf("STUB: dialog %s | %s | %s | %s -> %u\n", app.c_str(),
                 title.c_str(), subtitle.c_str(), body.c_str(), response);
     std::fflush(stdout);

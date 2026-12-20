@@ -110,6 +110,7 @@
 #include "runtime/vsync_cap.h"
 #include "svc/svc.h"
 #include "wm/present.h"
+#include "wm/shown_window.h"
 #include "wm/split_present.h"
 #include "wm/toplevel_bounds.h"
 #include "wm/touch_pointer.h"
@@ -4374,10 +4375,12 @@ static bool present_submit(PresentSession* s,
     }
     j_last_ns = now;
   }
-  if (s->frames == 0)
+  if (s->frames == 0) {
+    wm::shown_window().shown();
     log::i(kTag,
            "startup: time-to-first-frame {}ms (process start -> first present)",
            (present_now_ns() - g_proc_start_ns) / 1000000ull);
+  }
   if (s->frames == 0 || s->frames % 60 == 0)
     log::i(kTag, "PresentDriver: frame {} presented ({}x{}) — looper-driven",
            s->frames, f.width, f.height);
@@ -5616,7 +5619,10 @@ std::string to_jni_name(std::string_view name) {
 class JniVm : public Vm {
  public:
   JniVm(Backend backend, VmConfig config)
-      : Vm(backend), config_(std::move(config)) {}
+      : Vm(backend), config_(std::move(config)) {
+    if (config_.present)
+      wm::shown_window().expect();
+  }
 
   ~JniVm() override { shutdown(); }
 

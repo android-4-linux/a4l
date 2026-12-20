@@ -227,7 +227,7 @@ def main():
                    XDG_DATA_HOME=data)
         if case["before"]:
             os.makedirs(os.path.join(data, "a4l", package, "files"), mode=0o700)
-        for _ in range(2 if case["before"] else 1):
+        for start in range(2 if case["before"] else 1):
             p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
                                 "--present"], env=env, capture_output=True, text=True,
                                timeout=120)
@@ -237,7 +237,9 @@ def main():
             story = "\n".join(ln for ln in out.splitlines()
                               if "PERM: " in ln or "permission" in ln.lower())
             pos = 0
-            for c in case["checks"]:
+            # The question comes when the window is up, and so after the first onResume.
+            early = [f"PERM: allowed in the first onResume {'true' if start else 'false'}"]
+            for c in (early if case["before"] else []) + case["checks"]:
                 at = out.find(c, pos)
                 if at < 0:
                     sys.stderr.write(f"FAIL: missing '{c}'\n{story}\n{out[-4000:]}\n")
@@ -246,7 +248,15 @@ def main():
         with open(stub_log) as fh:
             seen = [ln.strip() for ln in fh if ln.startswith("STUB: ") and "ready" not in ln]
         if case["seen"]:
-            changed = [ln for ln in seen if not ln.startswith("STUB: get ")]
+            changed = [ln for ln in seen
+                       if not ln.startswith(("STUB: get ", "STUB: parent "))]
+            # ACL_TEST_WAYLAND_DISPLAY's compositor may have xdg-foreign. Weston has not.
+            if os.environ.get("ACL_TEST_DIALOG_PARENT") and not all(
+                    ln.startswith('STUB: parent "wayland:') for ln in seen
+                    if ln.startswith("STUB: parent ")):
+                sys.stderr.write("FAIL: a dialog without the window\n  "
+                                 + "\n  ".join(seen) + "\n")
+                return 1
             if changed != case["seen"]:
                 sys.stderr.write("FAIL: the desktop saw\n  " + "\n  ".join(seen)
                                  + f"\n{story}\n")
