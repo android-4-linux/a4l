@@ -56,7 +56,14 @@ int main(int argc, char** argv) {
                 app.c_str(), permissions.empty() ? "-" : permissions[0].c_str(),
                 create);
     std::fflush(stdout);
-    stored[id + " " + app] = permissions;
+    stored[table + " " + id + " " + app] = permissions;
+  };
+  auto remove = [&stored](const std::string& table, const std::string& id,
+                          const std::string& app) {
+    std::printf("STUB: delete %s %s %s\n", table.c_str(), id.c_str(),
+                app.c_str());
+    std::fflush(stdout);
+    stored.erase(table + " " + id + " " + app);
   };
   auto access = [&answers](const sdbus::ObjectPath&, const std::string& app,
                            const std::string& parent, const std::string& title,
@@ -79,13 +86,13 @@ int main(int argc, char** argv) {
 
   auto get = [&](const std::string& table, const std::string& id,
                  const std::string& app) -> std::vector<std::string> {
-    if (table != "devices" && !(dialog && table == "location")) {
+    if (table != "devices" && !dialog) {
       throw sdbus::Error(
           sdbus::Error::Name{"org.freedesktop.portal.Error.NotFound"},
           "No entry for " + table);
     }
     if (dialog) {
-      const auto it = stored.find(id + " " + app);
+      const auto it = stored.find(table + " " + id + " " + app);
       const std::vector<std::string> has =
           it == stored.end() ? std::vector<std::string>{} : it->second;
       std::printf("STUB: get %s %s %s -> %s\n", table.c_str(), id.c_str(),
@@ -101,8 +108,10 @@ int main(int argc, char** argv) {
   };
 
   object
-      ->addVTable(sdbus::registerMethod("GetPermission").implementedAs(get),
-                  sdbus::registerMethod("SetPermission").implementedAs(set))
+      ->addVTable(
+          sdbus::registerMethod("GetPermission").implementedAs(get),
+          sdbus::registerMethod("SetPermission").implementedAs(set),
+          sdbus::registerMethod("DeletePermission").implementedAs(remove))
       .forInterface(sdbus::InterfaceName{kIface});
   auto desktop = sdbus::createObject(
       *conn, sdbus::ObjectPath{"/org/freedesktop/portal/desktop"});

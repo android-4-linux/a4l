@@ -60,28 +60,38 @@ ASKED = [f"STUB: get devices {device} {PACKAGE} -> {answer}"
 ASK_PACKAGE = "com.acl.permissionask"
 ASK_CHECKS = [line for lines in (
     ("PERM: before camera: Fail to connect to camera service",),
-    ("PERM: request 1 RECORD_AUDIO=-1/-1", "PERM: ticks 1 many"),
-    ("PERM: request 2 READ_SMS=-1/-1 RECEIVE_SMS=-1/-1", "PERM: ticks 2 many"),
-    ("PERM: request 3 READ_SMS=-1/-1", "PERM: paused 0 resumed 1 at 3"),
+    ("PERM: request 1 RECORD_AUDIO=-1/-1 rationale false", "PERM: ticks 1 many"),
+    ("PERM: request 2 READ_SMS=-1/-1 RECEIVE_SMS=-1/-1 rationale true", "PERM: ticks 2 many"),
+    ("PERM: request 3 READ_SMS=-1/-1 rationale false", "PERM: ticks 3 many"),
+    ("PERM: request 4 READ_SMS=-1/-1 rationale false", "PERM: paused 0 resumed 1 at 4"),
     # Paused and resumed around an answer that allows something, and only then.
-    ("PERM: request 4 RECORD_AUDIO=0/0 CAMERA=0/0", "PERM: paused 1 resumed 1 at 4",
-     "PERM: ticks 4 many"),
-    ("PERM: request 5 RECORD_AUDIO=0/0", "PERM: paused 1 resumed 2 at 5"),
-    ("PERM: request 6 SEND_SMS=-1/-1",),
+    ("PERM: request 5 RECORD_AUDIO=0/0 CAMERA=0/0 rationale false",
+     "PERM: paused 1 resumed 1 at 5", "PERM: ticks 5 many"),
+    ("PERM: request 6 RECORD_AUDIO=0/0", "PERM: paused 1 resumed 2 at 6"),
+    ("PERM: request 7 SEND_SMS=-1/-1 rationale false", "PERM: settings page true",
+     "PERM: from settings 0 READ_SMS=0 rationale false resumed 3 started 2"),
     ("PERM: after camera: Camera initialization failed", "PERM: op 0 scan listener there",
      "PERM: PASS")) for line in lines]
 MIC = f"STUB: dialog {ASK_PACKAGE} | Allow Ask Test to use the microphone? | " \
       f"Android app: {ASK_PACKAGE} |  -> "
+SMS = f"STUB: dialog {ASK_PACKAGE} | Allow Ask Test to read your text messages? | " \
+      f"Android app: {ASK_PACKAGE} | This includes messages with sign-in codes. -> "
 ASK_SEEN = [
     MIC + "2",
-    f"STUB: dialog {ASK_PACKAGE} | Allow Ask Test to read your text messages? | "
-    f"Android app: {ASK_PACKAGE} | This includes messages with sign-in codes. -> 1",
+    # The first no is not final, and the second is.
+    SMS + "1",
+    f"STUB: set a4l-refused sms-read {ASK_PACKAGE} once create=1",
+    SMS + "1",
     f"STUB: set devices sms-read {ASK_PACKAGE} no create=1",
+    f"STUB: delete a4l-refused sms-read {ASK_PACKAGE}",
     MIC + "0",
     f"STUB: set devices microphone {ASK_PACKAGE} yes create=1",
     f"STUB: dialog {ASK_PACKAGE} | Allow Ask Test to use the camera? | "
     f"Android app: {ASK_PACKAGE} |  -> 0",
     f"STUB: set devices camera {ASK_PACKAGE} yes create=1",
+    # The app's settings page.
+    SMS + "0",
+    f"STUB: set devices sms-read {ASK_PACKAGE} yes create=1",
 ]
 
 
@@ -95,7 +105,7 @@ CASES = {
     "store": {"package": PACKAGE, "fixture": "permission", "checks": CHECKS},
     "ask": {"package": ASK_PACKAGE, "fixture": "permission_ask", "label": "Ask Test",
             "permissions": ["RECORD_AUDIO", "CAMERA", "READ_SMS", "RECEIVE_SMS"],
-            "answers": "2100", "data": True, "checks": ASK_CHECKS, "seen": ASK_SEEN},
+            "answers": "211000", "data": True, "checks": ASK_CHECKS, "seen": ASK_SEEN},
     "area": {"package": LOCATION_PACKAGE, "fixture": "permission_location",
              "permissions": ["ACCESS_COARSE_LOCATION"], "answers": "0",
              "checks": ["PERM: before fine -1 coarse -1 last refused satellites refused",
@@ -116,7 +126,7 @@ CASES = {
                           "PERM: PASS"],
                "seen": [f"STUB: dialog {LOCATION_PACKAGE} | Allow Example to use the camera? | "
                         f"Android app: {LOCATION_PACKAGE} |  -> 1",
-                        f"STUB: set devices camera {LOCATION_PACKAGE} no create=1",
+                        f"STUB: set a4l-refused camera {LOCATION_PACKAGE} once create=1",
                         f"STUB: dialog {LOCATION_PACKAGE} | Allow Example to use your location? | "
                         f"Android app: {LOCATION_PACKAGE} |  -> 0",
                         f"STUB: set location location {LOCATION_PACKAGE} EXACT create=1"]},

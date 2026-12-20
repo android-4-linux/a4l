@@ -21,7 +21,9 @@ public final class HostPermissions {
     static final String COARSE = "android.permission.ACCESS_COARSE_LOCATION";
 
     private static native boolean nDeviceAllowed(String device, String app);
-    private static native boolean nDeviceRequest(String device, String app, String label);
+    private static native boolean nDeviceRequest(String device, String app, String label,
+            boolean refusedOnly);
+    private static native boolean nDeviceRefusedOnce(String device, String app);
 
     /** The store's name for the device a permission guards, or null when it guards none. */
     static String device(String permission) {
@@ -94,6 +96,11 @@ public final class HostPermissions {
      */
     static int[] request(String[] names, String pkg, String label,
                          java.util.Set<String> declared) {
+        return request(names, pkg, label, declared, false);
+    }
+
+    private static int[] request(String[] names, String pkg, String label,
+                                 java.util.Set<String> declared, boolean refusedOnly) {
         java.util.Set<String> asked = new java.util.HashSet<>();
         for (String name : names) {
             if (!asks(name, pkg, declared)) continue;
@@ -103,12 +110,65 @@ public final class HostPermissions {
                 device = declared.contains(FINE) ? "location-exact" : "location";
             if (!asked.add(device)) continue;
             try {
-                nDeviceRequest(device, pkg, label);
+                nDeviceRequest(device, pkg, label, refusedOnly);
             } catch (Throwable t) {
                 android.util.Log.w("acl", "permission dialog: " + t);  // stays denied
             }
         }
         return results(names, pkg);
+    }
+
+    /** PackageManager.shouldShowRequestPermissionRationale: refused once, and not for good. */
+    static boolean refusedOnce(String name, String pkg) {
+        String[] declared = HostBootstrap.AppPackageManager.requestedPermissions();
+        if (declared == null || !java.util.Arrays.asList(declared).contains(name)) return false;
+        String device = device(name);
+        try {
+            return device != null && pkg != null && nDeviceRefusedOnce(device, pkg);
+        } catch (Throwable t) {
+            return false;  // native not registered
+        }
+    }
+
+    /** Whether {@code intent} opens the settings page of the app {@code pkg}. */
+    static boolean isSettingsPage(android.content.Intent intent, String pkg) {
+        if (intent == null || pkg == null || intent.getComponent() != null
+                || !android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS.equals(
+                        intent.getAction())) return false;
+        android.net.Uri of = intent.getData();
+        return of != null && "package".equals(of.getScheme())
+                && pkg.equals(of.getSchemeSpecificPart());
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean sPageOpen =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * The app's settings page, where an app sends the user after a final no: here the questions
+     * the user has said no to, again, one after another. {@code done} runs after the last one,
+     * on their thread. False when the page is open.
+     */
+    static boolean openSettingsPage(android.content.Context app, String pkg, Runnable done) {
+        if (!sPageOpen.compareAndSet(false, true)) return false;
+        final String[] names = HostBootstrap.AppPackageManager.requestedPermissions();
+        Thread asking = new Thread("a4l-permission") {
+            @Override public void run() {
+                try {
+                    if (names != null) {
+                        HostBootstrap.settingsPageOpened();
+                        request(names, pkg, label(app, pkg),
+                                new java.util.HashSet<>(java.util.Arrays.asList(names)), true);
+                    }
+                } finally {
+                    sPageOpen.set(false);
+                    HostBootstrap.settingsPageClosed();
+                    done.run();
+                }
+            }
+        };
+        asking.setDaemon(true);
+        asking.start();
+        return true;
     }
 
     // Android gives these to an app made for a version before 6 when it is installed.

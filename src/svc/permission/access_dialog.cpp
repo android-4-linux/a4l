@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <utility>
 
@@ -329,7 +330,69 @@ bool store_answer(const std::string& device,
   return false;
 }
 
+namespace {
+constexpr const char* kRefused = "a4l-refused";  // the table
+constexpr const char* kStore =
+    "org.freedesktop.impl.portal.PermissionStore";  // bus name and interface
+
+std::unique_ptr<sdbus::IProxy> store_proxy(sdbus::IConnection& conn) {
+  return sdbus::createProxy(
+      conn, sdbus::ServiceName{kStore},
+      sdbus::ObjectPath{"/org/freedesktop/impl/portal/PermissionStore"});
+}
+// One entry for every accuracy of location, as in the store's own table.
+std::string refused_id(const std::string& device) {
+  return is_location(device) ? "location" : device;
+}
+}  // namespace
+
+bool refused_once(const std::string& device, const std::string& app) noexcept {
+  try {
+    auto conn = sdbus::createSessionBusConnection();
+    std::vector<std::string> entry;
+    store_proxy(*conn)
+        ->callMethod("GetPermission")
+        .onInterface(sdbus::InterfaceName{kStore})
+        .withTimeout(std::chrono::seconds(2))
+        .withArguments(std::string{kRefused}, refused_id(device), app)
+        .storeResultsTo(entry);
+    return !entry.empty();
+  } catch (...) {
+    return false;  // NotFound: nothing was ever refused
+  }
+}
+
+void set_refused_once(const std::string& device,
+                      const std::string& app,
+                      bool refused) noexcept {
+  try {
+    auto conn = sdbus::createSessionBusConnection();
+    auto store = store_proxy(*conn);
+    if (refused) {
+      store->callMethod("SetPermission")
+          .onInterface(sdbus::InterfaceName{kStore})
+          .withTimeout(std::chrono::seconds(2))
+          .withArguments(std::string{kRefused}, true, refused_id(device), app,
+                         std::vector<std::string>{"once"});
+    } else {
+      store->callMethod("DeletePermission")
+          .onInterface(sdbus::InterfaceName{kStore})
+          .withTimeout(std::chrono::seconds(2))
+          .withArguments(std::string{kRefused}, refused_id(device), app);
+    }
+  } catch (const sdbus::Error& e) {
+    log::w(kTag, "the first no about the {} was not {} ({})", device,
+           refused ? "stored" : "cleared", std::string{e.getName()});
+  } catch (...) {
+  }
+}
+
 #else
+
+bool refused_once(const std::string&, const std::string&) noexcept {
+  return false;
+}
+void set_refused_once(const std::string&, const std::string&, bool) noexcept {}
 
 Answer show_dialog(const std::string&,
                    const std::string&,
@@ -345,23 +408,35 @@ bool store_answer(const std::string&, const std::string&, bool) noexcept {
 bool ask(const Asker& asker,
          const std::string& device,
          const std::string& app,
-         const std::string& label) {
+         const std::string& label,
+         bool refused_only) {
   if (device.empty() || app.empty())
     return false;
   static std::mutex one;
   const std::lock_guard<std::mutex> lock(one);
   // Read again: an earlier question may have been the same one.
   const Access before = asker.query(device, app);
-  if (before != Access::kUnset && before != Access::kAsk)
+  const bool final_no = before == Access::kNo;
+  if (before != Access::kUnset && before != Access::kAsk &&
+      !(refused_only && final_no))
     return before == Access::kYes;
+  const bool once = before == Access::kUnset && asker.refused(device, app);
+  if (refused_only && !final_no && !once)
+    return false;
   const Answer answer = asker.dialog(device, app, label);
   if (answer == Answer::kNone)
     return false;
   const bool allow = answer == Answer::kGranted;
   log::i(kTag, "the user {} {} the {}", allow ? "allows" : "denies", app,
          device);
-  if (before == Access::kUnset)
+  if (before == Access::kAsk)
+    return allow;
+  if (allow || once)
     asker.store(device, app, allow);
+  else if (!final_no)
+    asker.set_refused(device, app, true);
+  if (once)
+    asker.set_refused(device, app, false);
   return allow;
 }
 

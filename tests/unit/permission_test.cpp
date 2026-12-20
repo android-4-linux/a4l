@@ -226,6 +226,7 @@ TEST_CASE("permission: the user is asked once", "[permission]") {
   Answer answer = Answer::kNone;
   int asked = 0;
   int stored = 0;
+  bool refused = false;
   const acl::permission::Asker asker{
       [&](const std::string&, const std::string&) { return has; },
       [&](const std::string&, const std::string&, const std::string&) {
@@ -236,22 +237,40 @@ TEST_CASE("permission: the user is asked once", "[permission]") {
         ++stored;
         has = allow ? Access::kYes : Access::kNo;
         return true;
-      }};
-  const auto ask = [&] {
-    return acl::permission::ask(asker, "microphone", "com.example", "Example");
+      },
+      [&](const std::string&, const std::string&) { return refused; },
+      [&](const std::string&, const std::string&, bool r) { refused = r; }};
+  const auto ask = [&](bool refused_only = false) {
+    return acl::permission::ask(asker, "microphone", "com.example", "Example",
+                                refused_only);
   };
 
   CHECK_FALSE(ask());  // closed without an answer: asked again next time
-  CHECK((asked == 1 && stored == 0));
+  CHECK((asked == 1 && stored == 0 && !refused));
+  CHECK_FALSE(ask(true));  // the settings page: nothing was refused
+  CHECK(asked == 1);
   answer = Answer::kDenied;
+  CHECK_FALSE(ask());  // the first no: asked once more
+  CHECK((asked == 2 && stored == 0 && refused));
+  answer = Answer::kNone;
+  CHECK_FALSE(ask());  // closed: not the second no
+  CHECK((asked == 3 && stored == 0 && refused));
+  answer = Answer::kDenied;
+  CHECK_FALSE(ask());  // the second: final
   CHECK_FALSE(ask());
-  CHECK_FALSE(ask());
-  CHECK((asked == 2 && stored == 1));
-  has = Access::kUnset;
+  CHECK((asked == 4 && stored == 1 && !refused && has == Access::kNo));
+  CHECK_FALSE(ask(true));  // asked on the settings page, and still no
+  CHECK((asked == 5 && stored == 1 && !refused && has == Access::kNo));
   answer = Answer::kGranted;
+  CHECK(ask(true));
   CHECK(ask());
-  CHECK(ask());
-  CHECK((asked == 3 && stored == 2));
+  CHECK((asked == 6 && stored == 2 && has == Access::kYes));
+  has = Access::kUnset;
+  refused = true;
+  CHECK(ask());  // a yes after the first no clears it
+  CHECK((asked == 7 && stored == 3 && !refused));
+  asked = 3;
+  stored = 2;
 
   has = Access::kAsk;  // each time, and the entry stays
   CHECK(ask());

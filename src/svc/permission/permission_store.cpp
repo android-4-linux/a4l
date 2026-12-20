@@ -221,6 +221,35 @@ DeviceAccess& process_access() {
   return access;
 }
 
+// refused_once's answers, for a second.
+class Refusals {
+ public:
+  bool get(const std::string& device, const std::string& app) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = DeviceAccess::Clock::now();
+    auto& e = kept_[{device, app}];
+    if (now >= e.until)
+      e = {refused_once(device, app), now + std::chrono::seconds(1)};
+    return e.refused;
+  }
+  void forget() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    kept_.clear();
+  }
+
+ private:
+  struct Entry {
+    bool refused = false;
+    DeviceAccess::Clock::time_point until{};
+  };
+  std::mutex mutex_;
+  std::map<std::pair<std::string, std::string>, Entry> kept_;
+};
+Refusals& refusals() {
+  static Refusals r;
+  return r;
+}
+
 }  // namespace
 
 bool device_allowed(const std::string& device, const std::string& app) {
@@ -229,14 +258,22 @@ bool device_allowed(const std::string& device, const std::string& app) {
 
 bool device_request(const std::string& device,
                     const std::string& app,
-                    const std::string& label) {
+                    const std::string& label,
+                    bool refused_only) {
   DeviceAccess& access = process_access();
   if (access.allowed(device, app))
     return true;
-  const bool allow =
-      ask({&query_store, &show_dialog, &store_answer}, device, app, label);
+  const bool allow = ask({&query_store, &show_dialog, &store_answer,
+                          &refused_once, &set_refused_once},
+                         device, app, label, refused_only);
   access.answered(device, app, allow);
+  refusals().forget();
   return access.allowed(device, app);
+}
+
+bool device_refused_once(const std::string& device, const std::string& app) {
+  return !device.empty() && !app.empty() &&
+         !process_access().allowed(device, app) && refusals().get(device, app);
 }
 
 }  // namespace acl::permission
