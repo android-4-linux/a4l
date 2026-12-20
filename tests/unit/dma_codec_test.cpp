@@ -19,6 +19,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -50,6 +51,7 @@ struct World {
   bool short_rows = false;              // claim more rows than the buffer has
   std::string refuse_once;              // a unit one decoder cannot take
   bool newest_only = false;             // keep one finished frame, the last
+  std::string swallow_once;             // a unit that makes no frame
 };
 
 // One access unit in, one frame out, from a pool of kPool buffers. A unit is
@@ -98,6 +100,10 @@ class FakeDecoder final : public v4l2wc::IDmaDecoder {
     if (free_.empty())
       return v4l2wc::SubmitResult::kTryAgain;
     w_->units.emplace_back(data, data + size);
+    if (!w_->swallow_once.empty() && w_->swallow_once == w_->units.back()) {
+      w_->swallow_once.clear();
+      return v4l2wc::SubmitResult::kOk;
+    }
     if (w_->newest_only && !ready_.empty()) {
       free_.push_back(ready_.front().first);
       ready_.clear();
@@ -192,8 +198,52 @@ TEST_CASE("DmaCodec: frames come out in order with their timestamps",
   CHECK(pts == 200);
   CHECK(codec->receive_frame(&f, &pts, nullptr) == 0);
 
+  CHECK_FALSE(codec->ended());  // more may be sent
   CHECK(codec->send_packet(nullptr, 0, 0, nullptr) == 0);
   CHECK(w.drains == 1);
+  CHECK(codec->ended());
+}
+
+TEST_CASE("DmaCodec: the end comes after the last frame", "[media][dma]") {
+  World w;
+  auto codec = make(&w);
+  REQUIRE(send(*codec, "a", 100) == 0);
+  REQUIRE(send(*codec, "b", 200) == 0);
+  REQUIRE(codec->send_packet(nullptr, 0, 0, nullptr) == 0);
+  CHECK_FALSE(codec->ended());
+  gfx::DmabufFrame f;
+  REQUIRE(codec->receive_frame(&f, nullptr, nullptr) == 1);
+  CHECK_FALSE(codec->ended());
+  REQUIRE(codec->receive_frame(&f, nullptr, nullptr) == 1);
+  CHECK(codec->ended());
+  // A seek back: the stream goes on.
+  f = {};
+  codec->flush();
+  CHECK_FALSE(codec->ended());
+  REQUIRE(send(*codec, "c", 300) == 0);
+  CHECK_FALSE(codec->ended());
+}
+
+TEST_CASE("DmaCodec: a unit that makes no frame does not hold up the end",
+          "[media][dma]") {
+  World w;
+  w.swallow_once = "b";
+  auto codec = make(&w);
+  REQUIRE(send(*codec, "a", 100) == 0);
+  REQUIRE(send(*codec, "b", 200) == 0);
+  REQUIRE(codec->send_packet(nullptr, 0, 0, nullptr) == 0);
+  gfx::DmabufFrame f;
+  int frames = 0;
+  while (codec->receive_frame(&f, nullptr, nullptr) == 1)
+    ++frames;
+  REQUIRE(frames == 1);
+  CHECK_FALSE(codec->ended());
+  bool ended = false;
+  for (int i = 0; i < 40 && !ended; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ended = codec->ended();
+  }
+  CHECK(ended);
 }
 
 TEST_CASE("DmaCodec: no frame of an engine that keeps one is lost",

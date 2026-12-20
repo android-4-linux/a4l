@@ -206,11 +206,17 @@ struct CodecCtx {
     bool eos = false;  // then the end of the stream
   };
   std::deque<Waiting> waiting;
+  // The decoder was sent the end of the stream. After its last frame the
+  // client gets an empty output buffer with BUFFER_FLAG_END_OF_STREAM: a
+  // player ends, or starts a looping video over, when it sees that. Under dmu.
+  bool eos_due = false;
+  std::int64_t eos_pts = 0;
 
   struct OutSlot {
     ::AHardwareBuffer* ahb =
         nullptr;  // an imported decoded frame, awaiting releaseOutputBuffer
     bool used = false;
+    bool eos = false;  // no frame: the buffer that says the stream has ended
     std::int64_t pts = 0;
     // A frame for the video plane (a SurfaceView's video) or a
     // SurfaceTexture: kept as it came from the decoder, with its hold on the
@@ -772,6 +778,7 @@ void async_driver(CodecCtx* ctx) {
   }
   std::string err;
   bool paced_pending = false;  // a packet the decoder had no room for
+  bool send_failed = false;    // said once for each run of failures
   while (!ctx->stop.load(std::memory_order_acquire)) {
     if (ctx->await_start.load(std::memory_order_acquire)) {
       // Flushed: nothing is offered or delivered until start().
@@ -846,8 +853,27 @@ void async_driver(CodecCtx* ctx) {
           log::i(kTag, "async receive_frame={} pts={} {}", rr, pts, err);
           ctx->dbg_recv++;
         }
-        if (rr <= 0)
+        if (rr <= 0) {
+          if (ctx->eos_due && (rr < 0 || ctx->dec->ended())) {
+            ctx->eos_due = false;
+            {
+              std::lock_guard<std::mutex> lk(ctx->amu);
+              CodecCtx::OutSlot& s = ctx->outslots[slot];
+              s.used = true;
+              s.eos = true;
+              s.pts = ctx->eos_pts;
+            }
+            jobject info = env->NewObject(g_bufinfo_cls, g_bufinfo_ctor);
+            if (info != nullptr) {
+              env->CallVoidMethod(info, g_bufinfo_set, 0, 0,
+                                  static_cast<jlong>(ctx->eos_pts),
+                                  BUFFER_FLAG_END_OF_STREAM);
+              post(CB_OUTPUT_AVAILABLE, slot, info);
+              env->DeleteLocalRef(info);
+            }
+          }
           break;
+        }
         if (note_geometry(ctx, f)) {
           jobject fmt = build_format_map(env, ctx);
           post(CB_OUTPUT_FORMAT_CHANGE, 0, fmt);
@@ -957,6 +983,13 @@ void async_driver(CodecCtx* ctx) {
         paced_pending =
             true;  // re-check promptly (input isn't truly exhausted)
         break;
+      }
+      if (sr < 0 && !send_failed)
+        log::w(kTag, "the decoder refused a packet: {}", err);
+      send_failed = sr < 0;
+      if (p.eos) {
+        ctx->eos_due = true;
+        ctx->eos_pts = p.pts;
       }
       if (diag && !p.eos) {
         if (++ctx->tot_sent % 30 == 1) {
@@ -1261,8 +1294,12 @@ void feed(CodecCtx* ctx) {
         log::w(kTag, "queueInputBuffer: send_packet failed: {}", err);
       w.size = 0;
     }
-    if (w.eos && ctx->dec->send_packet(nullptr, 0, w.pts, &err) == 1)
-      return;
+    if (w.eos) {
+      if (ctx->dec->send_packet(nullptr, 0, w.pts, &err) == 1)
+        return;
+      ctx->eos_due = true;
+      ctx->eos_pts = w.pts;
+    }
     if (w.index >= 0)
       ctx->inbufs[w.index].free = true;
     ctx->waiting.pop_front();
@@ -1376,14 +1413,10 @@ void JNICALL MC_native_queueInputBuffer(JNIEnv* env,
     std::lock_guard<std::mutex> lk(ctx->amu);
     CodecCtx::Packet p;
     p.pts = pts;
-    if ((flags & BUFFER_FLAG_END_OF_STREAM) != 0) {
-      p.eos = true;
-    } else if (index >= 0 &&
-               static_cast<std::size_t>(index) < ctx->inbufs.size() &&
-               offset >= 0 && size > 0 &&
-               static_cast<std::size_t>(offset) +
-                       static_cast<std::size_t>(size) <=
-                   ctx->inbufs[index].mem.size()) {
+    if (index >= 0 && static_cast<std::size_t>(index) < ctx->inbufs.size() &&
+        offset >= 0 && size > 0 &&
+        static_cast<std::size_t>(offset) + static_cast<std::size_t>(size) <=
+            ctx->inbufs[index].mem.size()) {
       const auto& mem = ctx->inbufs[index].mem;
       // ExoPlayer's samples carry NO in-band SPS/PPS (they're in the
       // csd/extradata); prepend csd to the first access unit so avcodec has PPS
@@ -1395,7 +1428,16 @@ void JNICALL MC_native_queueInputBuffer(JNIEnv* env,
       p.data.insert(p.data.end(), mem.begin() + offset,
                     mem.begin() + offset + size);
     }
-    ctx->pending.push_back(std::move(p));
+    // The buffer that ends the stream may carry its last picture.
+    const bool eos = (flags & BUFFER_FLAG_END_OF_STREAM) != 0;
+    if (!p.data.empty())  // one with no bytes would read as the end
+      ctx->pending.push_back(std::move(p));
+    if (eos) {
+      CodecCtx::Packet end;
+      end.pts = pts;
+      end.eos = true;
+      ctx->pending.push_back(std::move(end));
+    }
     if (index >= 0 && static_cast<std::size_t>(index) < ctx->inbufs.size())
       ctx->inbufs[index].free = true;
     ctx->acv.notify_one();
@@ -1418,6 +1460,15 @@ void JNICALL MC_native_queueInputBuffer(JNIEnv* env,
   std::lock_guard<std::mutex> lk(ctx->dmu);
   ctx->waiting.push_back(w);
   feed(ctx);
+}
+
+// Synchronous mode: an output slot not in use, a new one when all are.
+std::size_t free_slot(CodecCtx* ctx) {
+  for (std::size_t i = 0; i < ctx->outslots.size(); ++i)
+    if (!ctx->outslots[i].used)
+      return i;
+  ctx->outslots.push_back({});
+  return ctx->outslots.size() - 1;
 }
 
 jint JNICALL MC_native_dequeueOutputBuffer(JNIEnv* env,
@@ -1471,6 +1522,8 @@ jint JNICALL MC_native_dequeueOutputBuffer(JNIEnv* env,
     std::string err;
     const auto until = std::chrono::steady_clock::now() +
                        std::chrono::milliseconds(dequeue_wait_ms(timeoutUs));
+    bool ended = false;
+    std::int64_t eos_pts = 0;
     const auto receive = [&] {
       std::lock_guard<std::mutex> lk(ctx->dmu);
       int r = ctx->dec->receive_frame(&f, &pts, &err);
@@ -1478,15 +1531,32 @@ jint JNICALL MC_native_dequeueOutputBuffer(JNIEnv* env,
         feed(ctx);  // there is room now for what was not taken
         r = ctx->dec->receive_frame(&f, &pts, &err);
       }
+      if (r <= 0 && ctx->eos_due && (r < 0 || ctx->dec->ended())) {
+        ctx->eos_due = false;
+        ended = true;
+        eos_pts = ctx->eos_pts;
+      }
       return r;
     };
     int r = receive();
-    while (r == 0 && std::chrono::steady_clock::now() < until) {
+    while (r == 0 && !ended && std::chrono::steady_clock::now() < until) {
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
       r = receive();
     }
     if (r < 0)
       log::w(kTag, "dequeueOutputBuffer: receive_frame failed: {}", err);
+    if (ended) {
+      const std::size_t slot = free_slot(ctx);
+      CodecCtx::OutSlot& s = ctx->outslots[slot];
+      s.used = true;
+      s.eos = true;
+      s.pts = eos_pts;
+      if (g_bufinfo_set != nullptr && info != nullptr)
+        env->CallVoidMethod(info, g_bufinfo_set, 0, 0,
+                            static_cast<jlong>(eos_pts),
+                            BUFFER_FLAG_END_OF_STREAM);
+      return static_cast<jint>(slot);
+    }
     if (r <= 0)
       return INFO_TRY_AGAIN_LATER;  // 0: no frame until there is more input
     if (note_geometry(ctx, f)) {
@@ -1506,14 +1576,7 @@ jint JNICALL MC_native_dequeueOutputBuffer(JNIEnv* env,
     log::w(kTag, "dequeueOutputBuffer: ahb_import failed");
     return INFO_TRY_AGAIN_LATER;
   }
-  std::size_t slot = ctx->outslots.size();
-  for (std::size_t i = 0; i < ctx->outslots.size(); ++i)
-    if (!ctx->outslots[i].used) {
-      slot = i;
-      break;
-    }
-  if (slot == ctx->outslots.size())
-    ctx->outslots.push_back({});
+  const std::size_t slot = free_slot(ctx);
   {
     CodecCtx::OutSlot& s = ctx->outslots[slot];
     s.ahb = ahb;
@@ -1545,6 +1608,7 @@ void JNICALL MC_releaseOutputBuffer(JNIEnv* env,
   ::AHardwareBuffer* ahb = nullptr;
   std::int64_t rel_pts = 0;
   bool plane = false;
+  bool eos = false;
   gfx::DmabufFrame plane_frame{};
   {
     std::lock_guard<std::mutex> lk(
@@ -1557,11 +1621,14 @@ void JNICALL MC_releaseOutputBuffer(JNIEnv* env,
     ahb = s.ahb;
     rel_pts = s.pts;
     plane = s.plane;
+    eos = s.eos;
     if (plane)
       plane_frame = s.frame;
     s = {};
   }
   ctx->acv.notify_one();  // a pool slot freed — resume the backpressured driver
+  if (eos)
+    return;  // there is no frame in it to show
   static const bool diag = std::getenv("ACL_MC_DIAG") != nullptr;
   if (render == JNI_TRUE)
     ctx->tot_rel_render++;
@@ -1655,6 +1722,8 @@ void teardown(CodecCtx* ctx) {
   ctx->held = false;
   ctx->held_frame = {};
   ctx->waiting.clear();
+  ctx->pending.clear();
+  ctx->eos_due = false;
   ctx->dec.reset();
   ctx->started = false;
 }
@@ -1691,6 +1760,7 @@ void JNICALL MC_native_flush(JNIEnv* env, jobject thiz) {
       ctx->await_start = true;
     ctx->pending.clear();
     ctx->waiting.clear();
+    ctx->eos_due = false;
     for (auto& b : ctx->inbufs)
       b.free = true;
     for (auto& s : ctx->outslots)

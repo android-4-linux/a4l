@@ -230,6 +230,10 @@ public class Main extends Activity {
             public void onOutputBufferAvailable(final MediaCodec mc, final int idx,
                     MediaCodec.BufferInfo info) {
                 if (flushing[0]) return;  // decoded before the flush; void
+                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    mc.releaseOutputBuffer(idx, false);  // the end, with no frame in it
+                    return;
+                }
                 // Hold the buffer until its frame is due, then release it for that time.
                 if (base[0] == 0) base[0] = System.nanoTime() + 50000000L - info.presentationTimeUs * 1000L;
                 final long due = base[0] + info.presentationTimeUs * 1000L;

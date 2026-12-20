@@ -165,6 +165,10 @@ class CodecDecoder {
                     std::int64_t* pts_us,
                     std::string* error);
 
+  // After an end of stream was sent and receive_frame() had none: true when no
+  // more will come, false while the decoder may still have some.
+  bool ended() const;
+
   // Discard what the decoder holds, as MediaCodec.flush() does for a seek:
   // packets sent and not yet decoded, and frames decoded and not yet
   // received. The configuration stays. The next packet must be a key frame.

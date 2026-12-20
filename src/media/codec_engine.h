@@ -30,6 +30,12 @@ class CodecEngine {
   virtual int receive_frame(gfx::DmabufFrame* out,
                             std::int64_t* pts_us,
                             std::string* error) = 0;
+  // After an end of stream was sent and receive_frame() had none: true when no
+  // more will come, false while the engine may still have some.
+  virtual bool ended() = 0;
+  // False: after an end of stream the engine takes nothing more, not even
+  // when flushed, and a new one has to take its place.
+  virtual bool resumes_after_end() const { return true; }
   // Drop what was sent and not yet received. The next packet is a key frame.
   virtual void flush() = 0;
 };

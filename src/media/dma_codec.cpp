@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -47,6 +48,10 @@ constexpr std::size_t kMaxInFlightBytes = std::size_t{16} << 20;
 // a decoder is going to settle on.
 constexpr int kMaxRebuildsWithoutFrame = 3;
 constexpr std::size_t kMaxSpare = 8;
+// After the end of the stream: how long without a frame until those still owed
+// are given up on, and how many frames may be in use then (ended()).
+constexpr std::chrono::milliseconds kGiveUpOnOwed{500};
+constexpr std::uint32_t kFewFramesOut = 4;
 
 std::uint32_t fourcc_for_mime(const std::string& mime) {
   if (mime == "video/avc")
@@ -172,6 +177,11 @@ struct DmaCodec::Impl {
   bool change_pending = false;  // the stream outgrew the decoder
   int rebuilds_without_frame = 0;
   bool announced = false;
+  // The end of the stream. The engines do not say when the last frame is out,
+  // so the frames still owed are counted; ended() has the rest.
+  bool drained = false;
+  std::uint64_t owed = 0;
+  std::chrono::steady_clock::time_point last_progress{};
   // Frames taken from the decoder ahead of receive_frame(), which hands them
   // out first. Released or forgotten before their decoder is flushed or
   // replaced.
@@ -456,6 +466,8 @@ int DmaCodec::send_packet(const std::uint8_t* data,
     return 1;
   if (data == nullptr || size == 0) {
     dec->Drain();
+    d->drained = true;
+    d->last_progress = std::chrono::steady_clock::now();
     return 0;
   }
   d->take_finished();
@@ -471,6 +483,8 @@ int DmaCodec::send_packet(const std::uint8_t* data,
                                static_cast<std::uint64_t>(pts_us))) {
     case v4l2wc::SubmitResult::kOk:
       d->csd_due = false;
+      d->drained = false;
+      ++d->owed;
       d->remember(data, size, pts_us);
       return 0;
     case v4l2wc::SubmitResult::kTryAgain:
@@ -527,6 +541,9 @@ int DmaCodec::receive_frame(gfx::DmabufFrame* out,
       return 0;
     d->forget(static_cast<std::int64_t>(f.timestamp));
     d->rebuilds_without_frame = 0;
+    if (d->owed > 0)
+      --d->owed;
+    d->last_progress = std::chrono::steady_clock::now();
 
     // The planes are in one dma-buf or in one each; either way every plane
     // names a buffer, and has to fit the one it names. The buffer reaches the
@@ -619,6 +636,21 @@ int DmaCodec::receive_frame(gfx::DmabufFrame* out,
   return 1;
 }
 
+bool DmaCodec::ended() {
+  Impl* d = d_.get();
+  std::lock_guard<std::mutex> lock(d->shared->mu);
+  if (!d->drained || d->change_pending || !d->replay.empty())
+    return false;
+  if (d->owed == 0)
+    return true;
+  // Some units make no frame: parameter sets alone, the second field of a
+  // picture, a picture that refers to one before the first. Their frames are
+  // given up on after a while, unless the frames in use are many enough to be
+  // what the decoder waits for.
+  return d->shared->frames_out <= kFewFramesOut &&
+         std::chrono::steady_clock::now() - d->last_progress >= kGiveUpOnOwed;
+}
+
 void DmaCodec::flush() {
   Impl* d = d_.get();
   std::lock_guard<std::mutex> lock(d->shared->mu);
@@ -627,6 +659,8 @@ void DmaCodec::flush() {
   d->replay.clear();
   d->change_pending = false;
   d->rebuilds_without_frame = 0;
+  d->drained = false;
+  d->owed = 0;
   d->csd_due = true;
   if (d->shared->dec == nullptr)
     return;

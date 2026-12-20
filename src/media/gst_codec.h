@@ -56,6 +56,10 @@ class GstCodec final : public CodecEngine {
   int receive_frame(gfx::DmabufFrame* out,
                     std::int64_t* pts_us,
                     std::string* error) override;
+  bool ended() override;
+  // GStreamer 1.22's appsrc refuses every buffer after an end of stream,
+  // flushed or not. Later ones take them.
+  bool resumes_after_end() const override { return false; }
   void flush() override;
 
  private:

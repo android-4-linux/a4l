@@ -85,7 +85,7 @@ public class Main extends Activity {
     // Where each picture of an Annex-B H.264 stream starts, the parameter sets before it
     // included: at the first start code after the slice that ends the one before. A slice whose
     // first_mb_in_slice is 0 (its header's first bit is set) begins a picture.
-    private static java.util.List<Integer> pictures(byte[] d) {
+    static java.util.List<Integer> pictures(byte[] d) {
         final java.util.List<Integer> starts = new java.util.ArrayList<Integer>();
         boolean sliced = true;
         for (int i = 0; i + 4 < d.length; i++) {
@@ -117,7 +117,8 @@ public class Main extends Activity {
         final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         final java.util.Set<Long> times = new java.util.TreeSet<Long>();
         int sent = 0, frames = 0;
-        for (int idle = 0; idle < 100 && frames < at.size();) {
+        boolean ended = false;
+        for (int idle = 0; idle < 100 && !ended;) {
             int in;
             while (sent < at.size() && (in = c.dequeueInputBuffer(0)) >= 0) {
                 final int from = at.get(sent);
@@ -130,8 +131,11 @@ public class Main extends Activity {
             }
             final int out = c.dequeueOutputBuffer(info, 20000);
             if (out >= 0) {
-                frames++;
-                times.add(info.presentationTimeUs);
+                ended = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                if (!ended) {  // a4l says it with an empty buffer of its own
+                    frames++;
+                    times.add(info.presentationTimeUs);
+                }
                 c.releaseOutputBuffer(out, false);
                 idle = 0;
             } else {
@@ -142,7 +146,7 @@ public class Main extends Activity {
         c.release();
         r.close();
         Log.i("acl", "MC decode: fed ahead, pictures=" + at.size() + " frames=" + frames
-                + " times=" + times.size());
+                + " times=" + times.size() + " ended=" + ended);
     }
 
     @Override

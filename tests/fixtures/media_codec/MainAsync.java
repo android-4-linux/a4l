@@ -40,6 +40,62 @@ public class MainAsync extends Activity {
         return null;
     }
 
+    // A video that loops, as a player does it: every picture in a buffer of its own, the last
+    // one's with the end of the stream; when the output says the end, flush(), start() and once
+    // more from the top. Each time every picture has to come out before the end does.
+    private static void playTwice(byte[] data, String name) throws Exception {
+        final java.util.List<Integer> at = Main.pictures(data);
+        final MediaCodec c = MediaCodec.createByCodecName(name);
+        final ImageReader r = ImageReader.newInstance(320, 240, ImageFormat.PRIVATE, 3,
+                HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE);
+        final CountDownLatch done = new CountDownLatch(1);
+        final int[] n = {0, 0, 0};  // sent, received, ends
+        final StringBuilder said = new StringBuilder();
+        final HandlerThread ht = new HandlerThread("acl-loop");
+        ht.start();
+        c.setCallback(new MediaCodec.Callback() {
+            public void onInputBufferAvailable(MediaCodec mc, int idx) {
+                if (n[0] >= at.size()) return;
+                final int from = at.get(n[0]);
+                final int to = n[0] + 1 < at.size() ? at.get(n[0] + 1) : data.length;
+                final ByteBuffer ib = mc.getInputBuffer(idx);
+                ib.clear();
+                ib.put(data, from, to - from);
+                final long pts = 100000L * n[0];
+                mc.queueInputBuffer(idx, 0, to - from, pts,
+                        ++n[0] == at.size() ? MediaCodec.BUFFER_FLAG_END_OF_STREAM : 0);
+            }
+            public void onOutputBufferAvailable(MediaCodec mc, int idx, MediaCodec.BufferInfo info) {
+                final boolean end = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                mc.releaseOutputBuffer(idx, end);  // rendering the empty one shows nothing
+                if (!end) {
+                    n[1]++;
+                    return;
+                }
+                said.append(" ").append(n[1]).append("/").append(at.size());
+                if (++n[2] == 2) {
+                    done.countDown();
+                    return;
+                }
+                n[0] = n[1] = 0;
+                mc.flush();
+                mc.start();
+            }
+            public void onOutputFormatChanged(MediaCodec mc, MediaFormat fmt) { }
+            public void onError(MediaCodec mc, MediaCodec.CodecException e) {
+                Log.e("acl", "ASYNC loop onError", e);
+            }
+        }, new Handler(ht.getLooper()));
+        c.configure(MediaFormat.createVideoFormat("video/avc", 320, 240), r.getSurface(), null, 0);
+        c.start();
+        final boolean ended = done.await(10, TimeUnit.SECONDS);
+        c.stop();
+        c.release();
+        ht.quitSafely();
+        r.close();
+        Log.i("acl", "ASYNC: played twice, frames" + said + (ended ? "" : " and no end"));
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -78,6 +134,10 @@ public class MainAsync extends Activity {
                 }
                 public void onOutputBufferAvailable(MediaCodec mc, int idx, MediaCodec.BufferInfo info) {
                     try {
+                        if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            mc.releaseOutputBuffer(idx, false);
+                            return;
+                        }
                         mc.releaseOutputBuffer(idx, true);   // render -> queue_imported into the ImageReader
                         Image img = waitForImage(r);
                         if (img != null) {
@@ -104,6 +164,7 @@ public class MainAsync extends Activity {
             c.stop();
             c.release();
             ht.quitSafely();
+            playTwice(data, name);
             Log.i("acl", got[0] ? "ASYNC test: PASS" : "ASYNC test: FAIL");
             finish();
         } catch (Throwable e) {
