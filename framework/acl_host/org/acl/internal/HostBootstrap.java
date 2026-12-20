@@ -1603,31 +1603,38 @@ public final class HostBootstrap {
         @Override public android.os.UserHandle getUser() { return android.os.Process.myUserHandle(); }
         // A single-app host with no permission enforcement (ADR-3): everything is granted, except
         // a device the desktop keeps a decision for (HostPermissions).
+        // The app the uid is: Play services asks so about the app it answers, and an app the
+        // user has denied the position would have had it from there.
         @Override public int checkPermission(String perm, int pid, int uid) {
-            return HostPermissions.check(perm, pkg);
+            if (uid == android.os.Process.myUid() || !android.os.Process.isApplicationUid(uid)
+                    || HostPermissions.device(perm) == null)
+                return HostPermissions.check(perm, pkg);
+            // Null for an app that is gone: check() denies that.
+            return HostPermissions.check(perm, BinderLink.packageForUid(uid));
         }
         @Override public int checkSelfPermission(String perm) { return HostPermissions.check(perm, pkg); }
-        @Override public int checkCallingPermission(String perm) { return HostPermissions.check(perm, pkg); }
+        @Override public int checkCallingPermission(String perm) {
+            return checkPermission(perm, android.os.Binder.getCallingPid(),
+                    android.os.Binder.getCallingUid());
+        }
         @Override public int checkCallingOrSelfPermission(String perm) {
-            return HostPermissions.check(perm, pkg);
+            return checkCallingPermission(perm);
         }
         // The enforce forms of the same checks. ContextWrapper's forward to a base this context
         // does not have (a NullPointerException); LocationManager.getProvider() calls one.
-        private void enforce(String perm, String message) {
-            if (HostPermissions.check(perm, pkg)
+        @Override public void enforcePermission(String perm, int pid, int uid, String message) {
+            if (checkPermission(perm, pid, uid)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                throw new SecurityException(
-                        (message != null ? message + ": " : "") + pkg + " does not have " + perm);
+                throw new SecurityException((message != null ? message + ": " : "")
+                        + "uid " + uid + " does not have " + perm);
             }
         }
-        @Override public void enforcePermission(String perm, int pid, int uid, String message) {
-            enforce(perm, message);
-        }
         @Override public void enforceCallingPermission(String perm, String message) {
-            enforce(perm, message);
+            enforcePermission(perm, android.os.Binder.getCallingPid(),
+                    android.os.Binder.getCallingUid(), message);
         }
         @Override public void enforceCallingOrSelfPermission(String perm, String message) {
-            enforce(perm, message);
+            enforceCallingPermission(perm, message);
         }
         private android.content.ContentResolver resolver;  // one per context (PhoneWindow, apps)
         @Override public android.content.ContentResolver getContentResolver() {
