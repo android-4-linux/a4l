@@ -2303,11 +2303,10 @@ public final class HostBootstrap {
                 // (Telegram's onStart -> GroupCallPip.updateVisibility -> canDrawOverlays). Back it
                 // with a proxy: checkOperation etc. return MODE_ALLOWED, which is 0 == the default int,
                 // so defaultValue answers every op-mode query as allowed (a desktop app may draw
-                // overlays / note ops freely). noteOp/startOp likewise default; no per-op policy here.
+                // overlays / note ops freely). No per-op policy here.
                 try {
                     Class<?> iao = Class.forName("com.android.internal.app.IAppOpsService");
-                    Object svc = java.lang.reflect.Proxy.newProxyInstance(iao.getClassLoader(),
-                            new Class<?>[]{iao}, (p, m, a) -> defaultValue(m.getReturnType()));
+                    Object svc = makeAppOpsHandler(iao);
                     java.lang.reflect.Constructor<?> c = android.app.AppOpsManager.class
                             .getDeclaredConstructor(android.content.Context.class, iao);
                     c.setAccessible(true);
@@ -3065,6 +3064,9 @@ public final class HostBootstrap {
             return ensurePrivate(new java.io.File(xdgHome("XDG_CACHE_HOME", ".cache"), "a4l/" + pkg));
         }
         private static final String DEVICE_DIR = "user_de";
+        // There once the user was asked about what apps had before a4l asked, and in the data
+        // directory of every app that is newer than that (HostPermissions.askAtStart).
+        static final String ASKED = ".a4l-permissions";
         private java.io.File deviceDir;
         private boolean deviceDecided;
         // The device-protected storage: a directory in the data directory, so that one directory
@@ -3084,7 +3086,10 @@ public final class HostBootstrap {
             if (deviceDecided) return;
             final java.io.File d = new java.io.File(ensurePrivate(data), DEVICE_DIR);
             final String[] there = data.list((in, name) -> !"external".equals(name));
-            if (there != null && there.length == 0) mkdirPrivate(d);
+            if (there != null && there.length == 0) {
+                mkdirPrivate(d);
+                HostPermissions.markAsked(new java.io.File(data, ASKED));  // it asks itself
+            }
             deviceDir = d.isDirectory() ? d : null;
             deviceDecided = true;
         }
@@ -3970,9 +3975,12 @@ public final class HostBootstrap {
         }
         private final String pkg;
         AppPackageManager(String pkg) { this.pkg = pkg; }
-        // The one package is this app; the store is not asked about a name the app made up.
+        // The store is not asked about a name the app made up. About another app that is
+        // installed it is: Play services looks at the permission of the app it answers.
         @Override public int checkPermission(String permName, String packageName) {
-            if (pkg.equals(packageName)) return HostPermissions.check(permName, pkg);
+            if (pkg.equals(packageName) || HostPermissions.device(permName) != null
+                    && otherPackage(packageName) != null)
+                return HostPermissions.check(permName, packageName);
             return HostPermissions.device(permName) == null
                     ? android.content.pm.PackageManager.PERMISSION_GRANTED
                     : android.content.pm.PackageManager.PERMISSION_DENIED;
@@ -5271,6 +5279,9 @@ public final class HostBootstrap {
         installContentProviders(base, pkg);
         // The files the user chose in an earlier run open again (HostFiles).
         HostFiles.installAtStart(base);
+        if (pkg != null && base instanceof AppContext)
+            HostPermissions.askAtStart(base, pkg,
+                    new java.io.File(base.getDataDir(), AppContext.ASKED));
         // Run the app's own init (sets its singleton). A failure here (unsupported API, missing
         // native lib — e.g. React Native's SoLoader) must NOT discard the Application: the
         // Activity still needs a non-null getApplication(). Log and continue with the object.
@@ -6095,6 +6106,30 @@ public final class HostBootstrap {
         if (!r.resumed) return;
         safeLifecycle(r.activity, "onPause");
         r.resumed = false;  // even where onPause threw
+    }
+    // Android's permission dialog is an Activity of its own: the one under it is paused, and
+    // resumed after the answer, and an app may look at its permissions again in onResume. One
+    // that did not ask itself (HostPermissions.askAtStart) has no other way to hear of the
+    // answer. a4l's dialog is the desktop's, so the two calls are made when the user has
+    // allowed something. Not for a no: an app that asks in each onResume would ask without
+    // end where there is no dialog to show.
+    // The Activity on top, if it is {@code a} or that is null, paused; null if there is none.
+    private static ActivityRecord pauseTop(android.app.Activity a) {
+        final ActivityRecord top = sTask.peek();
+        if (top == null || !top.resumed || (a != null && top.activity != a)) return null;
+        pause(top);
+        return top;
+    }
+    // Unless the answer had the app finish it or start another one over it.
+    private static void resumeTop(ActivityRecord r) {
+        if (r == null || r.resumed || sTask.peek() != r || r.activity.isFinishing()) return;
+        safeLifecycle(r.activity, "onResume");
+        ensureResumed(r.activity);
+    }
+    /** The app's permissions have changed, and not by its own request. Any thread. */
+    static void permissionsChanged() {
+        new android.os.Handler(android.os.Looper.getMainLooper())
+                .post(() -> resumeTop(pauseTop(null)));
     }
     private static void stop(ActivityRecord r) {
         if (!r.started) return;
@@ -7654,20 +7689,16 @@ public final class HostBootstrap {
                     : new java.util.HashSet<>(java.util.Arrays.asList(inManifest));
             if (!HostPermissions.mustAsk(names, pkg, declared)) {
                 answerPermissionRequest(a, target, requestCode, names,
-                        HostPermissions.results(names, pkg));
+                        HostPermissions.results(names, pkg), false);
                 return true;
             }
-            CharSequence title = null;
-            try {
-                title = a.getApplicationInfo().loadLabel(a.getPackageManager());
-            } catch (Throwable t) {
-                // the package name stands in
-            }
-            final String label = title != null ? title.toString() : pkg;
+            final String label = HostPermissions.label(a, pkg);
             Thread asking = new Thread("a4l-permission") {
                 @Override public void run() {
-                    answerPermissionRequest(a, target, requestCode, names,
-                            HostPermissions.request(names, pkg, label, declared));
+                    final int[] before = HostPermissions.results(names, pkg);
+                    final int[] grants = HostPermissions.request(names, pkg, label, declared);
+                    answerPermissionRequest(a, target, requestCode, names, grants,
+                            HostPermissions.newlyGranted(before, grants));
                 }
             };
             asking.setDaemon(true);
@@ -7677,7 +7708,7 @@ public final class HostBootstrap {
 
         private static void answerPermissionRequest(final android.app.Activity a,
                 final String target, final int requestCode, final String[] names,
-                final int[] grants) {
+                final int[] grants, final boolean changed) {
             int granted = 0;
             for (int grant : grants) {
                 if (grant == android.content.pm.PackageManager.PERMISSION_GRANTED) granted++;
@@ -7689,6 +7720,7 @@ public final class HostBootstrap {
             new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
                 @Override public void run() {
                     if (a.isDestroyed()) return;  // gone while the user was asked
+                    final ActivityRecord paused = changed ? pauseTop(a) : null;
                     java.lang.reflect.Method dispatch = null;
                     try {
                         dispatch = android.app.Activity.class.getDeclaredMethod(
@@ -7710,6 +7742,7 @@ public final class HostBootstrap {
                                 + (t instanceof java.lang.reflect.InvocationTargetException
                                         ? t.getCause() : t));
                     }
+                    resumeTop(paused);
                 }
             });
             android.util.Log.i("acl", "requestPermissions: granted " + granted + " of "
@@ -9954,6 +9987,24 @@ public final class HostBootstrap {
     private static final java.util.Map<android.os.IBinder, Long> sWakeLocks =
             java.util.Collections.synchronizedMap(new java.util.HashMap<>());
 
+    // IAppOpsService: every op is allowed, which is 0, the default. noteOp and startOp have an
+    // object for the answer, and AppOpsManager reads its mode: with null in its place the app got
+    // a NullPointerException (Play services' location service ended with one).
+    private static Object makeAppOpsHandler(Class<?> iface) {
+        return java.lang.reflect.Proxy.newProxyInstance(iface.getClassLoader(),
+                new Class<?>[]{iface}, (p, m, a) -> {
+                    if (m.getReturnType() != android.app.SyncNotedAppOp.class)
+                        return defaultValue(m.getReturnType());
+                    int op = 0;  // the first number: a client's IBinder may come before it
+                    for (Object arg : a) {
+                        if (arg instanceof Integer) { op = (Integer) arg; break; }
+                    }
+                    return new android.app.SyncNotedAppOp(
+                            android.app.AppOpsManager.MODE_ALLOWED, op, null,
+                            sAppContext == null ? "" : sAppContext.getPackageName());
+                });
+    }
+
     private static Object makePowerHandler(Class<?> iface) {
         return java.lang.reflect.Proxy.newProxyInstance(
                 iface.getClassLoader(), new Class<?>[]{iface},
@@ -10281,6 +10332,7 @@ public final class HostBootstrap {
                                 : "activity".equals(name) ? makeActivityManagerHandler(iface)
                                 : "window".equals(name) ? makeWindowManagerHandler(iface)
                                 : "location".equals(name) ? AclLocationManager.newService()
+                                : "appops".equals(name) ? makeAppOpsHandler(iface)
                                 : "phone".equals(name) || "isub".equals(name)
                                         || "isms".equals(name) || "telecom".equals(name)
                                         ? HostTelephony.newService(iface)

@@ -33,12 +33,24 @@ const char* name(Access access) noexcept;
 // is one of "yes", "no" and "ask". An empty list is kUnset, anything else kNo.
 Access decode(const std::vector<std::string>& permissions) noexcept;
 
+// Location has a table of its own, where an app's entry is an accuracy, "NONE"
+// to "EXACT", and the time of the last use. Here it is four devices, each with
+// the least accuracy it needs: "location" (any), "location-city",
+// "location-area" (a neighborhood) and "location-exact".
+bool is_location(std::string_view device) noexcept;
+
+// What an entry of the location table says about one of those. An entry that
+// is not two strings is kUnset and an unknown accuracy kNo, as the location
+// portal takes them.
+Access decode_location(std::string_view device,
+                       const std::vector<std::string>& permissions) noexcept;
+
 // True when `device` is an item of the comma-separated `list`, the form of
 // ACL_ALLOW_DEVICES. Items are compared whole; spaces around one are ignored.
 bool listed(std::string_view list, std::string_view device) noexcept;
 
-// One GetPermission("devices", device, app) call on the session bus. Waits at
-// most two seconds. kUnavailable without sdbus-c++.
+// One GetPermission call on the session bus, for the devices table or for
+// location's. Waits at most two seconds. kUnavailable without sdbus-c++.
 Access query_store(const std::string& device, const std::string& app) noexcept;
 
 // Whether an app may use a device, with the store's answers kept for a short
@@ -53,7 +65,7 @@ class DeviceAccess {
   using Now = std::function<Clock::time_point()>;
 
   // `allow` is the ACL_ALLOW_DEVICES value: devices allowed whatever the store
-  // says.
+  // says. "location" there is every accuracy.
   DeviceAccess(std::string allow, Query query, Now now = &Clock::now);
 
   bool allowed(const std::string& device, const std::string& app);

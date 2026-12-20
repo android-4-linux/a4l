@@ -21,11 +21,26 @@ public class Main extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int next;
     private int ticks;
+    private int pauses;
+    private int resumes;
 
     private static void log(String s) { System.out.println("PERM: " + s); }
 
+    // A camera that is not there, so that none of the machine's is opened: the permission is
+    // looked at first, and the error tells which of the two it was.
+    @SuppressWarnings("deprecation")
+    private static void openCamera(String when) {
+        try {
+            android.hardware.Camera.open(99).release();
+            log(when + " camera opened");
+        } catch (RuntimeException e) {
+            log(when + " camera: " + e.getMessage());
+        }
+    }
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        openCamera("before");
         // Counts while the user is being asked: the main thread must not wait for that.
         handler.post(new Runnable() {
             @Override public void run() {
@@ -34,6 +49,16 @@ public class Main extends Activity {
             }
         });
         ask();
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        pauses++;
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumes++;
     }
 
     private void ask() {
@@ -49,11 +74,24 @@ public class Main extends Activity {
             s += " " + names[i].substring(P.length()) + "=" + grants[i] + "/"
                     + checkSelfPermission(names[i]);
         log(s);
+        log("paused " + pauses + " resumed " + resumes + " at " + code);
         log("ticks " + code + (ticks >= 5 ? " many" : " few"));
         if (++next < REQUESTS.length) {
             ask();
             return;
         }
+        openCamera("after");
+        // What Play services' location service needs: an answer it can read, and the class of
+        // the listener it makes for a Wi-Fi scanner that is not there.
+        String scan = "there";
+        try {
+            Class.forName("android.net.wifi.WifiScanner$ScanListener");
+        } catch (ClassNotFoundException e) {
+            scan = "missing";
+        }
+        log("op " + ((android.app.AppOpsManager) getSystemService(APP_OPS_SERVICE)).startOpNoThrow(
+                android.app.AppOpsManager.OPSTR_FINE_LOCATION, android.os.Process.myUid(),
+                getPackageName(), null, null) + " scan listener " + scan);
         log("PASS");
         System.exit(0);
     }

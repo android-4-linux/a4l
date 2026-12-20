@@ -268,7 +268,8 @@ def main():
         with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
                                 services=SERVICES, receivers=RECEIVERS,
-                                permissions=["android.permission.RECEIVE_BOOT_COMPLETED"],
+                                permissions=["android.permission.RECEIVE_BOOT_COMPLETED",
+                                             "android.permission.ACCESS_FINE_LOCATION"],
                                 uses_libraries=[("org.apache.http.legacy", False)],
                                 activities=[(f"{PACKAGE}.Main$Cover", None),
                                             (f"{PACKAGE}.Main$Asked", None),
@@ -308,6 +309,7 @@ def main():
                    ACL_TZ_LOCALTIME_PATH=localtime,
                    ACL_TZ_FILE_PATH=os.path.join(work, "no-timezone"),
                    ACL_NET_WIRED_AS_WIFI="1",
+                   ACL_ALLOW_DEVICES="camera,location",  # it opens each camera listed
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))
         env.pop("TZ", None)

@@ -113,6 +113,7 @@ public final class AclLocationManager {
 
     private static final class Handler implements InvocationHandler {
         @Override public Object invoke(Object proxy, Method m, Object[] a) {
+            check(m.getName());
             switch (m.getName()) {
                 case "registerLocationListener": {
                     // (String provider, LocationRequest, ILocationListener, String pkg, String tag,
@@ -201,7 +202,7 @@ public final class AclLocationManager {
                     synchronized (sStartStop) {
                         start();
                     }
-                    return sLast;
+                    return allowed(sLast);
                 case "registerGnssStatusCallback": {
                     // (IGnssStatusListener, String pkg, String tag, String listenerId)
                     if (!(a[0] instanceof IGnssStatusListener)) return null;
@@ -243,6 +244,90 @@ public final class AclLocationManager {
                     return defaultValue(m.getReturnType());
             }
         }
+    }
+
+    // What each call needs, as in Android: the receiver itself and fences are for the exact
+    // position only.
+    private static void check(String call) {
+        switch (call) {
+            case "registerLocationListener":
+            case "registerLocationPendingIntent":
+            case "getCurrentLocation":
+            case "getLastLocation":
+                if (grid() < 0)
+                    throw new SecurityException(call + " needs " + HostPermissions.COARSE
+                            + " or " + HostPermissions.FINE);
+                return;
+            case "requestGeofence":
+            case "registerGnssStatusCallback":
+            case "registerGnssNmeaCallback":
+                if (grid() != 0)
+                    throw new SecurityException(call + " needs " + HostPermissions.FINE);
+                return;
+            default:
+        }
+    }
+
+    // How coarse a position the app may have: the side of the squares it is told, in meters.
+    // 0 is the exact position, below 0 none. The manifest counts too: the store's EXACT gives
+    // an app that asks for the approximate position no more than that.
+    private static double grid() {
+        Context c = HostBootstrap.sAppContext;
+        if (c == null) return -1;
+        String pkg = c.getPackageName();
+        List<String> declared =
+                java.util.Arrays.asList(HostBootstrap.AppPackageManager.requestedPermissions());
+        boolean fine = declared.contains(HostPermissions.FINE);
+        if (!fine && !declared.contains(HostPermissions.COARSE)) return -1;
+        if (fine && HostPermissions.allowed("location-exact", pkg)) return 0;
+        if (HostPermissions.allowed("location-area", pkg)) return 2_000;  // Android's own
+        if (HostPermissions.allowed("location-city", pkg)) return 15_000;
+        return HostPermissions.allowed("location", pkg) ? 300_000 : -1;
+    }
+
+    // An approximate position holds this long, so that an app does not see when a square's edge
+    // is crossed. AOSP's.
+    private static final long COARSE_HOLD_MS = 10 * 60 * 1000L;
+    // Not sStartStop: the source's thread comes here, and nStop may be waiting for it.
+    private static final Object sCoarseLock = new Object();
+    private static Location sCoarse;
+    private static double sCoarseGrid;
+    private static long sCoarseAtMs;
+
+    // The fix as the app may have it: null when it may have none.
+    private static Location allowed(Location fix) {
+        if (fix == null) return null;
+        double grid = grid();
+        if (grid == 0) return fix;
+        if (grid < 0) return null;
+        synchronized (sCoarseLock) {
+            long now = SystemClock.elapsedRealtime();
+            if (sCoarse == null || sCoarseGrid != grid || now - sCoarseAtMs >= COARSE_HOLD_MS) {
+                sCoarse = coarse(fix, grid);
+                sCoarseGrid = grid;
+                sCoarseAtMs = now;
+            }
+            Location l = new Location(sCoarse);
+            l.setTime(fix.getTime());
+            l.setElapsedRealtimeNanos(fix.getElapsedRealtimeNanos());
+            return l;
+        }
+    }
+
+    // The middle of the fix's square. No speed, bearing or altitude: they say more than that.
+    static Location coarse(Location fix, double grid) {
+        final double metersPerDegree = 111_000;
+        double step = grid / metersPerDegree;
+        double lat = Math.max(-90, Math.min(90,
+                (Math.floor(fix.getLatitude() / step) + 0.5) * step));
+        // Squares get wider in degrees toward the poles, where there is one all around.
+        double lonStep = Math.min(360, step / Math.max(1e-6, Math.cos(Math.toRadians(lat))));
+        double lon = (Math.floor(fix.getLongitude() / lonStep) + 0.5) * lonStep;
+        Location l = new Location(fix.getProvider());
+        l.setLatitude(lat);
+        l.setLongitude(Math.max(-180, Math.min(180, lon)));
+        l.setAccuracy((float) Math.max(grid, fix.getAccuracy()));
+        return l;
     }
 
     private static String provider(Object p) {
@@ -298,6 +383,7 @@ public final class AclLocationManager {
 
     private static void answer(ILocationCallback cb, String provider, Location base) {
         Location loc = null;
+        base = allowed(base);
         if (base != null) {
             loc = new Location(base);
             loc.setProvider(provider);
@@ -471,6 +557,7 @@ public final class AclLocationManager {
                 if (sFences.remove(pi, f)) stopIfIdle();
                 return;
             }
+            if (grid() != 0) return;  // taken back since it was set
             long nanos = loc.getElapsedRealtimeNanos();
             if (nanos <= f.fixNanos) return;
             f.fixNanos = nanos;
@@ -507,6 +594,8 @@ public final class AclLocationManager {
 
     // A fix to a PendingIntent request, as AOSP sends it: the Location as KEY_LOCATION_CHANGED.
     private static void send(PendingIntent pi, String provider, Location base) {
+        base = allowed(base);
+        if (base == null) return;
         Location loc = new Location(base);
         loc.setProvider(provider);
         if (!sendIntent(pi, new Intent().putExtra(LocationManager.KEY_LOCATION_CHANGED, loc))) {
@@ -531,6 +620,8 @@ public final class AclLocationManager {
     }
 
     private static void deliver(ILocationListener l, String provider, Location base) {
+        base = allowed(base);
+        if (base == null) return;
         try {
             Location loc = new Location(base);
             loc.setProvider(provider);

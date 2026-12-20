@@ -78,7 +78,7 @@ int main(int argc, char** argv) {
 
   auto get = [&](const std::string& table, const std::string& id,
                  const std::string& app) -> std::vector<std::string> {
-    if (table != "devices") {
+    if (table != "devices" && !(dialog && table == "location")) {
       throw sdbus::Error(
           sdbus::Error::Name{"org.freedesktop.portal.Error.NotFound"},
           "No entry for " + table);

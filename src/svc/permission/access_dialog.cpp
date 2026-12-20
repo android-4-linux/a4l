@@ -212,6 +212,11 @@ struct Question {
 };
 constexpr Question kQuestions[] = {
     {"microphone", "use the microphone", "", "audio-input-microphone-symbolic"},
+    {"camera", "use the camera", "", "camera-web-symbolic"},
+    {"location-exact", "use your location", "", "find-location-symbolic"},
+    {"location", "use your approximate location",
+     "It is told the area you are in, about 2 km wide.",
+     "find-location-symbolic"},
     {"sms-read", "read your text messages",
      "This includes messages with sign-in codes.", "mail-unread-symbolic"},
     {"sms-send", "send text messages",
@@ -289,6 +294,17 @@ bool store_answer(const std::string& device,
                   const std::string& app,
                   bool allow) noexcept {
   try {
+    const bool location = is_location(device);
+    const std::string table = location ? "location" : "devices";
+    std::vector<std::string> permissions{allow ? "yes" : "no"};
+    if (location) {
+      // As the location portal stores it: the accuracy, and when it was last
+      // used in microseconds of the monotonic clock, 0 for never.
+      permissions = {!allow                       ? "NONE"
+                     : device == "location-exact" ? "EXACT"
+                                                  : "NEIGHBORHOOD",
+                     "0"};
+    }
     auto conn = sdbus::createSessionBusConnection();
     sdbus::createProxy(
         *conn,
@@ -298,8 +314,8 @@ bool store_answer(const std::string& device,
         .onInterface(
             sdbus::InterfaceName{"org.freedesktop.impl.portal.PermissionStore"})
         .withTimeout(std::chrono::seconds(2))
-        .withArguments(std::string{"devices"}, true, device, app,
-                       std::vector<std::string>{allow ? "yes" : "no"});
+        .withArguments(table, true, location ? table : device, app,
+                       permissions);
     return true;
   } catch (const sdbus::Error& e) {
     log::w(kTag, "the answer about the {} was not stored ({})", device,

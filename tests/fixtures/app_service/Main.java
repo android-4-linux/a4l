@@ -897,14 +897,20 @@ public class Main extends Activity {
                 + " activity true/false immutable false"), "PendingIntent info: " + creator);
         // The native heap's sizes, which an app samples for its memory reports: what is in
         // use and what is free are both within the whole, and an allocation shows.
-        final long heap = android.os.Debug.getNativeHeapSize();
-        final long used = android.os.Debug.getNativeHeapAllocatedSize();
-        final long free = android.os.Debug.getNativeHeapFreeSize();
-        final android.graphics.Bitmap held = android.graphics.Bitmap.createBitmap(1024, 1024,
-                android.graphics.Bitmap.Config.ARGB_8888);
-        final long usedAfter = android.os.Debug.getNativeHeapAllocatedSize();
-        final boolean heapOk = heap > 0 && used > 0 && used <= heap && free >= 0 && free <= heap
-                && usedAfter - used >= held.getByteCount();
+        // Other threads free memory too, so the two readings may differ by less: a few tries.
+        long heap = 0, used = 0, free = 0, usedAfter = 0;
+        boolean heapOk = false;
+        for (int i = 0; i < 10 && !heapOk; i++) {
+            heap = android.os.Debug.getNativeHeapSize();
+            used = android.os.Debug.getNativeHeapAllocatedSize();
+            free = android.os.Debug.getNativeHeapFreeSize();
+            final android.graphics.Bitmap held = android.graphics.Bitmap.createBitmap(1024, 1024,
+                    android.graphics.Bitmap.Config.ARGB_8888);
+            usedAfter = android.os.Debug.getNativeHeapAllocatedSize();
+            heapOk = heap > 0 && used > 0 && used <= heap && free >= 0 && free <= heap
+                    && usedAfter - used >= held.getByteCount();
+            held.recycle();
+        }
         log("native heap sane=" + heapOk);
         expect(heapOk, "native heap " + heap + " used " + used + " free " + free + " after "
                 + usedAfter);

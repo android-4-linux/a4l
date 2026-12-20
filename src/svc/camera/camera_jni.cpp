@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "log/log.h"
 #include "svc/camera/camera.h"
@@ -21,6 +22,7 @@ namespace acl::svc::camera {
 namespace {
 
 constexpr const char* kTag = "acl.svc.camera.jni";
+std::function<bool()> g_allowed;  // set once, before the app runs
 
 jint getNumberOfCameras(JNIEnv*, jclass) {
   return static_cast<jint>(cameras().size());
@@ -83,7 +85,8 @@ Session* session(JNIEnv* env, jobject self) {
 }
 
 // Camera.open: the camera is held for this Camera until native_release. 0,
-// or -ENODEV / -EBUSY, which cameraInit turns into a RuntimeException.
+// or -EACCES / -ENODEV / -EBUSY, which Camera.open turns into a
+// RuntimeException.
 jint nativeSetup(JNIEnv* env,
                  jobject self,
                  jobject weak_this,
@@ -96,6 +99,9 @@ jint nativeSetup(JNIEnv* env,
   jfieldID f = context_field(env, self);
   if (f == nullptr)
     return -19;  // -ENODEV
+  // Checked here too: an app need not ask before it opens one.
+  if (!g_allowed || !g_allowed())
+    return -13;  // -EACCES
   int error = 0;
   std::unique_ptr<Session> s = Session::open(id, &error);
   if (!s)
@@ -161,7 +167,8 @@ void startPreview(JNIEnv* env, jobject) {
 
 }  // namespace
 
-void register_camera_natives(JNIEnv* env) {
+void register_camera_natives(JNIEnv* env, std::function<bool()> allowed) {
+  g_allowed = std::move(allowed);
   jclass cls = env->FindClass("android/hardware/Camera");
   if (cls == nullptr) {
     env->ExceptionClear();
