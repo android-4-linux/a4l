@@ -36,6 +36,20 @@ jboolean JNICALL n_device_allowed(JNIEnv* env,
   }
 }
 
+jboolean JNICALL n_device_request(JNIEnv* env,
+                                  jclass,
+                                  jstring jdevice,
+                                  jstring japp,
+                                  jstring jlabel) {
+  try {
+    return device_request(utf(env, jdevice), utf(env, japp), utf(env, jlabel))
+               ? JNI_TRUE
+               : JNI_FALSE;
+  } catch (...) {
+    return JNI_FALSE;
+  }
+}
+
 }  // namespace
 
 void register_permission_natives(JNIEnv* env) {
@@ -49,8 +63,12 @@ void register_permission_natives(JNIEnv* env) {
       {const_cast<char*>("nDeviceAllowed"),
        const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;)Z"),
        reinterpret_cast<void*>(&n_device_allowed)},
+      {const_cast<char*>("nDeviceRequest"),
+       const_cast<char*>(
+           "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z"),
+       reinterpret_cast<void*>(&n_device_request)},
   };
-  if (env->RegisterNatives(cls, m, 1) != JNI_OK) {
+  if (env->RegisterNatives(cls, m, 2) != JNI_OK) {
     env->ExceptionClear();
     log::w(kTag, "RegisterNatives(HostPermissions) failed");
   }

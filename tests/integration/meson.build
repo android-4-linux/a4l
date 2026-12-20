@@ -935,7 +935,8 @@ if py3.found() and have_gl and have_ffmpeg
     endif
     # The microphone permission follows the desktop's permission store: denied while the
     # store has no entry for the app, granted a moment after it says yes, at every place an
-    # app reads it. Runs a private session bus with a stand-in store and a headless Weston.
+    # app reads it. And the user is asked where the store has no answer (permission-ask).
+    # Runs a private session bus with a stand-in store and a headless Weston.
     # Needs host ART and sdbus-c++; SKIPs otherwise, which includes CI.
     if have_sdbus
       permission_stub = executable(
@@ -944,14 +945,16 @@ if py3.found() and have_gl and have_ffmpeg
         dependencies : [sdbus_dep],
         install : false,
       )
-      test(
-        'permission-store',
-        py3,
-        args : [files('run_permission_test.py'), acl_exe, framework_android_jar,
-                permission_stub],
-        depends : [acl_exe, permission_stub],
-        timeout : 300,
-      )
+      foreach t : [['permission-store', []], ['permission-ask', ['ask']]]
+        test(
+          t[0],
+          py3,
+          args : [files('run_permission_test.py'), acl_exe, framework_android_jar,
+                  permission_stub] + t[1],
+          depends : [acl_exe, permission_stub],
+          timeout : 300,
+        )
+      endforeach
     endif
     # A file to open, a place to save one, several, and a cancel go to the build's file
     # chooser and come back to the app as files it reads and writes. For portal: a private

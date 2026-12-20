@@ -9,12 +9,23 @@
 // on and answers GetPermission for the devices table: "yes" once the file named
 // on its command line exists, no entry before that, and never an entry for
 // sms-send. It prints each call.
+//
+// With a second argument, the answers of the user, it is the desktop's dialog
+// too (org.freedesktop.impl.portal.Access on the name a4l.test.Dialog), and the
+// store has what SetPermission put there and nothing else. The answers are
+// responses, "01" for one that allows and then one that denies; after the last
+// one a dialog is closed without an answer.
 #include <sdbus-c++/sdbus-c++.h>
 
 #include <unistd.h>
 
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
+#include <map>
 #include <string>
+#include <thread>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -26,20 +37,60 @@ constexpr const char* kIface = "org.freedesktop.impl.portal.PermissionStore";
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 2) {
-    std::fprintf(stderr, "usage: acl-permission-stub <grant file>\n");
+  if (argc != 2 && argc != 3) {
+    std::fprintf(stderr, "usage: acl-permission-stub <grant file> [answers]\n");
     return 2;
   }
   const std::string grant = argv[1];
   auto conn = sdbus::createSessionBusConnection(sdbus::ServiceName{kService});
   auto object = sdbus::createObject(*conn, sdbus::ObjectPath{kPath});
 
-  auto get = [&grant](const std::string& table, const std::string& id,
-                      const std::string& app) -> std::vector<std::string> {
+  const bool dialog = argc == 3;
+  std::string answers = dialog ? argv[2] : "";
+  std::map<std::string, std::vector<std::string>> stored;
+
+  auto set = [&stored](const std::string& table, bool create,
+                       const std::string& id, const std::string& app,
+                       const std::vector<std::string>& permissions) {
+    std::printf("STUB: set %s %s %s %s create=%d\n", table.c_str(), id.c_str(),
+                app.c_str(), permissions.empty() ? "-" : permissions[0].c_str(),
+                create);
+    std::fflush(stdout);
+    stored[id + " " + app] = permissions;
+  };
+  auto access = [&answers](const sdbus::ObjectPath&, const std::string& app,
+                           const std::string&, const std::string& title,
+                           const std::string& subtitle, const std::string& body,
+                           const std::map<std::string, sdbus::Variant>&)
+      -> std::tuple<std::uint32_t, std::map<std::string, sdbus::Variant>> {
+    // A user takes a while.
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    std::uint32_t response = 2;
+    if (!answers.empty()) {
+      response = static_cast<std::uint32_t>(answers[0] - '0');
+      answers.erase(0, 1);
+    }
+    std::printf("STUB: dialog %s | %s | %s | %s -> %u\n", app.c_str(),
+                title.c_str(), subtitle.c_str(), body.c_str(), response);
+    std::fflush(stdout);
+    return {response, {}};
+  };
+
+  auto get = [&](const std::string& table, const std::string& id,
+                 const std::string& app) -> std::vector<std::string> {
     if (table != "devices") {
       throw sdbus::Error(
           sdbus::Error::Name{"org.freedesktop.portal.Error.NotFound"},
           "No entry for " + table);
+    }
+    if (dialog) {
+      const auto it = stored.find(id + " " + app);
+      const std::vector<std::string> has =
+          it == stored.end() ? std::vector<std::string>{} : it->second;
+      std::printf("STUB: get %s %s %s -> %s\n", table.c_str(), id.c_str(),
+                  app.c_str(), has.empty() ? "unset" : has[0].c_str());
+      std::fflush(stdout);
+      return has;
     }
     const bool yes = id != "sms-send" && ::access(grant.c_str(), F_OK) == 0;
     std::printf("STUB: get %s %s %s -> %s\n", table.c_str(), id.c_str(),
@@ -48,8 +99,19 @@ int main(int argc, char** argv) {
     return yes ? std::vector<std::string>{"yes"} : std::vector<std::string>{};
   };
 
-  object->addVTable(sdbus::registerMethod("GetPermission").implementedAs(get))
+  object
+      ->addVTable(sdbus::registerMethod("GetPermission").implementedAs(get),
+                  sdbus::registerMethod("SetPermission").implementedAs(set))
       .forInterface(sdbus::InterfaceName{kIface});
+  auto desktop = sdbus::createObject(
+      *conn, sdbus::ObjectPath{"/org/freedesktop/portal/desktop"});
+  if (dialog) {
+    desktop
+        ->addVTable(sdbus::registerMethod("AccessDialog").implementedAs(access))
+        .forInterface(
+            sdbus::InterfaceName{"org.freedesktop.impl.portal.Access"});
+    conn->requestName(sdbus::ServiceName{"a4l.test.Dialog"});
+  }
 
   std::printf("STUB: ready\n");
   std::fflush(stdout);

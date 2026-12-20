@@ -8,6 +8,7 @@
 
 #include "acl_config.h"
 #include "log/log.h"
+#include "svc/permission/access_dialog.h"
 
 #include <cstdlib>
 
@@ -125,8 +126,12 @@ bool DeviceAccess::allowed(const std::string& device, const std::string& app) {
   const auto at = now_();
   auto key = std::make_pair(device, app);
   const auto it = cache_.find(key);
+  const auto allows = [this, &key](Access access) {
+    return access == Access::kYes ||
+           (access == Access::kAsk && said_yes_.count(key) != 0);
+  };
   if (it != cache_.end() && at < it->second.until)
-    return it->second.access == Access::kYes;
+    return allows(it->second.access);
   // Under the lock: a second thread asking the same question waits for this
   // answer and does not make its own call.
   const Access access = query_(device, app);
@@ -142,15 +147,47 @@ bool DeviceAccess::allowed(const std::string& device, const std::string& app) {
   }
   const auto life =
       access == Access::kUnavailable ? kUnavailableLife : kAnswerLife;
-  cache_.insert_or_assign(std::move(key), Entry{access, at + life});
-  return access == Access::kYes;
+  cache_.insert_or_assign(key, Entry{access, at + life});
+  return allows(access);
 }
 
-bool device_allowed(const std::string& device, const std::string& app) {
+void DeviceAccess::answered(const std::string& device,
+                            const std::string& app,
+                            bool allow) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  const auto key = std::make_pair(device, app);
+  cache_.erase(key);
+  if (allow)
+    said_yes_.insert(key);
+  else
+    said_yes_.erase(key);
+}
+
+namespace {
+
+DeviceAccess& process_access() {
   static DeviceAccess access = [] {
     const char* allow = std::getenv("ACL_ALLOW_DEVICES");
     return DeviceAccess(allow != nullptr ? allow : "", &query_store);
   }();
+  return access;
+}
+
+}  // namespace
+
+bool device_allowed(const std::string& device, const std::string& app) {
+  return process_access().allowed(device, app);
+}
+
+bool device_request(const std::string& device,
+                    const std::string& app,
+                    const std::string& label) {
+  DeviceAccess& access = process_access();
+  if (access.allowed(device, app))
+    return true;
+  const bool allow =
+      ask({&query_store, &show_dialog, &store_answer}, device, app, label);
+  access.answered(device, app, allow);
   return access.allowed(device, app);
 }
 

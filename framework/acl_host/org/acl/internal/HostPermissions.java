@@ -10,13 +10,15 @@ package org.acl.internal;
  * a4l's own): those are granted when the desktop's permission
  * store ({@code org.freedesktop.impl.portal.PermissionStore}, table {@code devices}) says
  * {@code yes} for the app's package name, or when {@code ACL_ALLOW_DEVICES} names the device.
- * a4l has no dialog to ask the user with, so anything else is a denial.
+ * Anything else is a denial until the app asks ({@link #request}): the user then gets the
+ * desktop's own dialog, once, and the answer goes into the store.
  */
 public final class HostPermissions {
     private HostPermissions() {}
 
     // Bound by svc/permission (register_permission_natives).
     private static native boolean nDeviceAllowed(String device, String app);
+    private static native boolean nDeviceRequest(String device, String app, String label);
 
     /** The store's name for the device a permission guards, or null when it guards none. */
     static String device(String permission) {
@@ -56,5 +58,44 @@ public final class HostPermissions {
         }
         return allowed ? android.content.pm.PackageManager.PERMISSION_GRANTED
                        : android.content.pm.PackageManager.PERMISSION_DENIED;
+    }
+
+    /** Whether the user may have to be asked about one of {@code names} (see {@link #request}). */
+    static boolean mustAsk(String[] names, String pkg, java.util.Set<String> declared) {
+        for (String name : names) {
+            if (asks(name, pkg, declared)) return true;
+        }
+        return false;
+    }
+
+    // Android never shows a dialog for a permission the app's manifest does not have.
+    private static boolean asks(String name, String pkg, java.util.Set<String> declared) {
+        return device(name) != null && pkg != null && declared.contains(name)
+                && check(name, pkg) != android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * The result for each of {@code names}, with the user asked where the store has no answer.
+     * Waits for the user, so not for the main thread. {@code label} is the app's name.
+     */
+    static int[] request(String[] names, String pkg, String label,
+                         java.util.Set<String> declared) {
+        java.util.Set<String> asked = new java.util.HashSet<>();
+        for (String name : names) {
+            if (!asks(name, pkg, declared) || !asked.add(device(name))) continue;
+            try {
+                nDeviceRequest(device(name), pkg, label);
+            } catch (Throwable t) {
+                android.util.Log.w("acl", "permission dialog: " + t);  // stays denied
+            }
+        }
+        return results(names, pkg);
+    }
+
+    /** The result for each of {@code names} as it stands: nobody is asked. */
+    static int[] results(String[] names, String pkg) {
+        int[] grants = new int[names.length];
+        for (int i = 0; i < names.length; i++) grants[i] = check(names[i], pkg);
+        return grants;
     }
 }
