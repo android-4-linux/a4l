@@ -19,11 +19,13 @@
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <alsa/asoundlib.h>
@@ -57,51 +59,34 @@ class AlsaSink final : public Sink {
   ~AlsaSink() override { close(); }
 
   bool open(const Format& fmt) override {
-    if (fmt.sample_rate <= 0 || fmt.channels <= 0 || pcm_ != nullptr)
+    if (fmt.sample_rate <= 0 || fmt.channels <= 0 || thread_.joinable())
       return false;
     fmt_ = fmt;
     frames_ = 0;
-    const std::string device = alsa_device_name();
-    // Not blocking: a full device answers EAGAIN and the thread waits for room
-    // itself, where it can also see that it has been told to stop.
-    int rc = snd_pcm_open(&pcm_, device.c_str(), SND_PCM_STREAM_PLAYBACK,
-                          SND_PCM_NONBLOCK);
-    if (rc < 0) {
-      log::w(kTag, "sink=alsa: cannot open '{}' ({})", device,
-             snd_strerror(rc));
-      pcm_ = nullptr;
-      return false;
-    }
-    rc = snd_pcm_set_params(pcm_, SND_PCM_FORMAT_S16_LE,
-                            SND_PCM_ACCESS_RW_INTERLEAVED,
-                            static_cast<unsigned>(fmt.channels),
-                            static_cast<unsigned>(fmt.sample_rate),
-                            1 /* let alsa-lib resample */, kDeviceLatencyUs);
-    if (rc < 0) {
-      log::w(kTag, "sink=alsa: '{}' refused {} Hz, {} ch, S16 ({})", device,
-             fmt.sample_rate, fmt.channels, snd_strerror(rc));
+    stop_ = false;
+    std::promise<bool> opened;
+    std::future<bool> ok = opened.get_future();
+    thread_ = std::thread([this, opened = std::move(opened)]() mutable {
+      // This thread waits in the driver: no signal may cut that short.
+      shutdown::keep_signals_out();
+      ::pthread_setname_np(::pthread_self(), "a4l-alsa-out");
+      const bool open = open_device();
+      opened.set_value(open);
+      if (!open)
+        return;
+      run();
+      // What the device still holds is dropped, so the close does not wait
+      // for it to play out.
+      snd_pcm_drop(pcm_);
       snd_pcm_close(pcm_);
-      pcm_ = nullptr;
-      return false;
-    }
-    // set_params leaves the device to start once its buffer is full. A sound
-    // shorter than the buffer would then never start, so start at the first
-    // frame; the FIFO behind it fills faster than the device plays.
-    snd_pcm_sw_params_t* sw = nullptr;
-    snd_pcm_sw_params_alloca(&sw);
-    if (snd_pcm_sw_params_current(pcm_, sw) < 0 ||
-        snd_pcm_sw_params_set_start_threshold(pcm_, sw, 1) < 0 ||
-        snd_pcm_sw_params(pcm_, sw) < 0) {
-      log::w(kTag, "sink=alsa: '{}' would not take a start threshold", device);
-      snd_pcm_close(pcm_);
-      pcm_ = nullptr;
+    });
+    if (!ok.get()) {
+      thread_.join();
       return false;
     }
     closed_ = false;
-    stop_ = false;
-    thread_ = std::thread([this] { run(); });
     log::i(kTag, "sink=alsa open: {} Hz, {} ch, S16, device '{}'",
-           fmt.sample_rate, fmt.channels, device);
+           fmt.sample_rate, fmt.channels, alsa_device_name());
     // Closed by a4l before the process exits, not by the kernel after.
     stop_token_ = shutdown::add(
         +[](void* self) { static_cast<AlsaSink*>(self)->close(); }, this);
@@ -151,13 +136,6 @@ class AlsaSink final : public Sink {
     drained_.notify_all();
     if (thread_.joinable())
       thread_.join();
-    if (pcm_ != nullptr) {
-      // What the device still holds is dropped, so the close does not wait
-      // for it to play out.
-      snd_pcm_drop(pcm_);
-      snd_pcm_close(pcm_);
-      pcm_ = nullptr;
-    }
     log::i(kTag, "sink=alsa close: {} frames written", frames_);
   }
 
@@ -171,6 +149,50 @@ class AlsaSink final : public Sink {
   }
 
  private:
+  // On the sink's thread, as every call to the device is. An app's native
+  // thread opens a sink with another thread's identity for glibc (the donor,
+  // src/ndk), and PulseAudio's plugin, which waits for a thread of its own
+  // there, then never came back.
+  bool open_device() {
+    const std::string device = alsa_device_name();
+    // Not blocking: a full device answers EAGAIN and the thread waits for room
+    // itself, where it can also see that it has been told to stop.
+    int rc = snd_pcm_open(&pcm_, device.c_str(), SND_PCM_STREAM_PLAYBACK,
+                          SND_PCM_NONBLOCK);
+    if (rc < 0) {
+      log::w(kTag, "sink=alsa: cannot open '{}' ({})", device,
+             snd_strerror(rc));
+      pcm_ = nullptr;
+      return false;
+    }
+    rc = snd_pcm_set_params(pcm_, SND_PCM_FORMAT_S16_LE,
+                            SND_PCM_ACCESS_RW_INTERLEAVED,
+                            static_cast<unsigned>(fmt_.channels),
+                            static_cast<unsigned>(fmt_.sample_rate),
+                            1 /* let alsa-lib resample */, kDeviceLatencyUs);
+    if (rc < 0) {
+      log::w(kTag, "sink=alsa: '{}' refused {} Hz, {} ch, S16 ({})", device,
+             fmt_.sample_rate, fmt_.channels, snd_strerror(rc));
+      snd_pcm_close(pcm_);
+      pcm_ = nullptr;
+      return false;
+    }
+    // set_params leaves the device to start once its buffer is full. A sound
+    // shorter than the buffer would then never start, so start at the first
+    // frame; the FIFO behind it fills faster than the device plays.
+    snd_pcm_sw_params_t* sw = nullptr;
+    snd_pcm_sw_params_alloca(&sw);
+    if (snd_pcm_sw_params_current(pcm_, sw) < 0 ||
+        snd_pcm_sw_params_set_start_threshold(pcm_, sw, 1) < 0 ||
+        snd_pcm_sw_params(pcm_, sw) < 0) {
+      log::w(kTag, "sink=alsa: '{}' would not take a start threshold", device);
+      snd_pcm_close(pcm_);
+      pcm_ = nullptr;
+      return false;
+    }
+    return true;
+  }
+
   // The frames the device holds and has not yet sounded.
   void note_latency() {
     snd_pcm_sframes_t delay = 0;
@@ -234,9 +256,6 @@ class AlsaSink final : public Sink {
   }
 
   void run() {
-    // This thread waits in the driver: no signal may cut that short.
-    shutdown::keep_signals_out();
-    ::pthread_setname_np(::pthread_self(), "a4l-alsa-out");
     const auto ch = static_cast<std::size_t>(fmt_.channels);
     // 20 ms at a time: short enough to stop promptly, long enough not to
     // wake for every few samples.
