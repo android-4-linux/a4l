@@ -95,6 +95,12 @@ bool device_allowed(const std::string& device, const std::string& app);
 // app's name for the dialog. Waits for the user: not for a main thread.
 bool device_request(const std::string& device,
                     const std::string& app,
-                    const std::string& label);
+                    const std::string& label,
+                    bool refused_only = false);
+
+// Whether the user has refused it once and can be asked once more
+// (shouldShowRequestPermissionRationale). Kept for a second, as an app may look
+// each time it draws.
+bool device_refused_once(const std::string& device, const std::string& app);
 
 }  // namespace acl::permission

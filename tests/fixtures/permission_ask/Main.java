@@ -13,6 +13,7 @@ public class Main extends Activity {
     private static final String[][] REQUESTS = {
         {"RECORD_AUDIO"},              // the dialog is closed without an answer
         {"READ_SMS", "RECEIVE_SMS"},   // one dialog for both: denied
+        {"READ_SMS"},                  // asked once more: denied for good
         {"READ_SMS"},                  // not asked again
         {"RECORD_AUDIO", "CAMERA"},    // allowed
         {"RECORD_AUDIO"},              // not asked again
@@ -73,13 +74,29 @@ public class Main extends Activity {
         for (int i = 0; i < names.length; i++)
             s += " " + names[i].substring(P.length()) + "=" + grants[i] + "/"
                     + checkSelfPermission(names[i]);
-        log(s);
+        log(s + " rationale " + shouldShowRequestPermissionRationale(names[0]));
         log("paused " + pauses + " resumed " + resumes + " at " + code);
         log("ticks " + code + (ticks >= 5 ? " many" : " few"));
         if (++next < REQUESTS.length) {
             ask();
             return;
         }
+        // The user is asked again about what was denied for good, and about nothing else.
+        android.content.Intent page = new android.content.Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", getPackageName(), null));
+        log("settings page " + (page.resolveActivity(getPackageManager()) != null));
+        startActivityForResult(page, 50);
+    }
+
+    @Override protected void onActivityResult(int code, int result, android.content.Intent data) {
+        if (code != 50) {
+            super.onActivityResult(code, result, data);
+            return;
+        }
+        log("from settings " + result + " READ_SMS=" + checkSelfPermission(P + "READ_SMS")
+                + " rationale " + shouldShowRequestPermissionRationale(P + "READ_SMS")
+                + " resumed " + resumes);
         openCamera("after");
         // What Play services' location service needs: an answer it can read, and the class of
         // the listener it makes for a Wi-Fi scanner that is not there.

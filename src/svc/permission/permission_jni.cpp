@@ -36,13 +36,27 @@ jboolean JNICALL n_device_allowed(JNIEnv* env,
   }
 }
 
+jboolean JNICALL n_device_refused_once(JNIEnv* env,
+                                       jclass,
+                                       jstring jdevice,
+                                       jstring japp) {
+  try {
+    return device_refused_once(utf(env, jdevice), utf(env, japp)) ? JNI_TRUE
+                                                                  : JNI_FALSE;
+  } catch (...) {
+    return JNI_FALSE;
+  }
+}
+
 jboolean JNICALL n_device_request(JNIEnv* env,
                                   jclass,
                                   jstring jdevice,
                                   jstring japp,
-                                  jstring jlabel) {
+                                  jstring jlabel,
+                                  jboolean refused_only) {
   try {
-    return device_request(utf(env, jdevice), utf(env, japp), utf(env, jlabel))
+    return device_request(utf(env, jdevice), utf(env, japp), utf(env, jlabel),
+                          refused_only == JNI_TRUE)
                ? JNI_TRUE
                : JNI_FALSE;
   } catch (...) {
@@ -65,10 +79,13 @@ void register_permission_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&n_device_allowed)},
       {const_cast<char*>("nDeviceRequest"),
        const_cast<char*>(
-           "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z"),
+           "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Z"),
        reinterpret_cast<void*>(&n_device_request)},
+      {const_cast<char*>("nDeviceRefusedOnce"),
+       const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;)Z"),
+       reinterpret_cast<void*>(&n_device_refused_once)},
   };
-  if (env->RegisterNatives(cls, m, 2) != JNI_OK) {
+  if (env->RegisterNatives(cls, m, 3) != JNI_OK) {
     env->ExceptionClear();
     log::w(kTag, "RegisterNatives(HostPermissions) failed");
   }

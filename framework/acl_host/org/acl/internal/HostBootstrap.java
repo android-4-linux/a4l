@@ -1593,6 +1593,10 @@ public final class HostBootstrap {
                 openWebLink(intent);
                 return;
             }
+            if (HostPermissions.isSettingsPage(intent, getPackageName())) {
+                HostPermissions.openSettingsPage(this, getPackageName(), () -> { });
+                return;
+            }
             // For another app, whichever of its Activities takes it.
             if (AppServices.startActivityOf(this, intent)) return;
             System.out.println("acl HostBootstrap: Context.startActivity suppressed (no external host): " + intent);
@@ -3879,17 +3883,25 @@ public final class HostBootstrap {
     // queryIntentActivities() report a mail client for an email launch (there is no email Activity on
     // a4l -- the launch is serviced by the xdg Email portal via composeEmailFromIntent).
     static android.content.pm.ResolveInfo emailResolveInfo() {
+        return resolveInfo("org.acl.email", "org.acl.email.ComposeActivity");
+    }
+    // The app's settings page (HostPermissions.openSettingsPage).
+    static android.content.pm.ResolveInfo settingsResolveInfo() {
+        return resolveInfo("com.android.settings",
+                "com.android.settings.applications.InstalledAppDetails");
+    }
+    private static android.content.pm.ResolveInfo resolveInfo(String pkg, String activity) {
         android.content.pm.ResolveInfo ri = new android.content.pm.ResolveInfo();
         android.content.pm.ActivityInfo ai = new android.content.pm.ActivityInfo();
-        ai.packageName = "org.acl.email";
-        ai.name = "org.acl.email.ComposeActivity";
+        ai.packageName = pkg;
+        ai.name = activity;
         ai.exported = true;
         ai.enabled = true;
         android.content.pm.ApplicationInfo app = new android.content.pm.ApplicationInfo();
-        app.packageName = "org.acl.email";
+        app.packageName = pkg;
         ai.applicationInfo = app;
         ri.activityInfo = ai;
-        ri.resolvePackageName = "org.acl.email";
+        ri.resolvePackageName = pkg;
         return ri;
     }
 
@@ -3976,6 +3988,9 @@ public final class HostBootstrap {
         }
         private final String pkg;
         AppPackageManager(String pkg) { this.pkg = pkg; }
+        @Override public boolean shouldShowRequestPermissionRationale(String permName) {
+            return HostPermissions.refusedOnce(permName, pkg);
+        }
         // The store is not asked about a name the app made up. About another app that is
         // installed it is: Play services looks at the permission of the app it answers.
         @Override public int checkPermission(String permName, String packageName) {
@@ -4036,6 +4051,7 @@ public final class HostBootstrap {
             if (FilesActivity.wants(intent)) return filesResolveInfo();
             if (intent != null && intent.getComponent() != null) return unresolved(intent, null);
             if (isEmailIntent(intent)) return emailResolveInfo();
+            if (HostPermissions.isSettingsPage(intent, pkg)) return settingsResolveInfo();
             // A file to open or save: the desktop's file chooser.
             if (HostFiles.pickRequest(intent) != null) return HostFiles.resolveInfo();
             // A web link has a handler too, the host's: an app that asks before it opens one
@@ -4080,6 +4096,11 @@ public final class HostBootstrap {
             if (isEmailIntent(intent)) {
                 java.util.List<android.content.pm.ResolveInfo> l = new java.util.ArrayList<>(1);
                 l.add(emailResolveInfo());
+                return l;
+            }
+            if (HostPermissions.isSettingsPage(intent, pkg)) {
+                java.util.List<android.content.pm.ResolveInfo> l = new java.util.ArrayList<>(1);
+                l.add(settingsResolveInfo());
                 return l;
             }
             if (HostFiles.pickRequest(intent) != null) {
@@ -7565,6 +7586,18 @@ public final class HostBootstrap {
                     .equals(intent.getAction())) {
                 System.out.println("acl HostBootstrap: battery optimization exemption asked; "
                         + "every app is exempt");
+                return null;
+            }
+            if (sAppContext != null
+                    && HostPermissions.isSettingsPage(intent, sAppContext.getPackageName())) {
+                // startActivityForResult gets its answer when the user is back, as on Android.
+                HostPermissions.openSettingsPage(sAppContext, sAppContext.getPackageName(),
+                        () -> {
+                            if (requestCode >= 0 && callerToken != null)
+                                new android.os.Handler(android.os.Looper.getMainLooper()).post(
+                                        () -> resultFromElsewhere(callerToken, requestCode,
+                                                android.app.Activity.RESULT_CANCELED, null));
+                        });
                 return null;
             }
             if (android.provider.Settings.ACTION_ADD_ACCOUNT.equals(intent.getAction())
