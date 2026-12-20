@@ -114,22 +114,33 @@ public final class HostPermissions {
     // Granted to every app before a4l asked about them.
     private static final String[] ONCE_GRANTED = {"android.permission.CAMERA", FINE, COARSE};
 
+    // Play services finds the position for the apps that use it, and never asks: on Android it
+    // has the permission from the system.
+    private static final String PLAY_SERVICES = "com.google.android.gms";
+
     /**
      * Asks, on a thread of its own, about what the app {@code pkg} had without the user being
      * asked: once where its data is from such a time, and at each start, until there is an
-     * answer, for an app made for Android before 6, which never asks itself. The file
-     * {@code asked} says that it was done. Whichever of the app's processes makes it asks.
+     * answer, for an app that never asks itself, which is one made for Android before 6, and
+     * Play services, about the position. The file {@code asked} says that it was done.
      */
-    static void askAtStart(android.content.Context app, String pkg, boolean mainProcess,
-                           java.io.File asked) {
-        if (!markAsked(asked)
-                && !(mainProcess && app.getApplicationInfo().targetSdkVersion < 23)) return;
+    static void askAtStart(android.content.Context app, String pkg, java.io.File asked) {
+        final boolean playServices = PLAY_SERVICES.equals(pkg);
+        if (!markAsked(asked) && !playServices
+                && app.getApplicationInfo().targetSdkVersion >= 23) return;
+        final String[] names = playServices ? new String[] {FINE, COARSE} : ONCE_GRANTED;
         final java.util.Set<String> declared = new java.util.HashSet<>(java.util.Arrays.asList(
                 HostBootstrap.AppPackageManager.requestedPermissions()));
         Thread asking = new Thread("a4l-permission") {
             @Override public void run() {
-                if (mustAsk(ONCE_GRANTED, pkg, declared))
-                    request(ONCE_GRANTED, pkg, label(app, pkg), declared);
+                // One of the app's processes at a time: the next one finds the answer.
+                try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(asked, "rw");
+                     java.nio.channels.FileLock lock = f.getChannel().lock()) {
+                    if (mustAsk(names, pkg, declared))
+                        request(names, pkg, label(app, pkg), declared);
+                } catch (java.io.IOException e) {
+                    android.util.Log.w("acl", "permissions: " + e);
+                }
             }
         };
         asking.setDaemon(true);

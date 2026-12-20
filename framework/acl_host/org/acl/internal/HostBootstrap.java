@@ -5281,7 +5281,7 @@ public final class HostBootstrap {
         // The files the user chose in an earlier run open again (HostFiles).
         HostFiles.installAtStart(base);
         if (pkg != null && base instanceof AppContext)
-            HostPermissions.askAtStart(base, pkg, pkg.equals(processName(pkg)),
+            HostPermissions.askAtStart(base, pkg,
                     new java.io.File(base.getDataDir(), AppContext.ASKED));
         // Run the app's own init (sets its singleton). A failure here (unsupported API, missing
         // native lib — e.g. React Native's SoLoader) must NOT discard the Application: the
