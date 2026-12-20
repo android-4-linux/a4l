@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -42,7 +43,8 @@ Access query_store(const std::string& device, const std::string& app) noexcept;
 
 // Whether an app may use a device, with the store's answers kept for a short
 // time: a second for an answer, thirty for a store that did not answer. Only
-// kYes allows; a4l has no dialog to put kAsk to the user. Thread-safe.
+// kYes allows, and kAsk once the user has said so in this process (ask() in
+// access_dialog.h). Thread-safe.
 class DeviceAccess {
  public:
   using Clock = std::chrono::steady_clock;
@@ -56,6 +58,10 @@ class DeviceAccess {
 
   bool allowed(const std::string& device, const std::string& app);
 
+  // The user was just asked: the kept answer goes, and `allow` holds for as
+  // long as the store says kAsk.
+  void answered(const std::string& device, const std::string& app, bool allow);
+
  private:
   struct Entry {
     Access access;
@@ -67,9 +73,16 @@ class DeviceAccess {
   Now now_;
   std::mutex mutex_;
   std::map<std::pair<std::string, std::string>, Entry> cache_;
+  std::set<std::pair<std::string, std::string>> said_yes_;
 };
 
 // The process's DeviceAccess: ACL_ALLOW_DEVICES and query_store.
 bool device_allowed(const std::string& device, const std::string& app);
+
+// The same, with the user asked where the store has no answer. `label` is the
+// app's name for the dialog. Waits for the user: not for a main thread.
+bool device_request(const std::string& device,
+                    const std::string& app,
+                    const std::string& label);
 
 }  // namespace acl::permission

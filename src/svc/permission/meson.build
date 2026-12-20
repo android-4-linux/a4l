@@ -13,7 +13,7 @@ endif
 
 permission_lib = static_library(
   'acl_svc_permission',
-  files('permission_store.cpp', 'permission_jni.cpp'),
+  files('access_dialog.cpp', 'permission_store.cpp', 'permission_jni.cpp'),
   include_directories : [config_inc, core_inc],
   dependencies : permission_deps,
 )

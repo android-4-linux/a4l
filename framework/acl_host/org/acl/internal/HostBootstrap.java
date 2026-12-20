@@ -7628,9 +7628,10 @@ public final class HostBootstrap {
         // come back through onRequestPermissionsResult(). a4l has no permission controller to launch, so
         // suppressing it silently leaves the app waiting forever: castlab's first screen requests
         // permissions inside a coroutine and sits on its loading spinner. Answer the request
-        // directly with what checkSelfPermission returns for each name asked: there is no dialog, so
-        // a permission the desktop has not allowed stays denied. Posted rather than called inline
-        // because the framework finishes bookkeeping in requestPermissions() after this returns.
+        // directly with what checkSelfPermission returns for each name asked. For one the desktop has
+        // no answer about, the user is asked first, with the desktop's dialog and on a thread of its
+        // own (HostPermissions.request). Posted rather than called inline because the framework
+        // finishes bookkeeping in requestPermissions() after this returns.
         //
         // The answer goes in through Activity.dispatchActivityResult, as the permission
         // controller's does: that is what ends the request. Activity refuses a second request
@@ -7646,19 +7647,48 @@ public final class HostBootstrap {
                     "android.content.pm.extra.REQUEST_PERMISSIONS_NAMES");
             if (names == null || names.length == 0) return false;
             final android.app.Activity a = (android.app.Activity) who;
-            final int[] grants = new int[names.length];
-            int granted = 0;
-            for (int i = 0; i < names.length; i++) {
-                grants[i] = HostPermissions.check(names[i], who.getPackageName());
-                if (grants[i] == android.content.pm.PackageManager.PERMISSION_GRANTED) granted++;
+            final String pkg = who.getPackageName();
+            String[] inManifest = AppPackageManager.requestedPermissions();
+            final java.util.Set<String> declared = inManifest == null
+                    ? java.util.Collections.<String>emptySet()
+                    : new java.util.HashSet<>(java.util.Arrays.asList(inManifest));
+            if (!HostPermissions.mustAsk(names, pkg, declared)) {
+                answerPermissionRequest(a, target, requestCode, names,
+                        HostPermissions.results(names, pkg));
+                return true;
             }
-            final int grantedCount = granted;
+            CharSequence title = null;
+            try {
+                title = a.getApplicationInfo().loadLabel(a.getPackageManager());
+            } catch (Throwable t) {
+                // the package name stands in
+            }
+            final String label = title != null ? title.toString() : pkg;
+            Thread asking = new Thread("a4l-permission") {
+                @Override public void run() {
+                    answerPermissionRequest(a, target, requestCode, names,
+                            HostPermissions.request(names, pkg, label, declared));
+                }
+            };
+            asking.setDaemon(true);
+            asking.start();
+            return true;
+        }
+
+        private static void answerPermissionRequest(final android.app.Activity a,
+                final String target, final int requestCode, final String[] names,
+                final int[] grants) {
+            int granted = 0;
+            for (int grant : grants) {
+                if (grant == android.content.pm.PackageManager.PERMISSION_GRANTED) granted++;
+            }
             final android.content.Intent result =
                     new android.content.Intent("android.content.pm.action.REQUEST_PERMISSIONS");
             result.putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_NAMES", names);
             result.putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_RESULTS", grants);
             new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
                 @Override public void run() {
+                    if (a.isDestroyed()) return;  // gone while the user was asked
                     java.lang.reflect.Method dispatch = null;
                     try {
                         dispatch = android.app.Activity.class.getDeclaredMethod(
@@ -7682,9 +7712,8 @@ public final class HostBootstrap {
                     }
                 }
             });
-            android.util.Log.i("acl", "requestPermissions: granted " + grantedCount + " of "
+            android.util.Log.i("acl", "requestPermissions: granted " + granted + " of "
                     + names.length + " permission(s)");
-            return true;
         }
         @Override public android.app.Instrumentation.ActivityResult execStartActivity(
                 android.content.Context who, android.os.IBinder contextThread, android.os.IBinder token,

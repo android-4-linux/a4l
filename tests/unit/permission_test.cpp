@@ -6,9 +6,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <stdlib.h>
+
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
+#include "svc/permission/access_dialog.h"
 #include "svc/permission/permission_store.h"
 
 namespace {
@@ -116,4 +121,140 @@ TEST_CASE("permission: a missing store is asked again after thirty seconds",
   now += std::chrono::seconds(1);
   CHECK(access.allowed("microphone", "com.example"));
   CHECK(calls == 2);
+}
+
+namespace {
+
+// Portal files in a directory of their own.
+struct Portals {
+  std::filesystem::path root;
+  Portals() {
+    std::string t =
+        (std::filesystem::temp_directory_path() / "a4l-portals-XXXXXX")
+            .string();
+    REQUIRE(::mkdtemp(t.data()) != nullptr);
+    root = t;
+    std::filesystem::create_directories(root / "portals");
+  }
+  ~Portals() {
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+  }
+  void write(const std::string& name, const std::string& text) const {
+    std::ofstream(root / name) << text;
+  }
+  void backend(const std::string& id,
+               const std::string& interfaces,
+               const std::string& use_in) const {
+    write("portals/" + id + ".portal", "[portal]\nDBusName=bus." + id +
+                                           "\nInterfaces=" + interfaces +
+                                           "\nUseIn=" + use_in + "\n");
+  }
+  std::string pick(const char* desktops) const {
+    return acl::permission::access_backend(
+        {{root.string()}, {(root / "portals").string()}}, desktops);
+  }
+};
+constexpr const char* kBoth =
+    "org.freedesktop.impl.portal.Account;org.freedesktop.impl.portal.Access;";
+
+}  // namespace
+
+TEST_CASE("permission: the desktop's dialog", "[permission]") {
+  const Portals p;
+  CHECK(p.pick("GNOME").empty());
+  p.backend("gnome", kBoth, "gnome");
+  p.backend("gtk", kBoth, "gnome");
+  p.backend("kde", kBoth, "KDE");
+  p.backend("wlr", "org.freedesktop.impl.portal.ScreenCast;", "sway");
+
+  // No configuration: where the backend says it is for.
+  CHECK(p.pick("KDE") == "bus.kde");
+  CHECK(p.pick("ubuntu:GNOME") == "bus.gnome");
+  CHECK(p.pick("sway").empty());
+  CHECK(p.pick("").empty());
+
+  p.write("sway-portals.conf", "[preferred]\ndefault=wlr;gtk\n");
+  CHECK(p.pick("sway") == "bus.gtk");  // wlr has no dialog
+  p.write("sway-portals.conf",
+          "# none here\n[preferred]\ndefault=gtk\n"
+          "org.freedesktop.impl.portal.Access=none\n");
+  CHECK(p.pick("sway").empty());
+  p.write("portals.conf",
+          "[other]\ndefault=gtk\n[preferred]\ndefault = kde;\n");
+  CHECK(p.pick("sway").empty());  // its own file goes first
+  CHECK(p.pick("GNOME") == "bus.kde");
+  p.write("portals.conf", "[preferred]\ndefault=*\n");
+  CHECK(p.pick("GNOME") == "bus.gnome");
+  p.write("portals.conf", "[preferred]\ndefault=missing\n");
+  CHECK(p.pick("GNOME").empty());
+}
+
+TEST_CASE("permission: the app's name in the dialog", "[permission]") {
+  using acl::permission::dialog_name;
+  CHECK(dialog_name("Maps", "com.maps") == "Maps");
+  CHECK(dialog_name("a\nb\tc\x7f", "com.maps") == "abc");
+  CHECK(dialog_name("<b>Maps</b>", "com.maps") == "bMaps/b");
+  CHECK(dialog_name("", "com.maps") == "com.maps");
+  CHECK(dialog_name(" \n ", "com.maps") == "com.maps");
+  CHECK(dialog_name(std::string(500, 'x'), "com.maps").size() == 64);
+  // 63 bytes and a character of two: not cut in the middle.
+  CHECK(dialog_name(std::string(63, 'x') + "\xc3\xa9", "com.maps") ==
+        std::string(63, 'x'));
+}
+
+TEST_CASE("permission: the user is asked once", "[permission]") {
+  using acl::permission::Answer;
+  Access has = Access::kUnset;
+  Answer answer = Answer::kNone;
+  int asked = 0;
+  int stored = 0;
+  const acl::permission::Asker asker{
+      [&](const std::string&, const std::string&) { return has; },
+      [&](const std::string&, const std::string&, const std::string&) {
+        ++asked;
+        return answer;
+      },
+      [&](const std::string&, const std::string&, bool allow) {
+        ++stored;
+        has = allow ? Access::kYes : Access::kNo;
+        return true;
+      }};
+  const auto ask = [&] {
+    return acl::permission::ask(asker, "microphone", "com.example", "Example");
+  };
+
+  CHECK_FALSE(ask());  // closed without an answer: asked again next time
+  CHECK((asked == 1 && stored == 0));
+  answer = Answer::kDenied;
+  CHECK_FALSE(ask());
+  CHECK_FALSE(ask());
+  CHECK((asked == 2 && stored == 1));
+  has = Access::kUnset;
+  answer = Answer::kGranted;
+  CHECK(ask());
+  CHECK(ask());
+  CHECK((asked == 3 && stored == 2));
+
+  has = Access::kAsk;  // each time, and the entry stays
+  CHECK(ask());
+  CHECK(ask());
+  CHECK((asked == 5 && stored == 2));
+  has = Access::kUnavailable;
+  CHECK_FALSE(ask());
+  CHECK(asked == 5);
+}
+
+TEST_CASE("permission: an answer counts at once", "[permission]") {
+  Access has = Access::kAsk;
+  DeviceAccess access(
+      "", [&](const std::string&, const std::string&) { return has; });
+  CHECK_FALSE(access.allowed("microphone", "com.example"));
+  access.answered("microphone", "com.example", true);
+  CHECK(access.allowed("microphone", "com.example"));
+  CHECK_FALSE(access.allowed("camera", "com.example"));
+  has = Access::kNo;  // set by hand meanwhile
+  access.answered("camera", "com.example", false);
+  access.answered("microphone", "com.example", true);
+  CHECK_FALSE(access.allowed("microphone", "com.example"));
 }
