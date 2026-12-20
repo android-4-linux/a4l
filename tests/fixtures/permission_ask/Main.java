@@ -21,6 +21,8 @@ public class Main extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int next;
     private int ticks;
+    private int pauses;
+    private int resumes;
 
     private static void log(String s) { System.out.println("PERM: " + s); }
 
@@ -49,6 +51,16 @@ public class Main extends Activity {
         ask();
     }
 
+    @Override protected void onPause() {
+        super.onPause();
+        pauses++;
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumes++;
+    }
+
     private void ask() {
         String[] names = REQUESTS[next].clone();
         for (int i = 0; i < names.length; i++) names[i] = P + names[i];
@@ -62,12 +74,24 @@ public class Main extends Activity {
             s += " " + names[i].substring(P.length()) + "=" + grants[i] + "/"
                     + checkSelfPermission(names[i]);
         log(s);
+        log("paused " + pauses + " resumed " + resumes + " at " + code);
         log("ticks " + code + (ticks >= 5 ? " many" : " few"));
         if (++next < REQUESTS.length) {
             ask();
             return;
         }
         openCamera("after");
+        // What Play services' location service needs: an answer it can read, and the class of
+        // the listener it makes for a Wi-Fi scanner that is not there.
+        String scan = "there";
+        try {
+            Class.forName("android.net.wifi.WifiScanner$ScanListener");
+        } catch (ClassNotFoundException e) {
+            scan = "missing";
+        }
+        log("op " + ((android.app.AppOpsManager) getSystemService(APP_OPS_SERVICE)).startOpNoThrow(
+                android.app.AppOpsManager.OPSTR_FINE_LOCATION, android.os.Process.myUid(),
+                getPackageName(), null, null) + " scan listener " + scan);
         log("PASS");
         System.exit(0);
     }

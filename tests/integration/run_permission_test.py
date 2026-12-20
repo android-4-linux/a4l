@@ -62,11 +62,14 @@ ASK_CHECKS = [line for lines in (
     ("PERM: before camera: Fail to connect to camera service",),
     ("PERM: request 1 RECORD_AUDIO=-1/-1", "PERM: ticks 1 many"),
     ("PERM: request 2 READ_SMS=-1/-1 RECEIVE_SMS=-1/-1", "PERM: ticks 2 many"),
-    ("PERM: request 3 READ_SMS=-1/-1",),
-    ("PERM: request 4 RECORD_AUDIO=0/0 CAMERA=0/0", "PERM: ticks 4 many"),
-    ("PERM: request 5 RECORD_AUDIO=0/0",),
+    ("PERM: request 3 READ_SMS=-1/-1", "PERM: paused 0 resumed 1 at 3"),
+    # Paused and resumed around an answer that allows something, and only then.
+    ("PERM: request 4 RECORD_AUDIO=0/0 CAMERA=0/0", "PERM: paused 1 resumed 1 at 4",
+     "PERM: ticks 4 many"),
+    ("PERM: request 5 RECORD_AUDIO=0/0", "PERM: paused 1 resumed 2 at 5"),
     ("PERM: request 6 SEND_SMS=-1/-1",),
-    ("PERM: after camera: Camera initialization failed", "PERM: PASS")) for line in lines]
+    ("PERM: after camera: Camera initialization failed", "PERM: op 0 scan listener there",
+     "PERM: PASS")) for line in lines]
 MIC = f"STUB: dialog {ASK_PACKAGE} | Allow Ask Test to use the microphone? | " \
       f"Android app: {ASK_PACKAGE} |  -> "
 ASK_SEEN = [

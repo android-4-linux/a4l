@@ -21,6 +21,7 @@ public class Main extends Activity implements LocationListener {
     private static final String COARSE = "android.permission.ACCESS_COARSE_LOCATION";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LocationManager manager;
+    private boolean allowedInResume;
 
     private static void log(String s) { System.out.println("PERM: " + s); }
 
@@ -63,15 +64,21 @@ public class Main extends Activity implements LocationListener {
         }
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        allowedInResume = checkSelfPermission(FINE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    // Resumed again if the user allowed it after the first time: that is when apps look.
     private void await(final int tries) {
-        if (checkSelfPermission(FINE) == PackageManager.PERMISSION_GRANTED) {
+        if (allowedInResume) {
             listen();
         } else if (tries < 100) {
             handler.postDelayed(new Runnable() {
                 @Override public void run() { await(tries + 1); }
             }, 100);
         } else {
-            log("FAIL not allowed");
+            log("FAIL not allowed in onResume");
             System.exit(1);
         }
     }

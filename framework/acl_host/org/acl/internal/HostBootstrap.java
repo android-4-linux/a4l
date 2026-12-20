@@ -6107,6 +6107,30 @@ public final class HostBootstrap {
         safeLifecycle(r.activity, "onPause");
         r.resumed = false;  // even where onPause threw
     }
+    // Android's permission dialog is an Activity of its own: the one under it is paused, and
+    // resumed after the answer, and an app may look at its permissions again in onResume. One
+    // that did not ask itself (HostPermissions.askAtStart) has no other way to hear of the
+    // answer. a4l's dialog is the desktop's, so the two calls are made when the user has
+    // allowed something. Not for a no: an app that asks in each onResume would ask without
+    // end where there is no dialog to show.
+    // The Activity on top, if it is {@code a} or that is null, paused; null if there is none.
+    private static ActivityRecord pauseTop(android.app.Activity a) {
+        final ActivityRecord top = sTask.peek();
+        if (top == null || !top.resumed || (a != null && top.activity != a)) return null;
+        pause(top);
+        return top;
+    }
+    // Unless the answer had the app finish it or start another one over it.
+    private static void resumeTop(ActivityRecord r) {
+        if (r == null || r.resumed || sTask.peek() != r || r.activity.isFinishing()) return;
+        safeLifecycle(r.activity, "onResume");
+        ensureResumed(r.activity);
+    }
+    /** The app's permissions have changed, and not by its own request. Any thread. */
+    static void permissionsChanged() {
+        new android.os.Handler(android.os.Looper.getMainLooper())
+                .post(() -> resumeTop(pauseTop(null)));
+    }
     private static void stop(ActivityRecord r) {
         if (!r.started) return;
         safeLifecycle(r.activity, "onStop");
@@ -7665,14 +7689,16 @@ public final class HostBootstrap {
                     : new java.util.HashSet<>(java.util.Arrays.asList(inManifest));
             if (!HostPermissions.mustAsk(names, pkg, declared)) {
                 answerPermissionRequest(a, target, requestCode, names,
-                        HostPermissions.results(names, pkg));
+                        HostPermissions.results(names, pkg), false);
                 return true;
             }
             final String label = HostPermissions.label(a, pkg);
             Thread asking = new Thread("a4l-permission") {
                 @Override public void run() {
-                    answerPermissionRequest(a, target, requestCode, names,
-                            HostPermissions.request(names, pkg, label, declared));
+                    final int[] before = HostPermissions.results(names, pkg);
+                    final int[] grants = HostPermissions.request(names, pkg, label, declared);
+                    answerPermissionRequest(a, target, requestCode, names, grants,
+                            HostPermissions.newlyGranted(before, grants));
                 }
             };
             asking.setDaemon(true);
@@ -7682,7 +7708,7 @@ public final class HostBootstrap {
 
         private static void answerPermissionRequest(final android.app.Activity a,
                 final String target, final int requestCode, final String[] names,
-                final int[] grants) {
+                final int[] grants, final boolean changed) {
             int granted = 0;
             for (int grant : grants) {
                 if (grant == android.content.pm.PackageManager.PERMISSION_GRANTED) granted++;
@@ -7694,6 +7720,7 @@ public final class HostBootstrap {
             new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
                 @Override public void run() {
                     if (a.isDestroyed()) return;  // gone while the user was asked
+                    final ActivityRecord paused = changed ? pauseTop(a) : null;
                     java.lang.reflect.Method dispatch = null;
                     try {
                         dispatch = android.app.Activity.class.getDeclaredMethod(
@@ -7715,6 +7742,7 @@ public final class HostBootstrap {
                                 + (t instanceof java.lang.reflect.InvocationTargetException
                                         ? t.getCause() : t));
                     }
+                    resumeTop(paused);
                 }
             });
             android.util.Log.i("acl", "requestPermissions: granted " + granted + " of "

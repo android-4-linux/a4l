@@ -136,8 +136,10 @@ public final class HostPermissions {
                 // One of the app's processes at a time: the next one finds the answer.
                 try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(asked, "rw");
                      java.nio.channels.FileLock lock = f.getChannel().lock()) {
-                    if (mustAsk(names, pkg, declared))
-                        request(names, pkg, label(app, pkg), declared);
+                    int[] before = results(names, pkg);
+                    if (mustAsk(names, pkg, declared)
+                            && newlyGranted(before, request(names, pkg, label(app, pkg), declared)))
+                        HostBootstrap.permissionsChanged();
                 } catch (java.io.IOException e) {
                     android.util.Log.w("acl", "permissions: " + e);
                 }
@@ -166,6 +168,15 @@ public final class HostPermissions {
             // the package name stands in
         }
         return pkg;
+    }
+
+    /** Whether {@code after} grants one that {@code before} does not. */
+    static boolean newlyGranted(int[] before, int[] after) {
+        for (int i = 0; i < after.length; i++) {
+            if (after[i] == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    && before[i] != after[i]) return true;
+        }
+        return false;
     }
 
     /** The result for each of {@code names} as it stands: nobody is asked. */
