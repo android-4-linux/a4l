@@ -308,6 +308,7 @@ def main():
                    ACL_TZ_LOCALTIME_PATH=localtime,
                    ACL_TZ_FILE_PATH=os.path.join(work, "no-timezone"),
                    ACL_NET_WIRED_AS_WIFI="1",
+                   ACL_ALLOW_DEVICES="camera",  # it opens each one listed
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))
         env.pop("TZ", None)

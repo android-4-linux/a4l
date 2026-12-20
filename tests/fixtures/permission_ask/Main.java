@@ -24,8 +24,21 @@ public class Main extends Activity {
 
     private static void log(String s) { System.out.println("PERM: " + s); }
 
+    // A camera that is not there, so that none of the machine's is opened: the permission is
+    // looked at first, and the error tells which of the two it was.
+    @SuppressWarnings("deprecation")
+    private static void openCamera(String when) {
+        try {
+            android.hardware.Camera.open(99).release();
+            log(when + " camera opened");
+        } catch (RuntimeException e) {
+            log(when + " camera: " + e.getMessage());
+        }
+    }
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        openCamera("before");
         // Counts while the user is being asked: the main thread must not wait for that.
         handler.post(new Runnable() {
             @Override public void run() {
@@ -54,6 +67,7 @@ public class Main extends Activity {
             ask();
             return;
         }
+        openCamera("after");
         log("PASS");
         System.exit(0);
     }

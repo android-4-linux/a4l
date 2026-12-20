@@ -212,6 +212,7 @@ struct Question {
 };
 constexpr Question kQuestions[] = {
     {"microphone", "use the microphone", "", "audio-input-microphone-symbolic"},
+    {"camera", "use the camera", "", "camera-web-symbolic"},
     {"sms-read", "read your text messages",
      "This includes messages with sign-in codes.", "mail-unread-symbolic"},
     {"sms-send", "send text messages",

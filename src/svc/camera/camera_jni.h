@@ -7,14 +7,17 @@
 
 #include <jni.h>
 
+#include <functional>
+
 namespace acl::svc::camera {
 
 // Register a4l's native side of the framework's android.hardware.Camera over
 // svc/camera: the cameras and what they are. The host libandroid_runtime has
 // none, and an app asking found no implementation (UnsatisfiedLinkError);
 // Zoom asks from its native code, where that ended the process. Harmless when
-// the class is not on the classpath.
-void register_camera_natives(JNIEnv* env);
+// the class is not on the classpath. `allowed` says whether the app may use a
+// camera and is asked each time one is opened; empty, none is opened.
+void register_camera_natives(JNIEnv* env, std::function<bool()> allowed);
 
 }  // namespace acl::svc::camera
 

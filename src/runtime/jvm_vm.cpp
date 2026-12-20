@@ -9224,7 +9224,9 @@ class ArtVm final : public JniVm {
     // synthetic). No D-Bus dependency, so this is outside the sdbus block.
     acl::svc::sensor::register_sensor_natives(env);
     // android.hardware.Camera's cameras, from libcamera (none without it).
-    acl::svc::camera::register_camera_natives(env);
+    acl::svc::camera::register_camera_natives(env, [pkg = config_.package_name] {
+      return !pkg.empty() && acl::permission::device_allowed("camera", pkg);
+    });
     // Bind org.acl.internal.AclLocationManager to the svc/location hub (host
     // GeoClue2 over D-Bus when built with sdbus-c++, else a synthetic fixed
     // point). The GeoClue2 source is gated inside the module, so registration

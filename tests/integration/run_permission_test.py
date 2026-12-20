@@ -15,7 +15,8 @@
 # ACL_TEST_WAYLAND_DISPLAY names one. Exits 77 (skip) where any of these is missing.
 #
 # With "ask" the app is tests/fixtures/permission_ask/Main.java and the stand-in is the
-# desktop's dialog too. The user closes the first one, denies SMS and allows the microphone.
+# desktop's dialog too. The user closes the first one, denies SMS and allows the microphone and the
+# camera, which cannot be opened before that.
 # The checks: a dialog for each question the store has no answer to and for no other, none for
 # a permission the manifest does not have, the answer stored and in force at once, and the
 # app's main thread running while the user is asked.
@@ -37,9 +38,9 @@ PACKAGE = "com.acl.permission"
 
 # Lines the fixture logs, in order. -1 is PERMISSION_DENIED, 0 PERMISSION_GRANTED.
 CHECKS = [
-    "PERM: before self -1 uid -1 pm -1 camera 0 declared RECORD_AUDIO=false CAMERA=true",
+    "PERM: before self -1 uid -1 pm -1 camera -1 declared RECORD_AUDIO=false CAMERA=false",
     "PERM: before sms READ_SMS=-1 RECEIVE_SMS=-1 SEND_SMS=-1",
-    "PERM: request 7 2 names mic -1 camera 0",
+    "PERM: request 7 2 names mic -1 camera -1",
     "PERM: after self 0 uid 0 pm 0 camera 0 declared RECORD_AUDIO=true CAMERA=true",
     "PERM: after sms READ_SMS=0 RECEIVE_SMS=0 SEND_SMS=-1",
     "PERM: request 8 2 names mic 0 camera 0",
@@ -47,18 +48,20 @@ CHECKS = [
 ]
 ASKED = [f"STUB: get devices {device} {PACKAGE} -> {answer}"
          for device, answer in (("microphone", "unset"), ("microphone", "yes"),
+                                ("camera", "unset"), ("camera", "yes"),
                                 ("sms-read", "unset"), ("sms-read", "yes"),
                                 ("sms-send", "unset"))]
 
 ASK_PACKAGE = "com.acl.permissionask"
 ASK_CHECKS = [line for lines in (
+    ("PERM: before camera: Fail to connect to camera service",),
     ("PERM: request 1 RECORD_AUDIO=-1/-1", "PERM: ticks 1 many"),
     ("PERM: request 2 READ_SMS=-1/-1 RECEIVE_SMS=-1/-1", "PERM: ticks 2 many"),
     ("PERM: request 3 READ_SMS=-1/-1",),
     ("PERM: request 4 RECORD_AUDIO=0/0 CAMERA=0/0", "PERM: ticks 4 many"),
     ("PERM: request 5 RECORD_AUDIO=0/0",),
     ("PERM: request 6 SEND_SMS=-1/-1",),
-    ("PERM: PASS",)) for line in lines]
+    ("PERM: after camera: Camera initialization failed", "PERM: PASS")) for line in lines]
 MIC = f"STUB: dialog {ASK_PACKAGE} | Allow Ask Test to use the microphone? | " \
       f"Android app: {ASK_PACKAGE} |  -> "
 ASK_SEEN = [
@@ -68,6 +71,9 @@ ASK_SEEN = [
     f"STUB: set devices sms-read {ASK_PACKAGE} no create=1",
     MIC + "0",
     f"STUB: set devices microphone {ASK_PACKAGE} yes create=1",
+    f"STUB: dialog {ASK_PACKAGE} | Allow Ask Test to use the camera? | "
+    f"Android app: {ASK_PACKAGE} |  -> 0",
+    f"STUB: set devices camera {ASK_PACKAGE} yes create=1",
 ]
 
 
@@ -153,7 +159,8 @@ def main():
             bus_env["XDG_DATA_DIRS"] = os.path.join(work, "share") + ":" + (
                 os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share")
         with open(stub_log, "wb") as log:
-            stub = subprocess.Popen([stub_exe, grant] + (["210"] if ask else []), env=bus_env, stdout=log,
+            stub = subprocess.Popen([stub_exe, grant] + (["2100"] if ask else []),
+                                    env=bus_env, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=True)
         for _ in range(50):
             with open(stub_log) as fh:
@@ -204,7 +211,7 @@ def main():
             sys.stderr.write("FAIL: the store saw\n  " + "\n  ".join(seen) + f"\n{story}\n")
             return 1
         # An answer is kept for a second, so the readings above are a few calls, not one each.
-        if len(seen) > 12:
+        if len(seen) > 16:
             sys.stderr.write(f"FAIL: the store was asked {len(seen)} times\n  "
                              + "\n  ".join(seen) + "\n")
             return 1

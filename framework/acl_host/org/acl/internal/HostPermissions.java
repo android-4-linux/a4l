@@ -26,6 +26,8 @@ public final class HostPermissions {
         switch (permission) {
             case "android.permission.RECORD_AUDIO":
                 return "microphone";
+            case "android.permission.CAMERA":
+                return "camera";
             // The user's messages, sign-in codes among them.
             case "android.permission.READ_SMS":
             case "android.permission.RECEIVE_SMS":
