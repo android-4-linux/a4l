@@ -620,8 +620,12 @@ class GbmGlWindow final : public GlWindow {
     if (out != nullptr) {
       *out = DmabufFrame{};
       out->fd = fd;
-      out->width = gbm_bo_get_width(bo);
-      out->height = gbm_bo_get_height(bo);
+      // The window's size, not the buffer's: NXP's gbm pads the height to whole
+      // tiles and reports that, and the rows below the picture were shown.
+      const std::uint32_t buffer_h = gbm_bo_get_height(bo);
+      out->width =
+          std::min(gbm_bo_get_width(bo), static_cast<std::uint32_t>(width_));
+      out->height = std::min(buffer_h, static_cast<std::uint32_t>(height_));
       // Opaque whichever of the two formats the surface is in.
       out->drm_format = window_format(gbm_bo_get_format(bo))
                             ? kGbmFormat
@@ -638,7 +642,7 @@ class GbmGlWindow final : public GlWindow {
         out->planes[i].offset = gbm_bo_get_offset(bo, static_cast<int>(i));
         const std::uint64_t end =
             out->planes[i].offset +
-            static_cast<std::uint64_t>(out->planes[i].stride) * out->height;
+            static_cast<std::uint64_t>(out->planes[i].stride) * buffer_h;
         if (end > total)
           total = end;
       }
