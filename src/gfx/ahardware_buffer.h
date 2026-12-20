@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: Android NDK android/hardware_buffer.h (the opaque AHardwareBuffer
+// Provenance: AOSP libs/nativebase nativebase/nativebase.h (Apache-2.0, the
+// layout of ANativeWindowBuffer), Android NDK android/hardware_buffer.h (the
+// opaque AHardwareBuffer
 // type + AHardwareBuffer_Desc layout + AHARDWAREBUFFER_FORMAT_*/USAGE_* — the
 // ABI contract only), EGL_ANDROID_get_native_client_buffer + EGL_KHR_image_base
 // + EGL_EXT_image_dma_buf_import (Khronos), Mesa EGL. The M2 slice of the
@@ -36,11 +38,45 @@ struct AHardwareBuffer_Desc {
   std::uint64_t rfu1;
 };
 
+namespace acl::gfx {
+
+// ANativeWindowBuffer, field for field: what an EGLClientBuffer made from an
+// AHardwareBuffer points at on Android.
+struct NativeWindowBuffer {
+  static constexpr int kMagic = 0x5f626672;  // '_bfr'
+  int magic = kMagic;
+  int version = sizeof(NativeWindowBuffer);
+  void* base_reserved[4]{};
+  // Android's reference counting. Not given: a caller would be on bionic's
+  // thread pointer, and AHardwareBuffer_acquire and _release are there for it.
+  void (*inc_ref)(void*) = nullptr;
+  void (*dec_ref)(void*) = nullptr;
+  int width = 0;
+  int height = 0;
+  int stride = 0;  // in pixels
+  int format = 0;
+  int usage_deprecated = 0;
+  std::uintptr_t layer_count = 0;
+  void* reserved[1]{};
+  const void* handle = nullptr;  // no gralloc handle behind it
+  std::uint64_t usage = 0;
+  void* reserved_proc[8 - sizeof(std::uint64_t) / sizeof(void*)]{};
+};
+
+}  // namespace acl::gfx
+
 // a4l's concrete definition of the NDK's opaque `AHardwareBuffer`. A refcounted
 // dma-buf: it owns the backing gfx::HardwareBuffer (when a4l allocated it) and
 // carries the exported frame so the EGL translation and the C ABI read it with
 // no round-trip. The engine only ever holds it by pointer.
+//
+// On Android it is a GraphicBuffer, with an ANativeWindowBuffer after two
+// pointers. Apps count on that: ANGLE, which Chrome draws with, adds those 16
+// bytes itself to make an EGLClientBuffer and reads the size and the format
+// there.
 struct AHardwareBuffer {
+  void* object[2]{};
+  acl::gfx::NativeWindowBuffer native;
   std::shared_ptr<acl::gfx::HardwareBuffer>
       buffer;  // the gbm_bo owner (dma-buf lives here)
   AHardwareBuffer_Desc desc{};
@@ -97,6 +133,13 @@ void* egl_image_from_ahb(void* dpy,
                          const AHardwareBuffer* ahb,
                          const std::int32_t* in_attribs,
                          EglCreateImageFn real);
+
+// The same for what an app gives as EGL_NATIVE_BUFFER_ANDROID's client buffer:
+// the address of the buffer's NativeWindowBuffer. nullptr for anything else.
+void* egl_image_from_client_buffer(void* dpy,
+                                   const void* client,
+                                   const std::int32_t* in_attribs,
+                                   EglCreateImageFn real);
 
 }  // namespace acl::gfx
 

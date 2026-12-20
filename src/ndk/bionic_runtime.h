@@ -62,14 +62,15 @@ struct NativeGlHooks {
   void (*window_size)(void* user,
                       int* w,
                       int* h) = nullptr;  // the session's current pixel size
-  // Translate the engine's eglCreateImageKHR(EGL_NATIVE_BUFFER_ANDROID, ahb)
+  // Translate an app's eglCreateImageKHR(EGL_NATIVE_BUFFER_ANDROID, client)
   // into a dma-buf EGLImage (host Mesa can't consume the Android target). Set
-  // by the runtime to gfx::egl_image_from_ahb; `ahb` is the AHardwareBuffer*,
-  // `real` is host Mesa's eglCreateImageKHR. Runs under a donor %fs.
-  void* (*egl_image_from_ahb)(void* dpy,
-                              const void* ahb,
-                              const int* attribs,
-                              void* real) = nullptr;
+  // by the runtime to gfx::egl_image_from_client_buffer; `client` is what
+  // eglGetNativeClientBufferANDROID gave, `real` is host Mesa's
+  // eglCreateImageKHR. Runs under a donor %fs.
+  void* (*egl_image_from_client_buffer)(void* dpy,
+                                        const void* client,
+                                        const int* attribs,
+                                        void* real) = nullptr;
   // eglSwapBuffers(surface): if `egl_surface` is a TextureView SurfaceTexture
   // producer window, read the just-rendered frame back + feed it to the
   // consumer + swap (via the GlWindow), and return true. False for any other

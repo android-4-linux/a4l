@@ -2368,12 +2368,11 @@ void* acl_vk_get_instance_proc_addr(void* instance, const char* name) {
 // install_gl_forwarders. Run under the donor %fs.
 NativeGlHooks g_native_gl_hooks;
 
-// eglGetNativeClientBufferANDROID: host Mesa lacks it. The engine passes the
-// returned EGLClientBuffer straight back into
-// eglCreateImageKHR(EGL_NATIVE_BUFFER_ANDROID, ...), so the AHardwareBuffer* IS
-// the client buffer our create-image shim expects.
+// eglGetNativeClientBufferANDROID: host Mesa lacks it. As on Android the client
+// buffer is the ANativeWindowBuffer two pointers into the AHardwareBuffer (see
+// gfx/ahardware_buffer.h): ANGLE works the address out for itself.
 void* acl_egl_get_native_client_buffer_android(void* ahb) {
-  return ahb;
+  return ahb == nullptr ? nullptr : static_cast<char*>(ahb) + 2 * sizeof(void*);
 }
 
 // eglCreateImageKHR: translate the engine's AHardwareBuffer import
@@ -2394,8 +2393,8 @@ void* acl_egl_create_image_khr(void* dpy,
   if (mesa_create_image == nullptr)
     return nullptr;
   if (target == kEglNativeBufferAndroid &&
-      g_native_gl_hooks.egl_image_from_ahb != nullptr)
-    return g_native_gl_hooks.egl_image_from_ahb(
+      g_native_gl_hooks.egl_image_from_client_buffer != nullptr)
+    return g_native_gl_hooks.egl_image_from_client_buffer(
         dpy, buffer, attribs, reinterpret_cast<void*>(mesa_create_image));
   return mesa_create_image(dpy, ctx, target, buffer, attribs);
 }
