@@ -47,6 +47,31 @@ public class Main extends Activity {
         log("notifications " + checkSelfPermission(P + "POST_NOTIFICATIONS") + " "
                 + getSystemService(android.app.NotificationManager.class)
                         .areNotificationsEnabled());
+        // Play services asks to be told when an app's permissions change, whoever changed
+        // them. Told here once, of this app's own first yes.
+        // The listener is not in the public API: by name, as an app with the platform's
+        // classes at hand reaches it.
+        try {
+            final Class<?> type = Class.forName(
+                    "android.content.pm.PackageManager$OnPermissionsChangedListener");
+            final boolean[] told = {false};
+            final Object listener = java.lang.reflect.Proxy.newProxyInstance(
+                    type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
+                        if (!"onPermissionsChanged".equals(method.getName()) || told[0])
+                            return null;
+                        told[0] = true;
+                        log("told of a change "
+                                + (((Integer) args[0]) == android.os.Process.myUid())
+                                + " main thread " + (android.os.Looper.myLooper()
+                                        == android.os.Looper.getMainLooper()));
+                        return null;
+                    });
+            android.content.pm.PackageManager.class
+                    .getMethod("addOnPermissionsChangeListener", type)
+                    .invoke(getPackageManager(), listener);
+        } catch (ReflectiveOperationException e) {
+            log("no change listener: " + e);
+        }
         // Counts while the user is being asked: the main thread must not wait for that.
         handler.post(new Runnable() {
             @Override public void run() {

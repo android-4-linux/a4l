@@ -360,3 +360,41 @@ TEST_CASE("permission: location's accuracies", "[permission]") {
   CHECK(listed.allowed("location-exact", "com.example"));
   CHECK_FALSE(listed.allowed("camera", "com.example"));
 }
+
+TEST_CASE("permission: the apps a changed store entry names", "[permission]") {
+  using acl::permission::changed_apps;
+  using acl::permission::StoreEntry;
+  const StoreEntry before{
+      {"com.a", {"yes"}}, {"com.b", {"no"}}, {"com.c", {"yes"}}};
+  CHECK(changed_apps(before, before).empty());
+  // One answer changed, one app gone, one new.
+  const StoreEntry after{
+      {"com.a", {"yes"}}, {"com.b", {"yes"}}, {"com.d", {"no"}}};
+  CHECK(changed_apps(before, after) ==
+        std::vector<std::string>{"com.b", "com.c", "com.d"});
+  // The first change seen names every app of the entry; a deleted entry, those
+  // it had.
+  CHECK(changed_apps({}, before) ==
+        std::vector<std::string>{"com.a", "com.b", "com.c"});
+  CHECK(changed_apps(before, {}) ==
+        std::vector<std::string>{"com.a", "com.b", "com.c"});
+}
+
+TEST_CASE("permission: a change outside the process is seen at once",
+          "[permission]") {
+  int calls = 0;
+  acl::permission::Access now = acl::permission::Access::kNo;
+  acl::permission::DeviceAccess access(
+      "", [&](const std::string&, const std::string&) {
+        ++calls;
+        return now;
+      });
+  CHECK_FALSE(access.allowed("camera", "com.a"));
+  now = acl::permission::Access::kYes;
+  CHECK_FALSE(access.allowed("camera", "com.a"));  // the kept answer
+  access.changed("com.b");
+  CHECK_FALSE(access.allowed("camera", "com.a"));  // another app's change
+  access.changed("com.a");
+  CHECK(access.allowed("camera", "com.a"));
+  CHECK(calls == 2);
+}
