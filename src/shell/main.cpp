@@ -1850,10 +1850,30 @@ void forward_to_system_child(int sig) {
 // (runtime/system_root.h), and wait for it. False, with `why`, when the child
 // could not make it; nothing is running then. True: the app ran, and its
 // exit status is `status`.
+// Where a4l keeps each app's data, one directory a package: made if it is
+// not there, for the app's root to have it at /data/data. Empty without a
+// home to keep it in.
+std::string app_data_root() {
+  std::string base;
+  if (const char* x = std::getenv("XDG_DATA_HOME"); x != nullptr && *x == '/')
+    base = x;
+  else if (const char* h = std::getenv("HOME"); h != nullptr && *h == '/')
+    base = std::string(h) + "/.local/share";
+  if (base.empty())
+    return {};
+  std::error_code ec;
+  std::filesystem::create_directories(base, ec);
+  base += "/a4l";
+  if (::mkdir(base.c_str(), 0700) != 0 && errno != EEXIST)
+    return {};
+  return base;
+}
+
 bool run_in_system_child(char** argv,
                          const std::string& dir,
                          const acl::runtime::RuntimeDirPlan& plan,
                          const std::string& tz,
+                         const std::string& data_root,
                          int& status,
                          std::string& why) {
   int report[2];
@@ -1877,7 +1897,8 @@ bool run_in_system_child(char** argv,
     // One thread here, which a user namespace needs.
     ::close(report[0]);
     std::string err;
-    if (acl::runtime::bind_system_root(plan.system_dir, tz, true, err)) {
+    if (acl::runtime::bind_system_root(plan.system_dir, tz, data_root, true,
+                                       err)) {
       ::setenv("ACL_RUNTIME_REEXEC", "1", 1);
       ::setenv("ACL_RUNTIME", dir.c_str(), 1);
       ::execv(self, argv);
@@ -1986,12 +2007,14 @@ int use_runtime_dir(char** argv, std::vector<std::string>& args) {
         tz.clear();
       // Root makes it in place. Anyone else, or root without the right, in a
       // child: a user namespace wants a process of one thread.
+      const std::string data_root = app_data_root();
       std::string in_place;
       if (::geteuid() == 0)
-        made_system = r::bind_system_root(plan.system_dir, tz, false, in_place);
+        made_system = r::bind_system_root(plan.system_dir, tz, data_root, false,
+                                          in_place);
       if (!made_system) {
         int status = 0;
-        if (run_in_system_child(argv, dir, plan, tz, status, why))
+        if (run_in_system_child(argv, dir, plan, tz, data_root, status, why))
           return status;  // the app ran in the child, with /system
         if (!in_place.empty())
           why = in_place + "; " + why;

@@ -169,6 +169,7 @@ bool pivot_here() {
 
 bool bind_system_root(const std::string& system_dir,
                       const std::string& tzdata_dir,
+                      const std::string& app_data_root,
                       bool user_namespace,
                       std::string& why) {
   struct stat st{};
@@ -224,6 +225,16 @@ bool bind_system_root(const std::string& system_dir,
   }
   ok = ok && bind(old + system_dir, root + "/system", true, why) &&
        bind(old + system_dir + "/fonts", root + "/fonts", true, why);
+  // The apps' data at Android's path. Only where the machine has no /data:
+  // one that has is left as it is.
+  if (ok && !app_data_root.empty() && app_data_root.front() == '/' &&
+      ::stat((old + "/data").c_str(), &st) != 0 &&
+      ::stat((old + app_data_root).c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+    ok = make_dir(root + "/data") && make_dir(root + "/data/data");
+    if (!ok)
+      why = err("make /data/data in the new root");
+    ok = ok && bind(old + app_data_root, root + "/data/data", false, why);
+  }
   // Into it: the new root becomes / and the tmpfs, the machine's root under
   // it, is let go. On a failure, the machine's root again, as it was.
   if (ok && (::chdir(root.c_str()) != 0 || !pivot_here())) {

@@ -579,6 +579,8 @@ std::vector<std::string> bwrap_argv(const Plan& plan) {
   // writable.
   for (const std::string& p : minimal_cover(plan.rw))
     a.insert(a.end(), {"--bind", p, p});
+  for (const auto& [host, inside] : plan.rw_at)
+    a.insert(a.end(), {"--bind", host, inside});
   a.insert(a.end(), {"--remount-ro", "/", "--chdir", "/", "--"});
   return a;
 }
@@ -789,6 +791,9 @@ bool plan_launch(const Inputs& in,
       return false;
   }
   plan.rw = {out.data_dir, out.cache_dir};
+  // Zwift unpacks 3.6 GB to "/data/data/com.zwift.zwiftgame/...", a literal:
+  // without this it went to the sandbox's root, which is memory.
+  plan.rw_at.emplace_back(out.data_dir, "/data/data/" + in.package_dir);
   for (const std::string& w : in.rw_paths) {
     const std::string n = normalize(w);
     if (n.empty())

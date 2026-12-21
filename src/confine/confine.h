@@ -38,6 +38,11 @@ struct Plan {
   std::vector<std::string> ro_optional;
   // Writable directories: the app's data and cache, nothing else.
   std::vector<std::string> rw;
+  // {host directory, path in the sandbox}: writable, at a path of Android's.
+  // The one exception to "at the path it has on the host": an app that
+  // builds /data/data/<package> from a literal finds its data directory
+  // there, as on Android.
+  std::vector<std::pair<std::string, std::string>> rw_at;
   // Character devices passed through: GPU render nodes, and the nodes of
   // hardware video decoders.
   std::vector<std::string> devices;
