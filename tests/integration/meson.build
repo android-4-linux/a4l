@@ -1238,6 +1238,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # A window an app draws with its own EGL surface, made fullscreen after it has shown
+    # frames: the compositor is told the surface's new size. Starts a headless sway for
+    # itself. Needs host ART and sway; SKIPs otherwise, which includes CI.
+    test(
+      'gl-window-resize',
+      py3,
+      args : [files('run_gl_window_resize_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The same, drawn with OpenGL ES: what a GPU without a Vulkan driver gets.
     test(
       'view-window-resize-gles',

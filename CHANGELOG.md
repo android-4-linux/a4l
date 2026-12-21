@@ -11,6 +11,10 @@ Releases are source only. Each is a tag on `main`.
   of another scale, or an output whose scale is changed, gives the app a configuration
   change with the new density (#397). Views built before the change keep their pixel sizes;
   `ACL_DENSITY_DPI` still sets the density over the output's.
+- A window an app draws with its own EGL surface (a game) keeps up with a resize that
+  comes after its first frame: the compositor is told the surface's new size. It was told
+  only before the first frame, so a game made fullscreen later, or one whose window was
+  resized at a scale other than 1, had its frames scaled into the old size.
 - An app that hides the system bars (a game, a video played full screen) gets a fullscreen
   window where its window already fills the screen, as on a phone's shell, and its window
   back when it shows the bars again. A floating or tiled window on a desktop is left as it
