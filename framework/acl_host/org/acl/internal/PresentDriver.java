@@ -57,6 +57,23 @@ public final class PresentDriver {
         }
     }
 
+    private static native void nSetFullscreen(long s, boolean wanted);
+    private static boolean sFullscreen;
+
+    /**
+     * Whether the Activity in front hides its system bars. The window is made fullscreen
+     * where it may be (a phone's shell; anywhere with ACL_FULLSCREEN=app). Main thread.
+     */
+    static void setFullscreen(boolean wanted) {
+        if (wanted == sFullscreen) return;
+        sFullscreen = wanted;
+        try {
+            nSetFullscreen(sSession, wanted);
+        } catch (Throwable t) {
+            System.err.println("acl PresentDriver: fullscreen not set: " + t);
+        }
+    }
+
     /** Put UTF-8 {@code text} on the host (Wayland) clipboard, so a Share/copy can be pasted elsewhere. */
     public static void setClipboard(String text) {
         final long s = sSession;

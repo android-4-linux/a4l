@@ -154,6 +154,12 @@ int display_scale() noexcept;
 void set_rotation_wanted(int transform) noexcept;
 int rotation_wanted() noexcept;
 
+// Whether the app asked for its system bars to be hidden (an immersive game,
+// a video played full screen). A presenter then asks the compositor for a
+// fullscreen window where window_rotation.h's fullscreen_for() says so.
+void set_fullscreen_wanted(bool wanted) noexcept;
+bool fullscreen_wanted() noexcept;
+
 // Says how many pixels wide or high a window may be, 0 for no limit, given the
 // larger of the two it would have. A window over the limit is drawn at a
 // smaller scale, and the compositor brings it to its size (take_scale).

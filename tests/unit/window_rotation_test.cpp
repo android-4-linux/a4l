@@ -4,6 +4,8 @@
 
 #include "wm/window_rotation.h"
 
+using acl::wm::fullscreen_for;
+using acl::wm::FullscreenMode;
 using acl::wm::kRotate270;
 using acl::wm::kRotate90;
 using acl::wm::kRotateNone;
@@ -52,4 +54,19 @@ TEST_CASE("a point on the window is the turned picture's point",
   rotate_point(kRotateNone, 360, 720, 12, 34, &x, &y);
   CHECK(x == 12);
   CHECK(y == 34);
+}
+
+TEST_CASE("an app that hides its bars gets the screen where it fills one",
+          "[wm][rotation]") {
+  // A phone's shell: the window is maximized, the bars are the shell's.
+  CHECK(fullscreen_for(FullscreenMode::kFilling, true, true));
+  // A floating window on a desktop keeps its shape.
+  CHECK_FALSE(fullscreen_for(FullscreenMode::kFilling, true, false));
+  // The app shows its bars again.
+  CHECK_FALSE(fullscreen_for(FullscreenMode::kFilling, false, true));
+  // ACL_FULLSCREEN=app: wherever the app asks, and only when it does.
+  CHECK(fullscreen_for(FullscreenMode::kAlways, true, false));
+  CHECK_FALSE(fullscreen_for(FullscreenMode::kAlways, false, true));
+  // ACL_FULLSCREEN=off.
+  CHECK_FALSE(fullscreen_for(FullscreenMode::kNever, true, true));
 }

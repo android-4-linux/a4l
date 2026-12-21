@@ -3757,6 +3757,50 @@ public final class HostBootstrap {
         followLandscapeSide(bySensor);
         PresentDriver.setOrientation(transform);  // main thread: the stack's callers
     }
+    /**
+     * Whether this Activity hides the system bars: FLAG_FULLSCREEN on its window (or
+     * android:windowFullscreen in its theme), the old system UI flags on its decor, or the
+     * status or navigation bar hidden through its WindowInsetsController.
+     */
+    static boolean hidesSystemBars(android.app.Activity a) {
+        try {
+            final android.view.Window w = a.getWindow();
+            if (w == null) return false;
+            if ((w.getAttributes().flags
+                    & android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0) return true;
+            final android.view.View decor = w.peekDecorView();
+            if (decor == null) return false;
+            final int old = android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+            if (((decor.getSystemUiVisibility() | decor.getWindowSystemUiVisibility()) & old) != 0)
+                return true;
+            final Object ic = decor.getWindowInsetsController();
+            if (ic != null) {
+                final java.lang.reflect.Method m =
+                        ic.getClass().getMethod("isRequestedVisible", int.class);
+                // InsetsState.ITYPE_STATUS_BAR, ITYPE_NAVIGATION_BAR
+                return !((Boolean) m.invoke(ic, 0)) || !((Boolean) m.invoke(ic, 1));
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+    /**
+     * Gives the window the screen when the Activity in front hides the system bars, and
+     * takes it back when it shows them. An app hides them when it likes, most often while
+     * it is being resumed or given focus, and nothing tells a4l of the old system UI flags:
+     * they are read now and again a little later. Main thread.
+     */
+    static void followSystemBars(final android.app.Activity a) {
+        if (a == null) return;
+        final Runnable check = () -> {
+            final ActivityRecord top = sTask.peek();
+            if (top != null && top.activity == a) PresentDriver.setFullscreen(hidesSystemBars(a));
+        };
+        check.run();
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        for (long ms : new long[] {300, 1500, 5000}) h.postDelayed(check, ms);
+    }
     private static int sOrientationShown = SCREEN_ORIENTATION_UNSPECIFIED;
     // The landscape side the device was last held on: 1 its top to the left, 3 to the right
     // (wl_output.transform 90 and 270).
@@ -6385,6 +6429,7 @@ public final class HostBootstrap {
             sTask.push(rec);
             sByToken.put(token, rec);
             applyOrientation(token, a);
+            followSystemBars(a);
             seedBackFallback(a);  // so onBackPressed()/the Up arrow finish when the app doesn't handle back
             System.out.println("acl activity-stack: pushed " + a.getClass().getName()
                     + " (depth=" + sTask.size() + (rc >= 0 ? ", forResult rc=" + rc : "") + ")");
@@ -6813,6 +6858,7 @@ public final class HostBootstrap {
             safeLifecycle(next.activity, "onResume");
             ensureResumed(next.activity);
             applyOrientation(next.token, next.activity);
+            followSystemBars(next.activity);
             android.view.Window w = next.activity.getWindow();
             android.view.View decor = w != null ? w.getDecorView() : null;
             if (decor != null) restoreDecor(decor);
@@ -9007,6 +9053,19 @@ public final class HostBootstrap {
                                 case "getSystemBarsAppearance":
                                 case "getSystemBarsBehavior": return 0;
                                 case "dipToPx": return (a != null && a.length > 0) ? a[0] : Integer.valueOf(0);
+                                case "updateRequestedVisibilities":
+                                case "updateCompatSysUiVisibility": {
+                                    // The app showed or hid a system bar through this controller.
+                                    // One look, after the call that changed it returns.
+                                    new android.os.Handler(android.os.Looper.getMainLooper())
+                                            .post(() -> {
+                                                final ActivityRecord top = sTask.peek();
+                                                if (top != null && top.activity != null)
+                                                    PresentDriver.setFullscreen(
+                                                            hidesSystemBars(top.activity));
+                                            });
+                                    return null;
+                                }
                                 case "getRootViewTitle": return "acl";
                                 case "getInputMethodManager": return fHostImm;
                                 default: return defaultValue(m.getReturnType());
