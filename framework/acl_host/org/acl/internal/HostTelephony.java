@@ -154,11 +154,23 @@ final class HostTelephony {
         return out;
     }
 
-    // ModemManager gives a percentage, so dBm is the percentage's place in the range that
-    // Android allows an RSSI. 5G has no RSSI in Android; its signal is reported as LTE's.
+    // ModemManager gives a percentage. The RSSI is the percentage's place in the range that
+    // Android allows one. Android's level (the bars) is to be the percentage's quarter, as the
+    // desktop's own indicator shows it: 1 below 25%, 2 from 25%, 3 from 50%, 4 from 75%. The
+    // RSSI alone would give four bars from 39%. So the value Android takes the level from is
+    // set to match: RSRP for LTE and RSCP for 3G, whose default thresholds are 10 dB apart
+    // from -115 dBm, and for GSM the RSSI itself, whose thresholds are not evenly spaced.
+    // 5G has no RSSI in Android; its signal is reported as LTE's.
+    private static final int[] GSM_RSSI = {-107, -103, -97, -89, -51};
+
     private static SignalStrength signalStrength(ModemBridge.State s) {
         if (!inService(s) || s.signalPercent() <= 0) return new SignalStrength();
-        final int dbm = -113 + Math.round(s.signalPercent() * 62 / 100f);
+        final int pct = Math.min(100, s.signalPercent());
+        final int dbm = -113 + Math.round(pct * 62 / 100f);
+        final int byQuarter = -115 + Math.round(pct * 40 / 100f);
+        final int q = Math.min(3, pct / 25);
+        final int gsmDbm = GSM_RSSI[q]
+                + Math.round((pct - q * 25) * (GSM_RSSI[q + 1] - GSM_RSSI[q]) / 25f);
         CellSignalStrengthGsm gsm = new CellSignalStrengthGsm();
         CellSignalStrengthWcdma wcdma = new CellSignalStrengthWcdma();
         CellSignalStrengthLte lte = new CellSignalStrengthLte();
@@ -166,17 +178,17 @@ final class HostTelephony {
         switch (s.networkType()) {
             case TelephonyManager.NETWORK_TYPE_LTE:
             case TelephonyManager.NETWORK_TYPE_NR:
-                lte = new CellSignalStrengthLte(dbm, no, no, no, no, no);
+                lte = new CellSignalStrengthLte(dbm, byQuarter, no, no, no, no);
                 break;
             case TelephonyManager.NETWORK_TYPE_UMTS:
             case TelephonyManager.NETWORK_TYPE_HSDPA:
             case TelephonyManager.NETWORK_TYPE_HSUPA:
             case TelephonyManager.NETWORK_TYPE_HSPA:
             case TelephonyManager.NETWORK_TYPE_HSPAP:
-                wcdma = new CellSignalStrengthWcdma(dbm, no, no, no);
+                wcdma = new CellSignalStrengthWcdma(dbm, no, byQuarter, no);
                 break;
             default:
-                gsm = new CellSignalStrengthGsm(dbm, no, no);
+                gsm = new CellSignalStrengthGsm(gsmDbm, no, no);
         }
         return new SignalStrength(new CellSignalStrengthCdma(), gsm, wcdma,
                 new CellSignalStrengthTdscdma(), lte, new CellSignalStrengthNr());
@@ -410,8 +422,14 @@ final class HostTelephony {
             case "getDataState":
             case "getDataStateForSubId":
                 return s.data();
+            // TelephonyManager.isDataEnabled asks by reason since Android 12. Whether the
+            // user has mobile data switched on is the desktop's setting; what a4l knows
+            // is whether the modem has a data connection.
             case "isDataEnabled":
             case "isUserDataEnabled":
+            case "isDataEnabledForReason":
+            case "isDataEnabledForApn":
+            case "isDataConnectionAllowed":
                 return s.data() == TelephonyManager.DATA_CONNECTED;
             case "getServiceStateForSubscriber":
                 needPhoneState(0);

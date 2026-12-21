@@ -11,6 +11,10 @@ Releases are source only. Each is a tag on `main`.
   of another scale, or an output whose scale is changed, gives the app a configuration
   change with the new density (#397). Views built before the change keep their pixel sizes;
   `ACL_DENSITY_DPI` still sets the density over the output's.
+- Telephony: an app's signal level (the bars) is the modem's percentage by quarters, as the
+  desktop's indicator shows it; 39% and up was four bars. `TelephonyManager.isDataEnabled`
+  is answered from the modem's data connection; since Android 12 it asks in a form a4l did
+  not answer, so it was always false.
 - A window an app draws with its own EGL surface (a game) keeps up with a resize that
   comes after its first frame: the compositor is told the surface's new size. It was told
   only before the first frame, so a game made fullscreen later, or one whose window was

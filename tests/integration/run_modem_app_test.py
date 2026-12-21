@@ -32,7 +32,8 @@ PACKAGE = "com.acl.modem"
 
 def read(sim, network="//", roaming="false", kind=0, data=0, level=0):
     return (f"read feature=true phone=1 sim={sim} card=true sim-operator=00101/Home "
-            f"network={network} roaming={roaming} type={kind} data={data} level={level} "
+            f"network={network} roaming={roaming} type={kind} data={data} "
+            f"enabled={'true' if data == 2 else 'false'} level={level} "
             "sub=1/001/01/Home")
 
 
@@ -139,7 +140,7 @@ def main():
 
         # With no modem the app is told nothing, and reads Android's own defaults.
         none = ("read feature=false phone=0 sim=0 card=false sim-operator=/ network=// "
-                "roaming=false type=0 data=0 level=none sub=none")
+                "roaming=false type=0 data=0 enabled=false level=none sub=none")
         if not expect("at the start, with no modem", 0, [none, "ready"], 90):
             return 1
         time.sleep(0.5)
@@ -153,12 +154,12 @@ def main():
                 "told data=0 type=0", "told call=0", "told subscriptions",
                 "identity nothing nothing nothing nothing", read(2)]),
             ("on the home network", lambda: register(mock), [
-                "told service=0 roaming=false operator=00101/Home", "told signal level=4",
-                "told data=0 type=13", read(5, "00101/Home/", kind=13, level=4)]),
+                "told service=0 roaming=false operator=00101/Home", "told signal level=3",
+                "told data=0 type=13", read(5, "00101/Home/", kind=13, level=3)]),
             ("a weaker signal", lambda: mock.signal(20), [
-                "told signal level=2", read(5, "00101/Home/", kind=13, level=2)]),
+                "told signal level=1", read(5, "00101/Home/", kind=13, level=1)]),
             ("a data connection", lambda: mock.modem(State=dbus.Int32(11)), [
-                "told data=2 type=13", read(5, "00101/Home/", kind=13, data=2, level=2)]),
+                "told data=2 type=13", read(5, "00101/Home/", kind=13, data=2, level=1)]),
             ("roaming, on 3G", lambda: roam(mock), [
                 "told service=0 roaming=true operator=20201/Away", "told data=2 type=3",
                 "told signal level=1", read(5, "20201/Away/gr", "true", 3, 2, 1)]),
