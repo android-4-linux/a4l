@@ -11,6 +11,11 @@ Releases are source only. Each is a tag on `main`.
   of another scale, or an output whose scale is changed, gives the app a configuration
   change with the new density (#397). Views built before the change keep their pixel sizes;
   `ACL_DENSITY_DPI` still sets the density over the output's.
+- An app that hides the system bars (a game, a video played full screen) gets a fullscreen
+  window where its window already fills the screen, as on a phone's shell, and its window
+  back when it shows the bars again. A floating or tiled window on a desktop is left as it
+  is; `ACL_FULLSCREEN=app` makes it fullscreen there too, and `ACL_FULLSCREEN=off` turns
+  this off.
 - An app that asks for landscape is shown in landscape on an upright screen: a4l reads
   `android:screenOrientation` and `setRequestedOrientation()`, presents the window's
   picture turned and tells the app the landscape size. Only a window that is upright and

@@ -3992,6 +3992,20 @@ void JNICALL PresentDriver_nSetOrientation(JNIEnv* env,
     g_force_record_pulse.store(3, std::memory_order_relaxed);
 }
 
+// Whether the Activity in front hides its system bars (HostBootstrap). The
+// presenter asks the compositor for a fullscreen window where its window may
+// be one, and the size that comes back is taken up as any resize. Before a
+// session is open (sp 0) it is only kept. Main thread.
+void JNICALL PresentDriver_nSetFullscreen(JNIEnv* env,
+                                          jclass,
+                                          jlong sp,
+                                          jboolean wanted) {
+  wm::set_fullscreen_wanted(wanted == JNI_TRUE);
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  if (s != nullptr && s->presenter)
+    take_first_size(env, s);
+}
+
 jboolean JNICALL PresentDriver_nDispatch(JNIEnv* env, jclass, jlong sp) {
   auto* s = reinterpret_cast<PresentSession*>(sp);
   if (s == nullptr || !s->presenter)
@@ -5549,6 +5563,8 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nSetImeVisible)},
       {const_cast<char*>("nSetOrientation"), const_cast<char*>("(JI)V"),
        reinterpret_cast<void*>(PresentDriver_nSetOrientation)},
+      {const_cast<char*>("nSetFullscreen"), const_cast<char*>("(JZ)V"),
+       reinterpret_cast<void*>(PresentDriver_nSetFullscreen)},
       {const_cast<char*>("nSetClipboard"),
        const_cast<char*>("(JLjava/lang/String;)V"),
        reinterpret_cast<void*>(PresentDriver_nSetClipboard)},

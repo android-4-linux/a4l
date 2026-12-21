@@ -32,6 +32,26 @@ constexpr int rotation_for(int wanted, int asked_w, int asked_h, bool fills) {
   return asked_w > 0 && asked_h > asked_w ? wanted : kRotateNone;
 }
 
+// When an app that hides its system bars gets a fullscreen window.
+enum class FullscreenMode {
+  kFilling,  // where the window already fills its screen (the default)
+  kAlways,   // wherever the app asks (ACL_FULLSCREEN=app)
+  kNever,    // ACL_FULLSCREEN=off
+};
+
+// Whether to ask the compositor for a fullscreen window. `wanted`: the app
+// hides its system bars. `fills`: the window is maximized or fullscreen now.
+// On a phone's shell every window fills the screen and the bars the app
+// hides are the shell's, so the window is made fullscreen. A floating
+// window on a desktop is left as it is unless the user asks otherwise: an
+// app that hides its status bar for a splash screen would take the whole
+// monitor for a second.
+constexpr bool fullscreen_for(FullscreenMode mode, bool wanted, bool fills) {
+  if (!wanted || mode == FullscreenMode::kNever)
+    return false;
+  return fills || mode == FullscreenMode::kAlways;
+}
+
 // A point in a window of sw x sh units, as the point of the turned picture
 // it lies on (a picture of sh x sw for the two turns).
 constexpr void rotate_point(int rot,

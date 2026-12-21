@@ -1319,6 +1319,25 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     vp_h_ = sh;
   }
 
+  // An app that hides its system bars is given a fullscreen window where
+  // window_rotation.h says so; one that shows them again gets its window
+  // back. The compositor answers with a configure, and the size it names
+  // is taken up as any other.
+  void fit_fullscreen() noexcept {
+    if (xdg_toplevel_.Get() == nullptr)
+      return;
+    const bool want =
+        fullscreen_for(fullscreen_mode_, fullscreen_wanted(), fills_);
+    if (want == fullscreen_asked_)
+      return;
+    fullscreen_asked_ = want;
+    if (want)
+      xdg_toplevel_.Get()->SetFullscreen(nullptr);
+    else
+      xdg_toplevel_.Get()->UnsetFullscreen();
+    log::i(kTag, "window {} fullscreen", want ? "asked to be" : "no longer");
+  }
+
   // Say what the window is: the toplevel's own rectangle. Left unsaid, the
   // geometry is the bounding box of the surface and its subsurfaces, and the
   // video plane is one: a video laid out past the window's edge, or still at
@@ -1709,6 +1728,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     if (asked_w_ <= 0 || asked_h_ <= 0 || asked_w_ > kMaxToplevelDim ||
         asked_h_ > kMaxToplevelDim)
       return false;
+    fit_fullscreen();
     // An app that asked for landscape is shown turned on an upright window
     // that fills its screen (window_rotation.h).
     const int rot =
@@ -2721,7 +2741,15 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // The size take_resize last reported; before that, the size opened at.
   std::int32_t taken_w_ = 0, taken_h_ = 0;
   bool fills_ = false;  // maximized or fullscreen, by the last configure
-  int rot_ = 0;         // the transform the picture is presented at
+  bool fullscreen_asked_ = false;  // what the compositor was last asked
+  const FullscreenMode fullscreen_mode_ = [] {
+    const char* v = std::getenv("ACL_FULLSCREEN");
+    const std::string_view s = v != nullptr ? v : "";
+    return s == "off"   ? FullscreenMode::kNever
+           : s == "app" ? FullscreenMode::kAlways
+                        : FullscreenMode::kFilling;
+  }();
+  int rot_ = 0;  // the transform the picture is presented at
   // Alternate shells (ACL_WL_SHELL): only the selected one is bound. wl_output
   // targets the agl background/panel and the fullscreen present.
   wl::WlPtr<AglShellH> agl_;

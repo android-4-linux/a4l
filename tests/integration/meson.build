@@ -1227,6 +1227,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # An app that hides the system bars: its window is made fullscreen where it may be, and
+    # given back when the app shows them. Starts a headless sway for itself. Needs host ART
+    # and sway; SKIPs otherwise, which includes CI.
+    test(
+      'window-fullscreen',
+      py3,
+      args : [files('run_fullscreen_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The same, drawn with OpenGL ES: what a GPU without a Vulkan driver gets.
     test(
       'view-window-resize-gles',
