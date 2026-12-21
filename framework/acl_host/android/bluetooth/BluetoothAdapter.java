@@ -56,22 +56,45 @@ public final class BluetoothAdapter {
     public int getState() { return org.acl.internal.BluetoothBridge.adapterState(); }
     public int getLeState() { return getState(); }
     public boolean isEnabled() { return getState() == STATE_ON; }
-    public boolean enable() { return org.acl.internal.BluetoothBridge.setPowered(true); }
-    public boolean disable() { return org.acl.internal.BluetoothBridge.setPowered(false); }
-
-    public String getAddress() {
-        String a = org.acl.internal.BluetoothBridge.address();
-        return (a == null || a.isEmpty()) ? "02:00:00:00:00:00" : a;
+    public boolean enable() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
+        return org.acl.internal.BluetoothBridge.setPowered(true);
     }
-    public String getName() { return org.acl.internal.BluetoothBridge.name(); }
+    public boolean disable() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
+        return org.acl.internal.BluetoothBridge.setPowered(false);
+    }
+
+    // Since Android 6 an app is not told the adapter's address: it identifies the machine.
+    public String getAddress() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
+        return "02:00:00:00:00:00";
+    }
+    public String getName() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
+        return org.acl.internal.BluetoothBridge.name();
+    }
     public boolean setName(String name) { return false; }
 
-    public int getScanMode() { return SCAN_MODE_NONE; }
-    public boolean isDiscovering() { return org.acl.internal.BluetoothBridge.isDiscovering(); }
-    public boolean startDiscovery() { return org.acl.internal.BluetoothBridge.startDiscovery(); }
-    public boolean cancelDiscovery() { return org.acl.internal.BluetoothBridge.stopDiscovery(); }
+    public int getScanMode() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_SCAN");
+        return SCAN_MODE_NONE;
+    }
+    public boolean isDiscovering() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_SCAN");
+        return org.acl.internal.BluetoothBridge.isDiscovering();
+    }
+    public boolean startDiscovery() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_SCAN");
+        return org.acl.internal.BluetoothBridge.startDiscovery();
+    }
+    public boolean cancelDiscovery() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_SCAN");
+        return org.acl.internal.BluetoothBridge.stopDiscovery();
+    }
 
     public Set<BluetoothDevice> getBondedDevices() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
         LinkedHashSet<BluetoothDevice> set = new LinkedHashSet<>();
         for (String addr : org.acl.internal.BluetoothBridge.bondedAddresses()) {
             set.add(new BluetoothDevice(addr));

@@ -54,6 +54,29 @@ public final class HostPermissions {
             // Costs money and reaches other people.
             case "android.permission.CALL_PHONE":
                 return "calls-make";
+            // Android's "Nearby devices": what is near and what is paired. a4l has no
+            // Wi-Fi Direct and no UWB; their permissions are named here all the same.
+            case "android.permission.BLUETOOTH_SCAN":
+            case "android.permission.BLUETOOTH_CONNECT":
+            case "android.permission.BLUETOOTH_ADVERTISE":
+            case "android.permission.NEARBY_WIFI_DEVICES":
+            case "android.permission.UWB_RANGING":
+                return "nearby";
+            // The modem's and the calls' state, and the phone's own number.
+            case "android.permission.READ_PHONE_STATE":
+            case "android.permission.READ_PHONE_NUMBERS":
+                return "phone-state";
+            // Taking part in calls, as making them does.
+            case "android.permission.ANSWER_PHONE_CALLS":
+            case "android.permission.ACCEPT_HANDOVER":
+            case "android.permission.USE_SIP":
+            case "android.permission.PROCESS_OUTGOING_CALLS":
+                return "calls-make";
+            case "android.permission.WRITE_CALL_LOG":
+            case "android.permission.ADD_VOICEMAIL":
+                return "calls-read";
+            case "android.permission.READ_CELL_BROADCASTS":
+                return "sms-read";
             // Allowed unless the user has turned them off: the desktop asks
             // nobody about notifications.
             case "android.permission.POST_NOTIFICATIONS":
@@ -69,6 +92,35 @@ public final class HostPermissions {
         if (device == null) return android.content.pm.PackageManager.PERMISSION_GRANTED;
         return allowed(device, pkg) ? android.content.pm.PackageManager.PERMISSION_GRANTED
                                     : android.content.pm.PackageManager.PERMISSION_DENIED;
+    }
+
+    // The app's package and the Android it was made for; null and 0 where there is no app.
+    private static String appPackage() {
+        final android.content.Context c = HostBootstrap.sAppContext;
+        return c != null ? c.getPackageName() : null;
+    }
+    static int appTarget() {
+        final android.content.Context c = HostBootstrap.sAppContext;
+        return c != null ? c.getApplicationInfo().targetSdkVersion : 0;
+    }
+    /** Whether the app has the permission; true where there is no app, as for a4l's own code. */
+    static boolean appHas(String permission) {
+        final String pkg = appPackage();
+        return pkg == null
+                || check(permission, pkg) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * Android 12's rule for Bluetooth. An app made for it needs BLUETOOTH_SCAN to look for
+     * devices, BLUETOOTH_CONNECT for the adapter and the devices it knows, BLUETOOTH_ADVERTISE
+     * to be seen. One made for an earlier Android needs the position to look, and nothing else.
+     */
+    public static boolean mayBluetooth(String permission) {
+        if (appPackage() == null) return true;
+        final int target = appTarget();
+        if (target >= 31) return appHas(permission);
+        if (!"android.permission.BLUETOOTH_SCAN".equals(permission)) return true;
+        return appHas(FINE) || (target < 29 && appHas(COARSE));
     }
 
     /** Whether the store allows the app {@code pkg} the device. */

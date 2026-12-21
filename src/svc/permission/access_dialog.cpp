@@ -226,6 +226,11 @@ constexpr Question kQuestions[] = {
     {"calls-read", "see who calls you", "", "call-start-symbolic"},
     {"calls-make", "make phone calls",
      "Calls can cost money and reach other people.", "call-start-symbolic"},
+    {"nearby", "find and connect to nearby devices",
+     "This includes the Bluetooth devices it is paired with.",
+     "bluetooth-active-symbolic"},
+    {"phone-state", "see the phone's status and number",
+     "This includes whether a call is under way.", "phone-symbolic"},
     {"notification", "show notifications", "",
      "preferences-desktop-notification-symbolic"},
 };

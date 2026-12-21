@@ -180,9 +180,11 @@ bool DeviceAccess::allowed(const std::string& device, const std::string& app) {
   // answer and does not make its own call.
   Access access = query_(device, app);
   // Play services finds the position for other apps and never asks: Android
-  // gives it the permission. Each of those apps is asked about itself, and an
-  // entry of the user's for Play services counts.
-  if (access == Access::kUnset && is_location(device) &&
+  // gives it the permission, and those of nearby devices and the phone's state.
+  // Each app it serves is asked about itself, and an entry of the user's for
+  // Play services counts.
+  if (access == Access::kUnset &&
+      (is_location(device) || device == "nearby" || device == "phone-state") &&
       app == "com.google.android.gms")
     access = Access::kYes;
   if (denied_only_on_no(device) && access != Access::kNo)

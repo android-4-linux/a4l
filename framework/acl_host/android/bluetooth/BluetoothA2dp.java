@@ -21,11 +21,13 @@ public final class BluetoothA2dp implements BluetoothProfile {
     BluetoothA2dp() {}
 
     @Override public int getConnectionState(BluetoothDevice device) {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
         return (device != null && org.acl.internal.BluetoothBridge.deviceConnected(device.getAddress()))
                 ? STATE_CONNECTED : STATE_DISCONNECTED;
     }
 
     @Override public List<BluetoothDevice> getConnectedDevices() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
         List<BluetoothDevice> list = new ArrayList<>();
         BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
         for (String addr : org.acl.internal.BluetoothBridge.a2dpConnected()) {
@@ -43,9 +45,11 @@ public final class BluetoothA2dp implements BluetoothProfile {
 
     // @hide in AOSP; apps reach these via reflection. Route to BlueZ Device1.Connect/Disconnect.
     public boolean connect(BluetoothDevice device) {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
         return device != null && org.acl.internal.BluetoothBridge.connectDevice(device.getAddress());
     }
     public boolean disconnect(BluetoothDevice device) {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
         return device != null && org.acl.internal.BluetoothBridge.disconnectDevice(device.getAddress());
     }
     public boolean isA2dpPlaying(BluetoothDevice device) { return false; }

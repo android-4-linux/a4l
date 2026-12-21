@@ -108,6 +108,22 @@ public final class BluetoothBridge {
     // NoClassDefFoundError on the main thread. HostBootstrap hands its method in at startup.
     public static void setBroadcaster(Broadcaster b) { sBroadcaster = b; }
 
+    /** Whether the app may use Bluetooth in one way: HostPermissions.mayBluetooth. */
+    public interface Permissions {
+        boolean may(String permission);
+    }
+    private static volatile Permissions sPermissions;
+    // Handed in by HostBootstrap, as the broadcaster is. Before that there is no app.
+    public static void setPermissions(Permissions p) { sPermissions = p; }
+    public static boolean may(String permission) {
+        final Permissions p = sPermissions;
+        return p == null || p.may(permission);
+    }
+    /** As Android does where the app may not: a SecurityException. */
+    public static void need(String permission) {
+        if (!may(permission)) throw new SecurityException("Need " + permission + " permission");
+    }
+
     private static void broadcast(android.content.Intent intent) {
         final Broadcaster b = sBroadcaster;
         if (b != null) b.deliver(intent);
@@ -171,10 +187,12 @@ public final class BluetoothBridge {
                     : BluetoothAdapter.ACTION_DISCOVERY_FINISHED));
             sPrevDiscovering = discovering;
         }
-        // Newly-seen devices → ACTION_FOUND (getRemoteDevice yields a Parcelable BluetoothDevice).
+        // Newly-seen devices → ACTION_FOUND (getRemoteDevice yields a Parcelable BluetoothDevice),
+        // to an app that may look for devices, as on Android.
         final BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        final boolean tell = may("android.permission.BLUETOOTH_SCAN");
         for (String addr : all) {
-            if (!sSeen.contains(addr)) {
+            if (tell && !sSeen.contains(addr)) {
                 android.content.Intent i = new android.content.Intent(BluetoothDevice.ACTION_FOUND);
                 i.putExtra(BluetoothDevice.EXTRA_DEVICE, adapter.getRemoteDevice(addr));
                 i.putExtra(BluetoothDevice.EXTRA_NAME, deviceName(addr));

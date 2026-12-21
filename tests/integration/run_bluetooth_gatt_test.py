@@ -138,6 +138,7 @@ def main() -> int:
 
             env = dict(os.environ)
             env.update(WAYLAND_DISPLAY=display, ACL_BIN=acl, ACL_PRESENT_GPU="1",
+                       ACL_ALLOW_DEVICES="nearby",
                        ACL_RUN_TIMEOUT="20" if mode == "dialog" else "30",
                        DBUS_SYSTEM_BUS_ADDRESS=address,
                        XDG_CACHE_HOME=os.path.join(run_dir, "cache"),

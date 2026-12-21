@@ -235,17 +235,27 @@ final class HostTelephony {
         };
     }
 
+    // READ_PHONE_STATE, as Android asks for it: from apps made for Android `from` or later, a
+    // SecurityException where the app does not have it. 0 for every app.
+    private static void needPhoneState(int from) {
+        if (HostPermissions.appTarget() >= from && !HostPermissions.appHas(android.Manifest.permission.READ_PHONE_STATE))
+            throw new SecurityException("Need android.permission.READ_PHONE_STATE");
+    }
+
     // ITelecomService: the state of the modem's calls. There is no account to place a call
     // with; what a method does not name here gets the default: no, none or nothing done.
     private static Object telecom(String method, Object[] a) {
         switch (method) {
             case "getCallState":
             case "getCallStateUsingPackage":
+                needPhoneState(31);
                 return current().call();
             case "isInCall":
             case "isInManagedCall":
+                needPhoneState(0);
                 return current().call() != TelephonyManager.CALL_STATE_IDLE;
             case "isRinging":
+                needPhoneState(0);
                 return current().call() == TelephonyManager.CALL_STATE_RINGING;
             case "placeCall":  // (address, extras, package, attribution)
                 HostCalls.place((android.net.Uri) a[0]);
@@ -303,6 +313,8 @@ final class HostTelephony {
         final android.content.Context c = HostBootstrap.sAppContext;
         if (c == null || s.call() == sCallTold) return;
         sCallTold = s.call();
+        // Only to an app with READ_PHONE_STATE, as on Android.
+        if (!HostPermissions.appHas(android.Manifest.permission.READ_PHONE_STATE)) return;
         final android.content.Intent i = new android.content.Intent(
                 TelephonyManager.ACTION_PHONE_STATE_CHANGED).setPackage(c.getPackageName());
         i.putExtra(TelephonyManager.EXTRA_STATE,
@@ -375,6 +387,7 @@ final class HostTelephony {
         switch (method) {
             case "getCallState":
             case "getCallStateForSubscription":
+                needPhoneState(31);
                 return s.call();
             case "getActivePhoneType":
             case "getActivePhoneTypeForSlot":
@@ -382,6 +395,7 @@ final class HostTelephony {
             case "getNetworkTypeForSubscriber":
             case "getDataNetworkTypeForSubscriber":
             case "getVoiceNetworkTypeForSubscriber":
+                needPhoneState(30);
                 return s.networkType();
             case "getNetworkCountryIsoForPhone":
                 return country(s.networkOperator());
@@ -400,6 +414,7 @@ final class HostTelephony {
             case "isUserDataEnabled":
                 return s.data() == TelephonyManager.DATA_CONNECTED;
             case "getServiceStateForSubscriber":
+                needPhoneState(0);
                 return active(s) ? serviceState(s) : null;
             case "getSignalStrength":
                 return active(s) ? signalStrength(s) : null;
@@ -445,16 +460,19 @@ final class HostTelephony {
             case "getActiveSubscriptionInfoList":
             case "getAvailableSubscriptionInfoList":
             case "getAccessibleSubscriptionInfoList": {
+                // Without READ_PHONE_STATE Android lists only what the app is the carrier of.
                 final List<SubscriptionInfo> all = new ArrayList<>();
-                if (active) all.add(subscription(s));
+                if (active && HostPermissions.appHas(android.Manifest.permission.READ_PHONE_STATE)) all.add(subscription(s));
                 return all;
             }
             case "getOpportunisticSubscriptions":
             case "getSubscriptionsInGroup":
                 return new ArrayList<SubscriptionInfo>();
             case "getActiveSubscriptionInfo":
+                needPhoneState(0);
                 return active && (Integer) a[0] == SUB_ID ? subscription(s) : null;
             case "getActiveSubscriptionInfoForSimSlotIndex":
+                needPhoneState(0);
                 return active && (Integer) a[0] == 0 ? subscription(s) : null;
             default:
                 return DEFAULT;
@@ -519,6 +537,24 @@ final class HostTelephony {
     }
 
     private static void listen(IPhoneStateListener callback, int[] events, boolean now) {
+        // TelephonyRegistry's rule: these need READ_PHONE_STATE, the call state from Android 12.
+        for (int e : events) {
+            switch (e) {
+                case TelephonyCallback.EVENT_MESSAGE_WAITING_INDICATOR_CHANGED:
+                case TelephonyCallback.EVENT_CALL_FORWARDING_INDICATOR_CHANGED:
+                case TelephonyCallback.EVENT_EMERGENCY_NUMBER_LIST_CHANGED:
+                    needPhoneState(0);
+                    break;
+                case TelephonyCallback.EVENT_CALL_STATE_CHANGED:
+                case TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED:
+                case TelephonyCallback.EVENT_ACTIVE_DATA_SUBSCRIPTION_ID_CHANGED:
+                case TelephonyCallback.EVENT_CELL_INFO_CHANGED:
+                    needPhoneState(31);
+                    break;
+                default:
+                    break;
+            }
+        }
         final Listener l = new Listener(callback);
         for (int e : events) l.events.add(e);
         synchronized (sListeners) {

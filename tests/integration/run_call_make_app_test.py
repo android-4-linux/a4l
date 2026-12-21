@@ -143,7 +143,7 @@ def main():
                                           if "PresentDriver" not in ln][-25:]) + "\n")
             return 1
 
-        app = start(ACL_ALLOW_DEVICES="calls-make")
+        app = start(ACL_ALLOW_DEVICES="calls-make,phone-state")
         if not wait("MAKE: calls again", 60):
             return fail("the app did not make its calls")
         said = re.findall(r"MAKE: (.*)", log())

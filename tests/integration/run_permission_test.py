@@ -44,11 +44,15 @@ PACKAGE = "com.acl.permission"
 # Lines the fixture logs, in order. -1 is PERMISSION_DENIED, 0 PERMISSION_GRANTED.
 CHECKS = [
     "PERM: before self -1 uid -1 pm -1 camera -1 declared RECORD_AUDIO=false CAMERA=false",
-    # Notifications: off where the store says no, and on where it says yes.
-    "PERM: before sms READ_SMS=-1 RECEIVE_SMS=-1 SEND_SMS=-1 notifications -1 false",
+    # Notifications: off where the store says no, and on where it says yes. Bluetooth is
+    # refused until the store allows it; the call state is not, as there is no modem to ask
+    # (run_calls_app_test.py has one).
+    "PERM: before sms READ_SMS=-1 RECEIVE_SMS=-1 SEND_SMS=-1 bluetooth denied call ok "
+    "notifications -1 false",
     "PERM: request 7 2 names mic -1 camera -1",
     "PERM: after self 0 uid 0 pm 0 camera 0 declared RECORD_AUDIO=true CAMERA=true",
-    "PERM: after sms READ_SMS=0 RECEIVE_SMS=0 SEND_SMS=-1 notifications 0 true",
+    "PERM: after sms READ_SMS=0 RECEIVE_SMS=0 SEND_SMS=-1 bluetooth ok call ok "
+    "notifications 0 true",
     "PERM: request 8 2 names mic 0 camera 0",
     "PERM: PASS",
 ]
@@ -56,6 +60,7 @@ ASKED = [f"STUB: get devices {device} {PACKAGE} -> {answer}"
          for device, answer in (("microphone", "unset"), ("microphone", "yes"),
                                 ("camera", "unset"), ("camera", "yes"),
                                 ("sms-read", "unset"), ("sms-read", "yes"),
+                                ("nearby", "unset"), ("nearby", "yes"),
                                 ("sms-send", "unset"))] + [
     f"STUB: get notifications notification {PACKAGE} -> {answer}" for answer in ("no", "yes")]
 
@@ -282,8 +287,9 @@ def main():
         if set(seen) != set(ASKED):
             sys.stderr.write("FAIL: the store saw\n  " + "\n  ".join(seen) + f"\n{story}\n")
             return 1
-        # An answer is kept for a second, so the readings above are a few calls, not one each.
-        if len(seen) > 16:
+        # An answer is kept for a second, so the readings above are a few calls, not one each:
+        # about three for each entry.
+        if len(seen) > 24:
             sys.stderr.write(f"FAIL: the store was asked {len(seen)} times\n  "
                              + "\n  ".join(seen) + "\n")
             return 1

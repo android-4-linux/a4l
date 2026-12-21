@@ -59,8 +59,13 @@ public class Main extends Activity {
         mPhone = getSystemService(TelephonyManager.class);
         mTelecom = getSystemService(TelecomManager.class);
         mOld = new Old();
-        mPhone.registerTelephonyCallback(getMainExecutor(), mWatch);
-        mPhone.listen(mOld, PhoneStateListener.LISTEN_CALL_STATE);
+        // Made for Android 12 or later: the call state needs READ_PHONE_STATE.
+        try {
+            mPhone.registerTelephonyCallback(getMainExecutor(), mWatch);
+            mPhone.listen(mOld, PhoneStateListener.LISTEN_CALL_STATE);
+        } catch (SecurityException e) {
+            say("denied " + e.getMessage());
+        }
         say("ready " + checkSelfPermission("android.permission.READ_CALL_LOG"));
     }
 }
