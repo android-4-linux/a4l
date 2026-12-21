@@ -6184,9 +6184,8 @@ public final class HostBootstrap {
     }
     /**
      * The user is back: started, {@code back} run, and resumed, on the main thread. As on
-     * Android, a result for startActivityForResult comes between onStart and onResume: Maps
-     * reads the position's state in onResume, and with the result after it, kept its location
-     * button crossed out though it had been allowed. Any thread.
+     * Android, a result for startActivityForResult comes between onStart and onResume, so
+     * an app that reads the new answers in onResume has its result by then. Any thread.
      */
     static void settingsPageClosed(Runnable back) {
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
