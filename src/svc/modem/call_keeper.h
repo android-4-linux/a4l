@@ -20,7 +20,8 @@ namespace acl::modem {
 int run_call_keeper();
 
 // Starts one for the app's call. False where one runs already or it cannot be
-// started. The number goes by a pipe, so no other user sees it.
+// started. The number goes by a pipe, so no other user sees it. With "answer"
+// for the number it answers the call that rings, and keeps that one.
 bool start_call(const std::string& number, const std::string& label);
 
 // Has it hang up. False where there is none.
