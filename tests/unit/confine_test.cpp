@@ -10,6 +10,7 @@
 // plan is in tests/integration/run_confine_test.py.
 
 #include <catch2/catch_test_macros.hpp>
+#include <filesystem>
 
 #include <linux/audit.h>
 #include <linux/filter.h>
@@ -163,6 +164,8 @@ TEST_CASE("confine: the bubblewrap command line", "[confine]") {
   plan.ro = {"/usr", "/opt/art", "/opt/art/lib64"};
   plan.ro_optional = {"/etc/fonts"};
   plan.rw = {"/home/u/.local/share/a4l/org.example"};
+  plan.rw_at = {
+      {"/home/u/.local/share/a4l/org.example", "/data/data/org.example"}};
   plan.devices = {"/dev/dri/renderD128"};
   plan.symlinks = {{"usr/lib64", "/lib64"}};
 
@@ -194,12 +197,15 @@ TEST_CASE("confine: the bubblewrap command line", "[confine]") {
   CHECK(has({"--dev-bind", "/dev/dri/renderD128", "/dev/dri/renderD128"}));
   CHECK(has({"--symlink", "usr/lib64", "/lib64"}));
   CHECK(has({"--remount-ro", "/"}));
-  // Nothing of the host is bound whole, and the only writable bind is the
-  // app's own directory, after the read-only ones.
+  // Nothing of the host is bound whole, and the only writable binds are the
+  // app's own directory, after the read-only ones, and the same directory
+  // at Android's path for it.
   CHECK(pos("--bind", "/") < 0);
   CHECK(pos("--ro-bind", "/") < 0);
   CHECK(pos("--dev-bind", "/dev") < 0);
-  CHECK(std::count(a.begin(), a.end(), "--bind") == 1);
+  CHECK(std::count(a.begin(), a.end(), "--bind") == 2);
+  CHECK(has({"--bind", "/home/u/.local/share/a4l/org.example",
+             "/data/data/org.example", "--remount-ro", "/"}));
   CHECK(pos("--bind", "/home/u/.local/share/a4l/org.example") >
         pos("--ro-bind", "/usr"));
   CHECK(pos("--remount-ro", "/") >
@@ -490,6 +496,20 @@ TEST_CASE("confine: a helper run in the sandbox", "[confine]") {
                        10'000) == 0);
   CHECK(run_in_sandbox(plan, {"/usr/bin/sh", "-c", "test -z \"$HOME\""}, {},
                        10'000) == 0);
+  // A directory given at Android's path: what is written there is in the
+  // host directory, and the path beside it stays read-only.
+  char tmpl[] = "/var/tmp/a4l-confine-XXXXXX";
+  const char* host = ::mkdtemp(tmpl);
+  REQUIRE(host != nullptr);
+  Plan at = plan;
+  at.rw_at = {{host, "/data/data/org.example"}};
+  CHECK(run_in_sandbox(at,
+                       {"/usr/bin/sh", "-c",
+                        "echo kept > /data/data/org.example/f && "
+                        "! mkdir /data/data/other 2>/dev/null"},
+                       {}, 10'000) == 0);
+  CHECK(std::filesystem::file_size(std::string(host) + "/f") == 5);
+  std::filesystem::remove_all(host);
   // One that does not end is killed and reported as a failure.
   const auto t0 = std::chrono::steady_clock::now();
   CHECK(run_in_sandbox(plan, {"/usr/bin/sleep", "30"}, {}, 200) == -1);

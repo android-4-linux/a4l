@@ -26,11 +26,16 @@ namespace acl::runtime {
 
 // Bind `system_dir` (a staged runtime's system/) at /system and its fonts at
 // /fonts in a new root for this process. `tzdata_dir`, when not empty, goes
-// at /apex/com.android.tzdata if the machine has no /apex. False with `why`
-// set when it could not, and then this process's view of the machine is as
-// it was.
+// at /apex/com.android.tzdata if the machine has no /apex. `app_data_root`,
+// when not empty, is the directory a4l keeps each app's data in, one
+// directory a package: it goes at /data/data, writable, if the machine has
+// no /data of its own, so that an app that builds /data/data/<package> from
+// a literal writes to its data directory and not to the new root, which is
+// memory. False with `why` set when it could not, and then this process's
+// view of the machine is as it was.
 bool bind_system_root(const std::string& system_dir,
                       const std::string& tzdata_dir,
+                      const std::string& app_data_root,
                       bool user_namespace,
                       std::string& why);
 
