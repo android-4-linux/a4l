@@ -1015,6 +1015,16 @@ public final class HostBootstrap {
         cfg.orientation = DISPLAY_W >= DISPLAY_H
                 ? android.content.res.Configuration.ORIENTATION_LANDSCAPE
                 : android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        // The input a4l gives an app: touches as a touchscreen's, text from the desktop's
+        // input method as a soft keyboard's, no trackball or d-pad. Left undefined, the
+        // device description an app store sends (getDeviceConfigurationInfo) named no
+        // touchscreen at all.
+        cfg.touchscreen = android.content.res.Configuration.TOUCHSCREEN_FINGER;
+        cfg.keyboard = android.content.res.Configuration.KEYBOARD_NOKEYS;
+        cfg.keyboardHidden = android.content.res.Configuration.KEYBOARDHIDDEN_NO;
+        cfg.hardKeyboardHidden = android.content.res.Configuration.HARDKEYBOARDHIDDEN_YES;
+        cfg.navigation = android.content.res.Configuration.NAVIGATION_NONAV;
+        cfg.navigationHidden = android.content.res.Configuration.NAVIGATIONHIDDEN_YES;
         int sw = cfg.smallestScreenWidthDp;
         int size = sw >= 720 ? android.content.res.Configuration.SCREENLAYOUT_SIZE_XLARGE
                  : sw >= 480 ? android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
@@ -4588,12 +4598,42 @@ public final class HostBootstrap {
             }
             return pkgInstaller;
         }
-        // Kotlin callers dereference this with a non-null assertion, so a null (the stub default)
-        // crashes them. a4l advertises no optional hardware features; return an empty array rather
-        // than null (hasSystemFeature() answers individual queries).
+        // The features hasSystemFeature() says yes to, and last the OpenGL ES version in an
+        // entry without a name, as PackageManagerService lists it. An app store sends the
+        // list as part of the device's description; an empty one described no device. Never
+        // null: Kotlin callers dereference it with a non-null assertion.
         @Override public android.content.pm.FeatureInfo[] getSystemAvailableFeatures() {
-            return new android.content.pm.FeatureInfo[0];
+            final java.util.List<android.content.pm.FeatureInfo> out = new java.util.ArrayList<>();
+            for (String name : KNOWN_FEATURES) {
+                if (!hasSystemFeature(name)) continue;
+                final android.content.pm.FeatureInfo f = new android.content.pm.FeatureInfo();
+                f.name = name;
+                out.add(f);
+            }
+            final android.content.pm.FeatureInfo gl = new android.content.pm.FeatureInfo();
+            gl.reqGlEsVersion = glEsVersion();
+            out.add(gl);
+            return out.toArray(new android.content.pm.FeatureInfo[0]);
         }
+        // Every feature hasSystemFeature() can say yes to.
+        private static final String[] KNOWN_FEATURES = {
+            android.content.pm.PackageManager.FEATURE_WEBVIEW,
+            android.content.pm.PackageManager.FEATURE_FAKETOUCH,
+            android.content.pm.PackageManager.FEATURE_TOUCHSCREEN,
+            android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH,
+            android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_DISTINCT,
+            android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND,
+            android.content.pm.PackageManager.FEATURE_BLUETOOTH,
+            android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE,
+            android.content.pm.PackageManager.FEATURE_WIFI,
+            android.content.pm.PackageManager.FEATURE_TELEPHONY,
+            android.content.pm.PackageManager.FEATURE_TELEPHONY_GSM,
+            android.content.pm.PackageManager.FEATURE_TELEPHONY_CALLING,
+            android.content.pm.PackageManager.FEATURE_TELEPHONY_DATA,
+            android.content.pm.PackageManager.FEATURE_TELEPHONY_MESSAGING,
+            android.content.pm.PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS,
+            android.content.pm.PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION,
+        };
         // The libraries <uses-library> can be given here: the jars in ACL_SHARED_LIBS. An empty
         // array for none, as callers pass the answer to Arrays.asList().
         @Override public String[] getSystemSharedLibraryNames() {
@@ -4969,6 +5009,8 @@ public final class HostBootstrap {
                     return System.getenv("ACL_WEBVIEW_APK") != null;
                 // Touches come as a touchscreen's, up to ten fingers, each followed by itself.
                 // Google Maps turns its map with two fingers only where they are told apart.
+                // Faketouch with it, as Android gives every device with a touchscreen.
+                case android.content.pm.PackageManager.FEATURE_FAKETOUCH:
                 case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN:
                 case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH:
                 case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_DISTINCT:

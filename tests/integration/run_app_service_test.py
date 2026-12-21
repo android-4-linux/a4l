@@ -165,6 +165,8 @@ CHECKS = [
     "SERVICE: left barrier: a message posted after it ran=true",
     "SERVICE: shown visible=true gone=false told=true top=the window",
     "SERVICE: device config=true gles2+=true memory class=true/true",
+    "SERVICE: device description touch=3 keyboard=1 navigation=1 features touch=true agree=true"
+    " gles last=true fingerprint=true brand=Android-4-Linux device=a4l",
     "SERVICE: time zone Asia/Tokyo 32400 property Asia/Tokyo",
     "SERVICE: time zone changed to Asia/Kolkata default Asia/Kolkata 19800 on main=true",
     "SERVICE: temp dir is the cache dir: property=true TMPDIR=true createTempFile=true",
