@@ -54,7 +54,7 @@ public class Main extends Activity {
                 + " network=" + phone.getNetworkOperator() + "/" + phone.getNetworkOperatorName()
                 + "/" + phone.getNetworkCountryIso()
                 + " roaming=" + phone.isNetworkRoaming() + " type=" + phone.getDataNetworkType()
-                + " data=" + phone.getDataState()
+                + " data=" + phone.getDataState() + " enabled=" + phone.isDataEnabled()
                 + " level=" + (signal == null ? "none" : "" + signal.getLevel())
                 + " sub=" + (sub == null ? "none" : sub.getSubscriptionId() + "/"
                         + sub.getMccString() + "/" + sub.getMncString() + "/"
