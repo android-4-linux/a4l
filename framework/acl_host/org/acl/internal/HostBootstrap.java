@@ -3403,13 +3403,14 @@ public final class HostBootstrap {
         final Long at = sNoProviderAt.get(authority);
         if (at != null && now - at < 1000) return null;
         BinderLink link = BinderLink.providerLink(authority);
-        if (link == null && GservicesProvider.AUTHORITY.equals(authority)) {
-            // a4l's own provider in Play services: its app is started for it, as Android
-            // starts a provider's process, and waited for. An app that reads it as it starts
-            // would else find it empty, and the Play Store an Android ID of 0.
-            final AppContext c = sAppContext;
-            if (c != null && !GservicesProvider.OWNER.equals(c.getPackageName())) {
-                final BinderLink.AppLink app = BinderLink.appLink(GservicesProvider.OWNER);
+        if (link == null) {
+            // No running app has it. The app it most likely belongs to is started for it, as
+            // Android starts a provider's process, and waited for: an app that asks as the
+            // other one starts would else get the empty stub, the Play Store an Android ID
+            // of 0 and no answer about Play services' modules.
+            final String owner = providerOwner(authority);
+            if (owner != null) {
+                final BinderLink.AppLink app = BinderLink.appLink(owner);
                 link = app == null ? null : app.starting() ? app.await() : app.link;
             }
         }
@@ -3418,6 +3419,41 @@ public final class HostBootstrap {
         if (p == null) sNoProviderAt.put(authority, now);
         else sNoProviderAt.remove(authority);
         return p;
+    }
+
+    // Authority -> the installed app taken to have it; bounded.
+    private static final java.util.Map<String, String> sProviderOwner =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * The installed app an authority no running app has most likely belongs to, or null:
+     * Play services for a4l's Gservices provider, else the app whose package name the
+     * authority is or starts with, as authorities are named by convention. The broker has
+     * no table of the authorities in each app's manifest.
+     */
+    private static String providerOwner(String authority) {
+        final AppContext c = sAppContext;
+        if (c == null || authority == null || !BinderLink.hasBroker()) return null;
+        final String own = c.getPackageName();
+        final String had = sProviderOwner.get(authority);
+        if (had != null) return had;
+        String owner = null;
+        if (GservicesProvider.AUTHORITY.equals(authority)) {
+            owner = GservicesProvider.OWNER;
+        } else {
+            // Longest first; a single label is no package name.
+            for (String p = authority; owner == null && p.indexOf('.') > 0;
+                    p = p.substring(0, p.lastIndexOf('.'))) {
+                final BinderLink.Package found = BinderLink.findPackage(p);
+                if (found == null) continue;
+                found.closeApk();
+                owner = p;
+            }
+        }
+        if (own.equals(owner)) owner = null;
+        // An app may be installed later, so only a find is kept.
+        if (owner != null && sProviderOwner.size() < 256) sProviderOwner.put(authority, owner);
+        return owner;
     }
 
     // The provider's transport, asked for over the link to the process that has it.
