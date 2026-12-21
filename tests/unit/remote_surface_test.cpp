@@ -208,14 +208,18 @@ TEST_CASE("remote surface: a producer that sends something else is cut off",
 TEST_CASE("remote surface: producers at once are limited", "[remote_surface]") {
   Owner owner;
   std::vector<ipc::Channel> all;
-  for (;;) {
-    ipc::Channel c = producer();
-    if (!c.valid())
-      break;
-    all.push_back(std::move(c));
-    REQUIRE(all.size() <= 16);
-  }
+  // A producer the test before closed may still hold its place for a moment.
+  CHECK(within(kPatience, [&all] {
+    while (all.size() < 16) {
+      ipc::Channel c = producer();
+      if (!c.valid())
+        return false;
+      all.push_back(std::move(c));
+    }
+    return true;
+  }));
   CHECK(all.size() == 16);
+  CHECK_FALSE(producer().valid());
   all.clear();  // closed: their places come back
   CHECK(within(kPatience, [] { return producer().valid(); }));
 }
