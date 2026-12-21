@@ -23,6 +23,7 @@
 #include "wm/toplevel_export.h"
 #include "wm/touch_pointer.h"
 #include "wm/video_geometry.h"
+#include "wm/window_rotation.h"
 
 #if ACL_HAVE_WCS && ACL_HAVE_VULKAN
 
@@ -537,6 +538,8 @@ class SubsurfacePlane {
 // defined before it).
 constexpr std::uint32_t kXdgToplevelStateSuspended =
     9;  // xdg_toplevel.state.suspended (xdg-shell v6)
+constexpr std::uint32_t kXdgToplevelStateMaximized = 1;
+constexpr std::uint32_t kXdgToplevelStateFullscreen = 2;
 class ToplevelH : public CXdgToplevel<ToplevelH> {
  public:
   bool* suspended =
@@ -552,19 +555,28 @@ class ToplevelH : public CXdgToplevel<ToplevelH> {
   // window has (configure_bounds: on a desktop, its work area).
   std::int32_t* bounds_w = nullptr;
   std::int32_t* bounds_h = nullptr;
+  // -> whether the window fills what it was given: maximized or fullscreen.
+  bool* fills = nullptr;
   void OnConfigure(std::int32_t w, std::int32_t h, wl_array* states) override {
     if (w > 0 && h > 0 && asked_w != nullptr && asked_h != nullptr) {
       *asked_w = w;
       *asked_h = h;
     }
     bool sus = false;
+    bool full = false;
     if (states != nullptr && states->data != nullptr) {
       const auto* v = static_cast<const std::uint32_t*>(states->data);
       for (std::size_t i = 0, n = states->size / sizeof(std::uint32_t); i < n;
-           ++i)
+           ++i) {
         if (v[i] == kXdgToplevelStateSuspended)
           sus = true;
+        else if (v[i] == kXdgToplevelStateMaximized ||
+                 v[i] == kXdgToplevelStateFullscreen)
+          full = true;
+      }
     }
+    if (fills != nullptr)
+      *fills = full;
     const bool was = (suspended != nullptr && *suspended);
     if (was != sus)
       log::i(kTag, "xdg_toplevel {}",
@@ -1168,8 +1180,9 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       return;
     wl::WlPtr<RegionH> region;
     region.Attach(rraw);
-    region.Get()->Add(0, 0, to_surface(w_), to_surface(h_));
-    if (hw > 0 && hh > 0) {
+    region.Get()->Add(0, 0, surface_w(), surface_h());
+    // A turned window keeps no hole: the video plane is not placed on one.
+    if (hw > 0 && hh > 0 && rot_ == kRotateNone) {
       // Surface units; the hole covers every unit the video shows in.
       int sx = 0, sy = 0, sw = 0, sh = 0;
       cover(hx, hy, hw, hh, &sx, &sy, &sw, &sh);
@@ -1206,11 +1219,23 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // A point the compositor gives in the surface's units (the pointer, a
   // finger), in the app's pixels: by the window's own ratio, so that the
   // surface's far edge is the buffer's.
-  double input_x(double x) const noexcept {
-    return vp_w_ > 0 ? x * w_ / vp_w_ : x * scale_120_ / 120.0;
+  // Turned first where the window is (window_rotation.h).
+  void input_point(double x, double y, double* ax, double* ay) const noexcept {
+    double rx = x, ry = y;
+    rotate_point(rot_, surface_w(), surface_h(), x, y, &rx, &ry);
+    const bool turned = rot_ != kRotateNone;
+    const int rw = turned ? vp_h_ : vp_w_;
+    const int rh = turned ? vp_w_ : vp_h_;
+    *ax = rw > 0 ? rx * w_ / rw : rx * scale_120_ / 120.0;
+    *ay = rh > 0 ? ry * h_ / rh : ry * scale_120_ / 120.0;
   }
-  double input_y(double y) const noexcept {
-    return vp_h_ > 0 ? y * h_ / vp_h_ : y * scale_120_ / 120.0;
+  // The surface's size in the compositor's units: the buffer's, turned back
+  // where the buffer is presented turned.
+  int surface_w() const noexcept {
+    return to_surface(rot_ != kRotateNone ? h_ : w_);
+  }
+  int surface_h() const noexcept {
+    return to_surface(rot_ != kRotateNone ? w_ : h_);
   }
   // An area in buffer pixels, as the whole units that cover it.
   void cover(int x, int y, int w, int h, int* sx, int* sy, int* sw, int* sh)
@@ -1278,15 +1303,15 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     if (comp_bound_ver_ >= 4)
       surface_.Get()->DamageBuffer(0, 0, w_, h_);
     else
-      surface_.Get()->Damage(0, 0, to_surface(w_), to_surface(h_));
+      surface_.Get()->Damage(0, 0, surface_w(), surface_h());
   }
 
   // The surface's size from the buffer's. Takes effect with the next commit.
   void fit_surface_scale() noexcept {
     if (surface_viewport_.Get() == nullptr || w_ <= 0 || h_ <= 0)
       return;
-    const int sw = std::max(to_surface(w_), 1);
-    const int sh = std::max(to_surface(h_), 1);
+    const int sw = std::max(surface_w(), 1);
+    const int sh = std::max(surface_h(), 1);
     if (sw == vp_w_ && sh == vp_h_)
       return;
     surface_viewport_.Get()->SetDestination(sw, sh);
@@ -1304,7 +1329,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     if (xdg_surface_.Get() == nullptr || w_ <= 0 || h_ <= 0 ||
         (w_ == geom_w_ && h_ == geom_h_))
       return;
-    xdg_surface_.Get()->SetWindowGeometry(0, 0, to_surface(w_), to_surface(h_));
+    xdg_surface_.Get()->SetWindowGeometry(0, 0, surface_w(), surface_h());
     geom_w_ = w_;
     geom_h_ = h_;
   }
@@ -1676,7 +1701,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     // A configure of 0x0 leaves the size to a4l, within the bounds sent
     // with it (toplevel_bounds.h).
     int bw = 0, bh = 0;
-    if (size_within_bounds(asked_w_, asked_h_, to_surface(w_), to_surface(h_),
+    if (size_within_bounds(asked_w_, asked_h_, surface_w(), surface_h(),
                            bounds_w_, bounds_h_, &bw, &bh)) {
       asked_w_ = bw;
       asked_h_ = bh;
@@ -1684,13 +1709,31 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     if (asked_w_ <= 0 || asked_h_ <= 0 || asked_w_ > kMaxToplevelDim ||
         asked_h_ > kMaxToplevelDim)
       return false;
-    if (asked_w_ == taken_w_ && asked_h_ == taken_h_)
+    // An app that asked for landscape is shown turned on an upright window
+    // that fills its screen (window_rotation.h).
+    const int rot =
+        comp_bound_ver_ >= 2
+            ? rotation_for(rotation_wanted(), asked_w_, asked_h_, fills_)
+            : kRotateNone;
+    if (asked_w_ == taken_w_ && asked_h_ == taken_h_ && rot == rot_)
       return false;
     taken_w_ = asked_w_;
     taken_h_ = asked_h_;
-    // The compositor asks in its units; the app draws in pixels.
-    w_ = to_buffer(asked_w_);
-    h_ = to_buffer(asked_h_);
+    if (rot != rot_) {
+      log::i(kTag, "window {}x{} units: picture turned {} (was {})", asked_w_,
+             asked_h_, rot * 90, rot_ * 90);
+      rot_ = rot;
+      surface_.Get()->SetBufferTransform(static_cast<std::uint32_t>(rot));
+      // The geometry and the opaque region are said
+      // again: the same buffer is another shape of window now. (The
+      // surface keeps its size, and so the viewport its destination.)
+      geom_w_ = geom_h_ = 0;
+      oq_w_ = oq_h_ = 0;
+    }
+    // The compositor asks in its units; the app draws in pixels, and in the
+    // turned shape where the picture is turned.
+    w_ = to_buffer(rot_ != kRotateNone ? asked_h_ : asked_w_);
+    h_ = to_buffer(rot_ != kRotateNone ? asked_w_ : asked_h_);
     refit_opaque_region();
     // GL mode (Mesa attaches the buffers; submit() is never called): the
     // geometry and the surface's size go with the size taken. Otherwise they
@@ -1726,8 +1769,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       wanted_120_ = want;
     // The size in units is the compositor's latest, which comes with the
     // scale when it resizes the window for it; else the one drawn at.
-    const int uw = asked_w_ > 0 ? asked_w_ : to_surface(w_);
-    const int uh = asked_h_ > 0 ? asked_h_ : to_surface(h_);
+    const int uw = asked_w_ > 0 ? asked_w_ : surface_w();
+    const int uh = asked_h_ > 0 ? asked_h_ : surface_h();
     const int limit = window_limit(static_cast<int>(std::min<long long>(
         static_cast<long long>(std::max(uw, uh)) * wanted_120_ / 120,
         std::numeric_limits<int>::max())));
@@ -2087,6 +2130,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     xdg_toplevel_.Get()->asked_h = &asked_h_;
     xdg_toplevel_.Get()->bounds_w = &bounds_w_;
     xdg_toplevel_.Get()->bounds_h = &bounds_h_;
+    xdg_toplevel_.Get()->fills = &fills_;
     // The size a4l opens at counts as taken, so a first configure that names
     // another one (a tile) is a resize like any later one.
     taken_w_ = w_;
@@ -2277,10 +2321,14 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   void OnTouchDown(const wl::TouchPoint& p) {
     // Surface units to the app's pixels, as for the pointer.
     deliver(fingers_.frame());
-    deliver(fingers_.down(p.id, input_x(p.x), input_y(p.y), pointer_down_));
+    double x = 0, y = 0;
+    input_point(p.x, p.y, &x, &y);
+    deliver(fingers_.down(p.id, x, y, pointer_down_));
   }
   void OnTouchMotion(const wl::TouchPoint& p) {
-    fingers_.motion(p.id, input_x(p.x), input_y(p.y));
+    double x = 0, y = 0;
+    input_point(p.x, p.y, &x, &y);
+    fingers_.motion(p.id, x, y);
   }
   void OnTouchFrame(wl::span<const wl::TouchPoint> /*points*/) {
     deliver(fingers_.frame());
@@ -2369,9 +2417,11 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
 
  private:
   void deliver(PointerInput::Action a) {
-    if (input_ != nullptr && *input_)
-      (*input_)(PointerInput{a, static_cast<float>(input_x(px_)),
-                             static_cast<float>(input_y(py_))});
+    if (input_ == nullptr || !*input_)
+      return;
+    double x = 0, y = 0;
+    input_point(px_, py_, &x, &y);
+    (*input_)(PointerInput{a, static_cast<float>(x), static_cast<float>(y)});
   }
   void deliver(const std::optional<PointerInput>& p) {
     if (p && input_ != nullptr && *input_)
@@ -2670,6 +2720,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   std::atomic<std::int64_t> video_shown_{0};  // frames committed to the plane
   // The size take_resize last reported; before that, the size opened at.
   std::int32_t taken_w_ = 0, taken_h_ = 0;
+  bool fills_ = false;  // maximized or fullscreen, by the last configure
+  int rot_ = 0;         // the transform the picture is presented at
   // Alternate shells (ACL_WL_SHELL): only the selected one is bound. wl_output
   // targets the agl background/panel and the fullscreen present.
   wl::WlPtr<AglShellH> agl_;

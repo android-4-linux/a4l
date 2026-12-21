@@ -11,6 +11,11 @@ Releases are source only. Each is a tag on `main`.
   of another scale, or an output whose scale is changed, gives the app a configuration
   change with the new density (#397). Views built before the change keep their pixel sizes;
   `ACL_DENSITY_DPI` still sets the density over the output's.
+- An app that asks for landscape is shown in landscape on an upright screen: a4l reads
+  `android:screenOrientation` and `setRequestedOrientation()`, presents the window's
+  picture turned and tells the app the landscape size. Only a window that is upright and
+  maximized or fullscreen is turned, so a desktop window keeps its shape.
+  `ACL_ROTATION=off` turns it off. Not turned yet: the video plane, and under `--split`.
 - A GL view under an app's views keeps its window when the app makes another GL window:
   a second map on a `SurfaceTexture` took the first map's window and ended the app.
 

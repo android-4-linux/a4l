@@ -38,6 +38,25 @@ public final class PresentDriver {
     private static native void nSetImeVisible(long s, boolean visible); // show/hide compositor text-input
     private static native void nSetClipboard(long s, String text);       // put UTF-8 text on the host clipboard
 
+    // The turn the Activity in front asks to be shown at: a wl_output.transform value, 0 none.
+    private static native void nSetOrientation(long s, int transform);
+    private static int sOrientation;
+
+    /**
+     * Present the window turned ({@code transform} 1: landscape, 3: reverse landscape, 0: as
+     * it is). Kept until a session is open; the first size the app is told is then the
+     * turned one. Main thread.
+     */
+    static void setOrientation(int transform) {
+        if (transform == sOrientation) return;
+        sOrientation = transform;
+        try {
+            nSetOrientation(sSession, transform);
+        } catch (Throwable t) {
+            System.err.println("acl PresentDriver: orientation not set: " + t);
+        }
+    }
+
     /** Put UTF-8 {@code text} on the host (Wayland) clipboard, so a Share/copy can be pasted elsewhere. */
     public static void setClipboard(String text) {
         final long s = sSession;

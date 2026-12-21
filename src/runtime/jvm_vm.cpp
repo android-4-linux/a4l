@@ -3966,6 +3966,32 @@ void take_first_size(JNIEnv* env, PresentSession* s) {
     view_session_resize(env, s, rw, rh);
 }
 
+// The turn the app asks to be shown at (HostBootstrap: the activity's
+// android:screenOrientation, or setRequestedOrientation): a
+// wl_output.transform value, 0 for none. The presenter follows it where the
+// window may be turned, and the app is told the turned size as it is told any
+// resize. Before a session is open (sp 0) it is only kept, and the first size
+// taken is the turned one. ACL_ROTATION=off: the window is never turned.
+// Main thread.
+void JNICALL PresentDriver_nSetOrientation(JNIEnv* env,
+                                           jclass,
+                                           jlong sp,
+                                           jint transform) {
+  static const bool off = [] {
+    const char* v = std::getenv("ACL_ROTATION");
+    return v != nullptr && std::string_view(v) == "off";
+  }();
+  wm::set_rotation_wanted(off ? 0 : static_cast<int>(transform));
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  if (s == nullptr || !s->presenter)
+    return;
+  take_first_size(env, s);
+  // A turn to the other side leaves the size as it is, and the turn goes to
+  // the compositor with a frame: draw one whatever the idle gate thinks.
+  if (g_force_record_pulse.load(std::memory_order_relaxed) < 3)
+    g_force_record_pulse.store(3, std::memory_order_relaxed);
+}
+
 jboolean JNICALL PresentDriver_nDispatch(JNIEnv* env, jclass, jlong sp) {
   auto* s = reinterpret_cast<PresentSession*>(sp);
   if (s == nullptr || !s->presenter)
@@ -5521,6 +5547,8 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nFd)},
       {const_cast<char*>("nSetImeVisible"), const_cast<char*>("(JZ)V"),
        reinterpret_cast<void*>(PresentDriver_nSetImeVisible)},
+      {const_cast<char*>("nSetOrientation"), const_cast<char*>("(JI)V"),
+       reinterpret_cast<void*>(PresentDriver_nSetOrientation)},
       {const_cast<char*>("nSetClipboard"),
        const_cast<char*>("(JLjava/lang/String;)V"),
        reinterpret_cast<void*>(PresentDriver_nSetClipboard)},

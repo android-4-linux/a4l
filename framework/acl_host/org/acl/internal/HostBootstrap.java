@@ -3645,6 +3645,10 @@ public final class HostBootstrap {
                                 sNoHistory.add(normalizeClass(name, p));
                             final int mode = xml.getAttributeIntValue(NS, "launchMode", 0);
                             if (mode != 0) sLaunchMode.put(normalizeClass(name, p), mode);
+                            final int orientation = xml.getAttributeIntValue(NS,
+                                    "screenOrientation", SCREEN_ORIENTATION_UNSPECIFIED);
+                            if (orientation != SCREEN_ORIENTATION_UNSPECIFIED)
+                                sScreenOrientation.put(normalizeClass(name, p), orientation);
                         }
                     }
                 }
@@ -3684,6 +3688,82 @@ public final class HostBootstrap {
         }
         final String app = appLabel();
         return app != null ? app : activityClass;
+    }
+
+    private static final int SCREEN_ORIENTATION_UNSPECIFIED =
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    // Activities declared with an android:screenOrientation, by class. Filled by
+    // manifestThemeFor's manifest pass.
+    private static final java.util.Map<String, Integer> sScreenOrientation =
+            new java.util.HashMap<String, Integer>();
+    /** The screenOrientation the manifest gives this Activity; unspecified where it gives none. */
+    static synchronized int screenOrientationOf(String activityClass) {
+        manifestThemeFor(activityClass);  // makes sure the manifest has been read
+        final Integer o = sScreenOrientation.get(activityClass);
+        return o != null ? o : SCREEN_ORIENTATION_UNSPECIFIED;
+    }
+    // What each Activity asked for with setRequestedOrientation, by its token. It stands
+    // in place of the manifest's value from then on, as on Android.
+    private static final java.util.Map<android.os.IBinder, Integer> sRequestedOrientation =
+            new java.util.WeakHashMap<android.os.IBinder, Integer>();
+    /** The orientation in force for the Activity of this token: asked for, else declared. */
+    static int requestedOrientation(android.os.IBinder token, android.app.Activity a) {
+        final Integer asked;
+        synchronized (sRequestedOrientation) {
+            asked = token != null ? sRequestedOrientation.get(token) : null;
+        }
+        if (asked != null) return asked;
+        return a != null ? screenOrientationOf(a.getClass().getName())
+                : SCREEN_ORIENTATION_UNSPECIFIED;
+    }
+    /**
+     * Shows the window the way the Activity now in front asks to be seen. Android turns the
+     * display; a4l presents the window's picture turned where the window is upright and fills
+     * its screen (a phone), and the app is told the landscape size. An orientation that names
+     * no side (unspecified, behind, sensor, user) leaves the window as the Activity before
+     * left it: the user is holding the device that way.
+     */
+    static void applyOrientation(android.os.IBinder token, android.app.Activity a) {
+        final int transform;
+        switch (requestedOrientation(token, a)) {
+            case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:
+            case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:
+            case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE:
+                transform = 1;  // wl_output.transform 90
+                break;
+            case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE:
+                transform = 3;  // 270
+                break;
+            case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:
+            case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT:
+            case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT:
+            case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT:
+                transform = 0;
+                break;
+            default:
+                return;
+        }
+        PresentDriver.setOrientation(transform);  // main thread: the stack's callers
+    }
+    /** setRequestedOrientation, from the Activity of this token. */
+    static void setRequestedOrientation(android.os.IBinder token, int orientation) {
+        if (token == null) return;
+        synchronized (sRequestedOrientation) {
+            sRequestedOrientation.put(token, orientation);
+        }
+        // The stack is the main thread's.
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            new android.os.Handler(android.os.Looper.getMainLooper())
+                    .post(() -> showAsAsked(token));
+        } else {
+            showAsAsked(token);
+        }
+    }
+    private static void showAsAsked(android.os.IBinder token) {
+        final ActivityRecord r = sByToken.get(token);
+        // An Activity not yet on the stack is in its onCreate: it is shown as it asks when
+        // it is put there.
+        if (r != null && r == sTask.peek()) applyOrientation(token, r.activity);
     }
 
     // Activities declared with an android:launchMode other than standard, by class: 1 is
@@ -4222,6 +4302,8 @@ public final class HostBootstrap {
             }
             ai.parentActivityName =
                     parentActivityName(d != null && d.target != null ? d.target : name);
+            ai.screenOrientation =
+                    screenOrientationOf(d != null && d.target != null ? d.target : name);
             return ai;
         }
         // API 33 (Tiramisu) ResolveInfoFlags overloads: ACRA's EmailIntentSender calls these directly
@@ -6233,6 +6315,7 @@ public final class HostBootstrap {
             }
             sTask.push(rec);
             sByToken.put(token, rec);
+            applyOrientation(token, a);
             seedBackFallback(a);  // so onBackPressed()/the Up arrow finish when the app doesn't handle back
             System.out.println("acl activity-stack: pushed " + a.getClass().getName()
                     + " (depth=" + sTask.size() + (rc >= 0 ? ", forResult rc=" + rc : "") + ")");
@@ -6660,6 +6743,7 @@ public final class HostBootstrap {
             // brings onPostResume with it: a FragmentActivity resumes its fragments there.
             safeLifecycle(next.activity, "onResume");
             ensureResumed(next.activity);
+            applyOrientation(next.token, next.activity);
             android.view.Window w = next.activity.getWindow();
             android.view.View decor = w != null ? w.getDecorView() : null;
             if (decor != null) restoreDecor(decor);
@@ -6700,6 +6784,7 @@ public final class HostBootstrap {
         // ComponentInfo.name is the activity's own class; getComponentName()/ActivityInfo readers use it.
         String actClass = a.getClass().getName();
         ai.name = actClass;
+        ai.screenOrientation = screenOrientationOf(actClass);
         setField(android.app.Activity.class, a, "mActivityInfo", ai);
         // getTitle(): an app's Toolbar set as its action bar shows it.
         try {
@@ -9649,6 +9734,18 @@ public final class HostBootstrap {
                                                 .post(() -> launchInternalActivity(target));
                                         return cm.getReturnType() == boolean.class ? Boolean.TRUE
                                                 : defaultValue(cm.getReturnType());
+                                    }
+                                    if ("setRequestedOrientation".equals(cm.getName()) && ca != null
+                                            && ca.length >= 2 && ca[0] instanceof android.os.IBinder
+                                            && ca[1] instanceof Integer) {
+                                        setRequestedOrientation((android.os.IBinder) ca[0], (Integer) ca[1]);
+                                        return defaultValue(cm.getReturnType());
+                                    }
+                                    if ("getRequestedOrientation".equals(cm.getName()) && ca != null
+                                            && ca.length >= 1 && ca[0] instanceof android.os.IBinder) {
+                                        final ActivityRecord r = sByToken.get((android.os.IBinder) ca[0]);
+                                        return requestedOrientation((android.os.IBinder) ca[0],
+                                                r != null ? r.activity : null);
                                     }
                                     if ("finishActivity".equals(cm.getName()) && ca != null && ca.length >= 1
                                             && ca[0] instanceof android.os.IBinder) {
