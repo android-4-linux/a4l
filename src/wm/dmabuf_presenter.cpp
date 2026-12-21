@@ -1757,8 +1757,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     refit_opaque_region();
     // GL mode (Mesa attaches the buffers; submit() is never called): the
     // geometry and the surface's size go with the size taken. Otherwise they
-    // go by the frame.
-    if (frame_index_ == 0) {
+    // go by the frame, and before the first frame there is none to go by.
+    if (frame_index_ == 0 || mesa_attaches_) {
       fit_surface_scale();
       fit_window_geometry();
     }
@@ -1824,6 +1824,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // (Mesa's eglSwapBuffers) so OnPresented updates last_present_ns_/refresh_ns_
   // -> frame_time_ns().
   void arm_present() noexcept override {
+    mesa_attaches_ = true;
     if (!surface_.IsNull())
       presentation_.Arm(surface_.Get()->GetProxy(),
                         static_cast<std::uint32_t>(frame_index_++));
@@ -2812,7 +2813,10 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   Slot slots_[kSlots];
   int last_slot_ =
       -1;  // slot of the last submitted frame (re-attached by keepalive)
-  bool external_ = false;   // frames come from the producer's swapchain
+  bool external_ = false;  // frames come from the producer's swapchain
+  // An app's own EGL window is on the toplevel (arm_present was called): a
+  // resize is then the only time the surface's size can be said.
+  bool mesa_attaches_ = false;
   bool ext_armed_ = false;  // arm_external() asked; submit_external() pending
   // When keepalive() last asked for a tick on a commit with no buffer (see
   // stalled_wait_ns); 0 when none waits.
