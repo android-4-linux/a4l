@@ -61,6 +61,10 @@ int real_dmabuf(std::size_t pages) {
   return out;
 }
 
+// How long a wait for what must happen may take. A machine at load 50 missed
+// 2 s; a wait returns as soon as what it waits for is there.
+constexpr int kPatience = 10000;
+
 bool within(int ms, const std::function<bool()>& done) {
   const auto until =
       std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
@@ -111,8 +115,11 @@ ipc::Message frame(std::uint32_t id, std::uint32_t w = 64) {
 }
 
 // The next message of `type`; what comes before it is dropped.
-bool next(ipc::Channel& c, ipc::MsgType type, ipc::Received* out) {
-  return within(2000, [&] {
+bool next(ipc::Channel& c,
+          ipc::MsgType type,
+          ipc::Received* out,
+          int ms = kPatience) {
+  return within(ms, [&] {
     while (c.recv(*out, /*nonblock=*/true))
       if (out->msg.type == type)
         return true;
@@ -121,7 +128,7 @@ bool next(ipc::Channel& c, ipc::MsgType type, ipc::Received* out) {
 }
 bool cut_off(ipc::Channel& c) {
   ipc::Received r;
-  return within(2000, [&] {
+  return within(kPatience, [&] {
     while (c.recv(r, /*nonblock=*/true)) {
     }
     return errno != EAGAIN && errno != EWOULDBLOCK;
@@ -210,7 +217,7 @@ TEST_CASE("remote surface: producers at once are limited", "[remote_surface]") {
   }
   CHECK(all.size() == 16);
   all.clear();  // closed: their places come back
-  CHECK(within(2000, [] { return producer().valid(); }));
+  CHECK(within(kPatience, [] { return producer().valid(); }));
 }
 
 TEST_CASE("remote surface: a producer that does not read is not waited for",
@@ -234,15 +241,15 @@ TEST_CASE("remote surface: frames and their release", "[remote_surface]") {
   SECTION("a buffer goes back when its last user lets go") {
     ipc::Channel c = producer();
     REQUIRE(c.send(frame(2), {}, buf));
-    REQUIRE(within(2000, [&] { return owner.shown == 1; }));
-    CHECK_FALSE(next(c, ipc::MsgType::FrameReleased, &r));
+    REQUIRE(within(kPatience, [&] { return owner.shown == 1; }));
+    CHECK_FALSE(next(c, ipc::MsgType::FrameReleased, &r, 2000));
     owner.release_all();
     REQUIRE(next(c, ipc::MsgType::FrameReleased, &r));
     CHECK(r.msg.released.buffer_id == 2);
     // A frame of the size before a resize is shown.
     rt::plane_surface_resize(200, 100);
     REQUIRE(c.send(frame(1, 48), {}, buf));
-    CHECK(within(2000, [&] { return owner.last_w == 48; }));
+    CHECK(within(kPatience, [&] { return owner.last_w == 48; }));
     rt::plane_surface_end(kHandle);
     CHECK(owner.hidden == 1);
     CHECK(cut_off(c));
@@ -264,10 +271,10 @@ TEST_CASE("remote surface: frames and their release", "[remote_surface]") {
   SECTION("only the newest producer draws") {
     ipc::Channel old = producer();
     REQUIRE(old.send(frame(0), {}, buf));
-    REQUIRE(within(2000, [&] { return owner.shown == 1; }));
+    REQUIRE(within(kPatience, [&] { return owner.shown == 1; }));
     ipc::Channel now = producer();
     REQUIRE(now.send(frame(0, 48), {}, buf));
-    REQUIRE(within(2000, [&] { return owner.shown == 2; }));
+    REQUIRE(within(kPatience, [&] { return owner.shown == 2; }));
     REQUIRE(old.send(frame(3), {}, buf));
     REQUIRE(next(old, ipc::MsgType::FrameReleased, &r));
     CHECK(r.msg.released.buffer_id == 3);  // back, unseen
@@ -281,7 +288,7 @@ TEST_CASE("remote surface: frames and their release", "[remote_surface]") {
       for (std::uint32_t i = 0; !stop && c.send(frame(i % 4), {}, buf); ++i)
         owner.release_all();
     });
-    within(2000, [&] { return owner.shown > 20; });
+    within(2000, [&] { return owner.shown > 20; });  // a while, not a must
     rt::plane_surface_end(kHandle);
     const int at_end = owner.shown;
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -306,7 +313,7 @@ TEST_CASE("remote surface: the producer's side", "[remote_surface]") {
   CHECK(w == 64);
   CHECK(h == 32);
   rt::plane_surface_resize(90, 45);
-  CHECK(within(2000, [&] {
+  CHECK(within(kPatience, [&] {
     return rt::remote_surface_size(p, &w, &h) && w == 90 && h == 45;
   }));
   CHECK_FALSE(rt::remote_surface_is_egl(p));
@@ -345,11 +352,11 @@ TEST_CASE("remote surface: passed on", "[remote_surface]") {
   CHECK(second != first);
   const auto* q = reinterpret_cast<const void*>(second);
   int w = 0, h = 0;
-  CHECK(within(2000, [&] {
+  CHECK(within(kPatience, [&] {
     return rt::remote_surface_size(q, &w, &h) && w == 113 && h == 32;
   }));
   rt::plane_surface_resize(90, 45);
-  CHECK(within(2000, [&] {
+  CHECK(within(kPatience, [&] {
     return rt::remote_surface_size(q, &w, &h) && w == 90 && h == 45;
   }));
   CHECK(rt::remote_surface_video_open(q) == nullptr);  // not for video
@@ -414,12 +421,12 @@ TEST_CASE("remote surface: video for a SurfaceTexture", "[remote_surface]") {
     f.hold = hold;
     REQUIRE(rt::remote_surface_video_send(p, f, 12345678901));
     f.hold.reset();
-    REQUIRE(within(2000, [&] { return shown.frames == 1; }));
+    REQUIRE(within(kPatience, [&] { return shown.frames == 1; }));
     CHECK(shown.at == 12345678901);
     CHECK(shown.crop_y == 2);
     CHECK(hold.use_count() == 2);
     shown.release_all();
-    CHECK(within(2000, [&] { return hold.use_count() == 1; }));
+    CHECK(within(kPatience, [&] { return hold.use_count() == 1; }));
     // An owner that keeps every frame is sent no more than it may have.
     f.hold = hold;
     int sent = 0;
@@ -427,16 +434,16 @@ TEST_CASE("remote surface: video for a SurfaceTexture", "[remote_surface]") {
       ++sent;
     f.hold.reset();
     CHECK(sent == 7);
-    REQUIRE(within(2000, [&] { return shown.frames == 8; }));
+    REQUIRE(within(kPatience, [&] { return shown.frames == 8; }));
     shown.release_all();
-    CHECK(within(2000, [&] { return hold.use_count() == 1; }));
+    CHECK(within(kPatience, [&] { return hold.use_count() == 1; }));
     CHECK(rt::remote_surface_video_send(p, f, 1));
     // The app lets go of the Surface while a codec still has it.
     rt::remote_surface_released(p);
     CHECK(rt::remote_surface_video_send(p, f, 2));
     codec.reset();
-    CHECK(
-        within(2000, [&] { return !rt::remote_surface_video_send(p, f, 3); }));
+    CHECK(within(kPatience,
+                 [&] { return !rt::remote_surface_video_send(p, f, 3); }));
     shown.release_all();
   }
   SECTION("what is no frame is cut off") {

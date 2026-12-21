@@ -8,7 +8,8 @@
 # app until the app creates a file and says yes after that. The checks: every reading is a
 # denial before and a grant after, CAMERA is granted throughout, reading SMS follows the store
 # and sending, which the store never allows, stays denied. The store was asked about these
-# three for this package and nothing else.
+# three for this package and nothing else, under the ID of the desktop entry
+# tools/desktop-entry.sh writes for it. Notifications are off while the store says no.
 #
 # Needs a host ART build (ACL_ART_HOME), the AOSP toolchain, a render node, a Wayland
 # compositor and dbus-daemon. It starts a headless Weston on its own socket unless
@@ -287,6 +288,18 @@ def main():
         if set(seen) != set(ASKED):
             sys.stderr.write("FAIL: the store saw\n  " + "\n  ".join(seen) + f"\n{story}\n")
             return 1
+        # The store's key is the ID of the app's desktop entry, the name desktop settings list
+        # its permissions under (#608): the entry tools/desktop-entry.sh writes for this APK.
+        desk = os.path.join(work, "desk")
+        p = subprocess.run([os.path.join(src_root, "tools/desktop-entry.sh"), "install", apk],
+                           env=dict(env, XDG_DATA_HOME=desk), capture_output=True, text=True,
+                           timeout=120)
+        entries = os.listdir(os.path.join(desk, "applications")) if p.returncode == 0 else []
+        keys = {ln.split()[4] for ln in seen if ln.startswith("STUB: get ")}
+        if [e[:-len(".desktop")] for e in entries if e.endswith(".desktop")] != list(keys):
+            sys.stderr.write(f"FAIL: the store's key {sorted(keys)} is not the desktop "
+                             f"entry's ID {entries}\n{p.stdout}{p.stderr}\n")
+            return 1
         # An answer is kept for a second, so the readings above are a few calls, not one each:
         # about three for each entry.
         if len(seen) > 24:
@@ -303,7 +316,8 @@ def main():
         stop(weston)
         shutil.rmtree(work, ignore_errors=True)
 
-    sys.stdout.write("OK: the microphone and SMS were denied until the store allowed them\n")
+    sys.stdout.write("OK: the microphone and SMS were denied until the store allowed them, "
+                     "under the desktop entry's ID\n")
     return 0
 
 
