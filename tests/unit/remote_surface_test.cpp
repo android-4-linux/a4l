@@ -389,15 +389,20 @@ TEST_CASE("remote surface: video for a SurfaceTexture", "[remote_surface]") {
       std::lock_guard<std::mutex> lk(mu);
       held.clear();
     }
-  } shown;
-  const auto make = [&shown] {
+  };
+  // Kept by the owner's callback too: a frame still on its way when a
+  // section ends is counted there, not in the next section's count, which
+  // has the same place on the stack.
+  const auto kept = std::make_shared<Shown>();
+  Shown& shown = *kept;
+  const auto make = [kept] {
     return rt::texture_surface_export(
-        [&shown](const acl::gfx::DmabufFrame& f, std::int64_t ts) {
-          std::lock_guard<std::mutex> lk(shown.mu);
-          shown.held.push_back(f.hold);
-          shown.at = ts;
-          shown.crop_y = f.crop_y;
-          ++shown.frames;
+        [kept](const acl::gfx::DmabufFrame& f, std::int64_t ts) {
+          std::lock_guard<std::mutex> lk(kept->mu);
+          kept->held.push_back(f.hold);
+          kept->at = ts;
+          kept->crop_y = f.crop_y;
+          ++kept->frames;
         });
   };
   acl::gfx::DmabufFrame f;
