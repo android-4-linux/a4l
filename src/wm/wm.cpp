@@ -16,6 +16,7 @@ const char* module_name() noexcept {
 namespace {
 std::atomic<int> g_scale_120{120};
 std::atomic<WindowLimitFn> g_window_limit{nullptr};
+std::atomic<int> g_rotation_wanted{0};
 }  // namespace
 
 void set_display_scale(int scale_120) noexcept {
@@ -24,6 +25,14 @@ void set_display_scale(int scale_120) noexcept {
 
 int display_scale() noexcept {
   return g_scale_120.load();
+}
+
+void set_rotation_wanted(int transform) noexcept {
+  g_rotation_wanted.store(transform == 1 || transform == 3 ? transform : 0);
+}
+
+int rotation_wanted() noexcept {
+  return g_rotation_wanted.load();
 }
 
 void set_window_limit(WindowLimitFn fn) noexcept {

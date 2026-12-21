@@ -147,6 +147,13 @@ bool query_display(int& width, int& height, int& scale_120) noexcept;
 void set_display_scale(int scale_120) noexcept;
 int display_scale() noexcept;
 
+// The turn the app asked to be shown at: a wl_output.transform value, 0 for
+// none (window_rotation.h). A presenter follows it where its window is one
+// that may be turned, and reports the turned size from take_resize. Set from
+// the app's main thread, which is the presenter's.
+void set_rotation_wanted(int transform) noexcept;
+int rotation_wanted() noexcept;
+
 // Says how many pixels wide or high a window may be, 0 for no limit, given the
 // larger of the two it would have. A window over the limit is drawn at a
 // smaller scale, and the compositor brings it to its size (take_scale).
