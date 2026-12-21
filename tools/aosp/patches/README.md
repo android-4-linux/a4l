@@ -235,3 +235,36 @@ lunch aosp_x86_64-eng && m dex2oat libart-compiler
 `run-apk.sh` then builds the boot image again; a staged runtime has to be staged again.
 `tools/check-boot-image.py` looks for the jumps, and both warn where they find one. Against `art`
 at `android-13.0.0_r84` (`aeeafbd45929`).
+
+## `external-zlib-chunk-inflate.patch` (faster inflate)
+
+With it `java.util.zip.Inflater` is about a quarter faster on arm64: 140 to 152 MB/s where
+AOSP's build gives 111 to 124, on one Cortex-A72 of a PinePhone Pro with a 64 KB buffer. An APK's
+entries, an app's unpack at first start and every gzip stream go through it.
+
+The zlib in AOSP is Chromium's, and its build leaves Chromium's chunk inflate
+(`contrib/optimizations`) off, with a note that `DeflaterTest` fails. It does: 5 of 24 cases. The
+chunk inflate copies in 16-byte pieces and, as it returns, fills up to 16 bytes after the output
+with `0x55`. All of that is inside the buffer it was given, which zlib's interface allows.
+`Inflater.inflate(b, off, len)` hands zlib a pointer into the app's array and promises that only
+the bytes it returns are written, so an app that inflates into part of a larger array would have
+the bytes after its data overwritten.
+
+The patch turns the chunk inflate on for arm64 (NEON) and x86 (SSE2) and adds
+`a4l_inflate_safe.c`, which is `inflate()` in front of it: the chunk inflate runs into a scratch
+buffer, one a thread and at most 256 KB, and only the bytes produced are copied to the caller.
+The copy costs 2 to 4% of what the chunk inflate gains. `DeflaterTest` then passes, 24 of 24:
+on x86_64 with the library Soong builds, and on arm64 with one built by hand from the same
+sources and flags. `tests/integration/run_inflate_bounds_test.py` checks the same promise from
+an app.
+
+Every caller of that zlib gets the scratch buffer, the C++ ones too (`libziparchive`), which do
+not need it. 32-bit arm is left as AOSP has it.
+
+```sh
+git -C $ACL_AOSP_ROOT/external/zlib apply .../external-zlib-chunk-inflate.patch
+lunch aosp_x86_64-eng && m libz
+```
+
+A staged runtime has to be staged again: `libz-host.so` for ART, and bionic's `libz.so` for an
+app's native code. Against `external/zlib` at `android-13.0.0_r84` (`31f89f2cca24`).

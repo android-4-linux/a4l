@@ -1,0 +1,199 @@
+diff --git a/Android.bp b/Android.bp
+index 6895ea3..ee2a0d7 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -43,14 +43,32 @@ cflags_arm_neon = [
+     // acceleration on for both 32- and 64-bit.
+     "-DCRC32_ARMV8_CRC32",
+ ]
+-cflags_arm64 = cflags_arm + cflags_arm_neon
++cflags_arm64 = cflags_arm + cflags_arm_neon + [
++    // a4l: the chunk inflate, behind a4l_inflate_safe.c (see srcs_chunk).
++    "-DINFLATE_CHUNK_SIMD_NEON",
++    "-DA4L_INFLATE_SAFE",
++]
++
++// a4l: Chromium's chunk inflate. It writes beyond the bytes it reports (wide
++// copies, and a 0x55 fill after the end), inside the buffer it was given;
++// java.util.zip.Inflater promises its caller that it does not, which is the
++// DeflaterTest failure noted above. a4l_inflate_safe.c is inflate() in front
++// of it: the chunk inflate runs into a scratch buffer and only the bytes
++// produced are copied to the caller. These replace inflate.c.
++srcs_chunk = [
++    "a4l_inflate_safe.c",
++    "contrib/optimizations/inffast_chunk.c",
++    "contrib/optimizations/inflate.c",
++]
+ 
+ // The *host* x86 configuration (with *lower* CPU feature requirements).
+ cflags_x86 = [
+     // See ARMV8_OS_LINUX above.
+     "-DX86_NOT_WINDOWS",
+-    // TODO: see arm above.
+-    //    "-DINFLATE_CHUNK_SIMD_SSE2",
++    // a4l: on, behind a4l_inflate_safe.c (see srcs_chunk). SSE2 is in the
++    // host's baseline.
++    "-DINFLATE_CHUNK_SIMD_SSE2",
++    "-DA4L_INFLATE_SAFE",
+     // Android's host CPU feature requirements are *lower* than the
+     // corresponding device CPU feature requirements, so it's easier to just
+     // say "no SIMD for you" rather than specificially disable SSSE3.
+@@ -130,15 +148,18 @@ cc_defaults {
+         },
+         arm64: {
+             cflags: cflags_arm64 + cflags_64,
+-            srcs: srcs_opt,
++            srcs: srcs_opt + srcs_chunk,
++            exclude_srcs: ["inflate.c"],
+         },
+         x86: {
+             cflags: cflags_x86,
+-            srcs: srcs_x86,
++            srcs: srcs_x86 + srcs_chunk,
++            exclude_srcs: ["inflate.c"],
+         },
+         x86_64: {
+             cflags: cflags_x86 + cflags_64,
+-            srcs: srcs_x86,
++            srcs: srcs_x86 + srcs_chunk,
++            exclude_srcs: ["inflate.c"],
+         },
+     },
+     target: {
+diff --git a/a4l_inflate_safe.c b/a4l_inflate_safe.c
+new file mode 100644
+index 0000000..d5788f2
+--- /dev/null
++++ b/a4l_inflate_safe.c
+@@ -0,0 +1,113 @@
++// SPDX-License-Identifier: Apache-2.0
++// Provenance: original a4l code. No GPL-3.0 sources.
++//
++// inflate() that writes to the caller's buffer only the bytes it reports.
++//
++// The chunk inflate (contrib/optimizations) copies in 16-byte pieces and, as
++// it returns, fills up to 16 bytes after the output with 0x55. All of that is
++// inside the buffer it was given, which zlib's interface allows. Callers with
++// a narrower promise are broken by it: java.util.zip.Inflater.inflate(b, off,
++// len) hands zlib a pointer into the app's array and promises that only the
++// bytes it returns are written.
++//
++// So the chunk inflate runs into a scratch buffer, one a thread, and the
++// bytes produced are copied to the caller: one copy of the output for an
++// inflate about a quarter faster. The scratch buffer is as large as the
++// largest piece asked for, up to kPiece; more output than that is produced
++// in pieces. It is freed when its thread ends.
++
++#include <pthread.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "zutil.h"
++
++int ZLIB_INTERNAL a4l_inflate_chunk(z_streamp strm, int flush);
++
++#define A4L_PIECE (256u * 1024u)
++
++struct scratch {
++  unsigned char* buf;
++  uInt size;
++};
++
++static pthread_key_t g_key;
++static pthread_once_t g_once = PTHREAD_ONCE_INIT;
++static int g_key_ok;
++
++static void scratch_free(void* p) {
++  struct scratch* s = (struct scratch*)p;
++  free(s->buf);
++  free(s);
++}
++
++static void make_key(void) {
++  g_key_ok = pthread_key_create(&g_key, scratch_free) == 0;
++}
++
++// The calling thread's buffer of at least `n` bytes, or NULL.
++static unsigned char* scratch_for(uInt n) {
++  struct scratch* s;
++  pthread_once(&g_once, make_key);
++  if (!g_key_ok)
++    return NULL;
++  s = (struct scratch*)pthread_getspecific(g_key);
++  if (s == NULL) {
++    s = (struct scratch*)calloc(1, sizeof(*s));
++    if (s == NULL)
++      return NULL;
++    if (pthread_setspecific(g_key, s) != 0) {
++      free(s);
++      return NULL;
++    }
++  }
++  if (s->size < n) {
++    unsigned char* b = (unsigned char*)realloc(s->buf, n);
++    if (b == NULL)
++      return NULL;
++    s->buf = b;
++    s->size = n;
++  }
++  return s->buf;
++}
++
++int ZEXPORT inflate(z_streamp strm, int flush) {
++  Bytef* out;
++  uInt want, want0, in0;
++  int ret;
++  // What it refuses, it refuses before writing anything.
++  if (strm == Z_NULL || strm->next_out == Z_NULL || strm->avail_out == 0)
++    return a4l_inflate_chunk(strm, flush);
++  out = strm->next_out;
++  want = want0 = strm->avail_out;
++  in0 = strm->avail_in;
++  for (;;) {
++    const uInt n = want < A4L_PIECE ? want : A4L_PIECE;
++    unsigned char* buf = scratch_for(n);
++    uInt got;
++    if (buf == NULL) {
++      ret = Z_MEM_ERROR;
++      break;
++    }
++    strm->next_out = buf;
++    strm->avail_out = n;
++    ret = a4l_inflate_chunk(strm, flush);
++    got = n - strm->avail_out;
++    memcpy(out, buf, got);
++    out += got;
++    want -= got;
++    // On: this piece is full, the caller has room for more, and the stream
++    // has not ended or failed. Z_BUF_ERROR is what Z_FINISH says of a full
++    // piece.
++    if (got < n || want == 0 || (ret != Z_OK && ret != Z_BUF_ERROR))
++      break;
++  }
++  strm->next_out = out;
++  strm->avail_out = want;
++  // A piece that made no progress after one that did is no error of the
++  // caller's: its call as a whole made progress.
++  if (ret == Z_BUF_ERROR && flush != Z_FINISH &&
++      (strm->avail_in != in0 || want != want0))
++    ret = Z_OK;
++  return ret;
++}
+diff --git a/contrib/optimizations/inflate.c b/contrib/optimizations/inflate.c
+index 93776ac..d3d845e 100644
+--- a/contrib/optimizations/inflate.c
++++ b/contrib/optimizations/inflate.c
+@@ -631,7 +631,13 @@ unsigned copy;
+    will return Z_BUF_ERROR if it has not reached the end of the stream.
+  */
+ 
++#ifdef A4L_INFLATE_SAFE
++/* a4l: reached through inflate() in a4l_inflate_safe.c, which keeps what this
++   writes beyond the bytes it reports out of the caller's buffer. */
++int ZLIB_INTERNAL a4l_inflate_chunk(strm, flush)
++#else
+ int ZEXPORT inflate(strm, flush)
++#endif
+ z_streamp strm;
+ int flush;
+ {
