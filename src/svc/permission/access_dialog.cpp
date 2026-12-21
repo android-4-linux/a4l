@@ -226,6 +226,8 @@ constexpr Question kQuestions[] = {
     {"calls-read", "see who calls you", "", "call-start-symbolic"},
     {"calls-make", "make phone calls",
      "Calls can cost money and reach other people.", "call-start-symbolic"},
+    {"notification", "show notifications", "",
+     "preferences-desktop-notification-symbolic"},
 };
 
 }  // namespace
@@ -300,7 +302,7 @@ bool store_answer(const std::string& device,
                   bool allow) noexcept {
   try {
     const bool location = is_location(device);
-    const std::string table = location ? "location" : "devices";
+    const auto [table, id] = store_key(device);
     std::vector<std::string> permissions{allow ? "yes" : "no"};
     if (location) {
       // As the location portal stores it: the accuracy, and when it was last
@@ -319,8 +321,7 @@ bool store_answer(const std::string& device,
         .onInterface(
             sdbus::InterfaceName{"org.freedesktop.impl.portal.PermissionStore"})
         .withTimeout(std::chrono::seconds(2))
-        .withArguments(table, true, location ? table : device, app,
-                       permissions);
+        .withArguments(table, true, id, app, permissions);
     return true;
   } catch (const sdbus::Error& e) {
     log::w(kTag, "the answer about the {} was not stored ({})", device,

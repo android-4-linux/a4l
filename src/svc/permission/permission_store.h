@@ -39,6 +39,15 @@ Access decode(const std::vector<std::string>& permissions) noexcept;
 // "location-area" (a neighborhood) and "location-exact".
 bool is_location(std::string_view device) noexcept;
 
+// The table and the ID of a device's entry: "location"/"location" for each of
+// location's, "notifications"/"notification" for "notification" (as the
+// notification portal keeps it), and "devices"/<device> for the others.
+std::pair<std::string, std::string> store_key(std::string_view device);
+
+// Whether only a "no" in the store denies the device: notifications, which the
+// desktop shows unless the user has turned them off, and asks nobody about.
+bool denied_only_on_no(std::string_view device) noexcept;
+
 // What an entry of the location table says about one of those. An entry that
 // is not two strings is kUnset and an unknown accuracy kNo, as the location
 // portal takes them.

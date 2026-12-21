@@ -43,6 +43,10 @@ public class Main extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         openCamera("before");
+        // On with no entry in the store, and nobody asked.
+        log("notifications " + checkSelfPermission(P + "POST_NOTIFICATIONS") + " "
+                + getSystemService(android.app.NotificationManager.class)
+                        .areNotificationsEnabled());
         // Counts while the user is being asked: the main thread must not wait for that.
         handler.post(new Runnable() {
             @Override public void run() {

@@ -54,6 +54,10 @@ public final class HostPermissions {
             // Costs money and reaches other people.
             case "android.permission.CALL_PHONE":
                 return "calls-make";
+            // Allowed unless the user has turned them off: the desktop asks
+            // nobody about notifications.
+            case "android.permission.POST_NOTIFICATIONS":
+                return "notification";
             default:
                 return null;
         }

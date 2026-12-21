@@ -31,7 +31,9 @@ public final class Main extends Activity {
         String s = when + " sms";
         for (String name : SMS)
             s += " " + name + "=" + checkSelfPermission("android.permission." + name);
-        return s;
+        return s + " notifications " + checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                + " " + getSystemService(android.app.NotificationManager.class)
+                        .areNotificationsEnabled();
     }
 
     private String state(String when) throws Exception {

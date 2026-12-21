@@ -78,6 +78,18 @@ bool is_location(std::string_view device) noexcept {
   return least_accuracy(device) > 0;
 }
 
+std::pair<std::string, std::string> store_key(std::string_view device) {
+  if (is_location(device))
+    return {"location", "location"};
+  if (device == "notification")
+    return {"notifications", "notification"};
+  return {"devices", std::string{device}};
+}
+
+bool denied_only_on_no(std::string_view device) noexcept {
+  return device == "notification";
+}
+
 Access decode_location(std::string_view device,
                        const std::vector<std::string>& permissions) noexcept {
   if (permissions.size() < 2)
@@ -113,13 +125,13 @@ Access query_store(const std::string& device, const std::string& app) noexcept {
         sdbus::ServiceName{"org.freedesktop.impl.portal.PermissionStore"},
         sdbus::ObjectPath{"/org/freedesktop/impl/portal/PermissionStore"});
     const bool location = is_location(device);
-    const std::string table = location ? "location" : "devices";
+    const auto [table, id] = store_key(device);
     std::vector<std::string> permissions;
     store->callMethod("GetPermission")
         .onInterface(
             sdbus::InterfaceName{"org.freedesktop.impl.portal.PermissionStore"})
         .withTimeout(std::chrono::seconds(2))
-        .withArguments(table, location ? table : device, app)
+        .withArguments(table, id, app)
         .storeResultsTo(permissions);
     return location ? decode_location(device, permissions)
                     : decode(permissions);
@@ -173,11 +185,20 @@ bool DeviceAccess::allowed(const std::string& device, const std::string& app) {
   if (access == Access::kUnset && is_location(device) &&
       app == "com.google.android.gms")
     access = Access::kYes;
+  if (denied_only_on_no(device) && access != Access::kNo)
+    access = Access::kYes;
   // One line for location's entry, not one for each accuracy.
-  const bool tell = device != "location-area" && device != "location-city";
+  // And none for notifications that are on, as nearly every app's are.
+  const bool tell = device != "location-area" && device != "location-city" &&
+                    !(denied_only_on_no(device) && access == Access::kYes);
   if (tell && (it == cache_.end() || it->second.access != access)) {
     if (access == Access::kYes) {
       log::i(kTag, "{} may use the {}", app, device);
+    } else if (denied_only_on_no(device)) {
+      log::i(kTag,
+             "{} may not show notifications (store: no); to allow it: "
+             "flatpak permission-set notifications notification {} yes",
+             app, app);
     } else if (is_location(device)) {
       log::i(kTag,
              "{} may not use the {} (store: {}); to allow it: flatpak "

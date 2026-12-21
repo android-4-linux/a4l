@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "svc/permission/access_dialog.h"
@@ -72,6 +73,27 @@ TEST_CASE("permission: Play services has the position unless it is denied",
     CHECK(access.allowed("location", "com.google.android.gms.x") ==
           (a == Access::kYes));
   }
+}
+
+TEST_CASE("permission: notifications are on unless turned off",
+          "[permission]") {
+  for (const Access a : {Access::kUnset, Access::kNo, Access::kAsk,
+                         Access::kUnavailable, Access::kYes}) {
+    DeviceAccess access(
+        "", [a](const std::string&, const std::string&) { return a; });
+    CHECK(access.allowed("notification", "com.example") == (a != Access::kNo));
+    CHECK(access.allowed("microphone", "com.example") == (a == Access::kYes));
+  }
+}
+
+TEST_CASE("permission: each device's entry in the store", "[permission]") {
+  using acl::permission::store_key;
+  using Key = std::pair<std::string, std::string>;
+  CHECK(store_key("notification") == Key{"notifications", "notification"});
+  CHECK(store_key("location-exact") == Key{"location", "location"});
+  CHECK(store_key("location") == Key{"location", "location"});
+  CHECK(store_key("camera") == Key{"devices", "camera"});
+  CHECK(store_key("sms-send") == Key{"devices", "sms-send"});
 }
 
 TEST_CASE("permission: the allow list needs no store", "[permission]") {
