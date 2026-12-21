@@ -68,8 +68,11 @@ TEST_CASE("permission: Play services has the position unless it is denied",
     const bool may = a == Access::kYes || a == Access::kUnset;
     CHECK(access.allowed("location", "com.google.android.gms") == may);
     CHECK(access.allowed("location-exact", "com.google.android.gms") == may);
+    CHECK(access.allowed("nearby", "com.google.android.gms") == may);
+    CHECK(access.allowed("phone-state", "com.google.android.gms") == may);
     CHECK(access.allowed("camera", "com.google.android.gms") ==
           (a == Access::kYes));
+    CHECK(access.allowed("nearby", "com.example") == (a == Access::kYes));
     CHECK(access.allowed("location", "com.google.android.gms.x") ==
           (a == Access::kYes));
   }
@@ -94,6 +97,8 @@ TEST_CASE("permission: each device's entry in the store", "[permission]") {
   CHECK(store_key("location") == Key{"location", "location"});
   CHECK(store_key("camera") == Key{"devices", "camera"});
   CHECK(store_key("sms-send") == Key{"devices", "sms-send"});
+  CHECK(store_key("nearby") == Key{"devices", "nearby"});
+  CHECK(store_key("phone-state") == Key{"devices", "phone-state"});
 }
 
 TEST_CASE("permission: the allow list needs no store", "[permission]") {

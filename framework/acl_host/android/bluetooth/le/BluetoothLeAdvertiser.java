@@ -52,6 +52,7 @@ public final class BluetoothLeAdvertiser {
 
     public void startAdvertising(final AdvertiseSettings settings, AdvertiseData advertiseData,
             AdvertiseData scanResponse, final AdvertiseCallback callback) {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_ADVERTISE");
         if (callback == null) throw new IllegalArgumentException("callback cannot be null");
         if (settings == null) throw new IllegalArgumentException("settings cannot be null");
         final android.os.Handler main =

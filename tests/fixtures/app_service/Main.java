@@ -663,15 +663,15 @@ public class Main extends Activity {
                 "WifiInfo and ScanResult: " + link);
         // An app asks whether the device has Wi-Fi or Bluetooth before it reads their
         // state, and takes "no such feature" to mean off. The answer is the host's: Wi-Fi
-        // where WifiManager says it is on, Bluetooth and Bluetooth LE where the adapter has
-        // an address of its own (a host without one gives the placeholder).
+        // where WifiManager says it is on, Bluetooth and Bluetooth LE where there is an
+        // adapter, which has a name. Its address is the placeholder, as on Android since 6.
         final android.content.pm.PackageManager features = getPackageManager();
         final boolean wifiOn = ((android.net.wifi.WifiManager) getApplicationContext()
                 .getSystemService(WIFI_SERVICE)).isWifiEnabled();
         final android.bluetooth.BluetoothAdapter adapter =
                 android.bluetooth.BluetoothAdapter.getDefaultAdapter();
-        final boolean radio = adapter != null
-                && !"02:00:00:00:00:00".equals(adapter.getAddress());
+        final String name = adapter != null ? adapter.getName() : null;
+        final boolean radio = name != null && !name.isEmpty();
         final String has = "wifi "
                 + (features.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI)
                         == wifiOn)

@@ -131,6 +131,7 @@ def main() -> int:
         # 3. Run the fixture with that bus as the system bus.
         env = dict(os.environ)
         env.update(WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="25", ACL_BIN=acl,
+                   ACL_ALLOW_DEVICES="nearby",
                    ACL_PRESENT_GPU="1", DBUS_SYSTEM_BUS_ADDRESS=address,
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))

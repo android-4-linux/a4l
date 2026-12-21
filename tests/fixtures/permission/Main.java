@@ -27,10 +27,27 @@ public final class Main extends Activity {
 
     private static void log(String s) { System.out.println("PERM: " + s); }
 
+    // "denied" where the call throws SecurityException, as on Android 12 without the
+    // permission, and "ok" where it answers.
+    private static String denied(java.util.concurrent.Callable<?> call) {
+        try {
+            call.call();
+            return "ok";
+        } catch (SecurityException e) {
+            return "denied";
+        } catch (Exception e) {
+            return "failed " + e;
+        }
+    }
+
     private String sms(String when) {
         String s = when + " sms";
         for (String name : SMS)
             s += " " + name + "=" + checkSelfPermission("android.permission." + name);
+        s += " bluetooth " + denied(() -> getSystemService(android.bluetooth.BluetoothManager.class)
+                .getAdapter().getBondedDevices());
+        s += " call " + denied(() -> getSystemService(android.telephony.TelephonyManager.class)
+                .getCallState());
         return s + " notifications " + checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                 + " " + getSystemService(android.app.NotificationManager.class)
                         .areNotificationsEnabled();

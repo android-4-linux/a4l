@@ -152,6 +152,7 @@ public final class BluetoothLeScanner {
 
     public void startScan(List<ScanFilter> filters, ScanSettings settings,
             final ScanCallback callback) {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_SCAN");
         if (callback == null) throw new IllegalArgumentException("callback is null");
         if (settings == null) throw new IllegalArgumentException("settings is null");
         final Scan scan = new Scan(callback,

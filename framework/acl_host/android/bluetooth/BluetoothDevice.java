@@ -48,16 +48,22 @@ public final class BluetoothDevice implements android.os.Parcelable {
 
     public String getAddress() { return mAddress; }
     public String getName() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
         String n = org.acl.internal.BluetoothBridge.deviceName(mAddress);
         return (n == null || n.isEmpty()) ? null : n;
     }
     public String getAlias() { return getName(); }
     public int getBondState() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
         if (org.acl.internal.BluetoothBridge.isBonding(mAddress)) return BOND_BONDING;
         return org.acl.internal.BluetoothBridge.deviceBondState(mAddress);
     }
-    public int getType() { return org.acl.internal.BluetoothBridge.deviceType(mAddress); }
+    public int getType() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
+        return org.acl.internal.BluetoothBridge.deviceType(mAddress);
+    }
     public BluetoothClass getBluetoothClass() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
         return new BluetoothClass(org.acl.internal.BluetoothBridge.deviceClass(mAddress));
     }
 
@@ -65,6 +71,7 @@ public final class BluetoothDevice implements android.os.Parcelable {
     // SDP or GATT discovery on a link, and those the device advertised. Null where it holds
     // none, as on Android.
     public android.os.ParcelUuid[] getUuids() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
         final String[] found = org.acl.internal.BluetoothBridge.deviceUuids(mAddress);
         if (found == null) return null;
         final java.util.List<android.os.ParcelUuid> uuids = new java.util.ArrayList<>();
@@ -82,13 +89,14 @@ public final class BluetoothDevice implements android.os.Parcelable {
     // link comes up and has no call to ask for it otherwise, so the UUIDs it holds now are
     // broadcast.
     public boolean fetchUuidsWithSdp() {
-        org.acl.internal.BluetoothBridge.uuidsFound(this, getUuids());
+        org.acl.internal.BluetoothBridge.uuidsFound(this, getUuids());  // getUuids checks
         return true;
     }
     // Pair with the device, through the host's Bluetooth daemon. What the user has to confirm
     // or type is asked by a4l, in a dialog of its own, as Android asks in the system's. The
     // outcome arrives as ACTION_BOND_STATE_CHANGED.
     public boolean createBond() {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
         if (getBondState() != BOND_NONE) return false;
         return org.acl.internal.BluetoothBridge.pair(mAddress);
     }
@@ -110,6 +118,7 @@ public final class BluetoothDevice implements android.os.Parcelable {
     public BluetoothGatt connectGatt(android.content.Context context, boolean autoConnect,
             BluetoothGattCallback callback, int transport, int phy,
             android.os.Handler handler) {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
         if (callback == null) throw new NullPointerException("callback is null");
         final BluetoothGatt gatt = new BluetoothGatt(this, callback, handler);
         gatt.connect();

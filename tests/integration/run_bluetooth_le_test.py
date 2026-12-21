@@ -89,6 +89,7 @@ def main() -> int:
                 return skip(display)
         env = dict(os.environ)
         env.update(WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="20", ACL_BIN=acl,
+                   ACL_ALLOW_DEVICES="nearby",
                    ACL_PRESENT_GPU="1", XDG_CACHE_HOME=os.path.join(work, "cache"),
                    # No Bluetooth daemon, whatever this machine has: a bus that is not there.
                    DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + os.path.join(work, "no-bus"),

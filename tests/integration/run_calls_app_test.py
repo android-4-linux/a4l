@@ -155,7 +155,8 @@ def main():
                  ("that one ends", lambda n: mock.call_gone(n + 2), 0)]
         for run_no, (granted, caller) in enumerate(((0, CALLER), (-1, "nobody"))):
             log_path = os.path.join(work, f"app{run_no}.log")
-            app = start(**({"ACL_ALLOW_DEVICES": "calls-read"} if granted == 0 else {}))
+            app = start(ACL_ALLOW_DEVICES="phone-state,calls-read" if granted == 0
+                        else "phone-state")
             if not wait(f"CALL: ready {granted}", 60) or not wait("CALL: listener 0", 10):
                 return 1
             time.sleep(0.5)
@@ -179,6 +180,23 @@ def main():
             app.wait(timeout=20)
             sys.stdout.write("ok: " + ("with" if granted == 0 else "without")
                              + " the permission to know who calls\n")
+        # Without READ_PHONE_STATE (phone-state) an app made for Android 12 may not follow
+        # calls: the callbacks are refused, and the broadcast does not come.
+        log_path = os.path.join(work, "app2.log")
+        app = start(ACL_ALLOW_DEVICES="")
+        if not wait("CALL: denied Need android.permission.READ_PHONE_STATE", 60) \
+                or not wait("CALL: ready -1", 10):
+            return 1
+        time.sleep(0.5)
+        mock.call(31, CALLER, 3)
+        time.sleep(2)
+        mock.call_gone(31)
+        if [ln for ln in said() if not ln.startswith(("denied", "ready"))]:
+            sys.stderr.write(f"FAIL: told without the permission\n  {said()}\n")
+            return 1
+        os.killpg(app.pid, signal.SIGTERM)
+        app.wait(timeout=20)
+        sys.stdout.write("ok: without the permission to read the phone's state\n")
         sys.stdout.write("OK: an app follows the modem's calls\n")
         return 0
     finally:

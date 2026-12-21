@@ -106,8 +106,9 @@ def main():
             weston, display = start_weston(runtime_dir, os.path.join(work, "weston.log"))
             if weston is None:
                 return skip(display)
+        # The phone's state is the app's to read (READ_PHONE_STATE): there is no permission store.
         env = dict(bus_env, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="120", ACL_BIN=acl,
-                   ACL_PRESENT_GPU="1", ACL_AUDIO="null",
+                   ACL_PRESENT_GPU="1", ACL_AUDIO="null", ACL_ALLOW_DEVICES="phone-state",
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))
         with open(log_path, "wb") as log:

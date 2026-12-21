@@ -296,6 +296,7 @@ public final class HostBootstrap {
         // that shut itself in a sandbox first (Chrome's, for pages) is refused, for good.
         java.nio.file.FileSystems.getDefault();
         BluetoothBridge.setBroadcaster(HostBootstrap::deliverBroadcast);
+        BluetoothBridge.setPermissions(HostPermissions::mayBluetooth);
         // Reflective: this file compiles against the framework's ConnectivityManager.
         try {
             final java.util.function.Consumer<android.content.Intent> b =
