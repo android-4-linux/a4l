@@ -9430,7 +9430,10 @@ public final class HostBootstrap {
                             final android.app.Notification n = (android.app.Notification) a[3];
                             if (n != null) {
                                 sForegroundIds.put(cn, (Integer) a[2]);
-                                NotifyBridge.post(cn.getPackageName(), (Integer) a[2], n);
+                                // The service runs; its notification is not shown when
+                                // the user has turned them off, as on Android 13.
+                                if (notificationsOn(cn.getPackageName()))
+                                    NotifyBridge.post(cn.getPackageName(), (Integer) a[2], n);
                             } else if (((Integer) a[4] & 1) != 0) {
                                 final Integer id = sForegroundIds.remove(cn);
                                 if (id != null) NotifyBridge.cancel(id);
@@ -9728,6 +9731,8 @@ public final class HostBootstrap {
                     switch (method.getName()) {
                         case "enqueueNotificationWithTag":
                             // (String pkg, String opPkg, String tag, int id, Notification n, int user)
+                            // Not shown when the user has turned them off, as on Android.
+                            if (!notificationsOn((String) a[0])) return null;
                             NotifyBridge.post((String) a[0], (Integer) a[3],
                                     (android.app.Notification) a[4]);
                             return null;
@@ -9761,11 +9766,11 @@ public final class HostBootstrap {
                             channels.remove((String) a[1]);
                             return null;
                         // NotificationManager.areNotificationsEnabled() and getImportance().
-                        // On Android the first is the POST_NOTIFICATIONS permission, which
-                        // a4l says the app has. Left to the default they said off and
-                        // blocked, against the permission: an app then asks the user to turn
-                        // notifications on, and nothing the user does turns them on
-                        // (Spotify 9's "Turn on notifications" screen, at each start).
+                        // On Android the first is the POST_NOTIFICATIONS permission: on
+                        // unless the user has turned them off. Left to the default they said
+                        // off and blocked: an app then asks the user to turn notifications
+                        // on, and nothing the user does turns them on (Spotify 9's "Turn on
+                        // notifications" screen, at each start).
                         case "areNotificationsEnabled":            // (pkg)
                         case "areNotificationsEnabledForPackage":  // (pkg, uid)
                             return notificationsOn((String) a[0]);

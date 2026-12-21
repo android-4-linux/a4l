@@ -8,7 +8,8 @@
 // org.freedesktop.impl.portal.PermissionStore on the session bus it is started
 // on and answers GetPermission for the devices table: "yes" once the file named
 // on its command line exists, no entry before that, and never an entry for
-// sms-send. It prints each call.
+// sms-send. Notifications are "no" until then and "yes" after. It prints each
+// call.
 //
 // With a second argument, the answers of the user, it is the desktop's dialog
 // too (org.freedesktop.impl.portal.Access on the name a4l.test.Dialog), and the
@@ -86,6 +87,14 @@ int main(int argc, char** argv) {
 
   auto get = [&](const std::string& table, const std::string& id,
                  const std::string& app) -> std::vector<std::string> {
+    // Notifications: off until the grant file is there, then on.
+    if (table == "notifications" && !dialog) {
+      const bool on = ::access(grant.c_str(), F_OK) == 0;
+      std::printf("STUB: get %s %s %s -> %s\n", table.c_str(), id.c_str(),
+                  app.c_str(), on ? "yes" : "no");
+      std::fflush(stdout);
+      return {on ? "yes" : "no"};
+    }
     if (table != "devices" && !dialog) {
       throw sdbus::Error(
           sdbus::Error::Name{"org.freedesktop.portal.Error.NotFound"},

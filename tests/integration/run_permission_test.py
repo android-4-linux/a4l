@@ -44,10 +44,11 @@ PACKAGE = "com.acl.permission"
 # Lines the fixture logs, in order. -1 is PERMISSION_DENIED, 0 PERMISSION_GRANTED.
 CHECKS = [
     "PERM: before self -1 uid -1 pm -1 camera -1 declared RECORD_AUDIO=false CAMERA=false",
-    "PERM: before sms READ_SMS=-1 RECEIVE_SMS=-1 SEND_SMS=-1",
+    # Notifications: off where the store says no, and on where it says yes.
+    "PERM: before sms READ_SMS=-1 RECEIVE_SMS=-1 SEND_SMS=-1 notifications -1 false",
     "PERM: request 7 2 names mic -1 camera -1",
     "PERM: after self 0 uid 0 pm 0 camera 0 declared RECORD_AUDIO=true CAMERA=true",
-    "PERM: after sms READ_SMS=0 RECEIVE_SMS=0 SEND_SMS=-1",
+    "PERM: after sms READ_SMS=0 RECEIVE_SMS=0 SEND_SMS=-1 notifications 0 true",
     "PERM: request 8 2 names mic 0 camera 0",
     "PERM: PASS",
 ]
@@ -55,11 +56,12 @@ ASKED = [f"STUB: get devices {device} {PACKAGE} -> {answer}"
          for device, answer in (("microphone", "unset"), ("microphone", "yes"),
                                 ("camera", "unset"), ("camera", "yes"),
                                 ("sms-read", "unset"), ("sms-read", "yes"),
-                                ("sms-send", "unset"))]
+                                ("sms-send", "unset"))] + [
+    f"STUB: get notifications notification {PACKAGE} -> {answer}" for answer in ("no", "yes")]
 
 ASK_PACKAGE = "com.acl.permissionask"
 ASK_CHECKS = [line for lines in (
-    ("PERM: before camera: Fail to connect to camera service",),
+    ("PERM: before camera: Fail to connect to camera service", "PERM: notifications 0 true"),
     ("PERM: request 1 RECORD_AUDIO=-1/-1 rationale false", "PERM: ticks 1 many"),
     ("PERM: request 2 READ_SMS=-1/-1 RECEIVE_SMS=-1/-1 rationale true", "PERM: ticks 2 many"),
     ("PERM: request 3 READ_SMS=-1/-1 rationale false", "PERM: ticks 3 many"),
