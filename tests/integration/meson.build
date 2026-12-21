@@ -1400,6 +1400,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 600,
       is_parallel : false,
     )
+    # The Gservices provider a4l has in Play services' process: written by an app of that
+    # package, read over the app broker by an app that asks for the permission and by no other.
+    # The fixture is built with aapt2. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'gservices',
+      py3,
+      args : [files('run_gservices_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # tools/run-apk.sh on an APKPure .xapk, whose base is named after the package and whose
     # splits manifest.json lists. Needs host ART; SKIPs otherwise, which includes CI.
     test(
