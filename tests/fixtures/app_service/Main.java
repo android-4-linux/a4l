@@ -2079,6 +2079,30 @@ public class Main extends Activity {
         log(line);
         expect("device config=true gles2+=true memory class=true/true".equals(line),
                 "device configuration");
+        // What an app store sends as the device's description: the input kinds, which were
+        // all undefined, and the feature list, which was empty. The list has what
+        // hasSystemFeature() says yes to and, last, the GLES version without a name; the
+        // build's fingerprint has AOSP's shape.
+        final android.content.pm.FeatureInfo[] fs = getPackageManager().getSystemAvailableFeatures();
+        boolean touch = false, agree = true;
+        for (android.content.pm.FeatureInfo f : fs) {
+            if (f.name == null) continue;
+            touch |= android.content.pm.PackageManager.FEATURE_TOUCHSCREEN.equals(f.name);
+            agree &= getPackageManager().hasSystemFeature(f.name);
+        }
+        final android.content.pm.FeatureInfo last = fs.length == 0 ? null : fs[fs.length - 1];
+        final String desc = "device description touch=" + (ci == null ? -1 : ci.reqTouchScreen)
+                + " keyboard=" + (ci == null ? -1 : ci.reqKeyboardType)
+                + " navigation=" + (ci == null ? -1 : ci.reqNavigation)
+                + " features touch=" + touch + " agree=" + agree
+                + " gles last=" + (last != null && last.name == null && last.reqGlEsVersion == gl)
+                + " fingerprint=" + android.os.Build.FINGERPRINT.matches(
+                        "Android-4-Linux/a4l_\\w+/a4l:13/[A-Z0-9.]+/\\d+:eng/test-keys")
+                + " brand=" + android.os.Build.BRAND + " device=" + android.os.Build.DEVICE;
+        log(desc);
+        expect(("device description touch=3 keyboard=1 navigation=1 features touch=true agree=true"
+                + " gles last=true fingerprint=true brand=Android-4-Linux device=a4l").equals(desc),
+                "device description");
         next();
     }
 
