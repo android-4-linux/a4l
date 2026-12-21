@@ -27,6 +27,8 @@ final class HostCalls {
 
     private static final String TAG = "acl.telephony";
     private static final Pattern NUMBER = Pattern.compile("\\+?[0-9]{1,20}");
+    // In the number's place for the keeper (call_keeper.cpp): no number can be this.
+    private static final String ANSWER = "answer";
 
     /** Is it an ACTION_CALL, with a modem to make it? */
     private static boolean takes(Intent intent) {
@@ -70,6 +72,25 @@ final class HostCalls {
         }
         if (!ModemBridge.startCall(number, label(c)))
             android.util.Log.w(TAG, "a call was not made: one goes on, or it did not start");
+    }
+
+    /**
+     * TelecomManager.acceptRingingCall: the call that rings is answered, and kept as one the
+     * app made is. Nothing happens where none rings.
+     */
+    static void answer() {
+        final Context c = HostBootstrap.sAppContext;
+        if (c == null || HostPermissions.check(android.Manifest.permission.ANSWER_PHONE_CALLS,
+                c.getPackageName()) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            throw new SecurityException("Answering a call: the user has not allowed "
+                    + android.Manifest.permission.ANSWER_PHONE_CALLS);
+        }
+        if (HostTelephony.callNow() != TelephonyManager.CALL_STATE_RINGING) {
+            android.util.Log.w(TAG, "no call was answered: none rings");
+            return;
+        }
+        if (!ModemBridge.startCall(ANSWER, label(c)))
+            android.util.Log.w(TAG, "the call was not answered: one goes on, or it did not start");
     }
 
     private static String refuse(String number) {

@@ -54,8 +54,11 @@ constexpr const char* kRoot = "/org/freedesktop/ModemManager1";
 constexpr const char* kVoice = "org.freedesktop.ModemManager1.Modem.Voice";
 constexpr const char* kCall = "org.freedesktop.ModemManager1.Call";
 constexpr const char* kProperties = "org.freedesktop.DBus.Properties";
+constexpr std::int32_t kRingingIn = 3;   // MMCallState
 constexpr std::int32_t kTerminated = 7;  // MMCallState
-constexpr std::int32_t kUnsure = -1;     // none of its own
+// In the number's place on stdin: the call that rings is to be answered.
+constexpr std::string_view kAnswer = "answer";
+constexpr std::int32_t kUnsure = -1;  // none of its own
 constexpr std::chrono::seconds kTimeout{5};
 constexpr std::chrono::seconds kStartTimeout{120};
 constexpr int kLookMs = 500;  // how often the call's state is asked for
@@ -71,7 +74,10 @@ volatile std::sig_atomic_t g_stop = 0;
 class Keeper {
  public:
   Keeper(std::string number, std::string label)
-      : number_(std::move(number)), label_(std::move(label)) {}
+      : answer_(number == kAnswer),
+        number_(answer_ ? std::string{} : std::move(number)),
+        label_(std::move(label)),
+        summary_(answer_ ? "In a call" : "Calling " + number_) {}
 
   int run() {
     wake_ = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -87,7 +93,7 @@ class Keeper {
         log::w(kTag, "no call: the desktop shows no notification with buttons");
         return 1;
       }
-      if (!show("Calling " + number_)) {
+      if (!show(summary_)) {
         log::w(kTag, "no call: its notification was not shown");
         return 1;
       }
@@ -96,21 +102,39 @@ class Keeper {
         return 1;
       }
       const sdbus::ServiceName service{kService};
-      sdbus::createProxy(*conn_, service, modem_)
-          ->callMethod("CreateCall")
-          .onInterface(sdbus::InterfaceName{kVoice})
-          .withTimeout(kTimeout)
-          .withArguments(Props{{"number", sdbus::Variant{number_}}})
-          .storeResultsTo(call_);
+      if (answer_) {
+        // The caller may have given up meanwhile: then this fails.
+        sdbus::createProxy(*conn_, service, call_)
+            ->callMethod("Accept")
+            .onInterface(sdbus::InterfaceName{kCall})
+            .withTimeout(kTimeout);
+        start_ = Start::kDone;
+      } else {
+        sdbus::createProxy(*conn_, service, modem_)
+            ->callMethod("CreateCall")
+            .onInterface(sdbus::InterfaceName{kVoice})
+            .withTimeout(kTimeout)
+            .withArguments(Props{{"number", sdbus::Variant{number_}}})
+            .storeResultsTo(call_);
+      }
     } catch (const sdbus::Error& e) {
       // Its name alone: the message of one can quote the number.
-      log::w(kTag, "no call ({})", std::string{e.getName()});
-      failed();
+      const std::string name = e.getName();
+      log::w(kTag, "no call ({})", name);
+      // ModemManager lets only the user at the seat make or take a call.
+      failed(name.ends_with(".Unauthorized")
+                 ? "The call was not allowed: this session may not use the "
+                   "phone"
+                 : nullptr);
       return 1;
     }
-    // Start can wait for the network, and the button has to work meanwhile.
-    std::thread([this] { start(); }).detach();
-    log::i(kTag, "a call is made");
+    if (answer_) {
+      log::i(kTag, "a call is answered");
+    } else {
+      // Start can wait for the network, and the button has to work meanwhile.
+      std::thread([this] { start(); }).detach();
+      log::i(kTag, "a call is made");
+    }
     const bool made = keep();
     if (made)
       hide();
@@ -139,16 +163,27 @@ class Keeper {
       if (calls != voice->second.end()) {
         for (const auto& c :
              calls->second.get<std::vector<sdbus::ObjectPath>>()) {
-          if (state(c).value_or(kTerminated) != kTerminated) {
-            log::w(kTag, "no call: there is one already");
-            return false;
+          const std::int32_t s = state(c).value_or(kTerminated);
+          if (s == kTerminated)
+            continue;
+          // To answer: the one that rings, and no other beside it.
+          if (answer_ && s == kRingingIn && call_.empty()) {
+            call_ = c;
+            continue;
           }
+          log::w(kTag, "no call: there is one already");
+          return false;
         }
       }
+      if (answer_ && call_.empty())
+        continue;
       modem_ = path;
       return true;
     }
-    log::w(kTag, "no call: no modem that makes calls");
+    if (answer_)
+      log::w(kTag, "no call: none rings");
+    else
+      log::w(kTag, "no call: no modem that makes calls");
     return false;
   }
 
@@ -205,7 +240,7 @@ class Keeper {
         std::this_thread::sleep_for(std::chrono::seconds(2));
         continue;
       }
-      if (closed_ && !show("Calling " + number_)) {
+      if (closed_ && !show(summary_)) {
         log::w(kTag, "its notification is gone; the call is ended");
         hang_up_ = true;
       }
@@ -407,9 +442,9 @@ class Keeper {
     }
   }
 
-  void failed() {
+  void failed(const char* why = nullptr) {
     if (shown_ != 0)
-      show("The call was not made", false);
+      show(why != nullptr ? why : "The call was not made", false);
   }
 
   void wake() {
@@ -417,7 +452,8 @@ class Keeper {
     (void)!::write(wake_, &one, sizeof one);
   }
 
-  const std::string number_, label_;
+  const bool answer_;
+  const std::string number_, label_, summary_;
   int wake_ = -1;
   int lost_ = 0;
   std::unique_ptr<sdbus::IConnection> conn_;
@@ -463,7 +499,8 @@ int run_call_keeper() {
   ::signal(SIGPIPE, SIG_IGN);
   std::string number, label;
   if (!read_line(number) || !read_line(label) || number.empty() ||
-      number.find_first_not_of("+0123456789") != std::string::npos) {
+      (number != kAnswer &&
+       number.find_first_not_of("+0123456789") != std::string::npos)) {
     log::w(kTag, "no call: no number on stdin");
     return 2;
   }

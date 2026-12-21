@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: original a4l test fixture. No GPL-3.0 sources.
 //
-// An app that makes calls with TelecomManager.placeCall and with ACTION_CALL, and ends one, for
+// An app that makes calls with TelecomManager.placeCall and with ACTION_CALL, answers one
+// that rings, and ends them, for
 // run_call_make_app_test.py. Each step waits for the state that the one before is to bring.
 package com.acl.callmake;
 
@@ -45,6 +46,15 @@ public class Main extends Activity {
             say("ends " + telecom.endCall());
             if (!until(TelephonyManager.CALL_STATE_IDLE)) return;
             // Until the process of the first has gone, there is one.
+            Thread.sleep(1500);
+            telecom.acceptRingingCall();  // none rings
+            say("answer me");
+            if (!until(TelephonyManager.CALL_STATE_RINGING)) return;
+            telecom.acceptRingingCall();
+            if (!until(TelephonyManager.CALL_STATE_OFFHOOK)) return;
+            say("answers, in call " + telecom.isInCall());
+            say("ends " + telecom.endCall());
+            if (!until(TelephonyManager.CALL_STATE_IDLE)) return;
             Thread.sleep(1500);
             startActivity(new Intent(Intent.ACTION_CALL, Uri.parse(TO)));
             if (!until(TelephonyManager.CALL_STATE_OFFHOOK)) return;

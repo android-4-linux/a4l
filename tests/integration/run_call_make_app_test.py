@@ -5,7 +5,8 @@
 #
 # An app makes calls by the host's modem, when the user lets it. The fixture is refused an
 # emergency number, a short one, a code and what is no phone number; it then makes a call with
-# placeCall, is refused a second at the same time, ends it, and makes one with ACTION_CALL.
+# placeCall, is refused a second at the same time, ends it, answers one that rings with
+# acceptRingingCall and ends that, and makes one with ACTION_CALL.
 # During that one the app is killed (SIGKILL), and the call is to end all the same. A second
 # run, without the permission, gets a SecurityException either way and calls nobody.
 # run_modem_test.py and run_call_keeper_test.py play ModemManager and the desktop's
@@ -86,7 +87,8 @@ def main():
         with open(os.path.join(appdir, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(
                 utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
-                permissions=["android.permission.CALL_PHONE"]))
+                permissions=["android.permission.CALL_PHONE",
+                             "android.permission.ANSWER_PHONE_CALLS"]))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "calls.apk")
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
@@ -144,14 +146,21 @@ def main():
             return 1
 
         app = start(ACL_ALLOW_DEVICES="calls-make,phone-state")
+        if not wait("MAKE: answer me", 60):
+            return fail("the app did not make its first call")
+        mock.call(5, "+15555550123", 3, answerable=True)
         if not wait("MAKE: calls again", 60):
-            return fail("the app did not make its calls")
+            return fail("the app did not answer, or make its second call")
         said = re.findall(r"MAKE: (.*)", log())
-        if said != ["feature true", "nothing to end false", "calls", "ends true", "calls again"]:
+        if said != ["feature true", "nothing to end false", "calls", "ends true", "answer me",
+                    "answers, in call true", "ends true", "calls again"]:
             return fail(f"the app said {said}")
         if mock.made() != ([TO, TO], [102]) or log().count("a call was refused") != 6:
             return fail("not the calls that were asked for")
-        sys.stdout.write("ok: calls are made and ended, and others refused\n")
+        if "no call was answered: none rings" not in log():
+            return fail("an answer with no call that rings was not left alone")
+        sys.stdout.write("ok: calls are made, one is answered, all are ended, and others "
+                         "refused\n")
         # The a4l that has the app, as it would go by a crash.
         pids = [int(p) for p in os.listdir("/proc") if p.isdigit()]
         for pid in pids:

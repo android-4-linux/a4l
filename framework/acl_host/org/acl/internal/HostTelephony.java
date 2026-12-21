@@ -272,7 +272,11 @@ final class HostTelephony {
             case "placeCall":  // (address, extras, package, attribution)
                 HostCalls.place((android.net.Uri) a[0]);
                 return null;
-            case "endCall":  // one this process made
+            case "acceptRingingCall":  // (package)
+            case "acceptRingingCallWithVideoState":
+                HostCalls.answer();
+                return null;
+            case "endCall":  // one this process made, or answered
                 return ModemBridge.endCall();
             case "getCallCapablePhoneAccounts":
             case "getSelfManagedPhoneAccounts":

@@ -15,6 +15,10 @@ Releases are source only. Each is a tag on `main`.
   desktop's indicator shows it; 39% and up was four bars. `TelephonyManager.isDataEnabled`
   is answered from the modem's data connection; since Android 12 it asks in a form a4l did
   not answer, so it was always false.
+- Telephony: an app answers the call that rings (`TelecomManager.acceptRingingCall`, with
+  the permission that making calls takes). The call is kept as one the app made is: a
+  notification with a button to hang up, and it ends when the app does. A call that
+  ModemManager does not allow the session is said to be that, not only "not made".
 - A window an app draws with its own EGL surface (a game) keeps up with a resize that
   comes after its first frame: the compositor is told the surface's new size. It was told
   only before the first frame, so a game made fullscreen later, or one whose window was

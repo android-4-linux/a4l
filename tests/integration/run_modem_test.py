@@ -146,6 +146,9 @@ if str(self.props["{CALL}"]["Number"]).endswith("88") and self.tries < 3:
 self.UpdateProperties("{CALL}", {{"State": dbus.Int32(7)}})
 '''
         create = f'''
+if str(args[0]["number"]).endswith("77"):
+    raise dbus.exceptions.DBusException(
+        "not you", name="org.freedesktop.ModemManager1.Error.Core.Unauthorized")
 self.made = getattr(self, "made", 0) + 1
 ret = dbus.ObjectPath("{ROOT}/Call/" + str(100 + self.made))
 self.AddObject(ret, "{CALL}", {{
@@ -175,16 +178,24 @@ self.Set("{VOICE}", "Calls", dbus.Array(
         return ([str(c[2][0]["number"]) for c in calls if c[1] == "CreateCall"],
                 [int(p.rsplit("/", 1)[1]) for p in there])
 
-    def call(self, n, number, state, direction=1):
-        """Call `n` is there, an incoming one (direction 1) or one made here (2)."""
+    def call(self, n, number, state, direction=1, answerable=False):
+        """Call `n` is there, an incoming one (direction 1) or one made here (2). One that
+        is answerable takes Accept and Hangup."""
         d = self.dbus
         path = d.ObjectPath(f"{ROOT}/Call/{n}")
+        to = 'self.UpdateProperties("%s", {"State": dbus.Int32(%d)})'
+        methods = [("Accept", "", "", to % (CALL, 4)),
+                   ("Hangup", "", "", to % (CALL, 7))] if answerable else []
         self.at(ROOT).AddObject(path, CALL, d.Dictionary({
             "State": d.Int32(state), "Direction": d.Int32(direction),
             "Number": d.String(number)}, signature="sv"),
-            d.Array([], signature="(ssss)"), dbus_interface=MOCK)
+            d.Array(methods, signature="(ssss)"), dbus_interface=MOCK)
         self.calls.append(path)
         self.list_calls("CallAdded", path)
+
+    def state_of(self, n):
+        return int(self.at(f"{ROOT}/Call/{n}").Get(
+            CALL, "State", dbus_interface="org.freedesktop.DBus.Properties"))
 
     def call_state(self, n, state):
         d = self.dbus

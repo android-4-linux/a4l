@@ -10,7 +10,9 @@
 # the session bus goes, as when the user logs out, the call ends; where the system bus goes for
 # good, and with it every way to reach the call, the keeper ends. No call
 # is made where the desktop has no buttons or no notifications, or where there is a call
-# already. The number is not logged.
+# already. One that ModemManager does not allow is said to be that. Given "answer" for the
+# number it answers the call that rings and keeps it the same way; with none that rings it
+# does nothing. The number is not logged.
 #
 # Exits 77 (skip) without dbus-daemon or python-dbusmock.
 #
@@ -29,6 +31,7 @@ from run_notify_test import skip, start_bus, stop
 NOTIFY = "org.freedesktop.Notifications"
 NOTIFY_PATH = "/org/freedesktop/Notifications"
 TO, REFUSED, STUBBORN = "+15555550100", "+15555550199", "+15555550188"
+NOT_ALLOWED, ANSWER = "+15555550177", "answer"
 CALLING, NOT_MADE, NOT_YET = ("Calling " + TO, "The call was not made",
                               "The call could not be ended yet")
 
@@ -200,6 +203,32 @@ def main():
         return None if [s[0] for s in shown.shown()] == ["Calling " + REFUSED, NOT_MADE] \
             else "the user is not told"
 
+    def not_allowed(mock, shown, keeper):
+        keeper.wait(timeout=15)
+        got = [s[0] for s in shown.shown()]
+        return None if got == ["Calling " + NOT_ALLOWED, "The call was not allowed: this "
+                               "session may not use the phone"] else f"the user is told {got}"
+
+    talking = ("In a call", ["hangup", "Hang up"], 2, 0)
+
+    def rings(mock):
+        if mock:
+            mock.call(1, TO, 3, answerable=True)
+
+    def answered(how):
+        def act(mock, shown, keeper):
+            if not until(lambda: mock.state_of(1) == 4):
+                return "the call was not answered"
+            if mock.made()[0] != []:
+                return "a call was made"
+            if shown.shown() != [talking]:
+                return f"its notification is not as it should be: {shown.shown()}"
+            how(mock, shown, keeper)
+            if not until(lambda: shown.shown() == [talking, "closed"]):
+                return "the notification was not closed once"
+            return None
+        return act
+
     def nothing(mock, shown, keeper):
         keeper.wait(timeout=15)
         return None if mock.made()[0] == [] else "a call was made"
@@ -238,7 +267,16 @@ def main():
               and step("no notifications", nothing, status=1, desktop="none")
               and step("the user logs out", logs_out, buses=2)
               and step("the bus goes away", bus_goes)
-              and step("a call already", nothing, status=1, before=busy))
+              and step("a call already", nothing, status=1, before=busy)
+              and step("one that is not allowed", not_allowed, NOT_ALLOWED, 1)
+              and step("one that rings is answered, then ended by the button",
+                       answered(lambda m, s, k: s.press()), ANSWER, before=rings)
+              and step("an answered one ends with the app",
+                       answered(lambda m, s, k: k.stdin.close()), ANSWER, before=rings)
+              and step("an answered one ended by the other side",
+                       answered(lambda m, s, k: m.call_state(1, 7)), ANSWER, before=rings)
+              and step("to answer with none that rings", nothing, ANSWER, 1)
+              and step("to answer beside a call", nothing, ANSWER, 1, before=busy))
         if not ok:
             return 1
         with open(log_path, errors="replace") as fh:
