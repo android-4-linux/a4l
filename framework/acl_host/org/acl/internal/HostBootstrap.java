@@ -3725,10 +3725,16 @@ public final class HostBootstrap {
      */
     static void applyOrientation(android.os.IBinder token, android.app.Activity a) {
         final int transform;
-        switch (requestedOrientation(token, a)) {
-            case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:
+        final int asked = requestedOrientation(token, a);
+        boolean bySensor = false;
+        switch (asked) {
             case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:
             case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE:
+                // Landscape, on the side the device is held: the accelerometer says which.
+                bySensor = true;
+                transform = sLandscapeSide;
+                break;
+            case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:
                 transform = 1;  // wl_output.transform 90
                 break;
             case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE:
@@ -3743,7 +3749,70 @@ public final class HostBootstrap {
             default:
                 return;
         }
+        if (asked != sOrientationShown) {
+            sOrientationShown = asked;
+            System.out.println("acl orientation: "
+                    + (a != null ? a.getClass().getName() : "activity") + " asks " + asked);
+        }
+        followLandscapeSide(bySensor);
         PresentDriver.setOrientation(transform);  // main thread: the stack's callers
+    }
+    private static int sOrientationShown = SCREEN_ORIENTATION_UNSPECIFIED;
+    // The landscape side the device was last held on: 1 its top to the left, 3 to the right
+    // (wl_output.transform 90 and 270).
+    private static int sLandscapeSide = 1;
+    private static android.hardware.SensorEventListener sSideListener;
+    /**
+     * Watches the accelerometer while the Activity in front asks for landscape on either
+     * side, and turns the picture when the device is turned over. A side is taken once
+     * gravity has lain along it for 0.4 s: mostly across the screen, the device neither flat
+     * nor upright. Main thread.
+     */
+    private static void followLandscapeSide(boolean on) {
+        final AppContext c = sAppContext;
+        if (c == null || on == (sSideListener != null)) return;
+        final android.hardware.SensorManager sm;
+        final android.hardware.Sensor accel;
+        try {
+            sm = (android.hardware.SensorManager) c.getSystemService("sensor");
+            accel = sm != null
+                    ? sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) : null;
+        } catch (Throwable t) {
+            return;
+        }
+        if (accel == null) return;
+        if (!on) {
+            sm.unregisterListener(sSideListener);
+            sSideListener = null;
+            return;
+        }
+        sSideListener = new android.hardware.SensorEventListener() {
+            private int pending;
+            private long since;
+            @Override public void onSensorChanged(android.hardware.SensorEvent ev) {
+                final float x = ev.values[0], y = ev.values[1], z = ev.values[2];
+                final float ax = Math.abs(x);
+                final int side = ax > 5.5f && ax > 1.5f * Math.abs(y) && Math.abs(z) < 8.5f
+                        ? (x > 0 ? 1 : 3) : 0;
+                if (side == 0 || side == sLandscapeSide) {
+                    pending = 0;
+                    return;
+                }
+                if (side != pending) {
+                    pending = side;
+                    since = ev.timestamp;
+                    return;
+                }
+                if (ev.timestamp - since < 400_000_000L || sSideListener != this) return;
+                pending = 0;
+                sLandscapeSide = side;
+                PresentDriver.setOrientation(side);
+            }
+            @Override public void onAccuracyChanged(android.hardware.Sensor s, int accuracy) {}
+        };
+        // At the rate a game reads it at: the hub keeps one rate a sensor.
+        sm.registerListener(sSideListener, accel, 20000,
+                new android.os.Handler(android.os.Looper.getMainLooper()));
     }
     /** setRequestedOrientation, from the Activity of this token. */
     static void setRequestedOrientation(android.os.IBinder token, int orientation) {

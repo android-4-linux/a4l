@@ -16,6 +16,10 @@ Releases are source only. Each is a tag on `main`.
   picture turned and tells the app the landscape size. Only a window that is upright and
   maximized or fullscreen is turned, so a desktop window keeps its shape.
   `ACL_ROTATION=off` turns it off. Not turned yet: the video plane, and under `--split`.
+- An app that asks for landscape on either side (`sensorLandscape`, `userLandscape`) is
+  shown on the side the device is held: a4l follows the accelerometer.
+- The accelerometer reads in Android's axes and sign: the IIO reading is turned by the
+  device's mount matrix and negated. A device lying screen up read -g on z.
 - A GL view under an app's views keeps its window when the app makes another GL window:
   a second map on a `SurfaceTexture` took the first map's window and ended the app.
 

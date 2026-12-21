@@ -40,6 +40,7 @@ unit_test_sources = files(
   'video_geometry_test.cpp',
   'toplevel_bounds_test.cpp',
   'window_rotation_test.cpp',
+  'accel_mount_test.cpp',
   'audio_track_test.cpp',
   'tone_generator_test.cpp',
   'audio_record_test.cpp',
