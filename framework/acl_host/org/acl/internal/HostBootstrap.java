@@ -1662,6 +1662,7 @@ public final class HostBootstrap {
         }
         private static Object sUsbManager;
         @Override public Object getSystemService(String name) {
+            if ("permission_checker".equals(name)) return permissionChecker(this);
             if ("sensor".equals(name)) {
                 // android.hardware.SensorManager over a4l's native sensor hub (Linux IIO /
                 // synthetic). Cached: one instance per app (native events dispatch to it).
@@ -2522,6 +2523,8 @@ public final class HostBootstrap {
             // each by string name below. (The real SystemServiceRegistry.getSystemServiceName is not a
             // usable fallback here — its class init is unreliable on a4l's headless image and returns
             // null for these — so map them explicitly.)
+            if ("android.permission.PermissionCheckerManager".equals(serviceClass.getName()))
+                return "permission_checker";
             if (serviceClass == android.app.KeyguardManager.class) return "keyguard";
             if (serviceClass == android.app.AlarmManager.class) return "alarm";
             if (serviceClass == android.view.LayoutInflater.class) return "layout_inflater";
@@ -3399,7 +3402,17 @@ public final class HostBootstrap {
         final long now = android.os.SystemClock.uptimeMillis();
         final Long at = sNoProviderAt.get(authority);
         if (at != null && now - at < 1000) return null;
-        final BinderLink link = BinderLink.providerLink(authority);
+        BinderLink link = BinderLink.providerLink(authority);
+        if (link == null && GservicesProvider.AUTHORITY.equals(authority)) {
+            // a4l's own provider in Play services: its app is started for it, as Android
+            // starts a provider's process, and waited for. An app that reads it as it starts
+            // would else find it empty, and the Play Store an Android ID of 0.
+            final AppContext c = sAppContext;
+            if (c != null && !GservicesProvider.OWNER.equals(c.getPackageName())) {
+                final BinderLink.AppLink app = BinderLink.appLink(GservicesProvider.OWNER);
+                link = app == null ? null : app.starting() ? app.await() : app.link;
+            }
+        }
         final android.content.IContentProvider p = link == null ? null
                 : providerOver(link, authority, "uid " + link.peerUid());
         if (p == null) sNoProviderAt.put(authority, now);
@@ -5603,6 +5616,7 @@ public final class HostBootstrap {
                 if (!a.isEmpty()) sProviderInfo.putIfAbsent(a, info);
             }
         }
+        installGservices(base, pkg, here);
         for (String[] p : providers) {
             String cls = p[0], auth = p[1];
             final String where = processOf(cls, pkg);
@@ -5637,6 +5651,63 @@ public final class HostBootstrap {
                 System.err.println("acl HostBootstrap: ContentProvider " + cls
                         + " install failed (" + t + "); continuing");
             }
+        }
+    }
+
+    private static Object sPermissionChecker;
+
+    /**
+     * The PermissionCheckerManager of a device whose permission service grants what it is
+     * asked (ADR-3). A provider's transport asks it when another app calls a provider that
+     * has a read or write permission, and threw NullPointerException for want of one, back to
+     * the caller. Whether that app may use the provider was decided when it was given the
+     * transport (providerOpenTo).
+     */
+    private static synchronized Object permissionChecker(android.content.Context c) {
+        if (sPermissionChecker != null) return sPermissionChecker;
+        try {
+            final Class<?> k = Class.forName("android.permission.PermissionCheckerManager");
+            final Object m = allocateHollow(k);
+            setField(k, m, "mContext", c);
+            setField(k, m, "mPackageManager", c.getPackageManager());
+            // Every call answers 0: PERMISSION_GRANTED.
+            setField(k, m, "mService", noop(Class.forName("android.permission.IPermissionChecker")));
+            sPermissionChecker = m;
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "permission checker: " + t);
+        }
+        return sPermissionChecker;
+    }
+
+    /**
+     * The Gservices provider (GservicesProvider), in Play services' main process when no
+     * provider of the app's has the authority; the app's other processes reach it there.
+     */
+    private static void installGservices(android.content.Context base, String pkg,
+            String here) {
+        final String a = GservicesProvider.AUTHORITY;
+        if (!GservicesProvider.OWNER.equals(pkg) || sProviderInfo.containsKey(a)) return;
+        final android.content.pm.ProviderInfo info = new android.content.pm.ProviderInfo();
+        info.authority = a;
+        info.name = GservicesProvider.class.getName();
+        info.packageName = pkg;
+        info.processName = pkg;
+        info.applicationInfo = base.getApplicationInfo();
+        info.exported = true;
+        info.readPermission = GservicesProvider.READ_PERMISSION;
+        sProviderInfo.put(a, info);
+        if (!pkg.equals(here)) {
+            if (splitProcesses()) sProviderElsewhere.put(a, pkg);
+            return;
+        }
+        try {
+            final GservicesProvider cp = new GservicesProvider();
+            cp.attachInfo(base, info);
+            sProviderByAuthority.put(a, cp);
+            BinderLink.publishProvider(a);
+            android.util.Log.i("acl", "provider " + a + ": a4l's, in " + here);
+        } catch (RuntimeException e) {
+            android.util.Log.w("acl", "provider " + a + ": not installed: " + e);
         }
     }
 
