@@ -11178,8 +11178,8 @@ class ArtVm final : public JniVm {
   // ro.product.cpu.abilist* — a length-0 array without these). On host,
   // properties are an in-process map that SystemProperties.set writes, so a4l
   // seeds the essential set. Done after the SystemProperties native is
-  // registered above; values are placeholders, not a claim of a real device.
-  // An app's native code is given the same table
+  // registered above; the build identity is a4l's own, not a certified
+  // device's. An app's native code is given the same table
   // (ndk/bionic/acl_system_props.h).
   void populate_system_properties(JNIEnv* env) {
     jclass sp = env->FindClass("android/os/SystemProperties");
