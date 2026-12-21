@@ -7,6 +7,8 @@
 
 #include "svc/sensor/sensor.h"
 
+#include "svc/sensor/accel_mount.h"
+
 #include <dirent.h>
 #include <time.h>
 
@@ -150,7 +152,18 @@ class IioSource final : public SensorSource {
         read_float(base + "/in_accel_scale", &scale);
         a.resolution = scale;
         out.push_back(a);
-        devices_.push_back({kTypeAccelerometer, base, "in_accel", scale});
+        // How the chip sits on the board. The kernel names the attribute
+        // for the channel or for the device; with none the chip's axes are
+        // taken as the device's.
+        MountMatrix mount;
+        std::string text;
+        for (const char* attr :
+             {"/in_accel_mount_matrix", "/in_mount_matrix", "/mount_matrix"}) {
+          if (read_str(base + attr, &text) && parse_mount_matrix(text, &mount))
+            break;
+        }
+        devices_.push_back(
+            {kTypeAccelerometer, base, "in_accel", scale, mount});
       }
     }
     ::closedir(d);
@@ -171,9 +184,9 @@ class IioSource final : public SensorSource {
       if (!ok)
         return false;
       out->value_count = 3;
-      out->values[0] = x * scale;
-      out->values[1] = y * scale;
-      out->values[2] = z * scale;
+      // To the device's axes and Android's sign (accel_mount.h).
+      const float raw[3] = {x * scale, y * scale, z * scale};
+      iio_accel_to_android(dv.mount, raw, out->values);
       out->accuracy = 3;
       return true;
     }
@@ -187,6 +200,7 @@ class IioSource final : public SensorSource {
     std::string base;
     std::string prefix;  // e.g. "in_accel"
     float scale;
+    MountMatrix mount;
   };
   std::vector<Dev> devices_;
 };
