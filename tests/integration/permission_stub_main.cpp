@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <string>
 #include <thread>
@@ -50,21 +51,27 @@ int main(int argc, char** argv) {
   std::string answers = dialog ? argv[2] : "";
   std::map<std::string, std::vector<std::string>> stored;
 
-  auto set = [&stored](const std::string& table, bool create,
-                       const std::string& id, const std::string& app,
-                       const std::vector<std::string>& permissions) {
+  // The store's Changed signal: the entry, with every app's answer in it.
+  std::function<void(const std::string&, const std::string&)> changed =
+      [](const std::string&, const std::string&) {};
+  auto set = [&stored, &changed](const std::string& table, bool create,
+                                 const std::string& id, const std::string& app,
+                                 const std::vector<std::string>& permissions) {
     std::printf("STUB: set %s %s %s %s create=%d\n", table.c_str(), id.c_str(),
                 app.c_str(), permissions.empty() ? "-" : permissions[0].c_str(),
                 create);
     std::fflush(stdout);
     stored[table + " " + id + " " + app] = permissions;
+    changed(table, id);
   };
-  auto remove = [&stored](const std::string& table, const std::string& id,
-                          const std::string& app) {
+  auto remove = [&stored, &changed](const std::string& table,
+                                    const std::string& id,
+                                    const std::string& app) {
     std::printf("STUB: delete %s %s %s\n", table.c_str(), id.c_str(),
                 app.c_str());
     std::fflush(stdout);
     stored.erase(table + " " + id + " " + app);
+    changed(table, id);
   };
   auto access = [&answers](const sdbus::ObjectPath&, const std::string& app,
                            const std::string& parent, const std::string& title,
@@ -120,8 +127,23 @@ int main(int argc, char** argv) {
       ->addVTable(
           sdbus::registerMethod("GetPermission").implementedAs(get),
           sdbus::registerMethod("SetPermission").implementedAs(set),
-          sdbus::registerMethod("DeletePermission").implementedAs(remove))
+          sdbus::registerMethod("DeletePermission").implementedAs(remove),
+          sdbus::registerSignal("Changed")
+              .withParameters<
+                  std::string, std::string, bool, sdbus::Variant,
+                  std::map<std::string, std::vector<std::string>>>())
       .forInterface(sdbus::InterfaceName{kIface});
+  changed = [&stored, &object](const std::string& table,
+                               const std::string& id) {
+    const std::string prefix = table + " " + id + " ";
+    std::map<std::string, std::vector<std::string>> apps;
+    for (const auto& [key, permissions] : stored)
+      if (key.compare(0, prefix.size(), prefix) == 0)
+        apps[key.substr(prefix.size())] = permissions;
+    object->emitSignal("Changed")
+        .onInterface(sdbus::InterfaceName{kIface})
+        .withArguments(table, id, false, sdbus::Variant{std::uint8_t{0}}, apps);
+  };
   auto desktop = sdbus::createObject(
       *conn, sdbus::ObjectPath{"/org/freedesktop/portal/desktop"});
   if (dialog) {

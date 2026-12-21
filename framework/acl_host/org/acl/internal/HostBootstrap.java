@@ -3987,6 +3987,13 @@ public final class HostBootstrap {
             if (pi == null) throw new NameNotFoundException(name);
             return pi;
         }
+        @Override public void addOnPermissionsChangeListener(OnPermissionsChangedListener l) {
+            HostPermissions.addChangeListener(l);
+        }
+        @Override public void removeOnPermissionsChangeListener(
+                OnPermissionsChangedListener l) {
+            HostPermissions.removeChangeListener(l);
+        }
         private final String pkg;
         AppPackageManager(String pkg) { this.pkg = pkg; }
         @Override public boolean shouldShowRequestPermissionRationale(String permName) {
@@ -6149,6 +6156,16 @@ public final class HostBootstrap {
         safeLifecycle(r.activity, "onResume");
         ensureResumed(r.activity);
     }
+    /** The uid of an app a4l runs, this one or another; -1 for any other name. */
+    static int uidOfPackage(String pkg) {
+        if (sAppContext == null || pkg == null) return -1;
+        if (pkg.equals(sAppContext.getPackageName())) return android.os.Process.myUid();
+        try {
+            return sAppContext.getPackageManager().getApplicationInfo(pkg, 0).uid;
+        } catch (Throwable t) {
+            return -1;  // not installed
+        }
+    }
     /** The app's permissions have changed, and not by its own request. Any thread. */
     static void permissionsChanged() {
         new android.os.Handler(android.os.Looper.getMainLooper())
@@ -6165,10 +6182,20 @@ public final class HostBootstrap {
             if (top != null) stop(top);
         });
     }
-    /** The user is back: started and resumed. Any thread. */
-    static void settingsPageClosed() {
+    /**
+     * The user is back: started, {@code back} run, and resumed, on the main thread. As on
+     * Android, a result for startActivityForResult comes between onStart and onResume: Maps
+     * reads the position's state in onResume, and with the result after it, kept its location
+     * button crossed out though it had been allowed. Any thread.
+     */
+    static void settingsPageClosed(Runnable back) {
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             syncShown();
+            try {
+                back.run();
+            } catch (Throwable t) {
+                System.err.println("acl activity-stack: the settings page's result failed: " + t);
+            }
             resumeTop(sTask.peek());
         });
     }
@@ -7609,13 +7636,13 @@ public final class HostBootstrap {
             }
             if (sAppContext != null
                     && HostPermissions.isSettingsPage(intent, sAppContext.getPackageName())) {
-                // startActivityForResult gets its answer when the user is back, as on Android.
+                // startActivityForResult gets its answer when the user is back, before onResume,
+                // as on Android. On the main thread (settingsPageClosed).
                 HostPermissions.openSettingsPage(sAppContext, sAppContext.getPackageName(),
                         () -> {
                             if (requestCode >= 0 && callerToken != null)
-                                new android.os.Handler(android.os.Looper.getMainLooper()).post(
-                                        () -> resultFromElsewhere(callerToken, requestCode,
-                                                android.app.Activity.RESULT_CANCELED, null));
+                                resultFromElsewhere(callerToken, requestCode,
+                                        android.app.Activity.RESULT_CANCELED, null);
                         });
                 return null;
             }

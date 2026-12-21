@@ -83,6 +83,10 @@ class DeviceAccess {
   // long as the store says kAsk.
   void answered(const std::string& device, const std::string& app, bool allow);
 
+  // The store's entries for this app changed outside this process: its kept
+  // answers go.
+  void changed(const std::string& app);
+
  private:
   struct Entry {
     Access access;
@@ -96,6 +100,22 @@ class DeviceAccess {
   std::map<std::pair<std::string, std::string>, Entry> cache_;
   std::set<std::pair<std::string, std::string>> said_yes_;
 };
+
+// A store entry's permissions: app to what it may.
+using StoreEntry = std::map<std::string, std::vector<std::string>>;
+
+// The apps whose permissions differ between two versions of a store entry,
+// in order.
+std::vector<std::string> changed_apps(const StoreEntry& before,
+                                      const StoreEntry& after);
+
+// Has `changed(app)` called for each app whose answer in the store changes
+// from now on, whoever changed it (the store's Changed signal), after this
+// process's kept answers for the app are dropped. On a thread of its own. The
+// first change to an entry names every app in it: what it held before is not
+// known. Once a process: a later call changes nothing and returns what the
+// first did. False without a store.
+bool watch_store(std::function<void(const std::string& app)> changed);
 
 // The process's DeviceAccess: ACL_ALLOW_DEVICES and query_store.
 bool device_allowed(const std::string& device, const std::string& app);

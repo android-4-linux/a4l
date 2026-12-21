@@ -10,7 +10,9 @@
 #include "log/log.h"
 #include "svc/permission/access_dialog.h"
 
+#include <algorithm>
 #include <cstdlib>
+#include <memory>
 
 #if ACL_HAVE_SDBUS
 #include <sdbus-c++/sdbus-c++.h>
@@ -234,6 +236,27 @@ void DeviceAccess::answered(const std::string& device,
     said_yes_.erase(key);
 }
 
+void DeviceAccess::changed(const std::string& app) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  std::erase_if(cache_,
+                [&app](const auto& e) { return e.first.second == app; });
+}
+
+std::vector<std::string> changed_apps(const StoreEntry& before,
+                                      const StoreEntry& after) {
+  std::vector<std::string> apps;
+  for (const auto& [app, permissions] : after) {
+    const auto it = before.find(app);
+    if (it == before.end() || it->second != permissions)
+      apps.push_back(app);
+  }
+  for (const auto& [app, permissions] : before)
+    if (after.find(app) == after.end())
+      apps.push_back(app);
+  std::sort(apps.begin(), apps.end());
+  return apps;
+}
+
 namespace {
 
 DeviceAccess& process_access() {
@@ -274,6 +297,70 @@ Refusals& refusals() {
 }
 
 }  // namespace
+
+#if ACL_HAVE_SDBUS
+
+bool watch_store(std::function<void(const std::string& app)> changed) {
+  static std::mutex mutex;
+  static std::unique_ptr<sdbus::IConnection> conn;
+  static std::unique_ptr<sdbus::IProxy> store;
+  static bool tried = false;
+  static bool watching = false;
+  const std::lock_guard<std::mutex> lock(mutex);
+  if (tried || !changed)
+    return watching;
+  tried = true;
+  try {
+    conn = sdbus::createSessionBusConnection();
+    store = sdbus::createProxy(
+        *conn,
+        sdbus::ServiceName{"org.freedesktop.impl.portal.PermissionStore"},
+        sdbus::ObjectPath{"/org/freedesktop/impl/portal/PermissionStore"});
+    // Only the event thread reads and writes the entries seen so far.
+    auto seen = std::make_shared<
+        std::map<std::pair<std::string, std::string>, StoreEntry>>();
+    store->uponSignal("Changed")
+        .onInterface(
+            sdbus::InterfaceName{"org.freedesktop.impl.portal.PermissionStore"})
+        .call([seen, changed = std::move(changed)](
+                  const std::string& table, const std::string& id, bool deleted,
+                  const sdbus::Variant&, const StoreEntry& permissions) {
+          if (table != "devices" && table != "location" &&
+              table != "notifications")
+            return;
+          StoreEntry& before = (*seen)[{table, id}];
+          StoreEntry after = deleted ? StoreEntry{} : permissions;
+          const std::vector<std::string> apps = changed_apps(before, after);
+          before = std::move(after);
+          for (const std::string& app : apps) {
+            process_access().changed(app);
+            changed(app);
+          }
+          if (!apps.empty())
+            refusals().forget();
+        });
+    conn->enterEventLoopAsync();
+    watching = true;
+    log::i(kTag, "watching the permission store for changed answers");
+  } catch (const sdbus::Error& e) {
+    log::i(kTag, "the permission store's changes are not watched ({})",
+           std::string{e.getName()});
+    store.reset();
+    conn.reset();
+  } catch (...) {
+    store.reset();
+    conn.reset();
+  }
+  return watching;
+}
+
+#else
+
+bool watch_store(std::function<void(const std::string&)>) {
+  return false;
+}
+
+#endif
 
 bool device_allowed(const std::string& device, const std::string& app) {
   return process_access().allowed(device, app);

@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "log/log.h"
+#include "svc/jni_thread.h"
 #include "svc/permission/permission_store.h"
 
 namespace acl::permission {
@@ -64,6 +65,36 @@ jboolean JNICALL n_device_request(JNIEnv* env,
   }
 }
 
+// HostPermissions.storeChanged(String), called on the store watcher's thread.
+// Its connection is the watcher's alone, and the Java side only posts to the
+// main thread, so nothing waits on that thread.
+JavaVM* g_vm = nullptr;
+jclass g_cls = nullptr;  // global ref
+jmethodID g_store_changed = nullptr;
+
+void store_changed(const std::string& app) {
+  JNIEnv* env = svc::thread_env(g_vm);
+  if (env == nullptr)
+    return;
+  jstring japp = env->NewStringUTF(app.c_str());
+  if (japp != nullptr) {
+    env->CallStaticVoidMethod(g_cls, g_store_changed, japp);
+    env->DeleteLocalRef(japp);
+  }
+  if (env->ExceptionCheck() == JNI_TRUE)
+    env->ExceptionClear();
+}
+
+jboolean JNICALL n_watch_store(JNIEnv*, jclass) {
+  try {
+    if (g_vm == nullptr || g_cls == nullptr || g_store_changed == nullptr)
+      return JNI_FALSE;
+    return watch_store(&store_changed) ? JNI_TRUE : JNI_FALSE;
+  } catch (...) {
+    return JNI_FALSE;
+  }
+}
+
 }  // namespace
 
 void register_permission_natives(JNIEnv* env) {
@@ -84,10 +115,22 @@ void register_permission_natives(JNIEnv* env) {
       {const_cast<char*>("nDeviceRefusedOnce"),
        const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;)Z"),
        reinterpret_cast<void*>(&n_device_refused_once)},
+      {const_cast<char*>("nWatchStore"), const_cast<char*>("()Z"),
+       reinterpret_cast<void*>(&n_watch_store)},
   };
-  if (env->RegisterNatives(cls, m, 3) != JNI_OK) {
+  if (env->RegisterNatives(cls, m, sizeof(m) / sizeof(m[0])) != JNI_OK) {
     env->ExceptionClear();
     log::w(kTag, "RegisterNatives(HostPermissions) failed");
+    env->DeleteLocalRef(cls);
+    return;
+  }
+  g_store_changed =
+      env->GetStaticMethodID(cls, "storeChanged", "(Ljava/lang/String;)V");
+  if (g_store_changed == nullptr) {
+    env->ExceptionClear();
+  } else {
+    env->GetJavaVM(&g_vm);
+    g_cls = static_cast<jclass>(env->NewGlobalRef(cls));
   }
   env->DeleteLocalRef(cls);
 }

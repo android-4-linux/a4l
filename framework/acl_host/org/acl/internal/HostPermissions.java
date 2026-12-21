@@ -24,6 +24,54 @@ public final class HostPermissions {
     private static native boolean nDeviceRequest(String device, String app, String label,
             boolean refusedOnly);
     private static native boolean nDeviceRefusedOnce(String device, String app);
+    private static native boolean nWatchStore();
+
+    // PackageManager.addOnPermissionsChangeListener: Play services registers one, and
+    // looks again at what an app may do when told that its permissions changed. Without
+    // the call it kept Maps' position refused after the user had allowed it on the
+    // settings page, and Maps kept its location button crossed out.
+    private static final java.util.concurrent.CopyOnWriteArrayList<
+            android.content.pm.PackageManager.OnPermissionsChangedListener> sChangeListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.concurrent.atomic.AtomicBoolean sWatching =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Told of each app whose answer in the permission store changes, on the main thread. */
+    static void addChangeListener(
+            android.content.pm.PackageManager.OnPermissionsChangedListener l) {
+        if (l == null) return;
+        sChangeListeners.addIfAbsent(l);
+        // The store is watched from the first listener on: most apps have none.
+        if (sWatching.compareAndSet(false, true)) {
+            try {
+                nWatchStore();
+            } catch (Throwable t) {
+                // native not registered: no store to watch
+            }
+        }
+    }
+
+    static void removeChangeListener(
+            android.content.pm.PackageManager.OnPermissionsChangedListener l) {
+        if (l != null) sChangeListeners.remove(l);
+    }
+
+    // Called by svc/permission on its watcher thread.
+    private static void storeChanged(String app) {
+        if (app == null || sChangeListeners.isEmpty()) return;
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            final int uid = HostBootstrap.uidOfPackage(app);
+            if (uid < 0) return;  // not an app a4l knows
+            for (android.content.pm.PackageManager.OnPermissionsChangedListener l
+                    : sChangeListeners) {
+                try {
+                    l.onPermissionsChanged(uid);
+                } catch (Throwable t) {
+                    System.err.println("acl permissions: a change listener failed: " + t);
+                }
+            }
+        });
+    }
 
     /** The store's name for the device a permission guards, or null when it guards none. */
     static String device(String permission) {
@@ -201,8 +249,8 @@ public final class HostPermissions {
 
     /**
      * The app's settings page, where an app sends the user after a final no: here the questions
-     * the user has said no to, again, one after another. {@code done} runs after the last one,
-     * on their thread. False when the page is open.
+     * the user has said no to, again, one after another. {@code done} runs when the user is back,
+     * on the main thread before onResume. False when the page is open.
      */
     static boolean openSettingsPage(android.content.Context app, String pkg, Runnable done) {
         if (!sPageOpen.compareAndSet(false, true)) return false;
@@ -217,8 +265,7 @@ public final class HostPermissions {
                     }
                 } finally {
                     sPageOpen.set(false);
-                    HostBootstrap.settingsPageClosed();
-                    done.run();
+                    HostBootstrap.settingsPageClosed(done);
                 }
             }
         };

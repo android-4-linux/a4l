@@ -77,7 +77,8 @@ ASK_CHECKS = [line for lines in (
      "PERM: paused 1 resumed 1 at 5", "PERM: ticks 5 many"),
     ("PERM: request 6 RECORD_AUDIO=0/0", "PERM: paused 1 resumed 2 at 6"),
     ("PERM: request 7 SEND_SMS=-1/-1 rationale false", "PERM: settings page true",
-     "PERM: from settings 0 READ_SMS=0 rationale false resumed 3 started 2"),
+     # The result comes before onResume, as on Android.
+     "PERM: from settings 0 READ_SMS=0 rationale false resumed 2 started 2"),
     ("PERM: after camera: Camera initialization failed", "PERM: op 0 scan listener there",
      "PERM: PASS")) for line in lines]
 MIC = f"STUB: dialog {ASK_PACKAGE} | Allow Ask Test to use the microphone? | " \
@@ -266,6 +267,11 @@ def main():
                     sys.stderr.write(f"FAIL: missing '{c}'\n{story}\n{out[-4000:]}\n")
                     return 1
                 pos = at + len(c)
+            # Told when the store's answer changed, at whatever point that reached the app.
+            told = "PERM: told of a change true main thread true"
+            if name == "ask" and told not in out:
+                sys.stderr.write(f"FAIL: missing '{told}'\n{story}\n")
+                return 1
         with open(stub_log) as fh:
             seen = [ln.strip() for ln in fh if ln.startswith("STUB: ") and "ready" not in ln]
         if case["seen"]:
