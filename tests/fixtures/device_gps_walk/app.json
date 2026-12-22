@@ -1,0 +1,9 @@
+{
+  "package": "com.acl.gpswalk",
+  "launcher": "com.acl.gpswalk.Main",
+  "label": "GPS walk test",
+  "permissions": [
+    "android.permission.ACCESS_FINE_LOCATION",
+    "android.permission.ACCESS_COARSE_LOCATION"
+  ]
+}

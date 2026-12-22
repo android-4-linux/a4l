@@ -28,6 +28,7 @@ a status claim in it.
 | [pi-audio.md](pi-audio.md) | Audio with no PipeWire (ALSA) |
 | [pi-keyring.md](pi-keyring.md) | The keyring apps store secrets in |
 | [pi-location.md](pi-location.md) | Location from a GNSS receiver |
+| [device-checks.md](device-checks.md) | Checks by hand on a device: calls, texts, modem, GPS |
 | [pi-network.md](pi-network.md) | Networking on a wired link |
 | [pi-plan.md](pi-plan.md) | The Raspberry Pi and RK3588 bring-up plan |
 

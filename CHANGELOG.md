@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Four apps for checks on a device with a modem, by hand: a GPS walk test, a call test, a
+  text test and a modem readout (`tests/fixtures/device_*`, built by
+  `tools/build-fixture-apk.py`; `docs/device-checks.md` says what to look for).
 - Location: with GeoClue2 as the source and the receiver in a modem (a phone), an app's
   GNSS status has the satellites and its NMEA listener the sentences; both were empty.
   a4l reads them from ModemManager, where GeoClue2 gets the position. A satellite fix's
