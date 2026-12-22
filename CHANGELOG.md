@@ -7,6 +7,19 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app's jobs run. `JobScheduler.schedule` answered success and dropped the job; now the
+  app's `JobService` is bound in its own process when the job is due, and `jobFinished`,
+  `onStopJob`, `cancel`, enqueued work, periodic jobs and the backoff of a job that asks to
+  run again are honoured. Constraints (network, charging, idle) count as met, and a job due
+  after the app has ended does not run. A `--background` app with a job waiting is not idle.
+- Install sessions are real. `PackageInstaller.createSession` gave session 0 and
+  `openSession` nothing, where an app store stopped before any download. A session now has
+  an id, takes the files written to it, reports its details and progress, outlives the
+  process, and on commit is checked (APK signatures, one package, version and signer, no
+  other signer or lower version than the one installed) and put in
+  `$XDG_DATA_HOME/a4l/packages/<package>/<version code>/` (`ACL_PACKAGES_DIR` names another
+  directory); the installer gets Android's status for the result. Nothing starts an app
+  from there yet and the package manager does not list it.
 - Four apps for checks on a device with a modem, by hand: a GPS walk test, a call test, a
   text test and a modem readout (`tests/fixtures/device_*`, built by
   `tools/build-fixture-apk.py`; `docs/device-checks.md` says what to look for).

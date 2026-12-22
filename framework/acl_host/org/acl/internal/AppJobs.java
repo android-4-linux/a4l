@@ -1,0 +1,369 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l code; android.app.job.IJobService, IJobCallback and
+// JobParameters as AOSP's frameworks/base declares them (Apache-2.0), and JobScheduler,
+// JobInfo and JobService as the Android SDK documents them. No GPL-3.0 sources.
+package org.acl.internal;
+
+import android.app.job.IJobCallback;
+import android.app.job.IJobService;
+import android.app.job.JobInfo;
+import android.app.job.JobParameters;
+import android.app.job.JobScheduler;
+import android.app.job.JobWorkItem;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.os.IBinder;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * The app's jobs. a4l answered JobScheduler.schedule with success and dropped the job, so no
+ * JobService was ever called: an app store queues an install as a job, and the install never
+ * began. Here a job runs while the app runs, in the app's own process: when it is due its
+ * JobService is bound, onStartJob called, and jobFinished and onStopJob honoured.
+ *
+ * <p>What is kept of Android's rules: a job scheduled with an id that has one replaces it;
+ * the minimum latency is waited for (an expedited job starts at once); a periodic job runs
+ * again each interval; a job that asks to be rescheduled runs again after its backoff; work
+ * enqueued for a job is handed out by dequeueWork and the job ends when none is left.
+ * What is not: network, charging, idle and storage constraints count as met; nothing limits
+ * how long a job runs; a persisted job is not kept for the next start of the app. A job due
+ * after the app has ended does not run (Android would start the app for it).
+ */
+final class AppJobs {
+    private AppJobs() {}
+
+    private static final String TAG = "acl.job";
+    // JobInfo.MAX_BACKOFF_DELAY_MILLIS: five hours.
+    private static final long MAX_BACKOFF_MS = 5L * 60 * 60 * 1000;
+
+    /** One job. Fields are guarded by AppJobs.class. */
+    private static final class Job {
+        JobInfo info;
+        final ArrayDeque<JobWorkItem> work = new ArrayDeque<>();    // not yet handed out
+        final List<JobWorkItem> handedOut = new ArrayList<>();      // dequeued, not completed
+        boolean hasWork;            // was enqueued with work: ends when none is left
+        int nextWorkId = 1;
+        int failures;               // runs that asked to be rescheduled, for the backoff
+        ScheduledFuture<?> future;  // while waiting
+        Run run;                    // while running
+
+        Job(JobInfo info) { this.info = info; }
+    }
+
+    /** One run of a job: its connection to the JobService and the callback handed to it. */
+    private static final class Run extends IJobCallback.Stub implements ServiceConnection {
+        final Context ctx;
+        final Job job;
+        final int id;
+        IJobService service;
+        JobParameters params;
+        boolean bound;
+        boolean stopping;   // stopJob sent: the answer ends the run
+        boolean done;
+
+        Run(Context ctx, Job job) {
+            this.ctx = ctx;
+            this.job = job;
+            this.id = job.info.getId();
+        }
+
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            final JobInfo info;
+            synchronized (AppJobs.class) {
+                if (done) return;
+                service = IJobService.Stub.asInterface(binder);
+                info = job.info;
+                params = new JobParameters(this, id, info.getExtras(),
+                        info.getTransientExtras(), info.getClipData(), info.getClipGrantFlags(),
+                        false /* overrideDeadlineExpired */, info.isExpedited(),
+                        null /* triggeredContentUris */, null /* triggeredContentAuthorities */,
+                        network(ctx, info));
+            }
+            android.util.Log.i(TAG, "start job " + id + " " + info.getService().getClassName());
+            try {
+                service.startJob(params);
+            } catch (Throwable t) {
+                android.util.Log.w(TAG, "job " + id + ": startJob failed: " + t);
+                finish(this, false);
+            }
+        }
+
+        // Not a JobService: its onBind gave nothing to call.
+        @Override public void onNullBinding(ComponentName name) {
+            android.util.Log.w(TAG, "job " + id + ": " + name + " is not a JobService");
+            finish(this, false);
+        }
+
+        // The service's process died or the service was destroyed under the job.
+        @Override public void onServiceDisconnected(ComponentName name) {
+            finish(this, true);
+        }
+
+        @Override public void acknowledgeStartMessage(int jobId, boolean ongoing) {
+            // onStartJob returned false: the job did all its work in the call.
+            if (!ongoing) finish(this, false);
+        }
+
+        @Override public void acknowledgeStopMessage(int jobId, boolean reschedule) {
+            finish(this, reschedule);
+        }
+
+        @Override public void jobFinished(int jobId, boolean reschedule) {
+            finish(this, reschedule);
+        }
+
+        @Override public JobWorkItem dequeueWork(int jobId) {
+            final JobWorkItem item;
+            synchronized (AppJobs.class) {
+                if (done) return null;
+                item = job.work.poll();
+                if (item != null) {
+                    item.setWorkId(job.nextWorkId++);
+                    item.bumpDeliveryCount();
+                    job.handedOut.add(item);
+                    return item;
+                }
+                if (!job.handedOut.isEmpty()) return null;
+            }
+            // Nothing queued and nothing handed out: as on Android, the job is over.
+            finish(this, false);
+            return null;
+        }
+
+        @Override public boolean completeWork(int jobId, int workId) {
+            synchronized (AppJobs.class) {
+                for (int i = 0; i < job.handedOut.size(); i++) {
+                    if (job.handedOut.get(i).getWorkId() == workId) {
+                        job.handedOut.remove(i);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    // JobParameters.getNetwork: the network a job that asked for one is to use, which is
+    // the host's; null for a job that asked for none, as on Android.
+    private static android.net.Network network(Context ctx, JobInfo info) {
+        if (info.getRequiredNetwork() == null) return null;
+        try {
+            final android.net.ConnectivityManager cm =
+                    ctx.getSystemService(android.net.ConnectivityManager.class);
+            return cm != null ? cm.getActiveNetwork() : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static final Map<Integer, Job> sJobs = new HashMap<>();
+    private static ScheduledThreadPoolExecutor sTimer;
+
+    private static synchronized ScheduledThreadPoolExecutor timer() {
+        if (sTimer == null) {
+            sTimer = new ScheduledThreadPoolExecutor(1, r -> {
+                final Thread t = new Thread(r, "a4l-jobs");
+                t.setDaemon(true);
+                return t;
+            });
+            sTimer.setRemoveOnCancelPolicy(true);
+        }
+        return sTimer;
+    }
+
+    /** JobScheduler.schedule and enqueue ({@code work} null for schedule). */
+    static int schedule(Context ctx, JobInfo info, JobWorkItem work) {
+        if (ctx == null || info == null || info.getService() == null)
+            return JobScheduler.RESULT_FAILURE;
+        final Intent service = new Intent().setComponent(info.getService());
+        if (AppServices.resolve(ctx, service) == null) {
+            // Android throws for a service the app does not declare; a4l had accepted
+            // every job, so it says no without ending the caller.
+            android.util.Log.w(TAG, "job " + info.getId() + ": no service " + info.getService());
+            return JobScheduler.RESULT_FAILURE;
+        }
+        final Run old;
+        final long delay;
+        synchronized (AppJobs.class) {
+            Job job = sJobs.get(info.getId());
+            if (job != null && work != null) {
+                // enqueue on a job that is there: the work joins it, running or not.
+                job.info = info;
+                job.hasWork = true;
+                job.work.add(work);
+                return JobScheduler.RESULT_SUCCESS;
+            }
+            old = job != null ? job.run : null;
+            if (job != null && job.future != null) job.future.cancel(false);
+            job = new Job(info);
+            if (work != null) {
+                job.hasWork = true;
+                job.work.add(work);
+            }
+            sJobs.put(info.getId(), job);
+            delay = firstDelay(info);
+            waitLocked(ctx, job, delay);
+        }
+        // A job replaced while it runs is stopped, as cancel stops it.
+        if (old != null) stop(old);
+        android.util.Log.i(TAG, "schedule job " + info.getId() + " "
+                + info.getService().getClassName() + " in " + delay + " ms"
+                + (info.isPeriodic() ? ", every " + info.getIntervalMillis() + " ms" : ""));
+        return JobScheduler.RESULT_SUCCESS;
+    }
+
+    private static long firstDelay(JobInfo info) {
+        if (info.isExpedited()) return 0;
+        if (info.isPeriodic()) return 0;
+        return Math.max(0, info.getMinLatencyMillis());
+    }
+
+    private static void waitLocked(Context ctx, Job job, long delayMs) {
+        job.run = null;
+        job.future = timer().schedule(() -> begin(ctx, job), delayMs, TimeUnit.MILLISECONDS);
+    }
+
+    private static void begin(Context ctx, Job job) {
+        final Run run;
+        synchronized (AppJobs.class) {
+            if (sJobs.get(job.info.getId()) != job || job.run != null) return;
+            job.future = null;
+            run = new Run(ctx, job);
+            job.run = run;
+        }
+        boolean bound = false;
+        try {
+            bound = AppServices.bind(ctx, new Intent().setComponent(job.info.getService()), run,
+                    Context.BIND_AUTO_CREATE, null);
+        } catch (Throwable t) {
+            android.util.Log.w(TAG, "job " + run.id + ": bind failed: " + t);
+        }
+        synchronized (AppJobs.class) {
+            run.bound = bound;
+        }
+        if (!bound) {
+            android.util.Log.w(TAG, "job " + run.id + ": its service could not be bound");
+            finish(run, false);
+        }
+    }
+
+    /** The run is over. A periodic job, or one that asked for it, waits to run again. */
+    private static void finish(Run run, boolean reschedule) {
+        final boolean unbind;
+        synchronized (AppJobs.class) {
+            if (run.done) return;
+            run.done = true;
+            unbind = run.bound;
+            final Job job = run.job;
+            if (sJobs.get(run.id) == job && job.run == run) {
+                final JobInfo info = job.info;
+                // Work handed out and not completed is given again, as on Android.
+                for (int i = job.handedOut.size() - 1; i >= 0; i--)
+                    job.work.addFirst(job.handedOut.get(i));
+                job.handedOut.clear();
+                if (reschedule && !run.stopping) {
+                    job.failures++;
+                    waitLocked(run.ctx, job, backoff(info, job.failures));
+                } else if (info.isPeriodic() && !run.stopping) {
+                    job.failures = 0;
+                    waitLocked(run.ctx, job, Math.max(info.getIntervalMillis(),
+                            JobInfo.getMinPeriodMillis()));
+                } else if (job.hasWork && !job.work.isEmpty() && !run.stopping) {
+                    waitLocked(run.ctx, job, 0);
+                } else {
+                    sJobs.remove(run.id);
+                }
+            }
+        }
+        android.util.Log.i(TAG, "job " + run.id + " finished"
+                + (reschedule ? ", to run again" : ""));
+        if (unbind) {
+            try {
+                AppServices.unbind(run);
+            } catch (Throwable t) {
+                android.util.Log.w(TAG, "job " + run.id + ": unbind failed: " + t);
+            }
+        }
+    }
+
+    private static long backoff(JobInfo info, int failures) {
+        final long first = Math.max(info.getInitialBackoffMillis(),
+                JobInfo.MIN_BACKOFF_MILLIS);
+        final int n = Math.min(failures, 16);
+        final long delay = info.getBackoffPolicy() == JobInfo.BACKOFF_POLICY_LINEAR
+                ? first * n : first << (n - 1);
+        return Math.min(delay > 0 ? delay : MAX_BACKOFF_MS, MAX_BACKOFF_MS);
+    }
+
+    /** Tells a running job to stop: onStopJob, whose answer ends the run. */
+    private static void stop(Run run) {
+        final IJobService service;
+        final JobParameters params;
+        synchronized (AppJobs.class) {
+            if (run.done) return;
+            run.stopping = true;
+            service = run.service;
+            params = run.params;
+        }
+        if (service == null) {
+            // Not connected yet: nothing of the app's has run.
+            finish(run, false);
+            return;
+        }
+        try {
+            service.stopJob(params);
+        } catch (Throwable t) {
+            android.util.Log.w(TAG, "job " + run.id + ": stopJob failed: " + t);
+            finish(run, false);
+        }
+    }
+
+    /** JobScheduler.cancel. */
+    static void cancel(int id) {
+        final Run run;
+        synchronized (AppJobs.class) {
+            final Job job = sJobs.remove(id);
+            if (job == null) return;
+            if (job.future != null) job.future.cancel(false);
+            run = job.run;
+        }
+        if (run != null) stop(run);
+    }
+
+    /** JobScheduler.cancelAll. */
+    static void cancelAll() {
+        final List<Integer> ids;
+        synchronized (AppJobs.class) {
+            ids = new ArrayList<>(sJobs.keySet());
+        }
+        for (int id : ids) cancel(id);
+    }
+
+    /** JobScheduler.getAllPendingJobs: every job scheduled and not finished, running ones too. */
+    static synchronized List<JobInfo> pending() {
+        final List<JobInfo> out = new ArrayList<>(sJobs.size());
+        for (Job job : sJobs.values()) out.add(job.info);
+        return out;
+    }
+
+    /** JobScheduler.getPendingJob. */
+    static synchronized JobInfo pending(int id) {
+        final Job job = sJobs.get(id);
+        return job != null ? job.info : null;
+    }
+
+    /** Whether any job waits or runs: a background app with one is not idle. */
+    static synchronized boolean any() {
+        return !sJobs.isEmpty();
+    }
+}
