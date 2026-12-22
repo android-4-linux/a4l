@@ -235,6 +235,14 @@ changes on the machine. As root it does this in its own process; as another user
 unprivileged user namespaces, and runs the app in a child it waits for. `ACL_NO_SYSTEM=1` does
 without it, and a4l says at start when there is no `/system` and why.
 
+ART's libraries call zlib by bare names, and the loader gives them the first zlib in the
+process, which is the system's: libpng and Mesa brought it in before ART loaded. On arm64 a4l
+loads the directory's `libz-host.so` in front of it, since a distribution's there is often
+plain zlib with neither the NEON inflate nor the CRC-32 instructions; libpng and Mesa in the
+process then use it as well. On x86_64 the system's stays, which on many distributions is
+zlib-ng and the faster one. `ACL_ZLIB=runtime` or `ACL_ZLIB=system` says which on either. No
+program a4l or the app starts inherits the preload.
+
 The two JNI libraries Soong builds (`libacl_graphics_jni.so`, `libacl_gles_jni.so`) carry a
 stamp of their sources, and a4l one of the sources it was built beside. To check a staged
 runtime against the a4l it will run with, on any machine:

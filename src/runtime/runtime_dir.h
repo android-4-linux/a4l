@@ -47,4 +47,20 @@ bool runtime_dir_plan(const std::string& dir,
 void runtime_dir_apply(const RuntimeDirPlan& plan,
                        std::vector<std::string>* kept = nullptr);
 
+// The runtime's zlib, when it is to be loaded in front of the system's, else
+// empty. libopenjdk and libziparchive name zlib's functions without saying
+// whose: the loader gives them the first it finds, and the system's libz is
+// in the process already (libpng, Mesa). On arm64 the runtime's is the one
+// with NEON inflate and the CRC-32 instructions, where a distribution's is
+// often plain zlib; on x86_64 the system's (zlib-ng on many) is the faster.
+// `mode` is ACL_ZLIB: "runtime" and "system" say which, anything else leaves
+// it to the architecture.
+std::string runtime_dir_zlib_preload(const RuntimeDirPlan& plan,
+                                     std::string_view arch,
+                                     const char* mode);
+
+// LD_PRELOAD's value with `lib` in front, and with `lib` taken out again.
+std::string preload_with(std::string_view current, std::string_view lib);
+std::string preload_without(std::string_view current, std::string_view lib);
+
 }  // namespace acl::runtime

@@ -242,6 +242,10 @@ With it `java.util.zip.Inflater` is about a quarter faster on arm64: 140 to 152 
 AOSP's build gives 111 to 124, on one Cortex-A72 of a PinePhone Pro with a 64 KB buffer. An APK's
 entries, an app's unpack at first start and every gzip stream go through it.
 
+That is ART's `libz-host.so`, and in an a4l process ART's libraries reach it only when a4l
+loads it in front of the system's zlib, which it does on arm64 (`ACL_ZLIB`, in the README's
+runtime section). Until it did, the numbers above held for `dalvikvm` alone.
+
 The zlib in AOSP is Chromium's, and its build leaves Chromium's chunk inflate
 (`contrib/optimizations`) off, with a note that `DeflaterTest` fails. It does: 5 of 24 cases. The
 chunk inflate copies in 16-byte pieces and, as it returns, fills up to 16 bytes after the output
@@ -262,6 +266,19 @@ Pro where the build without the patch gives 91 to 93, for `uncompress` of 3 MB o
 data. zlib does not promise a native caller that the space after the bytes produced is left
 alone; with the scratch buffer it is, and the `native-inflate` case of `ndk-calls` checks
 that along with the bytes and both ends of the buffer.
+
+`a4l_inflate_safe.c` also has zlib look at the processor when the library loads. Chromium's
+`crc32()` and `adler32()` take the CRC-32, carry-less multiply and NEON code only after
+`cpu_check_features()` has run, and only `deflateInit` and `crc32(0, NULL, 0)` run it.
+`java.util.zip.CRC32` calls neither, so an app that checks a data file and has compressed
+nothing got the table code: 588 MB/s on a Cortex-A72 that does 9573. The x86_64 host build has
+no such code (`CPU_NO_SIMD`) and is not changed by this.
+
+On the PinePhone Pro, an app whose first start checks and unpacks a 1.9 GB data file of
+20841 entries (Java, one thread) took 34 to 44 s to check and 77 to 84 s to unpack with the
+runtime's zlib, and 49 to 52 s and 89 to 92 s with Manjaro's zlib 1.3.1: four starts of each,
+by the app's own count. The check alone on one Cortex-A72, outside the app: 45.8 s with the
+system's zlib, 39.6 s with the runtime's before it looked at the processor, 34.5 s after.
 
 Every caller of that zlib gets the scratch buffer, the C++ ones too (`libziparchive`), which do
 not need it. 32-bit arm is left as AOSP has it.

@@ -62,10 +62,10 @@ index 6895ea3..ee2a0d7 100644
      target: {
 diff --git a/a4l_inflate_safe.c b/a4l_inflate_safe.c
 new file mode 100644
-index 0000000..d5788f2
+index 0000000..ef9669e
 --- /dev/null
 +++ b/a4l_inflate_safe.c
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,129 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Provenance: original a4l code. No GPL-3.0 sources.
 +//
@@ -88,6 +88,7 @@ index 0000000..d5788f2
 +#include <stdlib.h>
 +#include <string.h>
 +
++#include "cpu_features.h"
 +#include "zutil.h"
 +
 +int ZLIB_INTERNAL a4l_inflate_chunk(z_streamp strm, int flush);
@@ -179,6 +180,21 @@ index 0000000..d5788f2
 +    ret = Z_OK;
 +  return ret;
 +}
++
++/*
++ * crc32() and adler32() take their fast paths (the CRC-32 and carry-less
++ * multiply instructions, NEON, SSE4.2) only after cpu_check_features() has
++ * run, and nothing but deflateInit and crc32(0, NULL, 0) runs it. A process
++ * that only checks data, as java.util.zip.CRC32 over a zip's entries does,
++ * never gets there: 588 MB/s where the same core does 9573. Run it once when
++ * the library loads, in the builds whose cpu_features.c has it.
++ */
++#if !defined(CPU_NO_SIMD) && \
++    (defined(ARMV8_OS_LINUX) || defined(X86_NOT_WINDOWS))
++__attribute__((constructor)) static void a4l_cpu_features(void) {
++    cpu_check_features();
++}
++#endif
 diff --git a/contrib/optimizations/inflate.c b/contrib/optimizations/inflate.c
 index 93776ac..d3d845e 100644
 --- a/contrib/optimizations/inflate.c

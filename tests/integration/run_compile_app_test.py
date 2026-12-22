@@ -21,6 +21,7 @@
 # Usage: run_compile_app_test.py <a4l> <source_root> <android.jar>
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -139,6 +140,42 @@ def main():
         if "AOT: fib 6765" not in out or (odex, "1") not in BEST.findall(out):
             return fail(f"the app did not run from {odex}; ART chose {BEST.findall(out)}", out)
 
+        # Whose zlib ART's libraries get. They name inflate and crc32 bare, and the system's
+        # libz is in the process before them; ACL_ZLIB=runtime has a4l load the runtime's in
+        # front (the default on arm64, not on x86_64). The loader's own record says which.
+        ZLIB_LINE = "zlib is the runtime's"
+
+        def zlib_of(mode):
+            trace = os.path.join(work, "bind-" + (mode or "default"))
+            os.makedirs(trace)
+            env = dict(run_env, LD_DEBUG="bindings", LD_DEBUG_OUTPUT=os.path.join(trace, "b"))
+            if mode:
+                env["ACL_ZLIB"] = mode
+            rc, out = run([acl, "run", app_at, f"--runtime={rt_at}", "--vm=art", "--verify=off",
+                           "--main=com.acl.aot.Main"], env)
+            to = set()
+            for name in os.listdir(trace):
+                with open(os.path.join(trace, name), errors="replace") as fh:
+                    for line in fh:
+                        m = re.search(r"binding file \S*/libopenjdk\.so \[0\] to (\S+) \[0\]: "
+                                      r"normal symbol `inflate'", line)
+                        if m:
+                            to.add(os.path.basename(m.group(1)))
+            shutil.rmtree(trace, ignore_errors=True)
+            return out, to
+
+        out, to = zlib_of("runtime")
+        if "AOT: fib 6765" not in out or ZLIB_LINE not in out or to != {"libz-host.so"}:
+            return fail(f"ACL_ZLIB=runtime: libopenjdk's inflate is from {sorted(to)}", out)
+        out, to = zlib_of("system")
+        if "AOT: fib 6765" not in out or ZLIB_LINE in out or "libz-host.so" in to or not to:
+            return fail(f"ACL_ZLIB=system: libopenjdk's inflate is from {sorted(to)}", out)
+        out, to = zlib_of("")
+        want = {"libz-host.so"} if arch == "aarch64" else to - {"libz-host.so"}
+        if "AOT: fib 6765" not in out or to != want or not to:
+            return fail(f"with ACL_ZLIB unset on {arch}: libopenjdk's inflate is from "
+                        f"{sorted(to)}", out)
+
         # Another APK at the same path: the dex file's checksum is another.
         with open(os.path.join(root, "tests/fixtures/app_aot/Main.java")) as fh:
             text = fh.read()
@@ -153,7 +190,8 @@ def main():
             return fail(f"with another APK in place ART chose {BEST.findall(out)}", out)
 
         sys.stdout.write("OK: compiled for a runtime and an APK at other paths; moved there, the "
-                         "app ran from that code; another APK in its place ran without it\n")
+                         "app ran from that code; another APK in its place ran without it; "
+                         "zlib from the runtime or the system as asked\n")
         return 0
     finally:
         shutil.rmtree(work, ignore_errors=True)

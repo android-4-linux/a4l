@@ -166,4 +166,47 @@ void runtime_dir_apply(const RuntimeDirPlan& plan,
            1);
 }
 
+std::string runtime_dir_zlib_preload(const RuntimeDirPlan& plan,
+                                     std::string_view arch,
+                                     const char* mode) {
+  const std::string_view m = mode != nullptr ? mode : "";
+  if (plan.lib_dir.empty() || m == "system")
+    return {};
+  if (m != "runtime" && arch != "aarch64")
+    return {};
+  std::string lib = plan.lib_dir + "/libz-host.so";
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(lib, ec))
+    return {};
+  return lib;
+}
+
+// The loader takes spaces and colons between LD_PRELOAD's entries.
+std::string preload_with(std::string_view current, std::string_view lib) {
+  std::string out(lib);
+  if (!current.empty()) {
+    out += ':';
+    out += current;
+  }
+  return out;
+}
+
+std::string preload_without(std::string_view current, std::string_view lib) {
+  std::string out;
+  size_t at = 0;
+  while (at <= current.size()) {
+    size_t end = current.find_first_of(": ", at);
+    if (end == std::string_view::npos)
+      end = current.size();
+    const std::string_view one = current.substr(at, end - at);
+    if (!one.empty() && one != lib) {
+      if (!out.empty())
+        out += ':';
+      out += one;
+    }
+    at = end + 1;
+  }
+  return out;
+}
+
 }  // namespace acl::runtime
