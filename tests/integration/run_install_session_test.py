@@ -1,0 +1,342 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: original a4l test harness; tests/fixtures/install_session/Main.java. No GPL-3.0
+# sources.
+#
+# Jobs and install sessions. A fixture app schedules jobs, and a4l runs them in the app's
+# process: one that is done in onStartJob, one that waits its minimum latency and calls
+# jobFinished, one that is cancelled while it runs, one that is replaced before it is due, one
+# with work enqueued, and one that asks to run again and does after its backoff. Then it installs
+# APKs through PackageInstaller sessions: a base with its dex metadata and a split are checked
+# and put in a4l's package directory, and an unsigned file, dex metadata with no APK or that is
+# no zip, a file that is no APK, an APK of another package, two bases,
+# a split alone, two signers in one session, an empty session, another signer than the installed
+# one and a lower version are each refused with PackageInstaller's status for it. A higher
+# version is installed beside the first, and the same version again replaces itself. Last, a
+# session one run of the app leaves is found by the next run and committed there.
+#
+# The APKs installed are made here and signed with the Android tree's test keys.
+#
+# Needs a host ART build (ACL_ART_HOME), the AOSP toolchain with apksigner, a render node and a
+# Wayland compositor. It starts a headless Weston on its own socket unless
+# ACL_TEST_WAYLAND_DISPLAY names one. Exits 77 (skip) where any of these is missing.
+#
+# Usage: run_install_session_test.py <a4l> <android.jar>
+import base64
+import glob
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+SKIP = 77
+
+PACKAGE = "com.acl.inst"
+TARGET = "com.acl.target"
+START = "main=true expedited=false"
+
+CHECKS = [
+    "INSTALL: jobs none at first=true",
+    f"INSTALL: job now scheduled=1 start 1 now {START} then destroyed pending=false",
+    f"INSTALL: job later scheduled=1 listed=true start 2 later {START} waited=true"
+    " then destroyed pending=false",
+    f"INSTALL: job held start 3 hold {START} listed while running=true cancelled stop 3"
+    " then destroyed pending=false",
+    f"INSTALL: job replaced start 4 now {START} then destroyed left=0",
+    f"INSTALL: job work start 5 work {START} work one/1 two/1 then destroyed pending=false",
+    "INSTALL: job for an undeclared service=0",
+    "INSTALL: jobs cancelled all 2->0",
+    f"INSTALL: job again start 9 again {START} kept=true start 9 again {START} backoff=true"
+    " then destroyed pending=false",
+    "INSTALL: sessions none at first=true unknown=true",
+    f"INSTALL: session made id>0=true info={TARGET}/Target/true/4/{PACKAGE} mine=1 all=1"
+    " active=false",
+    "INSTALL: session bad names refused refused refused refused",
+    "INSTALL: session staged names=[base.apk, base.dm, feature] commit while open=refused progress=0.8"
+    " active=true",
+    f"INSTALL: session committed 0/{TARGET}/true gone=true",
+    "INSTALL: session after the install refused",
+    f"INSTALL: install unsigned 4/{TARGET}/true",
+    f"INSTALL: install not an apk 4/{TARGET}/true",
+    "INSTALL: install of another package 4/com.acl.other/true",
+    f"INSTALL: install two bases 4/{TARGET}/true",
+    f"INSTALL: install a split alone 4/{TARGET}/true",
+    f"INSTALL: install mixed signers 4/{TARGET}/true",
+    f"INSTALL: install a profile of no apk 4/{TARGET}/true",
+    f"INSTALL: install a profile that is none 4/{TARGET}/true",
+    f"INSTALL: install nothing 4/{TARGET}/true",
+    f"INSTALL: install by another signer 5/{TARGET}/true",
+    f"INSTALL: install a lower version 4/{TARGET}/true",
+    f"INSTALL: install a higher version 0/{TARGET}/true",
+    f"INSTALL: install the same version again 0/{TARGET}/true",
+    "INSTALL: session abandoned gone=true left=0",
+    "INSTALL: session callbacks first=cA progress=true succeeded=3 failed=12 made=15",
+    "INSTALL: PASS",
+]
+
+
+def first(*paths):
+    for pat in paths:
+        for p in sorted(glob.glob(pat)):
+            if os.access(p, os.X_OK) or p.endswith(".jar"):
+                return p
+    return None
+
+
+def skip(why, out=""):
+    sys.stdout.write(f"SKIP: {why}\n{out}")
+    return SKIP
+
+
+def start_weston(runtime_dir, log_path):
+    """A headless Weston on a private socket. Returns (process, socket name) or (None, reason)."""
+    name = f"a4l-install-test-{os.getpid()}"
+    for exe in ("/usr/bin/weston", shutil.which("weston")):
+        if not exe or not os.access(exe, os.X_OK):
+            continue
+        env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY"}
+        with open(log_path, "wb") as log:
+            proc = subprocess.Popen(
+                [exe, "--backend=headless", "--renderer=gl", f"--socket={name}",
+                 "--idle-time=0"],
+                env=env, stdout=log, stderr=log, start_new_session=True)
+        for _ in range(50):
+            if os.path.exists(os.path.join(runtime_dir, name)):
+                return proc, name
+            if proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        proc.kill()
+    return None, "no headless Weston could be started"
+
+
+def signer_of(pem_path):
+    """SHA-256 of the certificate in a PEM file, as a4l records an APK's signer."""
+    with open(pem_path) as fh:
+        body = "".join(ln.strip() for ln in fh if "-----" not in ln)
+    return hashlib.sha256(base64.b64decode(body)).hexdigest()
+
+
+def properties(path):
+    out = {}
+    with open(path) as fh:
+        for ln in fh:
+            if "=" in ln and not ln.startswith("#"):
+                k, v = ln.rstrip("\n").split("=", 1)
+                out[k] = v
+    return out
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.stderr.write("usage: run_install_session_test.py <a4l> <android.jar>\n")
+        return 2
+    acl, android_jar = sys.argv[1], sys.argv[2]
+    src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    home = os.environ.get("ACL_ART_HOME", "")
+    if not home or not os.path.isdir(home):
+        return skip("ACL_ART_HOME not set")
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
+    if not runtime_dir or not os.path.isdir(runtime_dir):
+        return skip("XDG_RUNTIME_DIR not set")
+    if not os.path.isfile(android_jar):
+        return skip("no staged android.jar")
+    root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
+    d8 = os.path.join(home, "bin", "d8")
+    zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
+    javac = first(os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/javac"),
+                  os.path.join(root, "prebuilts/jdk/jdk17/linux-x86/bin/javac"))
+    java = first(os.path.join(root, "prebuilts/jdk/jdk17/linux-x86/bin/java"),
+                 os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/java"))
+    apksigner = first(os.path.join(root, "prebuilts/sdk/tools/linux/lib/apksigner.jar"))
+    keys = os.path.join(root, "build/make/target/product/security")
+    for name, tool in (("d8", d8), ("zipalign", zipalign), ("javac", javac), ("java", java)):
+        if not tool or not os.access(tool, os.X_OK):
+            return skip(f"{name} not found")
+    if not apksigner:
+        return skip("apksigner.jar not found")
+    for key in ("testkey", "platform"):
+        if not os.path.isfile(os.path.join(keys, key + ".pk8")):
+            return skip(f"test key {key} not found")
+
+    def run(cmd, **kw):
+        subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
+
+    fixtures = os.path.join(src_root, "tests/fixtures")
+    work = tempfile.mkdtemp(prefix="a4l-install-")
+    weston = None
+    try:
+        sys.path.insert(0, fixtures)
+        from make_axml import build_axml  # noqa: E402
+
+        def package(name, manifest, dex=None, key=None):
+            """An aligned APK of the manifest (and dex), signed with the key if one is given."""
+            d = os.path.join(work, "pkg-" + name)
+            os.makedirs(d)
+            with open(os.path.join(d, "AndroidManifest.xml"), "wb") as fh:
+                fh.write(manifest)
+            entries = [os.path.join(d, "AndroidManifest.xml")]
+            if dex:
+                shutil.copy(dex, os.path.join(d, "classes.dex"))
+                entries.append(os.path.join(d, "classes.dex"))
+            unaligned = os.path.join(d, "u.apk")
+            aligned = os.path.join(d, "a.apk")
+            run(["zip", "-X", "-0", "-j", "-q", unaligned] + entries)
+            run([zipalign, "-f", "4", unaligned, aligned])
+            if key is None:
+                return aligned
+            signed = os.path.join(d, "s.apk")
+            run([java, "-jar", apksigner, "sign", "--key", os.path.join(keys, key + ".pk8"),
+                 "--cert", os.path.join(keys, key + ".x509.pem"), "--min-sdk-version", "24",
+                 "--out", signed, aligned])
+            return signed
+
+        cls = os.path.join(work, "cls")
+        dexdir = os.path.join(work, "dex")
+        apks = os.path.join(work, "apks")
+        for d in (cls, dexdir, apks):
+            os.makedirs(d)
+        run([javac, "--release", "8", "-cp", android_jar, "-d", cls,
+             os.path.join(fixtures, "install_session/Main.java")])
+        run([d8, "--min-api", "26", "--lib", android_jar, "--output", dexdir]
+            + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
+        app = package("app", build_axml(
+            utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
+            services=[(f"{PACKAGE}.Main$Jobs", [],
+                       {"permission": "android.permission.BIND_JOB_SERVICE"})]),
+            dex=os.path.join(dexdir, "classes.dex"))
+
+        def target(version=7, split=None):
+            return build_axml(utf8=True, package=TARGET, launcher=f"{TARGET}.Main",
+                              version_code=version, split=split)
+
+        for name, manifest, key in (
+                ("base", target(), "testkey"),
+                ("split", target(split="feat"), "testkey"),
+                ("split-other-signer", target(split="feat"), "platform"),
+                ("other-signer", target(), "platform"),
+                ("older", target(version=6), "testkey"),
+                ("newer", target(version=8), "testkey"),
+                ("unsigned", target(), None)):
+            shutil.copy(package(name, manifest, key=key), os.path.join(apks, name + ".apk"))
+        # The base's dex metadata: a zip with a profile in it.
+        with zipfile.ZipFile(os.path.join(apks, "base.dm"), "w") as z:
+            z.writestr("primary.prof", b"pro\x00010\x00")
+        with open(os.path.join(apks, "junk.apk"), "wb") as fh:
+            fh.write(b"not an apk " * 400)
+
+        display = os.environ.get("ACL_TEST_WAYLAND_DISPLAY", "")
+        if not display:
+            weston, display = start_weston(runtime_dir, os.path.join(work, "weston.log"))
+            if weston is None:
+                return skip(display)
+
+        data = os.path.join(work, "data")
+
+        def launch(packages, phase=None):
+            env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="90", ACL_BIN=acl,
+                       ACL_PRESENT_GPU="1", ACL_TEST_APKS=apks, ACL_PACKAGES_DIR=packages,
+                       XDG_CACHE_HOME=os.path.join(work, "cache"), XDG_DATA_HOME=data)
+            env.pop("ACL_TEST_PHASE", None)
+            if phase:
+                env["ACL_TEST_PHASE"] = phase
+            p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), app, "--verify=off",
+                                "--present"], env=env, capture_output=True, text=True,
+                               timeout=240)
+            return p.returncode, p.stdout + p.stderr
+
+        def said(out):
+            return "\n".join(ln[ln.index("INSTALL: "):][:400] for ln in out.splitlines()
+                             if "INSTALL: " in ln)
+
+        packages = os.path.join(work, "packages")
+        code, out = launch(packages)
+        if code == SKIP:
+            return skip("run-apk.sh (vendored framework not built)", out[-2000:])
+        for c in CHECKS:
+            if c not in out:
+                sys.stderr.write(f"FAIL: missing '{c}'\n{said(out)}\n{out[-4000:]}\n")
+                return 1
+        if code != 0:
+            sys.stderr.write(f"FAIL: exit {code}\n{out[-3000:]}\n")
+            return 1
+
+        # What is in the package directory: version 7 with its split, version 8, each
+        # described, the APKs byte for byte, and nothing half done beside them.
+        home_dir = os.path.join(packages, TARGET)
+        if sorted(os.listdir(home_dir)) != ["7", "8"]:
+            sys.stderr.write(f"FAIL: versions {sorted(os.listdir(home_dir))}\n")
+            return 1
+        want = {"7": {"base.apk": "base.apk", "split_feat.apk": "split.apk",
+                      "base.dm": "base.dm"},
+                "8": {"base.apk": "newer.apk"}}
+        signer = signer_of(os.path.join(keys, "testkey.x509.pem"))
+        for version, files in want.items():
+            d = os.path.join(home_dir, version)
+            if sorted(os.listdir(d)) != sorted(list(files) + ["package.properties"]):
+                sys.stderr.write(f"FAIL: version {version} holds {sorted(os.listdir(d))}\n")
+                return 1
+            for stored, source in files.items():
+                with open(os.path.join(d, stored), "rb") as a, \
+                        open(os.path.join(apks, source), "rb") as b:
+                    if a.read() != b.read():
+                        sys.stderr.write(f"FAIL: {version}/{stored} is not {source}\n")
+                        return 1
+            p = properties(os.path.join(d, "package.properties"))
+            told = (p.get("package"), p.get("versionCode"), p.get("signer"), p.get("installer"),
+                    sorted(p.get("files", "").split()))
+            if told != (TARGET, version, signer, PACKAGE, sorted(files)):
+                sys.stderr.write(f"FAIL: version {version} is described as {told}\n")
+                return 1
+        if os.stat(packages).st_mode & 0o077:
+            sys.stderr.write("FAIL: the package directory is open to other users\n")
+            return 1
+        staged = os.path.join(data, "a4l", PACKAGE, "install_sessions")
+        if os.listdir(staged):
+            sys.stderr.write(f"FAIL: sessions left staged: {os.listdir(staged)}\n")
+            return 1
+
+        # A session outlives the run that made it.
+        second = os.path.join(work, "packages2")
+        code, out = launch(second, "leave")
+        left = [ln for ln in out.splitlines() if "INSTALL: left session " in ln]
+        if code != 0 or not left or len(os.listdir(staged)) != 1:
+            sys.stderr.write(f"FAIL: leaving a session: exit {code}\n{said(out)}\n"
+                             f"{out[-3000:]}\n")
+            return 1
+        sid = left[0].rsplit(" ", 1)[1]
+        code, out = launch(second, "find")
+        found = (f"INSTALL: found session {sid} {TARGET}/Left names=[base.apk]"
+                 f" committed 0/{TARGET}/true")
+        if code != 0 or found not in out:
+            sys.stderr.write(f"FAIL: missing '{found}': exit {code}\n{said(out)}\n"
+                             f"{out[-3000:]}\n")
+            return 1
+        if not os.path.isfile(os.path.join(second, TARGET, "7", "base.apk")) \
+                or os.listdir(staged):
+            sys.stderr.write("FAIL: the session found was not installed and cleared\n")
+            return 1
+    except subprocess.CalledProcessError as e:
+        sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
+        return 1
+    finally:
+        if weston is not None:
+            # SIGTERM, so Weston removes its socket and lock file.
+            weston.terminate()
+            try:
+                weston.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                weston.kill()
+                weston.wait()
+        shutil.rmtree(work, ignore_errors=True)
+
+    sys.stdout.write("OK: jobs ran in the app's process, and install sessions were staged, "
+                     "checked, installed or refused, and found again by a later run\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

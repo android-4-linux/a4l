@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original test fixture; Android SDK public API (android.app.job.JobScheduler,
+// JobInfo, JobService, JobWorkItem, android.content.pm.PackageInstaller). No GPL-3.0 sources.
+//
+// An installer app: it schedules jobs, which a4l runs in its process, and installs APKs through
+// PackageInstaller sessions. The APKs are the test's, in the directory ACL_TEST_APKS names. A
+// thread walks through the cases and logs an "INSTALL:" line for each; the test reads them. The
+// last is "INSTALL: PASS", after which the process exits 0. A case that throws logs
+// "INSTALL: FAIL <why>" and exits 1. With ACL_TEST_PHASE=leave it makes one session, writes a
+// file into it and exits, and with ACL_TEST_PHASE=find it looks for that session.
+package com.acl.inst;
+
+import android.app.Activity;
+import android.app.PendingIntent;
+import android.app.job.JobInfo;
+import android.app.job.JobParameters;
+import android.app.job.JobScheduler;
+import android.app.job.JobService;
+import android.app.job.JobWorkItem;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageInstaller;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PersistableBundle;
+import android.util.Log;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+public class Main extends Activity {
+    static final String TAG = "acl";
+    static final String RESULT = "com.acl.inst.RESULT";
+    static final String TARGET = "com.acl.target";
+    // What the job services saw, for the thread that waits on it.
+    static final LinkedBlockingQueue<String> sEvents = new LinkedBlockingQueue<>();
+    static final Handler sMain = new Handler(Looper.getMainLooper());
+
+    static void say(String line) {
+        Log.i(TAG, "INSTALL: " + line);
+    }
+
+    static String next() throws InterruptedException {
+        final String e = sEvents.poll(25, TimeUnit.SECONDS);
+        return e != null ? e : "nothing";
+    }
+
+    /** Runs each job as its "how" extra says. */
+    public static class Jobs extends JobService {
+        static int starts;
+
+        @Override public boolean onStartJob(final JobParameters params) {
+            final String how = params.getExtras().getString("how", "");
+            starts++;
+            sEvents.add("start " + params.getJobId() + " " + how + " main="
+                    + (Looper.myLooper() == Looper.getMainLooper())
+                    + " expedited=" + params.isExpeditedJob());
+            if (how.equals("now")) return false;
+            if (how.equals("later")) {
+                sMain.postDelayed(() -> jobFinished(params, false), 100);
+            } else if (how.equals("again")) {
+                // The first run asks for another; the second is the last.
+                final boolean first = starts == 1;
+                sMain.postDelayed(() -> jobFinished(params, first), 50);
+            } else if (how.equals("work")) {
+                new Thread(() -> {
+                    final StringBuilder got = new StringBuilder();
+                    for (JobWorkItem w; (w = params.dequeueWork()) != null; ) {
+                        got.append(w.getIntent().getAction()).append('/')
+                                .append(w.getDeliveryCount()).append(' ');
+                        params.completeWork(w);
+                    }
+                    sEvents.add("work " + got.toString().trim());
+                }).start();
+            }
+            // "hold": runs until it is stopped.
+            return true;
+        }
+
+        @Override public boolean onStopJob(JobParameters params) {
+            sEvents.add("stop " + params.getJobId());
+            return false;
+        }
+
+        @Override public void onDestroy() {
+            super.onDestroy();
+            sEvents.add("destroyed");
+        }
+    }
+
+    private JobInfo.Builder job(int id, String how) {
+        final PersistableBundle extras = new PersistableBundle();
+        extras.putString("how", how);
+        return new JobInfo.Builder(id, new ComponentName(this, Jobs.class)).setExtras(extras);
+    }
+
+    private void jobs() throws Exception {
+        final JobScheduler js = getSystemService(JobScheduler.class);
+        say("jobs none at first=" + js.getAllPendingJobs().isEmpty());
+
+        int r = js.schedule(job(1, "now").build());
+        say("job now scheduled=" + r + " " + next() + " then " + next() + " pending="
+                + (js.getPendingJob(1) != null));
+
+        final long t0 = android.os.SystemClock.elapsedRealtime();
+        r = js.schedule(job(2, "later").setMinimumLatency(400).build());
+        final boolean listed = js.getPendingJob(2) != null && js.getAllPendingJobs().size() == 1;
+        final String started = next();
+        final boolean waited = android.os.SystemClock.elapsedRealtime() - t0 >= 400;
+        say("job later scheduled=" + r + " listed=" + listed + " " + started + " waited="
+                + waited + " then " + next() + " pending=" + (js.getPendingJob(2) != null));
+
+        js.schedule(job(3, "hold").build());
+        final String held = next();
+        final boolean running = js.getPendingJob(3) != null;
+        js.cancel(3);
+        say("job held " + held + " listed while running=" + running + " cancelled " + next()
+                + " then " + next() + " pending=" + (js.getPendingJob(3) != null));
+
+        // Replaced before it is due: the first one never runs.
+        js.schedule(job(4, "hold").setMinimumLatency(60000).build());
+        js.schedule(job(4, "now").build());
+        say("job replaced " + next() + " then " + next() + " left="
+                + js.getAllPendingJobs().size());
+
+        final JobInfo work = job(5, "work").build();
+        js.enqueue(work, new JobWorkItem(new Intent("one")));
+        js.enqueue(work, new JobWorkItem(new Intent("two")));
+        // The work is done on a thread of the service's: its line and the service's end
+        // come in either order.
+        final String begun = next();
+        String did = next();
+        String after = next();
+        if (did.equals("destroyed")) {
+            did = after;
+            after = "destroyed";
+        }
+        say("job work " + begun + " " + did + " then " + after + " pending="
+                + (js.getPendingJob(5) != null));
+
+        r = js.schedule(new JobInfo.Builder(6,
+                new ComponentName(this, "com.acl.inst.NoSuchService")).build());
+        say("job for an undeclared service=" + r);
+
+        js.schedule(job(7, "hold").setMinimumLatency(60000).build());
+        js.schedule(job(8, "hold").setMinimumLatency(60000).build());
+        final int before = js.getAllPendingJobs().size();
+        js.cancelAll();
+        say("jobs cancelled all " + before + "->" + js.getAllPendingJobs().size());
+
+        // Asks to run again: a second run after the backoff, ten seconds at the least.
+        Jobs.starts = 0;
+        sEvents.clear();
+        final long t1 = android.os.SystemClock.elapsedRealtime();
+        js.schedule(job(9, "again")
+                .setBackoffCriteria(10000, JobInfo.BACKOFF_POLICY_LINEAR).build());
+        final String one = next();
+        final boolean kept = js.getPendingJob(9) != null;
+        String two = next();
+        if (two.equals("destroyed")) two = next();
+        final long gap = android.os.SystemClock.elapsedRealtime() - t1;
+        String end = next();
+        say("job again " + one + " kept=" + kept + " " + two + " backoff="
+                + (gap >= 10000 && gap < 20000) + " then " + end + " pending="
+                + (js.getPendingJob(9) != null));
+    }
+
+    // ── Install sessions ─────────────────────────────────────────────────────────────────
+
+    private final LinkedBlockingQueue<Intent> results = new LinkedBlockingQueue<>();
+    private final StringBuffer told = new StringBuffer();
+    private int codes = 100;
+
+    private File apk(String name) {
+        return new File(System.getenv("ACL_TEST_APKS"), name);
+    }
+
+    private void put(PackageInstaller.Session s, String as, File from) throws Exception {
+        try (InputStream in = new FileInputStream(from);
+                OutputStream out = s.openWrite(as, 0, from.length())) {
+            final byte[] buf = new byte[4096];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            s.fsync(out);
+        }
+    }
+
+    private PackageInstaller.SessionParams params(String pkg) {
+        final PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        if (pkg != null) p.setAppPackageName(pkg);
+        return p;
+    }
+
+    /** Commits and waits for the result: "status/package/session ok". */
+    private String commit(PackageInstaller.Session s, int id) throws Exception {
+        final PendingIntent pi = PendingIntent.getBroadcast(this, codes++,
+                new Intent(RESULT).setPackage(getPackageName()),
+                PendingIntent.FLAG_UPDATE_CURRENT | 0x02000000 /* FLAG_MUTABLE */);
+        s.commit(pi.getIntentSender());
+        s.close();
+        final Intent i = results.poll(25, TimeUnit.SECONDS);
+        if (i == null) return "no result";
+        return i.getIntExtra(PackageInstaller.EXTRA_STATUS, -99) + "/"
+                + i.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME) + "/"
+                + (i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) == id);
+    }
+
+    /** One session with the files given (stored name, file), committed. */
+    private String install(String pkg, String... files) throws Exception {
+        final PackageInstaller pi = getPackageManager().getPackageInstaller();
+        final int id = pi.createSession(params(pkg));
+        final PackageInstaller.Session s = pi.openSession(id);
+        for (int i = 0; i < files.length; i += 2) put(s, files[i], apk(files[i + 1]));
+        return commit(s, id);
+    }
+
+    private void sessions() throws Exception {
+        final PackageInstaller pi = getPackageManager().getPackageInstaller();
+        registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) { results.add(i); }
+        }, new IntentFilter(RESULT));
+        pi.registerSessionCallback(new PackageInstaller.SessionCallback() {
+            @Override public void onCreated(int id) { told.append('c'); }
+            @Override public void onBadgingChanged(int id) { told.append('b'); }
+            @Override public void onActiveChanged(int id, boolean active) {
+                told.append(active ? 'A' : 'a');
+            }
+            @Override public void onProgressChanged(int id, float progress) {
+                told.append('p');
+            }
+            @Override public void onFinished(int id, boolean success) {
+                told.append(success ? 'F' : 'f');
+            }
+        }, sMain);
+
+        say("sessions none at first=" + pi.getMySessions().isEmpty() + " unknown="
+                + (pi.getSessionInfo(12345) == null));
+
+        final PackageInstaller.SessionParams p = params(TARGET);
+        p.setSize(apk("base.apk").length());
+        p.setAppLabel("Target");
+        p.setInstallReason(4 /* INSTALL_REASON_USER */);
+        final int id = pi.createSession(p);
+        PackageInstaller.SessionInfo info = pi.getSessionInfo(id);
+        say("session made id>0=" + (id > 0) + " info=" + info.getAppPackageName() + "/"
+                + info.getAppLabel() + "/" + (info.getSize() == apk("base.apk").length()) + "/"
+                + info.getInstallReason() + "/" + info.getInstallerPackageName() + " mine="
+                + pi.getMySessions().size() + " all=" + pi.getAllSessions().size()
+                + " active=" + info.isActive());
+
+        final PackageInstaller.Session s = pi.openSession(id);
+        String refused = "";
+        for (String bad : new String[] {"../x.apk", "a/b.apk", "", ".."}) {
+            try {
+                s.openWrite(bad, 0, -1).close();
+                refused += "taken ";
+            } catch (IllegalArgumentException e) {
+                refused += "refused ";
+            }
+        }
+        say("session bad names " + refused.trim());
+
+        final OutputStream open = s.openWrite("base.apk", 0, -1);
+        String early;
+        try {
+            s.commit(PendingIntent.getBroadcast(this, codes++, new Intent(RESULT)
+                    .setPackage(getPackageName()), 0x02000000).getIntentSender());
+            early = "taken";
+        } catch (SecurityException e) {
+            early = "refused";
+        }
+        open.close();
+        put(s, "base.apk", apk("base.apk"));
+        put(s, "feature", apk("split.apk"));
+        put(s, "base.dm", apk("base.dm"));
+        s.setStagingProgress(0.5f);
+        s.setStagingProgress(1f);
+        info = pi.getSessionInfo(id);
+        say("session staged names=" + Arrays.toString(s.getNames()) + " commit while open="
+                + early + " progress=" + info.getProgress() + " active=" + info.isActive());
+        say("session committed " + commit(s, id) + " gone="
+                + (pi.getSessionInfo(id) == null));
+        String late;
+        try {
+            pi.openSession(id);
+            late = "opened";
+        } catch (SecurityException e) {
+            late = "refused";
+        }
+        say("session after the install " + late);
+
+        say("install unsigned " + install(TARGET, "base.apk", "unsigned.apk"));
+        say("install not an apk " + install(TARGET, "base.apk", "junk.apk"));
+        say("install of another package " + install("com.acl.other", "base.apk", "base.apk"));
+        say("install two bases " + install(TARGET, "a.apk", "base.apk", "b.apk", "base.apk"));
+        say("install a split alone " + install(TARGET, "s.apk", "split.apk"));
+        say("install mixed signers " + install(TARGET, "a.apk", "base.apk", "s.apk",
+                "split-other-signer.apk"));
+        say("install a profile of no apk " + install(TARGET, "base.apk", "base.apk",
+                "other.dm", "base.dm"));
+        say("install a profile that is none " + install(TARGET, "base.apk", "base.apk",
+                "base.dm", "junk.apk"));
+        say("install nothing " + install(TARGET));
+        say("install by another signer " + install(TARGET, "base.apk", "other-signer.apk"));
+        say("install a lower version " + install(TARGET, "base.apk", "older.apk"));
+        say("install a higher version " + install(null, "base.apk", "newer.apk"));
+        say("install the same version again " + install(TARGET, "base.apk", "newer.apk"));
+
+        final int dropped = pi.createSession(params(TARGET));
+        final PackageInstaller.Session d = pi.openSession(dropped);
+        put(d, "base.apk", apk("base.apk"));
+        d.abandon();
+        d.close();
+        say("session abandoned gone=" + (pi.getSessionInfo(dropped) == null) + " left="
+                + pi.getMySessions().size());
+        // The callbacks come by the main thread: let what is queued there run.
+        final CountDownLatch drained = new CountDownLatch(1);
+        sMain.postDelayed(drained::countDown, 200);
+        drained.await(5, TimeUnit.SECONDS);
+        final String t = told.toString();
+        say("session callbacks first=" + t.substring(0, Math.min(2, t.length())) + " progress="
+                + (t.indexOf('p') > 0) + " succeeded=" + count(t, 'F') + " failed="
+                + count(t, 'f') + " made=" + count(t, 'c'));
+    }
+
+    private static int count(String s, char c) {
+        int n = 0;
+        for (int i = 0; i < s.length(); i++) if (s.charAt(i) == c) n++;
+        return n;
+    }
+
+    private void leave() throws Exception {
+        final PackageInstaller pi = getPackageManager().getPackageInstaller();
+        final PackageInstaller.SessionParams p = params(TARGET);
+        p.setAppLabel("Left");
+        final int id = pi.createSession(p);
+        final PackageInstaller.Session s = pi.openSession(id);
+        put(s, "base.apk", apk("base.apk"));
+        s.close();
+        say("left session " + id);
+    }
+
+    private void find() throws Exception {
+        final PackageInstaller pi = getPackageManager().getPackageInstaller();
+        final java.util.List<PackageInstaller.SessionInfo> mine = pi.getMySessions();
+        if (mine.size() != 1) {
+            say("found sessions " + mine.size());
+            return;
+        }
+        final PackageInstaller.SessionInfo info = mine.get(0);
+        final PackageInstaller.Session s = pi.openSession(info.getSessionId());
+        registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) { results.add(i); }
+        }, new IntentFilter(RESULT));
+        say("found session " + info.getSessionId() + " " + info.getAppPackageName() + "/"
+                + info.getAppLabel() + " names=" + Arrays.toString(s.getNames())
+                + " committed " + commit(s, info.getSessionId()));
+    }
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        final String phase = System.getenv("ACL_TEST_PHASE");
+        new Thread(() -> {
+            try {
+                if ("leave".equals(phase)) {
+                    leave();
+                } else if ("find".equals(phase)) {
+                    find();
+                } else {
+                    jobs();
+                    sessions();
+                }
+                say("PASS");
+                System.exit(0);
+            } catch (Throwable t) {
+                Log.e(TAG, "INSTALL: FAIL " + t, t);
+                System.exit(1);
+            }
+        }, "cases").start();
+    }
+}

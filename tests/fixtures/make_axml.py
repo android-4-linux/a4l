@@ -151,7 +151,7 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                receivers=None, label="Example", providers=None, application=None,
                component_factory=None, launcher_meta=None, uses_libraries=None,
                application_process=None, split=None, isolated_splits=None,
-               target_sdk=33):
+               target_sdk=33, version_code=42):
     pool = Pool()
     uri = lambda: pool.sid(ANDROID_URI)          # noqa: E731
     a = lambda name, val: _attribute(pool, uri(), pool.sid(name), val)  # noqa: E731
@@ -163,7 +163,7 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                   struct.pack("<II", pool.sid("android"), uri()))
     manifest_attrs = [
         pkg(),
-        a("versionCode", ("int", 42)),
+        a("versionCode", ("int", version_code)),
         a("versionName", ("str", "1.2.3")),
         a("compileSdkVersion", ("int", 33)),
     ]

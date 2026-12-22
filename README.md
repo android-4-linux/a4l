@@ -71,6 +71,13 @@ tested with the real ModemManager and a pretend modem, not yet with a real one. 
 call is not carried, a call that comes in cannot be answered, and short numbers are refused:
 **a4l cannot make emergency calls.**
 
+**Jobs and install sessions.** An app's jobs (`JobScheduler`) run in its own process while it
+runs. An app that installs others can stage APKs through `PackageInstaller`: a4l checks the
+set (one package, one version, one signer, valid signatures, no other signer or lower version
+than what is there) and puts it in `$XDG_DATA_HOME/a4l/packages`, or the directory
+`ACL_PACKAGES_DIR` names. Nothing is started from that directory yet, and the package manager
+does not list what is in it.
+
 Not there yet: installing from the Play Store, and confinement of an app's native code. An app
 that checks its own integrity will usually refuse to start. [`docs/app-corpus-status.md`](docs/app-corpus-status.md) has the
 F-Droid corpus app by app, and [`SECURITY.md`](SECURITY.md) says what a4l does and does not

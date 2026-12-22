@@ -824,6 +824,16 @@ if py3.found() and have_gl and have_ffmpeg
       depends : [acl_exe],
       timeout : 300,
     )
+    # Jobs run in the app's process, and PackageInstaller sessions stage, check and install
+    # APKs into a4l's package directory. Starts a headless Weston for itself. Needs host ART
+    # and the AOSP tree's apksigner and test keys; SKIPs otherwise, which includes CI.
+    test(
+      'install-session',
+      py3,
+      args : [files('run_install_session_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 420,
+    )
     # A notification with a large icon and an action reaches the notification daemon, and the
     # action comes back. Runs a private session bus with a stand-in daemon on it, and a headless
     # Weston. Needs host ART and sdbus-c++; SKIPs otherwise, which includes CI.

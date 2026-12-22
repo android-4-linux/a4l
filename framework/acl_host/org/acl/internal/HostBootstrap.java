@@ -1713,7 +1713,7 @@ public final class HostBootstrap {
                 }
             }
             if ("jobscheduler".equals(name)) {
-                return new AppJobScheduler();  // androidx WorkManager's SystemJobScheduler
+                return new AppJobScheduler(this);  // androidx WorkManager's SystemJobScheduler
             }
             if ("display".equals(name)) {
                 // DisplayManager(Context); its calls route via DisplayManagerGlobal →
@@ -4759,38 +4759,11 @@ public final class HostBootstrap {
         @Override public String getPermissionControllerPackageName() {
             return "com.android.permissioncontroller";
         }
-        // StubPackageManager returns null here, and callers dereference it: F-Droid's
-        // SessionInstallManager ctor calls getPackageInstaller().getMySessions() during startup, the
-        // NPE is uncaught, and its crash reporter kills the process before the UI. a4l cannot install
-        // APKs, so hand back a real PackageInstaller wrapping an IPackageInstaller proxy that reports
-        // no sessions (every list of them is empty). Built by reflection: IPackageInstaller
-        // is a hidden AIDL interface and PackageInstaller has no no-arg constructor. Best-effort --
-        // on any failure fall back to the old null, i.e. no worse than before.
+        // The app's install sessions (AppInstaller). Never null: callers dereference it, as
+        // F-Droid's SessionInstallManager does in its constructor.
         private android.content.pm.PackageInstaller pkgInstaller;
-        private boolean pkgInstallerTried;
         @Override public synchronized android.content.pm.PackageInstaller getPackageInstaller() {
-            if (pkgInstallerTried) return pkgInstaller;
-            pkgInstallerTried = true;
-            try {
-                Class<?> ipiCls = Class.forName("android.content.pm.IPackageInstaller");
-                final Object emptySlice = Class.forName("android.content.pm.ParceledListSlice")
-                        .getMethod("emptyList").invoke(null);
-                Object ipi = java.lang.reflect.Proxy.newProxyInstance(
-                        ipiCls.getClassLoader(), new Class<?>[]{ipiCls},
-                        (p, method, a) -> {
-                            String n = method.getName();
-                            // getMySessions, getAllSessions, getStagedSessions: PackageInstaller
-                            // calls getList() on each without a null check.
-                            if (method.getReturnType().isInstance(emptySlice)) return emptySlice;
-                            if ("asBinder".equals(n)) return null;
-                            return defaultValue(method.getReturnType());
-                        });
-                pkgInstaller = android.content.pm.PackageInstaller.class
-                        .getConstructor(ipiCls, String.class, String.class, int.class)
-                        .newInstance(ipi, pkg, null, 0);
-            } catch (Throwable t) {
-                android.util.Log.w("acl", "getPackageInstaller stub failed (" + t + "); returning null");
-            }
+            if (pkgInstaller == null) pkgInstaller = AppInstaller.packageInstaller(pkg);
             return pkgInstaller;
         }
         // The features hasSystemFeature() says yes to, and last the OpenGL ES version in an
@@ -5380,15 +5353,29 @@ public final class HostBootstrap {
         @Override public void unstableProviderDied(android.content.IContentProvider p) {}
     }
 
-    // a4l has no JobScheduler service (ADR-3). Accept schedules (RESULT_SUCCESS) and
-    // report no pending jobs so androidx WorkManager's SystemJobScheduler initializes;
-    // the jobs are dropped (WorkManager also runs an in-process GreedyScheduler).
+    // a4l has no JobScheduler service (ADR-3): the app's jobs run in its own process
+    // (AppJobs), while it runs. androidx WorkManager's SystemJobScheduler is one caller.
     static final class AppJobScheduler extends StubJobScheduler {
+        private final android.content.Context ctx;
+        AppJobScheduler(android.content.Context ctx) { this.ctx = ctx; }
         @Override public int schedule(android.app.job.JobInfo job) {
-            return android.app.job.JobScheduler.RESULT_SUCCESS;
+            return AppJobs.schedule(ctx, job, null);
         }
-        @Override public java.util.List getAllPendingJobs() {
-            return new java.util.ArrayList();
+        @Override public int enqueue(android.app.job.JobInfo job,
+                android.app.job.JobWorkItem work) {
+            if (work == null) throw new NullPointerException("work is null");
+            return AppJobs.schedule(ctx, job, work);
+        }
+        // For another package: a4l has one package in a process, so it is this app's job.
+        @Override public int scheduleAsPackage(android.app.job.JobInfo job, String pkg,
+                int userId, String tag) {
+            return AppJobs.schedule(ctx, job, null);
+        }
+        @Override public void cancel(int id) { AppJobs.cancel(id); }
+        @Override public void cancelAll() { AppJobs.cancelAll(); }
+        @Override public java.util.List getAllPendingJobs() { return AppJobs.pending(); }
+        @Override public android.app.job.JobInfo getPendingJob(int id) {
+            return AppJobs.pending(id);
         }
     }
 
@@ -7744,7 +7731,10 @@ public final class HostBootstrap {
                 }
                 long now = android.os.SystemClock.uptimeMillis();
                 // A window open for an Activity keeps it as a link does.
-                if (BinderLink.linkCount() > 0 || PresentDriver.presenting()) {
+                // So does a job that waits or runs, or an install session with a file
+                // open: both are work the app was asked to do, and ending drops it.
+                if (BinderLink.linkCount() > 0 || PresentDriver.presenting()
+                        || AppJobs.any() || AppInstaller.busy()) {
                     idleSince = now;
                 } else if (now - idleSince >= idleMs) {
                     android.util.Log.i("acl.background",
