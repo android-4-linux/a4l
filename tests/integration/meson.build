@@ -2357,6 +2357,15 @@ if have_sdbus
     depends : [location_probe, geoclue_stub],
     timeout : 120,
   )
+  # GeoClue2 as the source, with a receiver behind ModemManager: the satellites, the NMEA
+  # sentences and an accuracy from the receiver's dilution of precision.
+  test(
+    'location-geoclue-gnss',
+    py3,
+    args : [files('run_location_geoclue_gnss_test.py'), location_probe, geoclue_stub],
+    depends : [location_probe, geoclue_stub],
+    timeout : 120,
+  )
   # Stopping the hub while GeoClue2 fixes arrive every 2 ms: no hang, no crash.
   test(
     'location-hub-stop',

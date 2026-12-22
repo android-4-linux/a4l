@@ -105,14 +105,30 @@ last one is removed.
   A satellite heard on two or three bands is an entry per band, each with its carrier
   frequency: L1, L2, L5, E5a, E5b, E6, B1I, B1C, B2I, B2a, B3I, GLONASS L1 and L2 by
   frequency slot, and NavIC L5.
-  GeoClue2 knows no satellites. Registering a callback does not start the source.
+  GeoClue2 knows no satellites. Where its position comes from a modem's receiver, a4l reads
+  them from ModemManager instead: see "A modem's receiver" below. Registering a callback
+  does not start the source.
 - NMEA listeners (`addNmeaListener`). They get the receiver's sentences as gpsd passes them
   on, live or replayed, each stamped with the wall-clock time it came, as on a phone. a4l
   passes on only `$` sentences of printable ASCII, 200 characters at most. Like GNSS status,
   a listener hears the receiver only while a location request runs it, and GeoClue2 has no
-  NMEA. gpsd is asked for the sentences only while a listener is registered (about 30 lines
-  a second from the Pi 4's u-blox); adding or removing the last one asks again on the open
-  connection.
+  NMEA; a modem's receiver gives its sentences through ModemManager. gpsd is asked for the
+  sentences only while a listener is registered (about 30 lines a second from the Pi 4's
+  u-blox); adding or removing the last one asks again on the open connection.
+- A modem's receiver. On a phone the receiver is in the modem, and GeoClue2 runs it: an app's
+  request for a precise location makes GeoClue2 turn the receiver on, and the last client
+  leaving turns it off. GeoClue2 gives the position only. While it is the source, a4l reads
+  the receiver's sentences from ModemManager (`Modem.Location.GetLocation`) once a second,
+  and from them come the satellites of GNSS status (`GSV`, and `GSA` for those the fix
+  used), the NMEA listener's sentences, and the accuracy. GeoClue 2.7 states a satellite
+  fix's accuracy as 0, 1 or 3 m, a step of the dilution of precision; a4l gives the
+  receiver's horizontal dilution times 5 m where that is the larger, so a fix at HDOP 1.2
+  says 6 m. a4l turns nothing on in the modem and needs no privilege for this. With no
+  modem, no ModemManager, or a session that may not read the modem's location, there are
+  no satellites and the accuracy is GeoClue2's; it looks again every 10 s. On a PinePhone
+  Pro (Quectel EG25-G) indoors: 18 satellites in view, 10 GPS and 8 GLONASS, none used,
+  and 7 sentences a second. GLONASS, Galileo and BeiDou entries carry no carrier
+  frequency: NMEA does not give the signal in a form that is the same across receivers.
 - Proximity alerts (`addProximityAlert`, `removeProximityAlert`), as AOSP keeps them: inside
   is within the larger of the radius and the fix's accuracy. Coming inside sends the
   `PendingIntent` with `KEY_PROXIMITY_ENTERING` true; going out sends false, only after an
