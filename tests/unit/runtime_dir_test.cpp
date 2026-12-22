@@ -14,8 +14,11 @@
 #include <string>
 
 namespace fs = std::filesystem;
+using acl::runtime::preload_with;
+using acl::runtime::preload_without;
 using acl::runtime::runtime_dir_apply;
 using acl::runtime::runtime_dir_plan;
+using acl::runtime::runtime_dir_zlib_preload;
 using acl::runtime::RuntimeDirPlan;
 
 namespace {
@@ -145,4 +148,36 @@ TEST_CASE("what is set already wins over the runtime", "[runtime-dir]") {
   runtime_dir_apply(plan, nullptr);
   CHECK(std::string(std::getenv("LD_LIBRARY_PATH")) ==
         "/rt/art/lib64:/opt/lib");
+}
+
+TEST_CASE("the runtime's zlib goes in front on arm64", "[runtime-dir]") {
+  const Staged s("layout=3\narch=x86_64\na4l_rev=abc\n");
+  RuntimeDirPlan plan;
+  std::string error;
+  REQUIRE(runtime_dir_plan(s.dir.string(), "x86_64", plan, error));
+  const std::string lib = plan.lib_dir + "/libz-host.so";
+  // Not staged: nothing to load, whatever is asked.
+  CHECK(runtime_dir_zlib_preload(plan, "aarch64", nullptr).empty());
+  CHECK(runtime_dir_zlib_preload(plan, "aarch64", "runtime").empty());
+  std::ofstream(lib) << "x";
+  CHECK(runtime_dir_zlib_preload(plan, "aarch64", nullptr) == lib);
+  CHECK(runtime_dir_zlib_preload(plan, "aarch64", "") == lib);
+  CHECK(runtime_dir_zlib_preload(plan, "aarch64", "system").empty());
+  // x86_64 keeps the system's unless told.
+  CHECK(runtime_dir_zlib_preload(plan, "x86_64", nullptr).empty());
+  CHECK(runtime_dir_zlib_preload(plan, "x86_64", "runtime") == lib);
+  CHECK(
+      runtime_dir_zlib_preload(RuntimeDirPlan{}, "aarch64", "runtime").empty());
+}
+
+TEST_CASE("LD_PRELOAD gains and loses one library", "[runtime-dir]") {
+  CHECK(preload_with("", "/r/libz-host.so") == "/r/libz-host.so");
+  CHECK(preload_with("/a.so:/b.so", "/r/z.so") == "/r/z.so:/a.so:/b.so");
+  CHECK(preload_without("/r/z.so", "/r/z.so").empty());
+  CHECK(preload_without("/r/z.so:/a.so:/b.so", "/r/z.so") == "/a.so:/b.so");
+  // The loader takes spaces too, and an entry that only begins the same stays.
+  CHECK(preload_without("/a.so /r/z.so  /r/z.so.1", "/r/z.so") ==
+        "/a.so:/r/z.so.1");
+  CHECK(preload_without("", "/r/z.so").empty());
+  CHECK(preload_without("/a.so", "").size() == 5);
 }

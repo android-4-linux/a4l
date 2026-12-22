@@ -1989,6 +1989,32 @@ int use_runtime_dir(char** argv, std::vector<std::string>& args) {
   const std::string path_before = before != nullptr ? before : "";
   std::vector<std::string> kept;
   r::runtime_dir_apply(plan, &kept);
+  // The runtime's zlib in front of the system's (runtime_dir.h). It can only
+  // be put there as the process starts, so this is one more reason for the
+  // second turn. That turn takes it out of LD_PRELOAD again: it is loaded by
+  // then, and no program a4l or the app starts is to get it.
+  bool preload = false;
+  if (!again) {
+    const std::string lib = r::runtime_dir_zlib_preload(
+        plan, r::runtime_dir_host_arch(), std::getenv("ACL_ZLIB"));
+    if (!lib.empty()) {
+      const char* cur = std::getenv("LD_PRELOAD");
+      ::setenv("LD_PRELOAD",
+               r::preload_with(cur != nullptr ? cur : "", lib).c_str(), 1);
+      ::setenv("ACL_ZLIB_PRELOAD", lib.c_str(), 1);
+      preload = true;
+    }
+  } else if (const char* lib = std::getenv("ACL_ZLIB_PRELOAD");
+             lib != nullptr && *lib != '\0') {
+    const char* cur = std::getenv("LD_PRELOAD");
+    const std::string rest = r::preload_without(cur != nullptr ? cur : "", lib);
+    if (rest.empty())
+      ::unsetenv("LD_PRELOAD");
+    else
+      ::setenv("LD_PRELOAD", rest.c_str(), 1);
+    acl::log::i(kTag, "runtime {}: zlib is the runtime's ({})", dir, lib);
+    ::unsetenv("ACL_ZLIB_PRELOAD");
+  }
   // /system, which a4l makes for the app when the machine has none: in a
   // root of the process's own (runtime/system_root.h). ACL_NO_SYSTEM=1 does
   // without it. Made once, in the first turn; the second finds it there.
@@ -2035,7 +2061,8 @@ int use_runtime_dir(char** argv, std::vector<std::string>& args) {
       acl::log::i(kTag, "runtime {}: {} is set, and is used as it is", dir, k);
   }
   const char* after = std::getenv("LD_LIBRARY_PATH");
-  if (again || (!made_system && path_before == (after != nullptr ? after : "")))
+  if (again || (!made_system && !preload &&
+                path_before == (after != nullptr ? after : "")))
     return -1;
   // Again, from the start, with the environment complete. The marker stops a
   // second turn; the directory is named in the environment for the new one.

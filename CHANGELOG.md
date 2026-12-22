@@ -10,6 +10,12 @@ Releases are source only. Each is a tag on `main`.
 - Four apps for checks on a device with a modem, by hand: a GPS walk test, a call test, a
   text test and a modem readout (`tests/fixtures/device_*`, built by
   `tools/build-fixture-apk.py`; `docs/device-checks.md` says what to look for).
+- arm64: ART's libraries use the runtime's zlib, not the system's: a4l loads the staged
+  `libz-host.so` in front of it. They called zlib by bare names and got the distribution's,
+  which on a phone was plain zlib. The carried zlib patch also has the library look at the
+  processor as it loads, so `CRC32` and `Adler32` are fast in an app that has compressed
+  nothing. `ACL_ZLIB=runtime|system` chooses; x86_64 keeps the system's. The runtime has to
+  be staged again.
 - Location: with GeoClue2 as the source and the receiver in a modem (a phone), an app's
   GNSS status has the satellites and its NMEA listener the sentences; both were empty.
   a4l reads them from ModemManager, where GeoClue2 gets the position. A satellite fix's
