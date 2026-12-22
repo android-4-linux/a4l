@@ -3327,6 +3327,11 @@ public class Main extends Activity {
                 android.provider.Settings.Secure.ANDROID_ID);
         boolean hex = id != null && id.matches("[0-9a-f]{16}");
         log("settings android_id=" + (hex ? 16 : -1) + " stable=" + (id != null && id.equals(again)));
+        // A device past its setup wizard: both read 1, with a default of 0 given.
+        log("settings provisioned=" + android.provider.Settings.Global.getInt(
+                getContentResolver(), android.provider.Settings.Global.DEVICE_PROVISIONED, 0)
+                + " setup complete=" + android.provider.Settings.Secure.getInt(
+                getContentResolver(), "user_setup_complete", 0));
         expect(hex && id.equals(again), "android_id");
         // Settings.Secure.LOCATION_MODE is what LocationManager.isLocationEnabled answers: an
         // app reads either, and takes a setting that is not there to mean location is off.

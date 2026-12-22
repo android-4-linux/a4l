@@ -5257,7 +5257,7 @@ public final class HostBootstrap {
         // Authorities the stub has answered, each logged once.
         private static final java.util.Set<String> sStubbed =
                 java.util.concurrent.ConcurrentHashMap.newKeySet();
-        // The settings provider, answering four keys. Settings.Secure.ANDROID_ID: Android always
+        // The settings provider, answering six keys. Settings.Secure.ANDROID_ID: Android always
         // has a value there and apps hash it unchecked (Firebase Performance does).
         // Settings.Secure.LOCATION_MODE: on (LOCATION_MODE_ON) when the host has a location
         // source, which is what LocationManager.isLocationEnabled answers, and off without
@@ -5266,8 +5266,11 @@ public final class HostBootstrap {
         // Settings.System.SCREEN_BRIGHTNESS: the host backlight's level, or AOSP's default
         // where it has none; Android always has a value, and an app reading it with getInt and
         // no default fails without one. Writing it sets the backlight. SCREEN_BRIGHTNESS_MODE:
-        // manual, as there is no automatic brightness. Every other setting stays unset, so its
-        // reader takes the default.
+        // manual, as there is no automatic brightness. Settings.Global.DEVICE_PROVISIONED and
+        // Settings.Secure.USER_SETUP_COMPLETE: 1, as on any device past its setup wizard. Play
+        // services reads 0 as a device still in setup and turns off every feature module
+        // outside a short list, which leaves apps' requests to those modules unanswered.
+        // Every other setting stays unset, so its reader takes the default.
         private static android.content.IContentProvider sSettings;
         private static synchronized android.content.IContentProvider settingsProvider() {
             if (sSettings == null) {
@@ -5314,6 +5317,9 @@ public final class HostBootstrap {
                                 String value = null;
                                 if ("android_id".equals(a[3])) {
                                     value = androidId();
+                                } else if (android.provider.Settings.Secure.USER_SETUP_COMPLETE
+                                        .equals(a[3])) {
+                                    value = "1";
                                 } else if ("location_mode".equals(a[3])) {
                                     value = String.valueOf(AclLocationManager.enabled()
                                             ? android.provider.Settings.Secure.LOCATION_MODE_ON
@@ -5324,6 +5330,14 @@ public final class HostBootstrap {
                                     b.putString("value", value);
                                     return b;
                                 }
+                            }
+                            if ("call".equals(method.getName()) && a != null && a.length == 5
+                                    && "GET_global".equals(a[2])
+                                    && android.provider.Settings.Global.DEVICE_PROVISIONED
+                                            .equals(a[3])) {
+                                android.os.Bundle b = new android.os.Bundle();
+                                b.putString("value", "1");
+                                return b;
                             }
                             return defaultValue(method.getReturnType());
                         });

@@ -20,6 +20,9 @@ Releases are source only. Each is a tag on `main`.
   `$XDG_DATA_HOME/a4l/packages/<package>/<version code>/` (`ACL_PACKAGES_DIR` names another
   directory); the installer gets Android's status for the result. Nothing starts an app
   from there yet and the package manager does not list it.
+- Settings report a device past its setup wizard: `Settings.Global.DEVICE_PROVISIONED` and
+  `Settings.Secure.USER_SETUP_COMPLETE` read 1, where both were unset. The Play Store holds
+  every install back while they read 0.
 - Four apps for checks on a device with a modem, by hand: a GPS walk test, a call test, a
   text test and a modem readout (`tests/fixtures/device_*`, built by
   `tools/build-fixture-apk.py`; `docs/device-checks.md` says what to look for).
