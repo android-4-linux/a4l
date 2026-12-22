@@ -14,6 +14,10 @@
 # And what Firefox's engine links: libsync, on fences a render node gives, and AMediaDrm and
 # AMediaCrypto, which have no scheme here, as android.media.MediaDrm has none.
 #
+# And zlib's inflate from native code, into the middle of a guarded buffer: the bytes are
+# right and nothing else in the buffer is written (tools/aosp/patches/README.md, the chunk
+# inflate). Its rate is in the OK line.
+#
 # Needs: a host ART build (ACL_ART_HOME), a built bionic and the AOSP toolchain
 # (ACL_AOSP_ROOT), and a render node. Exits 77 (skip) where any is missing.
 #
@@ -32,7 +36,7 @@ SKIP = 77
 CASES = ["header", "decode", "scale-crop", "orientation", "file", "bad-input", "refresh-rate",
          "bitmap-ARGB_8888", "bitmap-RGB_565", "bitmap-ALPHA_8",
          "many-arguments", "missing-type", "signal-stack", "sync", "drm", "java-drm",
-         "shared-memory", "system-library", "late-paths"]
+         "shared-memory", "system-library", "late-paths", "native-inflate"]
 
 
 def main() -> int:
@@ -99,7 +103,7 @@ def main() -> int:
              os.path.join(fixtures, "ndk_calls/ndkcalls.c"), crtend]
             + [os.path.join(sysroot, lib) for lib in
                ("libc.so", "liblog.so", "libandroid.so", "libjnigraphics.so", "libsync.so",
-                "libmediandk.so", "libdl.so")]
+                "libmediandk.so", "libdl.so", "libz.so")]
             + ["-fuse-ld=lld"])
 
         # 2. The fixture APK.
@@ -150,7 +154,9 @@ def main() -> int:
         if failed:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n")
             return 1
-        sys.stdout.write(f"OK: {len(CASES)} cases of NDK calls as Android has them\n")
+        rate = re.search(r"NC: native-inflate ok (\d+ MB/s)", out)
+        sys.stdout.write(f"OK: {len(CASES)} cases of NDK calls as Android has them; zlib's "
+                         f"inflate from native code at {rate.group(1) if rate else '?'}\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

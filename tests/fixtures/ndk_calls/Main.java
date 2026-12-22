@@ -120,6 +120,8 @@ public class Main extends Activity {
     }
 
     static native boolean systemLibrary();
+    // 0, or the check that failed; rate[0] gets MB a second.
+    static native int inflateBounds(int[] rate);
 
     static native boolean loseDirectory(String in);
 
@@ -206,6 +208,14 @@ public class Main extends Activity {
             paths(getFilesDir());
         } catch (Exception e) {
             Log.i("acl", "NC: start FAIL " + e);
+        }
+        try {
+            final int[] rate = new int[1];
+            final int bad = inflateBounds(rate);
+            Log.i("acl", "NC: native-inflate " + (bad == 0 ? "ok " + rate[0] + " MB/s"
+                    : "FAIL check " + bad));
+        } catch (Throwable e) {
+            Log.i("acl", "NC: native-inflate FAIL " + e);
         }
         Log.i("acl", "NC: done");
         System.exit(0);
