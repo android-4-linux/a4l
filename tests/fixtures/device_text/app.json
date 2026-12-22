@@ -1,0 +1,9 @@
+{
+  "package": "com.acl.smsin",
+  "launcher": "com.acl.smsin.Main",
+  "label": "Text test",
+  "permissions": [
+    "android.permission.RECEIVE_SMS",
+    "android.permission.SEND_SMS"
+  ]
+}

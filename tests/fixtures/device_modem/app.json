@@ -1,0 +1,9 @@
+{
+  "package": "com.acl.telinfo",
+  "launcher": "com.acl.telinfo.Main",
+  "label": "Modem readout",
+  "permissions": [
+    "android.permission.READ_PHONE_STATE",
+    "android.permission.ACCESS_NETWORK_STATE"
+  ]
+}

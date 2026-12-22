@@ -1495,6 +1495,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The apps for checks on a device build, and the GPS walk app counts what a recorded
+    # receiver gives. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'device-apps',
+      py3,
+      args : [files('run_device_apps_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The Bluetooth LE and GATT classes, used as an app uses them with no device in reach.
     # Needs host ART; SKIPs otherwise, which includes CI.
     test(
