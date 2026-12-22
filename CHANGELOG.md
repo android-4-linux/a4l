@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Location: with GeoClue2 as the source and the receiver in a modem (a phone), an app's
+  GNSS status has the satellites and its NMEA listener the sentences; both were empty.
+  a4l reads them from ModemManager, where GeoClue2 gets the position. A satellite fix's
+  accuracy is no longer GeoClue2's 0, 1 or 3 m: it is the receiver's horizontal dilution
+  times 5 m where that is larger.
 - The app's density follows the window's scale while it runs: a window moved to an output
   of another scale, or an output whose scale is changed, gives the app a configuration
   change with the new density (#397). Views built before the change keep their pixel sizes;

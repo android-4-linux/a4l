@@ -16,7 +16,8 @@ endif
 location_lib = static_library(
   'acl_svc_location',
   files('fallback_source.cpp', 'gpsd_source.cpp', 'gpsd_tpv.cpp', 'kalman_cv.cpp',
-        'location.cpp', 'location_jni.cpp', 'replay_source.cpp'),
+        'location.cpp', 'location_jni.cpp', 'nmea_sky.cpp', 'replay_source.cpp')
+        + (have_sdbus ? files('modem_gnss.cpp') : []),
   include_directories : [config_inc, core_inc],
   dependencies : location_deps,
 )

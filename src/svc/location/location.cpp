@@ -29,10 +29,12 @@
 #include "svc/location/gpsd_source.h"
 #include "svc/location/gpsd_tpv.h"
 #include "svc/location/kalman_cv.h"
+#include "svc/location/nmea_sky.h"
 #include "svc/location/replay_source.h"
 
 #if ACL_HAVE_SDBUS
 #include <sdbus-c++/sdbus-c++.h>
+#include "svc/location/modem_gnss.h"
 #endif
 
 namespace acl::svc::location {
@@ -168,6 +170,12 @@ class GeoClue2Source final : public LocationSource {
 
   const char* name() const override { return "geoclue2"; }
 
+  void set_satellite_sink(SatelliteSink sink) override {
+    satellite_sink_ = std::move(sink);
+  }
+  void set_nmea_sink(NmeaSink sink) override { nmea_sink_ = std::move(sink); }
+  void set_nmea_wanted(bool wanted) override { gnss_.set_nmea_wanted(wanted); }
+
   // Sets the client up on its own thread and returns true; the outcome is
   // logged when it is known. stop() waits for that thread.
   bool start(LocationSink sink) override {
@@ -176,10 +184,12 @@ class GeoClue2Source final : public LocationSource {
     sink_ = std::move(sink);
     stopping_ = false;
     setup_ = std::thread([this] { setup(); });
+    gnss_.start(satellite_sink_, nmea_sink_);
     return true;
   }
 
   void stop() override {
+    gnss_.stop();
     stopping_ = true;
     if (setup_.joinable())
       setup_.join();
@@ -322,11 +332,20 @@ class GeoClue2Source final : public LocationSource {
                          : static_cast<std::int64_t>(::time(nullptr)) * 1000;
     if (f.accuracy_m < 0)
       f.accuracy_m = 0;
+    // GeoClue2 states a satellite fix's accuracy as 0, 1 or 3 m, by the
+    // dilution of precision alone. With the receiver's own figure at hand,
+    // never claim better than it supports.
+    float hdop = 0.0F;
+    if (gnss_.fix_hdop(&hdop) && f.accuracy_m < accuracy_from_hdop(hdop))
+      f.accuracy_m = accuracy_from_hdop(hdop);
     if (sink_)
       sink_(f);
   }
 
   LocationSink sink_;
+  SatelliteSink satellite_sink_;
+  NmeaSink nmea_sink_;
+  ModemGnss gnss_;  // the satellites and sentences GeoClue2 leaves out
   std::unique_ptr<sdbus::IConnection>
       conn_;  // async loop: LocationUpdated + async Location reads
   std::unique_ptr<sdbus::IProxy> client_;
