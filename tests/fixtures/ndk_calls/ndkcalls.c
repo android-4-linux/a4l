@@ -29,7 +29,9 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #define LOG(...) \
   __android_log_print(ANDROID_LOG_INFO, "acl", "NC: " __VA_ARGS__)
@@ -553,6 +555,109 @@ JNIEXPORT jboolean JNICALL Java_com_acl_ndkcalls_Main_systemLibrary(JNIEnv* env,
 }
 
 // Leaves the process in a directory that is gone: getcwd fails from here on.
+// zlib's inflate from an app's own code, into the middle of a guarded buffer:
+// the bytes are right, and nothing is written before the output, after the
+// space given, or between the last byte produced and the end of that space.
+// zlib promises the first two. The third is what java.util.zip promises, and
+// a4l's libz keeps it for native callers as well (the chunk inflate runs into
+// a scratch buffer). Returns 0, or the number of the check that failed; `mbps`
+// gets the rate of twenty whole inflates.
+JNIEXPORT jint JNICALL
+Java_com_acl_ndkcalls_Main_inflateBounds(JNIEnv* env,
+                                         jclass c,
+                                         jintArray mbps) {
+  (void)c;
+  enum { kLen = 3 << 20, kGuard = 4096, kSlack = 70000 };
+  unsigned char* plain = malloc(kLen);
+  uLongf packed_len = compressBound(kLen);
+  unsigned char* packed = malloc(packed_len);
+  unsigned char* out = malloc(kGuard + kLen + kSlack + kGuard);
+  int bad = 0;
+  if (plain == NULL || packed == NULL || out == NULL) {
+    bad = 1;
+    goto done;
+  }
+  // Text-like: runs, repeats at many distances, and some noise.
+  unsigned seed = 12345;
+  for (int i = 0; i < kLen; ++i) {
+    seed = seed * 1103515245u + 12345u;
+    const unsigned r = seed >> 16;
+    plain[i] = (r & 7) == 0          ? (unsigned char)r
+               : i > 5000 && (r & 3) ? plain[i - 1 - (r % 4096)]
+                                     : (unsigned char)('a' + (i % 23));
+  }
+  if (compress2(packed, &packed_len, plain, kLen, 6) != Z_OK) {
+    bad = 2;
+    goto done;
+  }
+  // In pieces of sizes that are not round, with more space than is used at
+  // the end, then in one call.
+  static const unsigned kPiece[] = {1, 7, 100, 4097, 65536, 1000003};
+  for (int mode = 0; mode < 2 && bad == 0; ++mode) {
+    memset(out, 0xA5, kGuard + kLen + kSlack + kGuard);
+    z_stream z;
+    memset(&z, 0, sizeof(z));
+    if (inflateInit(&z) != Z_OK) {
+      bad = 3;
+      break;
+    }
+    z.next_in = packed;
+    z.avail_in = (uInt)packed_len;
+    unsigned char* at = out + kGuard;
+    size_t left = kLen + kSlack;
+    int r = Z_OK;
+    for (int n = 0; r == Z_OK; ++n) {
+      const size_t give =
+          mode == 1 ? left : (kPiece[n % 6] < left ? kPiece[n % 6] : left);
+      z.next_out = at;
+      z.avail_out = (uInt)give;
+      r = inflate(&z, Z_NO_FLUSH);
+      const size_t made = give - z.avail_out;
+      // What this call left alone, inside the space it was given.
+      for (size_t i = made; i < give && i < made + 512; ++i) {
+        if (at[i] != 0xA5)
+          bad = 4;
+      }
+      at += made;
+      left -= made;
+      if (give == 0)
+        break;
+    }
+    inflateEnd(&z);
+    if (r != Z_STREAM_END || (size_t)(at - (out + kGuard)) != kLen)
+      bad = bad != 0 ? bad : 5;
+    else if (memcmp(out + kGuard, plain, kLen) != 0)
+      bad = bad != 0 ? bad : 6;
+    for (size_t i = 0; i < kGuard; ++i) {
+      if (out[i] != 0xA5 || out[kGuard + kLen + kSlack + i] != 0xA5)
+        bad = bad != 0 ? bad : 7;
+    }
+    for (size_t i = 0; i < kSlack; ++i) {
+      if (out[kGuard + kLen + i] != 0xA5)
+        bad = bad != 0 ? bad : 8;
+    }
+  }
+  if (bad == 0) {
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (int i = 0; i < 20; ++i) {
+      uLongf n = kLen;
+      if (uncompress(out + kGuard, &n, packed, packed_len) != Z_OK || n != kLen)
+        bad = 9;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    const double s = (double)(t1.tv_sec - t0.tv_sec) +
+                     (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
+    jint rate = s > 0 ? (jint)(20.0 * kLen / 1e6 / s) : 0;
+    (*env)->SetIntArrayRegion(env, mbps, 0, 1, &rate);
+  }
+done:
+  free(plain);
+  free(packed);
+  free(out);
+  return bad;
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_acl_ndkcalls_Main_loseDirectory(JNIEnv* env, jclass c, jstring in) {
   (void)c;

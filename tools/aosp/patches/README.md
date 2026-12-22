@@ -254,9 +254,14 @@ The patch turns the chunk inflate on for arm64 (NEON) and x86 (SSE2) and adds
 `a4l_inflate_safe.c`, which is `inflate()` in front of it: the chunk inflate runs into a scratch
 buffer, one a thread and at most 256 KB, and only the bytes produced are copied to the caller.
 The copy costs 2 to 4% of what the chunk inflate gains. `DeflaterTest` then passes, 24 of 24:
-on x86_64 with the library Soong builds, and on arm64 with one built by hand from the same
-sources and flags. `tests/integration/run_inflate_bounds_test.py` checks the same promise from
-an app.
+on x86_64 and on arm64, with the libraries Soong builds.
+`tests/integration/run_inflate_bounds_test.py` checks the same promise from an app.
+
+An app's native code gets it too, through bionic's `libz.so`: 109 to 110 MB/s on the PinePhone
+Pro where the build without the patch gives 91 to 93, for `uncompress` of 3 MB of text-like
+data. zlib does not promise a native caller that the space after the bytes produced is left
+alone; with the scratch buffer it is, and the `native-inflate` case of `ndk-calls` checks
+that along with the bytes and both ends of the buffer.
 
 Every caller of that zlib gets the scratch buffer, the C++ ones too (`libziparchive`), which do
 not need it. 32-bit arm is left as AOSP has it.
@@ -264,6 +269,16 @@ not need it. 32-bit arm is left as AOSP has it.
 ```sh
 git -C $ACL_AOSP_ROOT/external/zlib apply .../external-zlib-chunk-inflate.patch
 lunch aosp_x86_64-eng && m libz
+```
+
+`m libz` builds the x86_64 pair. The arm64 pair is built by output path, on the same lunch
+target: ART's library as `tools/aosp/glibc-arm64/README.md` builds the others, and bionic's
+with the cross host the tree has of its own:
+
+```sh
+HOST_CROSS_OS=linux_bionic HOST_CROSS_ARCH=arm64 ALLOW_MISSING_DEPENDENCIES=true \
+  m --skip-soong-tests --soong-only \
+  out/soong/.intermediates/external/zlib/libz/linux_bionic_arm64_shared/libz-host.so
 ```
 
 A staged runtime has to be staged again: `libz-host.so` for ART, and bionic's `libz.so` for an
