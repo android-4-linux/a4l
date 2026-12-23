@@ -759,11 +759,15 @@ final class AppServices {
         }
 
         private void deliver(Runnable r) {
-            final Runnable guarded = () -> {
+            post(() -> {
                 if (!unbound) r.run();
-            };
-            if (executor != null) executor.execute(guarded);
-            else main().post(guarded);
+            });
+        }
+
+        // Where the connection's callbacks run, whether or not it is still bound.
+        void post(Runnable r) {
+            if (executor != null) executor.execute(r);
+            else main().post(r);
         }
     }
 
@@ -856,7 +860,14 @@ final class AppServices {
                 if (rc.unbound) sendUnbind(rc);  // unbindService came while it started
                 return;
             }
+            // bindService said yes while the app was starting. A client that waits for the
+            // connection is told it will not come, as Android tells one whose target ended:
+            // a gRPC channel over the binding otherwise waits out its deadline.
+            final ComponentName named = intent.getComponent() != null ? intent.getComponent()
+                    : new ComponentName(pkg, "");
+            final boolean waiting = !rc.unbound;  // not unbound meanwhile
             forgetRemote(conn, rc);
+            if (waiting) rc.post(() -> conn.onBindingDied(named));
             android.util.Log.w(TAG, "services: cannot bind " + intent + ": "
                     + (link == null ? pkg + " did not start"
                             : status == BIND_NOT_EXPORTED ? "not exported to other apps"

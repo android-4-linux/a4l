@@ -100,6 +100,12 @@ Releases are source only. Each is a tag on `main`.
 - The main thread has its NDK `ALooper` before an Activity's `onCreate`. It was made when the
   frame loop started, which is later; `GameActivity` asks in `onCreate` and ended on a null
   one, as did a `NativeActivity` library that asked in `ANativeActivity_onCreate`.
+- A bind to an app that cannot start no longer leaves the caller waiting. The broker took a
+  package with a launch record as startable though its APK was gone, `bindService` said yes,
+  and nothing told the connection that the start had failed: the Play Store waited a minute
+  in "Pending" on its verifier before each install. Such a package is not installed now, so
+  the bind is refused at once, and a connection whose target fails to start gets
+  `onBindingDied`.
 
 ## 0.1.0 - 2026-12-01
 

@@ -536,6 +536,7 @@ public class Main extends Activity {
                 + " no action=" + services(new Intent(TARGET + ".NONE").setPackage(TARGET))
                 + " not installed=" + services(
                         new Intent(TARGET + ".BIND").setPackage("com.acl.none")));
+        say("open bind gone=" + bind("com.acl.gone") + " junk=" + bind("com.acl.junk"));
         final CountDownLatch started = new CountDownLatch(1);
         sMain.post(() -> {
             startActivity(launch);
@@ -611,6 +612,28 @@ public class Main extends Activity {
         final boolean before = installed(TARGET);
         say("delete after install " + put + ": " + deleteOf(TARGET) + " before=" + before + " after=" + installed(TARGET)
                 + " again " + deleteOf(TARGET));
+    }
+
+    /** Binds to a Service of {@code pkg}: "false", or "true/" and what the connection heard. */
+    private String bind(String pkg) throws Exception {
+        final CountDownLatch heard = new CountDownLatch(1);
+        final String[] what = { "silent" };
+        final android.content.ServiceConnection conn = new android.content.ServiceConnection() {
+            @Override public void onServiceConnected(android.content.ComponentName n,
+                    android.os.IBinder b) {
+                what[0] = "connected";
+                heard.countDown();
+            }
+            @Override public void onServiceDisconnected(android.content.ComponentName n) {}
+            @Override public void onBindingDied(android.content.ComponentName n) {
+                what[0] = "died";
+                heard.countDown();
+            }
+        };
+        if (!bindService(new Intent(pkg + ".BIND").setPackage(pkg), conn, BIND_AUTO_CREATE))
+            return "false";
+        heard.await(60, TimeUnit.SECONDS);
+        return "true/" + what[0];
     }
 
     private String services(Intent intent) {
