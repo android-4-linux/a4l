@@ -283,6 +283,18 @@ public final class BinderLink {
         return b == null || pkg == null ? null : b.findPackage(pkg);
     }
 
+    /**
+     * The packages the broker says are installed: those in the package directory and those
+     * with a process running. Empty with no broker, or when it does not answer.
+     */
+    static java.util.List<String> packages() {
+        Broker b = sBroker;
+        Object[] list = b == null ? null : b.packages();
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (list != null) for (Object name : list) out.add((String) name);
+        return out;
+    }
+
     static boolean hasBroker() {
         return sBroker != null;
     }
@@ -513,6 +525,7 @@ public final class BinderLink {
         static final int LIST_PROCESSES = 7, PROCESSES = 8;
         static final int FIND_PACKAGE = 9, PACKAGE = 10, FOUND = 0;
         static final int OWN_ACCOUNT_TYPE = 11, LIST_ACCOUNT_TYPES = 12, ACCOUNT_TYPES = 13;
+        static final int LIST_PACKAGES = 14, PACKAGES = 15;
         static final int MAX_VERSION_NAME = 1024;
         // What a PACKAGE answer of "not found" puts on its queue.
         static final Package NO_PACKAGE = new Package(0, 0, "", 0, 0, -1);
@@ -635,6 +648,10 @@ public final class BinderLink {
             return list(LIST_ACCOUNT_TYPES);
         }
 
+        Object[] packages() {
+            return list(LIST_PACKAGES);
+        }
+
         private Object[] list(int what) {
             long request = nextRequest.getAndIncrement();
             LinkedBlockingQueue<Object[]> answer = new LinkedBlockingQueue<>();
@@ -728,6 +745,24 @@ public final class BinderLink {
                     int app = b.getInt(), uid = b.getInt(), pid = b.getInt();
                     if (b.hasRemaining() || fds.length != 1) return false;
                     adopt(fds[0], app, uid, pid);
+                    return true;
+                }
+                if (type == PACKAGES) {
+                    long request = b.getLong();
+                    int count = b.getInt();
+                    if (count < 0 || count > 4096 || fds.length != 0) return false;
+                    Object[] list = new Object[count];
+                    for (int i = 0; i < count; i++) {
+                        byte[] s = bytes(b, MAX_NAME);
+                        if (s == null) return false;
+                        list[i] = new String(s, java.nio.charset.StandardCharsets.UTF_8);
+                    }
+                    if (b.hasRemaining()) return false;
+                    LinkedBlockingQueue<Object[]> q;
+                    synchronized (pending) {
+                        q = pendingLists.get(request);
+                    }
+                    if (q != null) q.add(list);
                     return true;
                 }
                 if (type == PROCESSES || type == ACCOUNT_TYPES) {

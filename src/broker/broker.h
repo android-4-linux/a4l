@@ -71,7 +71,9 @@ enum Msg : std::uint32_t {
   // SDK (0: the manifest states none), and the package's APK, opened
   // read-only, as SCM_RIGHTS: the app reads its signing certificates there,
   // as for its own. Another app's PackageManager.getPackageInfo: a package is
-  // installed when it has registered and its recorded APK still is that
+  // installed when it is in the package directory (installed.h), where the
+  // APK is its newest version's base and the package gets a uid if it had
+  // none, or when it has registered and its recorded APK still is that
   // package. As on Android, any app may read another's APK.
   Package = 10,
   // app -> broker: string account type, which the app's manifest has an
@@ -83,6 +85,13 @@ enum Msg : std::uint32_t {
   // broker -> app: u64 request, u32 count, and that many of: string account
   // type, string package.
   AccountTypes = 13,
+  // app -> broker: u64 request. Answered by Packages.
+  ListPackages = 14,
+  // broker -> app: u64 request, u32 count, and that many strings: the packages
+  // in the package directory and those with a process registered, sorted, as
+  // many as one datagram holds (PackageManager.getInstalledPackages). Each is
+  // then asked for with FindPackage.
+  Packages = 15,
 };
 inline constexpr std::uint32_t kFound = 0;
 enum LookupStatus : std::uint32_t {

@@ -9,6 +9,7 @@ broker_lib = static_library(
   files(
     'account_owners.cpp',
     'broker.cpp',
+    'installed.cpp',
     'launch.cpp',
     'uid_registry.cpp',
   ),

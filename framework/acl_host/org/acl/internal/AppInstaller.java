@@ -70,8 +70,12 @@ import java.util.Set;
  * rename. {@code <packages>} is $ACL_PACKAGES_DIR, or $XDG_DATA_HOME/a4l/packages; one
  * install is made in it at a time.
  *
- * <p>What is not done yet: nothing starts an app from that directory, the package manager
- * does not list what is in it, and no package broadcast is sent. Sessions that add splits
+ * <p>The package is then installed to every app that runs with the broker, which reads
+ * the directory (src/broker/installed.h), and the installing app's own receivers get
+ * ACTION_PACKAGE_ADDED (and ACTION_PACKAGE_REPLACED for an update).
+ *
+ * <p>What is not done yet: nothing starts an app from that directory, and other apps'
+ * receivers get no package broadcast. Sessions that add splits
  * to an installed package (MODE_INHERIT_EXISTING), staged, multi-package and streamed
  * sessions are refused. Uninstalling does nothing.
  */
@@ -159,6 +163,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         boolean sealed;
         boolean committing;
         boolean finished;
+        boolean replacing;  // the install put a package in place of one that was there
         final List<FileBridge> bridges = new ArrayList<>();
 
         Session(int id, SessionParams params, String installer, File dir, long created) {
@@ -309,7 +314,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
                 if (opens > 0) opens--;
                 idle = opens == 0 && !finished;
             }
-            if (idle) tell(cb -> cb.onSessionActiveChanged(id, false));
+            if (idle) event(ACTIVE, id, 0);
         }
 
         @Override public void commit(IntentSender statusReceiver, boolean forTransfer) {
@@ -543,7 +548,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         }
         android.util.Log.i(TAG, "session " + s.id + " created for "
                 + s.params.appPackageName + ", " + s.params.sizeBytes + " bytes");
-        tell(cb -> cb.onSessionCreated(s.id));
+        event(CREATED, s.id, 0);
         return s.id;
     }
 
@@ -553,7 +558,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         synchronized (this) {
             s.params.appIcon = appIcon;
         }
-        tell(cb -> cb.onSessionBadgingChanged(sessionId));
+        event(BADGING, sessionId, 0);
     }
 
     @Override public void updateSessionAppLabel(int sessionId, String appLabel) {
@@ -567,7 +572,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
                 android.util.Log.w(TAG, "session " + sessionId + ": label not kept: " + e);
             }
         }
-        tell(cb -> cb.onSessionBadgingChanged(sessionId));
+        event(BADGING, sessionId, 0);
     }
 
     @Override public void abandonSession(int sessionId) {
@@ -581,7 +586,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
             end(s);
         }
         android.util.Log.i(TAG, "session " + sessionId + " abandoned");
-        tell(cb -> cb.onSessionFinished(sessionId, false));
+        event(FINISHED, sessionId, 0);
     }
 
     // Under this. The session is over: its bridges closed, its files gone.
@@ -603,7 +608,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         synchronized (this) {
             first = s.opens++ == 0;
         }
-        if (first) tell(cb -> cb.onSessionActiveChanged(sessionId, true));
+        if (first) event(ACTIVE, sessionId, 1);
         return s;
     }
 
@@ -667,6 +672,65 @@ final class AppInstaller extends IPackageInstaller.Stub {
         void to(IPackageInstallerCallback cb) throws android.os.RemoteException;
     }
 
+    // What a session callback is told. On Android the callbacks of every process hear of
+    // every session; here each process of an app has its own AppInstaller, so the one
+    // where it happens passes it to the app's other processes (HostBootstrap
+    // .forwardBroadcast), which tell their own callbacks. The Play Store runs a session in
+    // one process and shows its progress in another.
+    static final String ACTION_SESSION_EVENT = "org.acl.internal.INSTALL_SESSION_EVENT";
+    private static final int CREATED = 0, BADGING = 1, ACTIVE = 2, PROGRESS = 3, FINISHED = 4;
+
+    private void event(int kind, int id, float value) {
+        tellEvent(kind, id, value);
+        try {
+            final Context ctx = context();
+            HostBootstrap.forwardBroadcast(new Intent(ACTION_SESSION_EVENT)
+                    .setPackage(ctx.getPackageName())
+                    .putExtra("kind", kind).putExtra("id", id).putExtra("value", value), 0);
+        } catch (RuntimeException e) {
+            android.util.Log.w(TAG, "session " + id + ": other processes not told: " + e);
+        }
+    }
+
+    private void tellEvent(int kind, int id, float value) {
+        switch (kind) {
+            case CREATED: tell(cb -> cb.onSessionCreated(id)); break;
+            case BADGING: tell(cb -> cb.onSessionBadgingChanged(id)); break;
+            case ACTIVE: tell(cb -> cb.onSessionActiveChanged(id, value != 0)); break;
+            case PROGRESS: tell(cb -> cb.onSessionProgressChanged(id, value)); break;
+            case FINISHED: tell(cb -> cb.onSessionFinished(id, value != 0)); break;
+            default: break;
+        }
+    }
+
+    /**
+     * A session event another process of the app passed on: this process's view of the
+     * session is brought up to date, and its callbacks are told. A process that never
+     * asked for the installer has no callbacks and is told nothing.
+     */
+    static void served(Intent event) {
+        final AppInstaller self;
+        synchronized (AppInstaller.class) {
+            self = sInstance;
+        }
+        if (self == null) return;
+        final int kind = event.getIntExtra("kind", -1);
+        final int id = event.getIntExtra("id", 0);
+        final float value = event.getFloatExtra("value", 0);
+        if (id <= 0 || kind < CREATED || kind > FINISHED || Float.isNaN(value)) return;
+        synchronized (self) {
+            if (kind == FINISHED) {
+                self.sessions.remove(id);
+            } else if (kind == BADGING) {
+                self.sessions.remove(id);  // read again, with its new label, when asked for
+            } else if (kind == PROGRESS) {
+                final Session s = self.sessions.get(id);
+                if (s != null) s.progress = Math.max(0f, Math.min(1f, value));
+            }
+        }
+        self.tellEvent(kind, id, value);
+    }
+
     private void tell(Told what) {
         final List<IPackageInstallerCallback> to;
         synchronized (callbacks) {
@@ -690,7 +754,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
                 return;
             s.reportedProgress = p = s.progress;
         }
-        tell(cb -> cb.onSessionProgressChanged(s.id, p));
+        event(PROGRESS, s.id, p);
     }
 
     // ── Commit ───────────────────────────────────────────────────────────────────────────
@@ -747,12 +811,42 @@ final class AppInstaller extends IPackageInstaller.Stub {
         if (installed != null) result.putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, installed);
         // PackageManager.INSTALL_SUCCEEDED, or INSTALL_FAILED_INTERNAL_ERROR.
         result.putExtra(PackageInstaller.EXTRA_LEGACY_STATUS, ok ? 1 : -110);
+        if (ok) announce(installed, s.replacing);
         try {
             statusReceiver.sendIntent(context(), 0, result, null, null);
         } catch (Throwable t) {
             android.util.Log.w(TAG, "session " + s.id + ": result not delivered: " + t);
         }
-        tell(cb -> cb.onSessionFinished(s.id, ok));
+        event(FINISHED, s.id, ok ? 1 : 0);
+    }
+
+    // The package is there now: what this process kept of an older version is dropped,
+    // and the app's receivers are told as Android tells them, before the installer has
+    // its result. Receivers in other apps are not told yet.
+    private static void announce(String name, boolean replacing) {
+        try {
+            HostBootstrap.AppPackageManager.forgetOther(name);
+            final Context ctx = context();
+            int uid = -1;
+            try {
+                uid = ctx.getPackageManager().getPackageUid(name, 0);
+            } catch (Throwable t) {
+                // No broker to give it one: the broadcast goes without.
+            }
+            final android.net.Uri data = android.net.Uri.fromParts("package", name, null);
+            final Intent added = new Intent(Intent.ACTION_PACKAGE_ADDED, data);
+            if (uid >= 0) added.putExtra(Intent.EXTRA_UID, uid);
+            if (replacing) added.putExtra(Intent.EXTRA_REPLACING, true);
+            ctx.sendBroadcast(added);
+            if (replacing) {
+                final Intent replaced = new Intent(Intent.ACTION_PACKAGE_REPLACED, data);
+                if (uid >= 0) replaced.putExtra(Intent.EXTRA_UID, uid);
+                replaced.putExtra(Intent.EXTRA_REPLACING, true);
+                ctx.sendBroadcast(replaced);
+            }
+        } catch (Throwable t) {
+            android.util.Log.w(TAG, "package " + name + ": not announced: " + t);
+        }
     }
 
     private static Refused invalid(String why) {
@@ -870,10 +964,12 @@ final class AppInstaller extends IPackageInstaller.Stub {
         if (!home.isDirectory() && !home.mkdir()) throw new IOException("cannot make " + home);
         // What is there of this package: the same signer, and no lower version.
         final File[] have = home.listFiles();
+        boolean existed = false;
         if (have != null) {
             for (File d : have) {
                 final Properties p = described(d);
                 if (p == null) continue;
+                existed = true;
                 if (!signer.equals(p.getProperty("signer")))
                     throw new Refused(PackageInstaller.STATUS_FAILURE_CONFLICT,
                             "Existing package " + name + " has another signer");
@@ -924,6 +1020,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         }
         sync(home);
         if (replaced) delete(old);
+        s.replacing = existed;
         return name;
     }
 
@@ -935,6 +1032,33 @@ final class AppInstaller extends IPackageInstaller.Stub {
         } catch (IOException e) {
             return false;
         }
+    }
+
+    /**
+     * The package that installed {@code name}, as its newest version in the package
+     * directory has it on record; null for a package that is not there.
+     */
+    static String installerOf(String name) {
+        if (!validPackageName(name)) return null;
+        final File[] versions;
+        try {
+            versions = new File(packagesDir(), name).listFiles();
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (versions == null) return null;
+        long newest = -1;
+        String installer = null;
+        for (File d : versions) {
+            final Properties p = described(d);
+            if (p == null) continue;
+            final long v = Long.parseLong(p.getProperty("versionCode", "0"));
+            if (v > newest) {
+                newest = v;
+                installer = p.getProperty("installer");
+            }
+        }
+        return installer == null || installer.isEmpty() ? null : installer;
     }
 
     // What a version directory says of itself, or null for one that is not a version.

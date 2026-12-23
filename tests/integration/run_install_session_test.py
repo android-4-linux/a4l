@@ -11,7 +11,10 @@
 # no zip, a file that is no APK, an APK of another package, two bases,
 # a split alone, two signers in one session, an empty session, another signer than the installed
 # one and a lower version are each refused with PackageInstaller's status for it. A higher
-# version is installed beside the first, and the same version again replaces itself. Last, a
+# version is installed beside the first, and the same version again replaces itself. The run
+# registers with an app broker that reads the package directory: the fixture's package manager
+# then has the installed package, its version, uid, signer and installer, lists it, and the
+# fixture's receivers get ACTION_PACKAGE_ADDED and ACTION_PACKAGE_REPLACED. Last, a
 # session one run of the app leaves is found by the next run and committed there.
 #
 # The APKs installed are made here and signed with the Android tree's test keys.
@@ -58,7 +61,13 @@ CHECKS = [
     "INSTALL: session staged names=[base.apk, base.dm, feature] commit while open=refused progress=0.8"
     " active=true",
     f"INSTALL: session committed 0/{TARGET}/true gone=true",
+    "INSTALL: services rollbacks=0 profiling=false",
+    "INSTALL: package before installed=false installer=null listed=1",
+    f"INSTALL: package installed version=7 uid=true signers=1 installer={PACKAGE}"
+    f" source={PACKAGE} listed=true apps=true own installer=null",
     "INSTALL: session after the install refused",
+    "INSTALL: package updated version=8 same uid=true",
+    "INSTALL: package broadcasts a-a+r+a+r+ first uid=true",
     f"INSTALL: install unsigned 4/{TARGET}/true",
     f"INSTALL: install not an apk 4/{TARGET}/true",
     "INSTALL: install of another package 4/com.acl.other/true",
@@ -168,6 +177,7 @@ def main():
     fixtures = os.path.join(src_root, "tests/fixtures")
     work = tempfile.mkdtemp(prefix="a4l-install-")
     weston = None
+    broker = None
     try:
         sys.path.insert(0, fixtures)
         from make_axml import build_axml  # noqa: E402
@@ -206,7 +216,8 @@ def main():
         app = package("app", build_axml(
             utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
             services=[(f"{PACKAGE}.Main$Jobs", [],
-                       {"permission": "android.permission.BIND_JOB_SERVICE"})]),
+                       {"permission": "android.permission.BIND_JOB_SERVICE"}),
+                      (f"{PACKAGE}.Main$Watcher", [], {"process": ":watch"})]),
             dex=os.path.join(dexdir, "classes.dex"))
 
         def target(version=7, split=None):
@@ -236,13 +247,19 @@ def main():
 
         data = os.path.join(work, "data")
 
-        def launch(packages, phase=None):
+        def launch(packages, phase=None, broker=None, split=False):
             env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="90", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", ACL_TEST_APKS=apks, ACL_PACKAGES_DIR=packages,
                        XDG_CACHE_HOME=os.path.join(work, "cache"), XDG_DATA_HOME=data)
             env.pop("ACL_TEST_PHASE", None)
+            env.pop("ACL_BROKER", None)
+            env.pop("ACL_PROCESSES", None)
+            if split:
+                env["ACL_PROCESSES"] = "split"
             if phase:
                 env["ACL_TEST_PHASE"] = phase
+            if broker:
+                env["ACL_BROKER"] = broker
             p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), app, "--verify=off",
                                 "--present"], env=env, capture_output=True, text=True,
                                timeout=240)
@@ -252,8 +269,25 @@ def main():
             return "\n".join(ln[ln.index("INSTALL: "):][:400] for ln in out.splitlines()
                              if "INSTALL: " in ln)
 
+        # The broker the first run registers with: it reads the package directory, and
+        # through it the fixture's package manager has what its sessions install.
         packages = os.path.join(work, "packages")
-        code, out = launch(packages)
+        broker_sock = os.path.join(work, "run", "broker.sock")
+        os.mkdir(os.path.dirname(broker_sock), 0o700)
+        broker_log = open(os.path.join(work, "broker.log"), "w+")
+        broker = subprocess.Popen(
+            [acl, "broker", "--socket=" + broker_sock, "--uids=" + os.path.join(work, "uids"),
+             "--packages=" + packages],
+            stdout=broker_log, stderr=subprocess.STDOUT)
+        for _ in range(100):
+            if os.path.exists(broker_sock) or broker.poll() is not None:
+                break
+            time.sleep(0.05)
+        if not os.path.exists(broker_sock):
+            broker_log.seek(0)
+            sys.stderr.write("FAIL: the broker did not start\n" + broker_log.read())
+            return 1
+        code, out = launch(packages, broker=broker_sock)
         if code == SKIP:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         for c in CHECKS:
@@ -319,10 +353,29 @@ def main():
                 or os.listdir(staged):
             sys.stderr.write("FAIL: the session found was not installed and cleared\n")
             return 1
+
+        # The app's processes apart: one installs, and the session callback of another,
+        # which the broker starts, is told of it.
+        third = os.path.join(work, "packages3")
+        code, out = launch(third, "watch", broker=broker_sock, split=True)
+        watched = (f"INSTALL: watch 0/{TARGET}/true in {PACKAGE}:watch created=true"
+                   f" progress=true finished=f+ here={PACKAGE}")
+        if code != 0 or not any(ln.endswith(watched) for ln in out.splitlines()):
+            broker_log.seek(0)
+            sys.stderr.write(f"FAIL: missing '{watched}': exit {code}\n{said(out)}\n"
+                             f"{out[-3000:]}\n{broker_log.read()[-3000:]}\n")
+            return 1
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
         return 1
     finally:
+        if broker is not None and broker.poll() is None:
+            broker.terminate()
+            try:
+                broker.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                broker.kill()
+                broker.wait()
         if weston is not None:
             # SIGTERM, so Weston removes its socket and lock file.
             weston.terminate()

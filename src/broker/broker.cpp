@@ -2,6 +2,7 @@
 // Provenance: original a4l design (#155); unix(7), SCM_RIGHTS, SO_PEERCRED,
 // poll(2), posix_spawn(3). No GPL-3.0 sources.
 #include "broker/broker.h"
+#include "broker/installed.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -176,12 +177,14 @@ class Broker {
          UidRegistry& uids,
          AccountOwners& owners,
          const LaunchRecords& records,
-         std::string socket_path)
+         std::string socket_path,
+         std::string packages_dir)
       : listen_(listen_fd),
         uids_(uids),
         owners_(owners),
         records_(records),
         socket_path_(std::move(socket_path)),
+        packages_dir_(std::move(packages_dir)),
         buf_(kMaxDatagram) {}
 
   void loop() {
@@ -400,6 +403,12 @@ class Broker {
         return false;
       return list_account_types(app, request);
     }
+    if (type == ListPackages) {
+      std::uint64_t request;
+      if (!r.u64(request) || r.n != 0)
+        return false;
+      return list_packages(app, request);
+    }
     return false;
   }
 
@@ -448,15 +457,44 @@ class Broker {
 
   // ── Packages ─────────────────────────────────────────────────────────────
 
-  // Answers FindPackage: the facts of a package that has registered, read
-  // from the APK its launch record names, while that APK still is it, and
-  // that APK.
+  // Answers ListPackages: what is in the package directory, and the packages
+  // that have a process registered.
+  bool list_packages(const App& app, std::uint64_t request) {
+    std::vector<std::string> names =
+        installed_packages(packages_dir_, kMaxApps * 4);
+    for (const auto& [id, a] : apps_) {
+      if (a.uid != 0)
+        names.push_back(a.package);
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    std::size_t size = 4 + 4 + 8 + 4;  // frame, type, request, count
+    std::size_t count = 0;
+    for (; count < names.size(); ++count) {
+      size += 4 + names[count].size();
+      if (size > kMaxDatagram)
+        break;
+    }
+    Writer w;
+    w.u32(Packages).u64(request).u32(static_cast<std::uint32_t>(count));
+    for (std::size_t i = 0; i < count; ++i)
+      w.str(names[i]);
+    return send_to(app.fd, w);
+  }
+
+  // Answers FindPackage: the facts of a package that is in the package
+  // directory, read from its newest version's base APK, or of one that has
+  // registered, read from the APK its launch record names while that APK
+  // still is it; and that APK. An installed package that has not run yet gets
+  // its uid here: it is the one it will run with.
   bool find_package(const App& app,
                     std::uint64_t request,
                     const std::string& package) {
     Writer w;
     w.u32(Package).u64(request);
-    const std::uint32_t uid = valid_package(package) ? uids_.find(package) : 0;
+    std::uint32_t uid = valid_package(package) ? uids_.find(package) : 0;
+    if (uid == 0 && !installed_apk(packages_dir_, package).empty())
+      uid = uids_.uid_for(package);
     std::string apk;
     const PackageFacts* f = uid != 0 ? facts_for(package, apk) : nullptr;
     const int fd = f != nullptr && f->is_package
@@ -477,16 +515,20 @@ class Broker {
     return ok;
   }
 
-  // The facts of `package`'s recorded APK, read once per version of the
-  // file; nullptr when it has no record or the APK cannot be read. `apk` is
-  // set to its path.
+  // The facts of `package`'s APK, the installed one or else the recorded
+  // one, read once per version of the file; nullptr when it has neither or
+  // the APK cannot be read. `apk` is set to its path.
   const PackageFacts* facts_for(const std::string& package, std::string& apk) {
-    Launch launch;
-    if (!records_.load(package, launch) || launch.apk.empty())
-      return nullptr;
-    apk = launch.apk;
+    // What is installed is the package, whatever APK it was last run from.
+    apk = installed_apk(packages_dir_, package);
+    if (apk.empty()) {
+      Launch launch;
+      if (!records_.load(package, launch) || launch.apk.empty())
+        return nullptr;
+      apk = launch.apk;
+    }
     struct stat st{};
-    if (::stat(launch.apk.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+    if (::stat(apk.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
       return nullptr;
     const std::int64_t mtime_ns =
         static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1'000'000'000 +
@@ -506,7 +548,7 @@ class Broker {
     f.size = st.st_size;
     f.mtime_ns = mtime_ns;
     pkg::ZipError zerr{};
-    std::optional<pkg::Apk> zip = pkg::Apk::open(launch.apk, zerr);
+    std::optional<pkg::Apk> zip = pkg::Apk::open(apk, zerr);
     if (!zip) {
       log::w(kTag, "{}: its recorded APK cannot be opened", package);
       return nullptr;
@@ -784,6 +826,7 @@ class Broker {
   AccountOwners& owners_;
   const LaunchRecords& records_;
   std::string socket_path_;
+  std::string packages_dir_;  // empty: none
   std::vector<std::uint8_t> buf_;
   std::map<std::string, Start> starting_;
   std::map<std::string, PackageFacts> facts_;
@@ -879,6 +922,7 @@ int run(int argc, const char* const* argv) {
   std::string socket_path = default_socket_path();
   std::string uids_path = default_uids_path();
   std::string launch_dir;
+  std::string packages_dir = default_packages_dir();
   for (int i = 0; i < argc; ++i) {
     std::string v;
     if (match(argv[i], "--socket=", v)) {
@@ -887,9 +931,12 @@ int run(int argc, const char* const* argv) {
       uids_path = v;
     } else if (match(argv[i], "--launch=", v)) {
       launch_dir = v;
+    } else if (match(argv[i], "--packages=", v)) {
+      packages_dir = v;
     } else {
       log::e(kTag,
-             "usage: a4l broker [--socket=PATH] [--uids=PATH] [--launch=DIR]");
+             "usage: a4l broker [--socket=PATH] [--uids=PATH] [--launch=DIR]"
+             " [--packages=DIR]");
       return 2;
     }
   }
@@ -942,10 +989,11 @@ int run(int argc, const char* const* argv) {
   sa.sa_handler = [](int) {};
   sigemptyset(&sa.sa_mask);
   ::sigaction(SIGCHLD, &sa, nullptr);
-  log::i(kTag, "listening on {} (uids in {}, launch records in {})",
-         socket_path, uids_path, launch_dir);
+  log::i(kTag,
+         "listening on {} (uids in {}, launch records in {}, packages in {})",
+         socket_path, uids_path, launch_dir, packages_dir);
   const LaunchRecords records(launch_dir);
-  Broker(listen_fd, uids, owners, records, socket_path).loop();
+  Broker(listen_fd, uids, owners, records, socket_path, packages_dir).loop();
   return 1;
 }
 

@@ -1715,6 +1715,11 @@ public final class HostBootstrap {
             if ("jobscheduler".equals(name)) {
                 return new AppJobScheduler(this);  // androidx WorkManager's SystemJobScheduler
             }
+            if ("rollback".equals(name)) {
+                // No install here keeps a rollback, so there is none to list or commit. The
+                // Play Store takes a null manager as a broken device and throws.
+                return new android.content.rollback.RollbackManager(this, new NoRollbacks());
+            }
             if ("display".equals(name)) {
                 // DisplayManager(Context); its calls route via DisplayManagerGlobal →
                 // ServiceManager("display") IDisplayManager proxy (registerDisplayListener etc.
@@ -2481,6 +2486,7 @@ public final class HostBootstrap {
             if (serviceClass == android.appwidget.AppWidgetManager.class) return "appwidget";
             if (serviceClass == android.media.MediaRouter.class) return "media_router";
             if (serviceClass == android.app.job.JobScheduler.class) return "jobscheduler";
+            if (serviceClass == android.content.rollback.RollbackManager.class) return "rollback";
             if (serviceClass == android.view.accessibility.AccessibilityManager.class) return "accessibility";
             if (serviceClass == android.view.autofill.AutofillManager.class) return "autofill";
             if (serviceClass == android.content.ClipboardManager.class) return "clipboard";
@@ -3557,6 +3563,10 @@ public final class HostBootstrap {
         final int code = data.readInt();
         if (link.peerUid() != android.os.Process.myUid() || sAppContext == null) return;
         intent.setExtrasClassLoader(sAppContext.getClassLoader());
+        if (AppInstaller.ACTION_SESSION_EVENT.equals(intent.getAction())) {
+            AppInstaller.served(intent);  // a4l's own, not for the app's receivers
+            return;
+        }
         android.util.Log.i("acl.broadcast", "from another process: " + intent.getAction());
         deliverBroadcast(intent, code);
         ManifestReceivers.deliver(intent, code);
@@ -4230,6 +4240,60 @@ public final class HostBootstrap {
         return pi;
     }
 
+    /** The rollback service of a device that keeps no rollbacks. */
+    private static final class NoRollbacks extends android.content.rollback.IRollbackManager.Stub {
+        @Override public android.content.pm.ParceledListSlice getAvailableRollbacks() {
+            return android.content.pm.ParceledListSlice.emptyList();
+        }
+        @Override public android.content.pm.ParceledListSlice getRecentlyCommittedRollbacks() {
+            return android.content.pm.ParceledListSlice.emptyList();
+        }
+        @Override public void commitRollback(int rollbackId,
+                android.content.pm.ParceledListSlice causePackages, String callerPackageName,
+                android.content.IntentSender statusReceiver) {
+            if (statusReceiver == null) return;
+            final android.content.Intent result = new android.content.Intent()
+                    .putExtra(android.content.rollback.RollbackManager.EXTRA_STATUS,
+                            android.content.rollback.RollbackManager
+                                    .STATUS_FAILURE_ROLLBACK_UNAVAILABLE)
+                    .putExtra(android.content.rollback.RollbackManager.EXTRA_STATUS_MESSAGE,
+                            "no rollback " + rollbackId);
+            try {
+                statusReceiver.sendIntent(sAppContext, 0, result, null, null);
+            } catch (android.content.IntentSender.SendIntentException | RuntimeException e) {
+                android.util.Log.w("acl", "rollback " + rollbackId + ": result not sent: " + e);
+            }
+        }
+        @Override public void snapshotAndRestoreUserData(String packageName, int[] userIds,
+                int appId, long ceDataInode, String seInfo, int token) {}
+        @Override public void reloadPersistedData() {}
+        @Override public void expireRollbackForPackage(String packageName) {}
+        @Override public int notifyStagedSession(int sessionId) { return -1; }
+        @Override public void blockRollbackManager(long millis) {}
+    }
+
+    /**
+     * The ART service as an app sees it: runtime profiles are not collected for reading,
+     * so profiling is off and a snapshot fails as it does for a package with no profile.
+     */
+    private static final class NoArtProfiles extends android.content.pm.dex.IArtManager.Stub {
+        @Override public void snapshotRuntimeProfile(int profileType, String packageName,
+                String codePath, android.content.pm.dex.ISnapshotRuntimeProfileCallback callback,
+                String callingPackage) {
+            if (callback == null) return;
+            try {
+                callback.onError(
+                        android.content.pm.dex.ArtManager.SNAPSHOT_FAILED_INTERNAL_ERROR);
+            } catch (android.os.RemoteException | RuntimeException e) {
+                android.util.Log.w("acl", "profile snapshot: error not told: " + e);
+            }
+        }
+        @Override public boolean isRuntimeProfilingEnabled(int profileType,
+                String callingPackage) {
+            return false;
+        }
+    }
+
     static final class AppPackageManager extends StubPackageManager {
         // A permission as the platform or the app declares it, as Android answers; null was
         // a NullPointerException in Play services, which reads its protection level.
@@ -4283,6 +4347,30 @@ public final class HostBootstrap {
             return new String[]{nameForUid(uid)};
         }
         @Override public String getNameForUid(int uid) { return nameForUid(uid); }
+        // The Play Store asks for it in a job after each install, and the stub's throw
+        // failed the job.
+        @Override public android.content.pm.dex.ArtManager getArtManager() {
+            return new android.content.pm.dex.ArtManager(sAppContext, new NoArtProfiles());
+        }
+        // The uid a package runs with: this app's own, or the one the broker gave or gives
+        // an installed package.
+        @Override public int getPackageUid(String p, int flags)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            if (p != null && p.equals(pkg)) return android.os.Process.myUid();
+            final Other other = otherPackage(p);
+            if (other == null)
+                throw new android.content.pm.PackageManager.NameNotFoundException(
+                        String.valueOf(p));
+            return other.p.uid;
+        }
+        @Override public int getPackageUidAsUser(String p, int userId)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getPackageUid(p, 0);
+        }
+        @Override public int getPackageUidAsUser(String p, int flags, int userId)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getPackageUid(p, flags);
+        }
         private String nameForUid(int uid) {
             if (uid == android.os.Process.myUid()) return pkg;
             String peer = BinderLink.packageForUid(uid);
@@ -4741,15 +4829,81 @@ public final class HostBootstrap {
         // directly), so report an unknown source — what a sideloaded app sees — rather than letting
         // the AOSP base class throw UnsupportedOperationException, which aborts Application.onCreate
         // (Pandora's PandoraApp.onCreate queries this during startup).
+        // A package an install session put in the package directory has its installer on
+        // record there (AppInstaller), and that is its source.
         @Override public android.content.pm.InstallSourceInfo getInstallSourceInfo(String p)
                 throws android.content.pm.PackageManager.NameNotFoundException {
-            if (p != null && !p.equals(pkg) && !"com.android.webview".equals(p))
+            if (p != null && !p.equals(pkg) && !"com.android.webview".equals(p)
+                    && otherPackage(p) == null)
                 throw new android.content.pm.PackageManager.NameNotFoundException(p);
+            final String installer = AppInstaller.installerOf(p != null ? p : pkg);
             return new android.content.pm.InstallSourceInfo(
-                    null /* initiatingPackageName */, null /* initiatingPackageSigningInfo */,
-                    null /* originatingPackageName */, null /* installingPackageName */);
+                    installer /* initiatingPackageName */,
+                    null /* initiatingPackageSigningInfo */,
+                    null /* originatingPackageName */, installer /* installingPackageName */);
         }
-        @Override public String getInstallerPackageName(String p) { return null; }
+        @Override public String getInstallerPackageName(String p) {
+            return AppInstaller.installerOf(p != null ? p : pkg);
+        }
+        // The installed packages: this app, and those the broker knows (BinderLink.packages):
+        // what is in the package directory and what runs beside this app. Each is described
+        // as getPackageInfo describes it; one that went away meanwhile is left out.
+        @Override public java.util.List<android.content.pm.PackageInfo> getInstalledPackages(
+                int flags) {
+            final java.util.List<android.content.pm.PackageInfo> out = new java.util.ArrayList<>();
+            for (String name : installedNames()) {
+                try {
+                    out.add(getPackageInfo(name, flags));
+                } catch (android.content.pm.PackageManager.NameNotFoundException gone) {
+                    // Removed since it was listed.
+                }
+            }
+            return out;
+        }
+        @Override public java.util.List<android.content.pm.PackageInfo> getInstalledPackages(
+                android.content.pm.PackageManager.PackageInfoFlags flags) {
+            return getInstalledPackages(flags != null ? (int) flags.getValue() : 0);
+        }
+        @Override public java.util.List getInstalledPackagesAsUser(int flags, int userId) {
+            return getInstalledPackages(flags);
+        }
+        @Override public java.util.List<android.content.pm.ApplicationInfo>
+                getInstalledApplications(int flags) {
+            final java.util.List<android.content.pm.ApplicationInfo> out =
+                    new java.util.ArrayList<>();
+            for (String name : installedNames()) {
+                final android.content.pm.ApplicationInfo ai = name.equals(pkg)
+                        ? getApplicationInfo(name, flags)
+                        : otherPackage(name) != null ? getApplicationInfo(name, flags) : null;
+                if (ai != null) out.add(ai);
+            }
+            return out;
+        }
+        @Override public java.util.List<android.content.pm.ApplicationInfo>
+                getInstalledApplications(
+                        android.content.pm.PackageManager.ApplicationInfoFlags flags) {
+            return getInstalledApplications(flags != null ? (int) flags.getValue() : 0);
+        }
+        @Override public java.util.List getInstalledApplicationsAsUser(int flags, int userId) {
+            return getInstalledApplications(flags);
+        }
+        private java.util.List<String> installedNames() {
+            final java.util.List<String> names = new java.util.ArrayList<>();
+            names.add(pkg);
+            for (String name : BinderLink.packages()) {
+                if (!name.equals(pkg)) names.add(name);
+            }
+            return names;
+        }
+        // What is kept of a package for the run is dropped when it is installed again: the
+        // next question is answered from the new version. Its APK stays open, since a
+        // caller may hold the ApplicationInfo that names it.
+        static void forgetOther(String p) {
+            synchronized (sOthers) {
+                sOthers.remove(p);
+                sOthersMissing.remove(p);
+            }
+        }
         // PackageManager.buildRequestPermissionsIntent() calls this to address the permission
         // controller, and the AOSP base throws "Not implemented. Must override in a subclass." That
         // throw escapes Activity.requestPermissions() on the main thread and kills whatever called it

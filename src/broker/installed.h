@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l design. No GPL-3.0 sources.
+//
+// The package directory: where an install session puts a package
+// (framework/acl_host AppInstaller), as
+//   <dir>/<package>/<version code>/{base.apk, split_*.apk, package.properties}
+// The broker reads it to tell apps which packages are installed.
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace acl::broker {
+
+// $ACL_PACKAGES_DIR, else $XDG_DATA_HOME/a4l/packages, else
+// $HOME/.local/share/a4l/packages; empty when none of them is set to an
+// absolute path.
+std::string default_packages_dir();
+
+// The base APK of the newest version of `package` installed in `dir`: the
+// highest version code whose directory has a description and a base.apk that
+// are regular files. Empty when there is none, or `dir` is empty.
+std::string installed_apk(const std::string& dir, const std::string& package);
+
+// The packages installed in `dir`, sorted; at most `limit` of them.
+std::vector<std::string> installed_packages(const std::string& dir,
+                                            std::size_t limit);
+
+}  // namespace acl::broker

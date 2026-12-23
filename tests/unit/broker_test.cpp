@@ -12,6 +12,7 @@
 
 #include "broker/account_owners.h"
 #include "broker/broker.h"
+#include "broker/installed.h"
 #include "broker/launch.h"
 #include "broker/uid_registry.h"
 
@@ -263,4 +264,49 @@ TEST_CASE("broker: launch records are kept per package", "[broker]") {
   std::ofstream(dir / "com.example.e") << "arg --vm=art\n";  // no apk
   CHECK_FALSE(records.load("com.example.e", got));
   std::filesystem::remove_all(dir.parent_path());
+}
+
+TEST_CASE("broker: what the package directory has installed", "[broker]") {
+  using acl::broker::installed_apk;
+  using acl::broker::installed_packages;
+  const auto d = scratch();
+  const auto put = [&](const std::string& rel) {
+    std::filesystem::create_directories((d / rel).parent_path());
+    std::ofstream(d / rel) << "x";
+  };
+  // Two versions, the newer by number and not by name; one half made.
+  put("com.a.b/9/base.apk");
+  put("com.a.b/9/package.properties");
+  put("com.a.b/10/base.apk");
+  put("com.a.b/10/package.properties");
+  put("com.a.b/11/base.apk");  // no description: not an installed version
+  put("com.a.b/.12.5.new/base.apk");
+  put("com.a.b/012/base.apk");
+  put("com.a.b/012/package.properties");
+  CHECK(installed_apk(d.string(), "com.a.b") ==
+        (d / "com.a.b/10/base.apk").string());
+  // Nothing installed, an invalid name, no directory.
+  put("com.c.d/1/package.properties");
+  put(".incoming.5/1/base.apk");
+  put(".incoming.5/1/package.properties");
+  CHECK(installed_apk(d.string(), "com.c.d").empty());
+  CHECK(installed_apk(d.string(), ".incoming.5").empty());
+  put("nodot/1/base.apk");
+  put("nodot/1/package.properties");
+  CHECK(installed_apk(d.string(), "nodot").empty());
+  CHECK(installed_apk(d.string(), "../com.a.b").empty());
+  CHECK(installed_apk("", "com.a.b").empty());
+  // A base that is a link is not taken.
+  put("com.e.f/1/package.properties");
+  std::filesystem::create_symlink(d / "com.a.b/10/base.apk",
+                                  d / "com.e.f/1/base.apk");
+  CHECK(installed_apk(d.string(), "com.e.f").empty());
+  put("com.g.h/3/base.apk");
+  put("com.g.h/3/package.properties");
+  CHECK(installed_packages(d.string(), 16) ==
+        std::vector<std::string>{"com.a.b", "com.g.h"});
+  CHECK(installed_packages(d.string(), 1) ==
+        std::vector<std::string>{"com.a.b"});
+  CHECK(installed_packages((d / "none").string(), 16).empty());
+  std::filesystem::remove_all(d);
 }
