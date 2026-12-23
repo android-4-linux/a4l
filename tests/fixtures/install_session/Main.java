@@ -246,6 +246,36 @@ public class Main extends Activity {
         say("sessions none at first=" + pi.getMySessions().isEmpty() + " unknown="
                 + (pi.getSessionInfo(12345) == null));
 
+        // With a broker (ACL_BROKER) a package the sessions install is installed to this
+        // app's package manager too, and its receivers are told.
+        final android.content.pm.PackageManager pm = getPackageManager();
+        final boolean broker = System.getenv("ACL_BROKER") != null;
+        final StringBuffer packages = new StringBuffer();
+        final int[] firstUid = {-2};
+        final IntentFilter changes = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
+        changes.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        changes.addDataScheme("package");
+        registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                if (!TARGET.equals(i.getData().getSchemeSpecificPart())) return;
+                final boolean added = Intent.ACTION_PACKAGE_ADDED.equals(i.getAction());
+                if (firstUid[0] == -2) firstUid[0] = i.getIntExtra(Intent.EXTRA_UID, -1);
+                packages.append(added ? 'a' : 'r')
+                        .append(i.getBooleanExtra(Intent.EXTRA_REPLACING, false) ? '+' : '-');
+            }
+        }, changes);
+        if (broker) {
+            boolean there = true;
+            try {
+                pm.getPackageInfo(TARGET, 0);
+            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                there = false;
+            }
+            say("package before installed=" + there + " installer="
+                    + pm.getInstallerPackageName(TARGET) + " listed="
+                    + pm.getInstalledPackages(0).size());
+        }
+
         final PackageInstaller.SessionParams p = params(TARGET);
         p.setSize(apk("base.apk").length());
         p.setAppLabel("Target");
@@ -290,6 +320,24 @@ public class Main extends Activity {
                 + early + " progress=" + info.getProgress() + " active=" + info.isActive());
         say("session committed " + commit(s, id) + " gone="
                 + (pi.getSessionInfo(id) == null));
+        int uid = -1;
+        if (broker) {
+            final android.content.pm.PackageInfo got = pm.getPackageInfo(TARGET,
+                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+            uid = pm.getPackageUid(TARGET, 0);
+            boolean listed = false, apps = false;
+            for (android.content.pm.PackageInfo p2 : pm.getInstalledPackages(0))
+                listed |= TARGET.equals(p2.packageName);
+            for (android.content.pm.ApplicationInfo a : pm.getInstalledApplications(0))
+                apps |= TARGET.equals(a.packageName);
+            say("package installed version=" + got.getLongVersionCode() + " uid="
+                    + (uid > 10000 && uid == got.applicationInfo.uid) + " signers="
+                    + got.signingInfo.getApkContentsSigners().length + " installer="
+                    + pm.getInstallerPackageName(TARGET) + " source="
+                    + pm.getInstallSourceInfo(TARGET).getInstallingPackageName() + " listed="
+                    + listed + " apps=" + apps + " own installer="
+                    + pm.getInstallerPackageName(getPackageName()));
+        }
         String late;
         try {
             pi.openSession(id);
@@ -316,6 +364,10 @@ public class Main extends Activity {
         say("install a higher version " + install(null, "base.apk", "newer.apk"));
         say("install the same version again " + install(TARGET, "base.apk", "newer.apk"));
 
+        if (broker) {
+            say("package updated version=" + pm.getPackageInfo(TARGET, 0).getLongVersionCode()
+                    + " same uid=" + (pm.getPackageUid(TARGET, 0) == uid));
+        }
         final int dropped = pi.createSession(params(TARGET));
         final PackageInstaller.Session d = pi.openSession(dropped);
         put(d, "base.apk", apk("base.apk"));
@@ -327,6 +379,8 @@ public class Main extends Activity {
         final CountDownLatch drained = new CountDownLatch(1);
         sMain.postDelayed(drained::countDown, 200);
         drained.await(5, TimeUnit.SECONDS);
+        say("package broadcasts " + packages + " first uid="
+                + (broker ? firstUid[0] == uid : firstUid[0] == -1));
         final String t = told.toString();
         say("session callbacks first=" + t.substring(0, Math.min(2, t.length())) + " progress="
                 + (t.indexOf('p') > 0) + " succeeded=" + count(t, 'F') + " failed="

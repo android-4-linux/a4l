@@ -70,8 +70,12 @@ import java.util.Set;
  * rename. {@code <packages>} is $ACL_PACKAGES_DIR, or $XDG_DATA_HOME/a4l/packages; one
  * install is made in it at a time.
  *
- * <p>What is not done yet: nothing starts an app from that directory, the package manager
- * does not list what is in it, and no package broadcast is sent. Sessions that add splits
+ * <p>The package is then installed to every app that runs with the broker, which reads
+ * the directory (src/broker/installed.h), and the installing app's own receivers get
+ * ACTION_PACKAGE_ADDED (and ACTION_PACKAGE_REPLACED for an update).
+ *
+ * <p>What is not done yet: nothing starts an app from that directory, and other apps'
+ * receivers get no package broadcast. Sessions that add splits
  * to an installed package (MODE_INHERIT_EXISTING), staged, multi-package and streamed
  * sessions are refused. Uninstalling does nothing.
  */
@@ -159,6 +163,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         boolean sealed;
         boolean committing;
         boolean finished;
+        boolean replacing;  // the install put a package in place of one that was there
         final List<FileBridge> bridges = new ArrayList<>();
 
         Session(int id, SessionParams params, String installer, File dir, long created) {
@@ -747,12 +752,42 @@ final class AppInstaller extends IPackageInstaller.Stub {
         if (installed != null) result.putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, installed);
         // PackageManager.INSTALL_SUCCEEDED, or INSTALL_FAILED_INTERNAL_ERROR.
         result.putExtra(PackageInstaller.EXTRA_LEGACY_STATUS, ok ? 1 : -110);
+        if (ok) announce(installed, s.replacing);
         try {
             statusReceiver.sendIntent(context(), 0, result, null, null);
         } catch (Throwable t) {
             android.util.Log.w(TAG, "session " + s.id + ": result not delivered: " + t);
         }
         tell(cb -> cb.onSessionFinished(s.id, ok));
+    }
+
+    // The package is there now: what this process kept of an older version is dropped,
+    // and the app's receivers are told as Android tells them, before the installer has
+    // its result. Receivers in other apps are not told yet.
+    private static void announce(String name, boolean replacing) {
+        try {
+            HostBootstrap.AppPackageManager.forgetOther(name);
+            final Context ctx = context();
+            int uid = -1;
+            try {
+                uid = ctx.getPackageManager().getPackageUid(name, 0);
+            } catch (Throwable t) {
+                // No broker to give it one: the broadcast goes without.
+            }
+            final android.net.Uri data = android.net.Uri.fromParts("package", name, null);
+            final Intent added = new Intent(Intent.ACTION_PACKAGE_ADDED, data);
+            if (uid >= 0) added.putExtra(Intent.EXTRA_UID, uid);
+            if (replacing) added.putExtra(Intent.EXTRA_REPLACING, true);
+            ctx.sendBroadcast(added);
+            if (replacing) {
+                final Intent replaced = new Intent(Intent.ACTION_PACKAGE_REPLACED, data);
+                if (uid >= 0) replaced.putExtra(Intent.EXTRA_UID, uid);
+                replaced.putExtra(Intent.EXTRA_REPLACING, true);
+                ctx.sendBroadcast(replaced);
+            }
+        } catch (Throwable t) {
+            android.util.Log.w(TAG, "package " + name + ": not announced: " + t);
+        }
     }
 
     private static Refused invalid(String why) {
@@ -870,10 +905,12 @@ final class AppInstaller extends IPackageInstaller.Stub {
         if (!home.isDirectory() && !home.mkdir()) throw new IOException("cannot make " + home);
         // What is there of this package: the same signer, and no lower version.
         final File[] have = home.listFiles();
+        boolean existed = false;
         if (have != null) {
             for (File d : have) {
                 final Properties p = described(d);
                 if (p == null) continue;
+                existed = true;
                 if (!signer.equals(p.getProperty("signer")))
                     throw new Refused(PackageInstaller.STATUS_FAILURE_CONFLICT,
                             "Existing package " + name + " has another signer");
@@ -924,6 +961,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         }
         sync(home);
         if (replaced) delete(old);
+        s.replacing = existed;
         return name;
     }
 
@@ -935,6 +973,33 @@ final class AppInstaller extends IPackageInstaller.Stub {
         } catch (IOException e) {
             return false;
         }
+    }
+
+    /**
+     * The package that installed {@code name}, as its newest version in the package
+     * directory has it on record; null for a package that is not there.
+     */
+    static String installerOf(String name) {
+        if (!validPackageName(name)) return null;
+        final File[] versions;
+        try {
+            versions = new File(packagesDir(), name).listFiles();
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (versions == null) return null;
+        long newest = -1;
+        String installer = null;
+        for (File d : versions) {
+            final Properties p = described(d);
+            if (p == null) continue;
+            final long v = Long.parseLong(p.getProperty("versionCode", "0"));
+            if (v > newest) {
+                newest = v;
+                installer = p.getProperty("installer");
+            }
+        }
+        return installer == null || installer.isEmpty() ? null : installer;
     }
 
     // What a version directory says of itself, or null for one that is not a version.

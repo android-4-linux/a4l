@@ -18,8 +18,14 @@ Releases are source only. Each is a tag on `main`.
   process, and on commit is checked (APK signatures, one package, version and signer, no
   other signer or lower version than the one installed) and put in
   `$XDG_DATA_HOME/a4l/packages/<package>/<version code>/` (`ACL_PACKAGES_DIR` names another
-  directory); the installer gets Android's status for the result. Nothing starts an app
-  from there yet and the package manager does not list it.
+  directory); the installer gets Android's status for the result.
+- A package in that directory is installed to every app that runs with the broker: the
+  broker answers `getPackageInfo` from its newest version and gives it a uid before its
+  first run, and lists it for `getInstalledPackages` and `getInstalledApplications`, which
+  were empty. `getInstallSourceInfo` and `getInstallerPackageName` name the app that
+  installed it, `getPackageUid` is answered, and the installing app's receivers get
+  `ACTION_PACKAGE_ADDED` and `ACTION_PACKAGE_REPLACED`. `a4l broker --packages=<dir>` names
+  the directory. Nothing starts an app from there yet.
 - Settings report a device past its setup wizard: `Settings.Global.DEVICE_PROVISIONED` and
   `Settings.Secure.USER_SETUP_COMPLETE` read 1, where both were unset. The Play Store holds
   every install back while they read 0.

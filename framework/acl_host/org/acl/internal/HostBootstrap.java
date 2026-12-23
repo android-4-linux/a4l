@@ -4283,6 +4283,25 @@ public final class HostBootstrap {
             return new String[]{nameForUid(uid)};
         }
         @Override public String getNameForUid(int uid) { return nameForUid(uid); }
+        // The uid a package runs with: this app's own, or the one the broker gave or gives
+        // an installed package.
+        @Override public int getPackageUid(String p, int flags)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            if (p != null && p.equals(pkg)) return android.os.Process.myUid();
+            final Other other = otherPackage(p);
+            if (other == null)
+                throw new android.content.pm.PackageManager.NameNotFoundException(
+                        String.valueOf(p));
+            return other.p.uid;
+        }
+        @Override public int getPackageUidAsUser(String p, int userId)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getPackageUid(p, 0);
+        }
+        @Override public int getPackageUidAsUser(String p, int flags, int userId)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getPackageUid(p, flags);
+        }
         private String nameForUid(int uid) {
             if (uid == android.os.Process.myUid()) return pkg;
             String peer = BinderLink.packageForUid(uid);
@@ -4741,15 +4760,81 @@ public final class HostBootstrap {
         // directly), so report an unknown source — what a sideloaded app sees — rather than letting
         // the AOSP base class throw UnsupportedOperationException, which aborts Application.onCreate
         // (Pandora's PandoraApp.onCreate queries this during startup).
+        // A package an install session put in the package directory has its installer on
+        // record there (AppInstaller), and that is its source.
         @Override public android.content.pm.InstallSourceInfo getInstallSourceInfo(String p)
                 throws android.content.pm.PackageManager.NameNotFoundException {
-            if (p != null && !p.equals(pkg) && !"com.android.webview".equals(p))
+            if (p != null && !p.equals(pkg) && !"com.android.webview".equals(p)
+                    && otherPackage(p) == null)
                 throw new android.content.pm.PackageManager.NameNotFoundException(p);
+            final String installer = AppInstaller.installerOf(p != null ? p : pkg);
             return new android.content.pm.InstallSourceInfo(
-                    null /* initiatingPackageName */, null /* initiatingPackageSigningInfo */,
-                    null /* originatingPackageName */, null /* installingPackageName */);
+                    installer /* initiatingPackageName */,
+                    null /* initiatingPackageSigningInfo */,
+                    null /* originatingPackageName */, installer /* installingPackageName */);
         }
-        @Override public String getInstallerPackageName(String p) { return null; }
+        @Override public String getInstallerPackageName(String p) {
+            return AppInstaller.installerOf(p != null ? p : pkg);
+        }
+        // The installed packages: this app, and those the broker knows (BinderLink.packages):
+        // what is in the package directory and what runs beside this app. Each is described
+        // as getPackageInfo describes it; one that went away meanwhile is left out.
+        @Override public java.util.List<android.content.pm.PackageInfo> getInstalledPackages(
+                int flags) {
+            final java.util.List<android.content.pm.PackageInfo> out = new java.util.ArrayList<>();
+            for (String name : installedNames()) {
+                try {
+                    out.add(getPackageInfo(name, flags));
+                } catch (android.content.pm.PackageManager.NameNotFoundException gone) {
+                    // Removed since it was listed.
+                }
+            }
+            return out;
+        }
+        @Override public java.util.List<android.content.pm.PackageInfo> getInstalledPackages(
+                android.content.pm.PackageManager.PackageInfoFlags flags) {
+            return getInstalledPackages(flags != null ? (int) flags.getValue() : 0);
+        }
+        @Override public java.util.List getInstalledPackagesAsUser(int flags, int userId) {
+            return getInstalledPackages(flags);
+        }
+        @Override public java.util.List<android.content.pm.ApplicationInfo>
+                getInstalledApplications(int flags) {
+            final java.util.List<android.content.pm.ApplicationInfo> out =
+                    new java.util.ArrayList<>();
+            for (String name : installedNames()) {
+                final android.content.pm.ApplicationInfo ai = name.equals(pkg)
+                        ? getApplicationInfo(name, flags)
+                        : otherPackage(name) != null ? getApplicationInfo(name, flags) : null;
+                if (ai != null) out.add(ai);
+            }
+            return out;
+        }
+        @Override public java.util.List<android.content.pm.ApplicationInfo>
+                getInstalledApplications(
+                        android.content.pm.PackageManager.ApplicationInfoFlags flags) {
+            return getInstalledApplications(flags != null ? (int) flags.getValue() : 0);
+        }
+        @Override public java.util.List getInstalledApplicationsAsUser(int flags, int userId) {
+            return getInstalledApplications(flags);
+        }
+        private java.util.List<String> installedNames() {
+            final java.util.List<String> names = new java.util.ArrayList<>();
+            names.add(pkg);
+            for (String name : BinderLink.packages()) {
+                if (!name.equals(pkg)) names.add(name);
+            }
+            return names;
+        }
+        // What is kept of a package for the run is dropped when it is installed again: the
+        // next question is answered from the new version. Its APK stays open, since a
+        // caller may hold the ApplicationInfo that names it.
+        static void forgetOther(String p) {
+            synchronized (sOthers) {
+                sOthers.remove(p);
+                sOthersMissing.remove(p);
+            }
+        }
         // PackageManager.buildRequestPermissionsIntent() calls this to address the permission
         // controller, and the AOSP base throws "Not implemented. Must override in a subclass." That
         // throw escapes Activity.requestPermissions() on the main thread and kills whatever called it
