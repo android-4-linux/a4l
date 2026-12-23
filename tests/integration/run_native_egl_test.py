@@ -25,7 +25,9 @@ import glob
 import os
 import re
 import shutil
+import signal
 import subprocess
+import time
 import sys
 import tempfile
 import threading
@@ -182,8 +184,42 @@ def main() -> int:
         if wrong:
             sys.stderr.write("FAIL: " + "; ".join(wrong) + f"\n{out[-4000:]}\n")
             return 1
+        # A thread dump (SIGQUIT) while the engine's thread runs its native code (#653).
+        # ART's dumper signals each thread to read its stack: the handler ran glibc code
+        # under bionic's thread pointer on the engine's thread, and the dumper waited five
+        # seconds on every thread that keeps the signal blocked, a GPU driver's workers
+        # among them. The dump comes soon, has the engine's frames, and the app runs on.
+        vm = None
+        for pid in subprocess.run(["pgrep", "-s", str(app.pid)], capture_output=True,
+                                  text=True).stdout.split():
+            try:
+                threads = len(os.listdir(f"/proc/{pid}/task"))
+            except OSError:
+                continue
+            if vm is None or threads > vm[1]:
+                vm = (int(pid), threads)
+        if vm is None:
+            sys.stderr.write("FAIL: the app's process was not found for the thread dump\n")
+            return 1
+        before = len(lines)
+        os.kill(vm[0], signal.SIGQUIT)
+        began = time.monotonic()
+        dumped = False
+        while time.monotonic() - began < 40 and not dumped:
+            time.sleep(0.25)
+            dumped = any("DALVIK THREADS" in ln for ln in lines[before:])
+        took = time.monotonic() - began
+        time.sleep(1)
+        dump = "".join(lines[before:])
+        if not dumped or took > 20 or "libnativeegl.so" not in dump \
+                or "Fatal signal" in dump or not os.path.exists(f"/proc/{vm[0]}"):
+            sys.stderr.write(f"FAIL: thread dump: came={dumped} after {took:.1f} s, the "
+                             f"engine's frames in it={'libnativeegl.so' in dump}, app alive="
+                             f"{os.path.exists('/proc/%d' % vm[0])}\n{dump[-3000:]}\n")
+            return 1
         sys.stdout.write("OK: an engine's native EGL picture under the banner, after a pbuffer "
-                         f"and nine window surfaces, 120 swaps in {m.group(1)} ms\n")
+                         f"and nine window surfaces, 120 swaps in {m.group(1)} ms; a thread "
+                         f"dump in {took:.1f} s with the engine's thread in it\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

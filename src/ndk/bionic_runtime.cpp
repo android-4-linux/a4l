@@ -17,6 +17,7 @@
 #include <dlfcn.h>
 #include <elf.h>
 #include <fcntl.h>
+#include <link.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -3315,6 +3316,182 @@ void acl_signal_trampoline(int sig, siginfo_t* info, void* uctx) {
     set_fs(cur);
 }
 
+// ── The stack dumper's signal ──────────────────────────────────────────────
+// ART's thread dump (SIGQUIT) unwinds a thread it does not own, and the native
+// frames of one it does, by signalling it: libbacktrace installs a handler for
+// its thread signal, signals the thread, and takes the handler away again. On
+// a thread that is in bionic code the handler, glibc code, ran under bionic's
+// thread pointer: on arm64 the process died there (#653), on x86-64 the
+// thread did not answer and the dump waited out each such thread in turn.
+//
+// The handler is there only while one thread is unwound, so it cannot be
+// wrapped once as the others are. libbacktrace's own call to sigaction is
+// pointed here instead: for the thread signal a4l's trampoline is installed,
+// and it calls libbacktrace's handler under a glibc thread pointer.
+// libbacktrace's THREAD_SIGNAL on a glibc host: SIGRTMIN, which is 34 there
+// (glibc keeps 32 and 33 for itself).
+int backtrace_signal() {
+  return SIGRTMIN;
+}
+
+// A thread that keeps the signal blocked never runs the handler, and
+// libbacktrace waits five seconds for each: the workers of a GPU driver, of
+// GLib and of a tracer block every signal, and a dump with a dozen of them
+// took over a minute. libbacktrace's tgkill is pointed here: such a thread is
+// reported as not there, which it takes without waiting, and the dump says
+// that thread's stack could not be read.
+int backtrace_tgkill(int tgid, int tid, int sig) {
+  if (sig == backtrace_signal() && sig >= 1 && sig <= 64) {
+    char path[64];
+    std::snprintf(path, sizeof path, "/proc/self/task/%d/status", tid);
+    const int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+      char buf[2048];
+      const ssize_t n = ::read(fd, buf, sizeof buf - 1);
+      ::close(fd);
+      if (n > 0) {
+        buf[n] = '\0';
+        if (const char* at = std::strstr(buf, "\nSigBlk:\t")) {
+          const unsigned long long blocked = std::strtoull(at + 9, nullptr, 16);
+          if ((blocked >> (sig - 1)) & 1ULL) {
+            errno = ESRCH;
+            return -1;
+          }
+        }
+      }
+    }
+  }
+  return static_cast<int>(::syscall(SYS_tgkill, tgid, tid, sig));
+}
+
+int backtrace_sigaction(int sig,
+                        const struct sigaction* act,
+                        struct sigaction* old) {
+  if (sig != backtrace_signal() || sig > 64 || act == nullptr ||
+      act->sa_handler == SIG_DFL || act->sa_handler == SIG_IGN)
+    return ::sigaction(sig, act, old);
+  g_saved_sig[sig].handler = (act->sa_flags & SA_SIGINFO) != 0
+                                 ? reinterpret_cast<void*>(act->sa_sigaction)
+                                 : reinterpret_cast<void*>(act->sa_handler);
+  g_saved_sig[sig].flags = static_cast<unsigned long>(act->sa_flags);
+  struct sigaction neu = *act;
+  neu.sa_sigaction = &acl_signal_trampoline;
+  neu.sa_flags |= SA_SIGINFO;
+  return ::sigaction(sig, &neu, old);
+}
+
+struct ImportPatch {
+  const char* library;  // the end of its path
+  const char* symbol;
+  void* to;
+  int done = 0;
+};
+
+// Points one library's imports of a symbol at `to`: its GOT slots, through
+// the relocations that fill them. The library is found by the end of its name.
+int patch_import_cb(dl_phdr_info* info, std::size_t, void* arg) {
+  auto* p = static_cast<ImportPatch*>(arg);
+  const std::string_view name(info->dlpi_name != nullptr ? info->dlpi_name
+                                                         : "");
+  const std::string_view want(p->library);
+  if (name.size() < want.size() ||
+      name.substr(name.size() - want.size()) != want)
+    return 0;
+  const ElfW(Addr) base = info->dlpi_addr;
+  const ElfW(Dyn)* dyn = nullptr;
+  for (int i = 0; i < info->dlpi_phnum; ++i) {
+    if (info->dlpi_phdr[i].p_type == PT_DYNAMIC)
+      dyn =
+          reinterpret_cast<const ElfW(Dyn)*>(base + info->dlpi_phdr[i].p_vaddr);
+  }
+  if (dyn == nullptr)
+    return 1;
+  // glibc leaves these as addresses on x86-64 and AArch64; a value below the
+  // load address is still an offset.
+  const auto at = [base](ElfW(Addr) v) { return v < base ? base + v : v; };
+  const ElfW(Sym)* symtab = nullptr;
+  const char* strtab = nullptr;
+  const ElfW(Rela) * rel[2] = {nullptr, nullptr};
+  std::size_t rel_size[2] = {0, 0};
+  for (const ElfW(Dyn)* d = dyn; d->d_tag != DT_NULL; ++d) {
+    switch (d->d_tag) {
+      case DT_SYMTAB:
+        symtab = reinterpret_cast<const ElfW(Sym)*>(at(d->d_un.d_ptr));
+        break;
+      case DT_STRTAB:
+        strtab = reinterpret_cast<const char*>(at(d->d_un.d_ptr));
+        break;
+      case DT_JMPREL:
+        rel[0] = reinterpret_cast<const ElfW(Rela)*>(at(d->d_un.d_ptr));
+        break;
+      case DT_PLTRELSZ:
+        rel_size[0] = d->d_un.d_val;
+        break;
+      case DT_RELA:
+        rel[1] = reinterpret_cast<const ElfW(Rela)*>(at(d->d_un.d_ptr));
+        break;
+      case DT_RELASZ:
+        rel_size[1] = d->d_un.d_val;
+        break;
+      default:
+        break;
+    }
+  }
+  if (symtab == nullptr || strtab == nullptr)
+    return 1;
+#if defined(__x86_64__)
+  const auto slot_type = [](unsigned long t) {
+    return t == R_X86_64_JUMP_SLOT || t == R_X86_64_GLOB_DAT;
+  };
+#elif defined(__aarch64__)
+  const auto slot_type = [](unsigned long t) {
+    return t == R_AARCH64_JUMP_SLOT || t == R_AARCH64_GLOB_DAT;
+  };
+#else
+  const auto slot_type = [](unsigned long) { return false; };
+#endif
+  const long page = ::sysconf(_SC_PAGESIZE);
+  for (int t = 0; t < 2; ++t) {
+    if (rel[t] == nullptr)
+      continue;
+    for (std::size_t i = 0; i < rel_size[t] / sizeof(ElfW(Rela)); ++i) {
+      const ElfW(Rela) & r = rel[t][i];
+      if (!slot_type(ELF64_R_TYPE(r.r_info)) ||
+          std::strcmp(strtab + symtab[ELF64_R_SYM(r.r_info)].st_name,
+                      p->symbol) != 0)
+        continue;
+      auto* slot = reinterpret_cast<void**>(base + r.r_offset);
+      void* start =
+          reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(slot) &
+                                  ~static_cast<std::uintptr_t>(page - 1));
+      // The slot is read-only once the library is bound (RELRO), and is left
+      // so again.
+      if (::mprotect(start, static_cast<std::size_t>(page),
+                     PROT_READ | PROT_WRITE) != 0)
+        continue;
+      *slot = p->to;
+      ::mprotect(start, static_cast<std::size_t>(page), PROT_READ);
+      ++p->done;
+    }
+  }
+  return 1;
+}
+
+void shim_backtrace_signal() {
+  ImportPatch patch{"/libbacktrace.so", "sigaction",
+                    reinterpret_cast<void*>(&backtrace_sigaction)};
+  dl_iterate_phdr(patch_import_cb, &patch);
+  ImportPatch kill{"/libbacktrace.so", "tgkill",
+                   reinterpret_cast<void*>(&backtrace_tgkill)};
+  dl_iterate_phdr(patch_import_cb, &kill);
+  if (patch.done > 0)
+    log::i(kTag, "the stack dumper's signal goes through the fs-shim");
+  else
+    log::w(kTag,
+           "libbacktrace's sigaction was not found: a thread dump may "
+           "not finish while app threads run native code (#653)");
+}
+
 // Wrap the kernel handlers ART/libsigchain installed for the fault + management
 // signals. Idempotent; runs once (on the first bionic lib load, when ART is
 // fully up). SIG_DFL/SIG_IGN are left alone — they touch no glibc TLS.
@@ -3343,6 +3520,7 @@ void install_signal_shims() {
       ++wrapped;
   }
   log::i(kTag, "signal fs-shim installed over {} ART handler(s)", wrapped);
+  shim_backtrace_signal();
 }
 
 // ── crashpad shim-keeper (WebView)

@@ -23,6 +23,8 @@ typedef int EGLint;
 typedef unsigned int EGLBoolean;
 typedef struct ANativeWindow ANativeWindow;
 
+extern int usleep(unsigned);
+
 extern ANativeWindow* ANativeWindow_fromSurface(JNIEnv*, jobject);
 extern EGLDisplay eglGetDisplay(void*);
 extern EGLBoolean eglInitialize(EGLDisplay, EGLint*, EGLint*);
@@ -116,6 +118,15 @@ static long now_ms(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
   return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
+}
+
+// A second thread of the engine's that only waits, in bionic's own code: what a
+// thread dump finds on most of a game's threads (#653).
+static void* idle(void* unused) {
+  (void)unused;
+  while (g_running)
+    usleep(50 * 1000);
+  return 0;
 }
 
 static void* render(void* unused) {
@@ -267,6 +278,9 @@ JNIEXPORT jboolean JNICALL Java_com_acl_nativeegl_Main_start(JNIEnv* env,
     say("FAILED at pthread_create");
     return JNI_FALSE;
   }
+  pthread_t waiting;
+  if (pthread_create(&waiting, 0, idle, 0) == 0)
+    pthread_detach(waiting);
   return JNI_TRUE;
 }
 
