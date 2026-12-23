@@ -54,18 +54,20 @@ where the project is, stated so that nobody spends a report on them:
   the project, its system call list was recorded from nine apps with no input and no network,
   and the GPU render node stays reachable from inside it. `--split=unconfined` and
   `--net=host` each remove part of it and say so when used.
-- **Any app can install and remove apps, and an app is who it says it is.** An install session
-  (`PackageInstaller`) is served inside the app's own process, with no permission check and no
-  prompt: any app a4l runs can install a package into the package directory, and the broker
-  then starts it for any app that asks. The session checks what it installs (APK signatures,
-  one package, the same signers as the version installed, or a key they rotated to, and no
-  lower version unless a downgrade is asked for), not who installs it. The installer on record
-  is the name the installing app registered with the broker, and the broker takes that name
-  from the app: every app runs as the same host user, so the broker tells apps apart and does
-  not keep one from another. An app that registers as an installer's package can therefore
-  uninstall what that installer installed, with its data, and an app can write the package
-  directory itself without a session. Under `--split` the app process has no home directory
-  and cannot do the last; the rest holds there too.
+- **Installing is asked for, and an app is who it says it is.** An install session
+  (`PackageInstaller`) is served inside the app's own process. Before it installs or uninstalls,
+  the app needs the user's answer in the permission store (`install-apps`): a dialog asks
+  once, as for the microphone, and the answer is kept for the app. The Play Store and Play
+  services are not asked, as the holders of Android's install permission are not. The session
+  also checks what it installs (APK signatures, one package, the same signers as the version
+  installed, or a key they rotated to, and no lower version unless a downgrade is asked for).
+  None of this is a boundary. The check runs in the app's process, and the name it is made
+  for is the one the app registered with the broker, which the broker takes from the app:
+  every app runs as the same host user, so the broker tells apps apart and does not keep one
+  from another. An app that registers as the Play Store is not asked; one that registers as
+  an installer's package can uninstall what that installer installed, with its data; and an
+  app can write the package directory itself without a session. Under `--split` the app
+  process has no home directory and cannot do the last; the rest holds there too.
 
 The consequence is the thing to take away: **treat an APK you run under a4l as native code running
 with your own privileges, because that is what it is.** Running an untrusted APK is not yet a

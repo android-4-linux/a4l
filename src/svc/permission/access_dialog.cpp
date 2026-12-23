@@ -231,6 +231,9 @@ constexpr Question kQuestions[] = {
      "bluetooth-active-symbolic"},
     {"phone-state", "see the phone's status and number",
      "This includes whether a call is under way.", "phone-symbolic"},
+    {"install-apps", "install and remove apps",
+     "An app it installs runs with your access to this computer.",
+     "system-software-install-symbolic"},
     {"notification", "show notifications", "",
      "preferences-desktop-notification-symbolic"},
 };

@@ -176,6 +176,11 @@ Releases are source only. Each is a tag on `main`.
   longer was dropped with the app.
 - What an uninstall that was cut short left set aside in the data and cache homes is
   deleted by the next uninstall.
+- An app is asked about before it installs or uninstalls: a dialog, "Allow <app> to install
+  and remove apps?", whose answer the permission store keeps for the app (`install-apps`;
+  `ACL_ALLOW_DEVICES=install-apps` where there is no store). Without a yes the session ends
+  with `STATUS_FAILURE_ABORTED`. The Play Store and Play services are not asked. Any app
+  could install and uninstall without a word.
 
 ## 0.1.0 - 2026-12-01
 

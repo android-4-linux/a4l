@@ -316,10 +316,15 @@ def main():
 
         data = os.path.join(work, "data")
 
-        def launch(packages, phase=None, broker=None, split=False):
+        def launch(packages, phase=None, broker=None, split=False, may_install=True):
             env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="90", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", ACL_TEST_APKS=apks, ACL_PACKAGES_DIR=packages,
                        XDG_CACHE_HOME=os.path.join(work, "cache"), XDG_DATA_HOME=data)
+            # The fixture is no app store: it installs by the user's leave, which the
+            # permission store has for it here, or has not.
+            env.pop("ACL_ALLOW_DEVICES", None)
+            if may_install:
+                env["ACL_ALLOW_DEVICES"] = "install-apps"
             env.pop("ACL_TEST_PHASE", None)
             env.pop("ACL_BROKER", None)
             env.pop("ACL_PROCESSES", None)
@@ -680,6 +685,21 @@ def main():
                 sys.stderr.write(f"FAIL: `a4l open {TARGET}` of the app that runs: exit "
                                  f"{code}, missing '{want}'\n{out}\n{text[-4000:]}\n")
                 return 1
+        # Without the user's leave, which with no permission store and no dialog it
+        # cannot get: nothing is installed and nothing removed, and each says why.
+        log2.seek(0)
+        before = log2.read()
+        code, out = launch(third, "refused", broker=sock2, may_install=False)
+        want = (f"INSTALL: install not allowed 3/{TARGET}/true uninstall not allowed "
+                f"3/{TARGET}")
+        if code != 0 or want not in out:
+            sys.stderr.write(f"FAIL: missing '{want}': exit {code}\n{said(out)}\n"
+                             f"{out[-3000:]}\n")
+            return 1
+        if os.listdir(os.path.join(third, TARGET)) != ["7"]:
+            sys.stderr.write(f"FAIL: versions {os.listdir(os.path.join(third, TARGET))}\n")
+            return 1
+
         # An update of the target while it runs: its process runs code that is no longer
         # the package's. The broker stops it, as Android stops a package it updates, and
         # starts it again from the version installed.

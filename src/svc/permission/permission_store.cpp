@@ -189,6 +189,13 @@ bool DeviceAccess::allowed(const std::string& device, const std::string& app) {
       (is_location(device) || device == "nearby" || device == "phone-state") &&
       app == "com.google.android.gms")
     access = Access::kYes;
+  // The Play Store and Play services install without a question, as the
+  // holders of Android's install permission do. A user's entry for either
+  // counts. The name is the one the app runs under, which a4l takes from the
+  // app (SECURITY.md).
+  if (access == Access::kUnset && device == "install-apps" &&
+      (app == "com.android.vending" || app == "com.google.android.gms"))
+    access = Access::kYes;
   if (denied_only_on_no(device) && access != Access::kNo)
     access = Access::kYes;
   // One line for location's entry, not one for each accuracy.
