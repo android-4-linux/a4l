@@ -71,6 +71,7 @@ CHECKS = [
     "INSTALL: package before installed=false installer=null listed=1",
     f"INSTALL: package installed version=7 uid=true signers=1 installer={PACKAGE}"
     f" source={PACKAGE} listed=true apps=true own installer=null",
+    "INSTALL: package checksums kinds=[2, 8] sha256 same=true unknown=not found",
     "INSTALL: session after the install refused",
     "INSTALL: package updated version=8 same uid=true",
     "INSTALL: package versions [8]",
@@ -651,15 +652,15 @@ def main():
         other_app.send(wire(UNINSTALL, ("q", 7), b"com.acl.gone"))
         heard = [
             "INSTALL: target heard PACKAGE_ADDED com.acl.byother replacing=false"
-            " data_removed=false uid=false",
+            " data_removed=false uid=false async=true",
             "INSTALL: target heard PACKAGE_ADDED com.acl.gone replacing=true"
-            " data_removed=false uid=false",
+            " data_removed=false uid=false async=true",
             "INSTALL: target heard PACKAGE_REPLACED com.acl.gone replacing=true"
-            " data_removed=false uid=false",
+            " data_removed=false uid=false async=true",
             "INSTALL: target heard PACKAGE_REMOVED com.acl.gone replacing=false"
-            " data_removed=true uid=false",
+            " data_removed=true uid=false async=true",
             "INSTALL: target heard PACKAGE_FULLY_REMOVED com.acl.gone replacing=false"
-            " data_removed=false uid=false",
+            " data_removed=false uid=false async=true",
         ]
         for _ in range(80):
             log2.seek(0)

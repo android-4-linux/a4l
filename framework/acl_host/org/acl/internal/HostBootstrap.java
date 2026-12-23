@@ -2627,15 +2627,15 @@ public final class HostBootstrap {
             final java.util.List<android.content.BroadcastReceiver> targets = receiversFor(action);
             android.util.Log.i("acl.broadcast", "deliver " + action + " -> " + targets.size()
                     + " receiver(s)");
+            // Each with a PendingResult, as Android gives every receiver: one that goes on
+            // with goAsync is handed it, and finishes it later. Without one goAsync
+            // returns null, and Play services' receiver of PACKAGE_ADDED then ended its
+            // process on the null.
             for (android.content.BroadcastReceiver r : targets) {
-                if (code != 0) {
-                    receive(r, new android.content.BroadcastReceiver.PendingResult(code, null,
-                            null, android.content.BroadcastReceiver.PendingResult.TYPE_REGISTERED,
-                            false /*ordered*/, false /*sticky*/, null, 0, intent.getFlags()),
-                            intent);
-                    continue;
-                }
-                try { r.onReceive(this, intent); } catch (Throwable ignored) {}
+                receive(r, new android.content.BroadcastReceiver.PendingResult(code, null,
+                        null, android.content.BroadcastReceiver.PendingResult.TYPE_REGISTERED,
+                        false /*ordered*/, false /*sticky*/, null, 0, intent.getFlags()),
+                        intent);
             }
         }
         // The receivers registered for an action, in the order they were registered.
@@ -5033,6 +5033,74 @@ public final class HostBootstrap {
         }
         @Override public String getInstallerPackageName(String p) {
             return AppInstaller.installerOf(p != null ? p : pkg);
+        }
+        // Digests of a package's APKs (API 31). Play services' app check asks for them
+        // each time a package is added, and ended on the base class's "not implemented".
+        // The whole-file digests among `required` are computed here, off the caller's
+        // thread, and handed to the listener once. The Merkle root kinds come from
+        // fs-verity or the signing block on Android; neither is read here, and Android
+        // too leaves a kind out where it has none. No installer's own digests are kept,
+        // so `trusted` selects nothing.
+        @Override public void requestChecksums(String p, boolean splits, int required,
+                java.util.List<java.security.cert.Certificate> trusted,
+                final android.content.pm.PackageManager.OnChecksumsReadyListener listener)
+                throws java.security.cert.CertificateEncodingException,
+                android.content.pm.PackageManager.NameNotFoundException {
+            if (p == null || listener == null || trusted == null)
+                throw new NullPointerException("requestChecksums");
+            if (!p.equals(pkg) && !"com.android.webview".equals(p) && otherPackage(p) == null)
+                throw new android.content.pm.PackageManager.NameNotFoundException(p);
+            final android.content.pm.ApplicationInfo ai = getApplicationInfo(p, 0);
+            final java.util.List<String[]> files = new java.util.ArrayList<>();
+            if (ai.sourceDir != null) files.add(new String[] {null, ai.sourceDir});
+            if (splits && ai.splitSourceDirs != null) {
+                for (int i = 0; i < ai.splitSourceDirs.length; i++) {
+                    files.add(new String[] {ai.splitNames != null && i < ai.splitNames.length
+                            ? ai.splitNames[i] : "split" + i, ai.splitSourceDirs[i]});
+                }
+            }
+            final int[] types = {android.content.pm.Checksum.TYPE_WHOLE_MD5,
+                    android.content.pm.Checksum.TYPE_WHOLE_SHA1,
+                    android.content.pm.Checksum.TYPE_WHOLE_SHA256,
+                    android.content.pm.Checksum.TYPE_WHOLE_SHA512};
+            final String[] names = {"MD5", "SHA-1", "SHA-256", "SHA-512"};
+            final int want = required;
+            final Thread t = new Thread(() -> {
+                final java.util.List<android.content.pm.ApkChecksum> out =
+                        new java.util.ArrayList<>();
+                for (String[] f : files) {
+                    final java.util.List<java.security.MessageDigest> md =
+                            new java.util.ArrayList<>();
+                    final java.util.List<Integer> kind = new java.util.ArrayList<>();
+                    try {
+                        for (int i = 0; i < types.length; i++) {
+                            if ((want & types[i]) == 0) continue;
+                            md.add(java.security.MessageDigest.getInstance(names[i]));
+                            kind.add(types[i]);
+                        }
+                        if (md.isEmpty()) break;
+                        final byte[] buf = new byte[1 << 16];
+                        try (java.io.InputStream in = new java.io.FileInputStream(f[1])) {
+                            for (int n; (n = in.read(buf)) > 0;) {
+                                for (java.security.MessageDigest d : md) d.update(buf, 0, n);
+                            }
+                        }
+                        for (int i = 0; i < md.size(); i++) {
+                            out.add(new android.content.pm.ApkChecksum(f[0], kind.get(i),
+                                    md.get(i).digest()));
+                        }
+                    } catch (Exception e) {
+                        android.util.Log.w("acl", "checksums of " + f[1] + ": " + e);
+                    }
+                }
+                try {
+                    listener.onChecksumsReady(out);
+                } catch (Throwable e) {
+                    android.util.Log.w("acl", "checksums listener threw: " + e);
+                }
+            }, "acl-checksums");
+            t.setDaemon(true);
+            t.start();
         }
         // The installed packages: this app, and those the broker knows (BinderLink.packages):
         // what is in the package directory and what runs beside this app. Each is described

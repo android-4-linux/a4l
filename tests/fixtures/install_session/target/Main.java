@@ -46,11 +46,16 @@ public class Main extends Activity {
         registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
                 final String name = i.getData().getSchemeSpecificPart();
+                // As Play services' own receiver of these does: it goes on with goAsync
+                // and finishes on another thread, which needs a PendingResult.
+                final PendingResult later = goAsync();
+                new Thread(() -> later.finish()).start();
                 Log.i("acl", "INSTALL: target heard "
                         + i.getAction().substring(i.getAction().lastIndexOf('.') + 1) + " "
                         + name + " replacing=" + i.getBooleanExtra(Intent.EXTRA_REPLACING, false)
                         + " data_removed=" + i.getBooleanExtra(Intent.EXTRA_DATA_REMOVED, false)
-                        + " uid=" + (i.getIntExtra(Intent.EXTRA_UID, -1) > 0));
+                        + " uid=" + (i.getIntExtra(Intent.EXTRA_UID, -1) > 0)
+                        + " async=" + (later != null));
             }
         }, f, 2 /* Context.RECEIVER_EXPORTED */);
     }
