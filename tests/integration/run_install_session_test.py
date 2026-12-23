@@ -491,6 +491,31 @@ def main():
             sys.stderr.write(f"FAIL: missing '{ran}'\n{text[-4000:]}\n")
             return 1
 
+        # By name: `a4l run <package>` starts what is installed, with no broker and no
+        # path given. A package that is not installed is refused.
+        named = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="20", ACL_BIN=acl,
+                     ACL_PRESENT_GPU="1", ACL_PACKAGES_DIR=third, ACL_RUN_NAME=TARGET,
+                     XDG_CACHE_HOME=os.path.join(work, "cache"), XDG_DATA_HOME=data)
+        for k in ("ACL_BROKER", "ACL_PROCESSES", "ACL_TEST_PHASE"):
+            named.pop(k, None)
+        installed_base = os.path.join(third, TARGET, "7", "base.apk")
+        runner = [os.path.join(src_root, "tools/run-apk.sh"), installed_base, "--verify=off",
+                  "--present"]
+        p = subprocess.run(runner, env=named, capture_output=True, text=True, timeout=120)
+        by_name = p.stdout + p.stderr
+        if ran not in by_name or f"{TARGET} is installed: running {installed_base}" \
+                not in by_name:
+            sys.stderr.write(f"FAIL: `a4l run {TARGET}` did not start the installed app\n"
+                             f"{by_name[-3000:]}\n")
+            return 1
+        p = subprocess.run(runner, env=dict(named, ACL_RUN_NAME="com.acl.absent"),
+                           capture_output=True, text=True, timeout=120)
+        if p.returncode == 0 or "com.acl.absent is not installed in " + third \
+                not in p.stdout + p.stderr:
+            sys.stderr.write(f"FAIL: a package that is not installed: exit {p.returncode}\n"
+                             f"{(p.stdout + p.stderr)[-1500:]}\n")
+            return 1
+
         # Uninstall, with the target still running from the Open above: the installer may,
         # the broker stops the target and its data goes with it. A package whose
         # description names another installer stays.

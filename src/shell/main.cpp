@@ -36,6 +36,7 @@
 #include "acl_config.h"
 #include "audio/audio.h"
 #include "broker/broker.h"
+#include "broker/installed.h"
 #include "confine/confine.h"
 #include "confine/seccomp_filter.h"
 #include "dex/dex_to_jvm.h"
@@ -111,7 +112,11 @@ void print_usage() {
       "usage: a4l <command> [options]\n"
       "\n"
       "commands:\n"
-      "  run <app.apk>        inspect and launch an APK; --runtime=<dir> "
+      "  run <app.apk|package>\n"
+      "                       inspect and launch an APK, or by its package "
+      "name an\n"
+      "                       app installed in the package directory; "
+      "--runtime=<dir> "
       "(or\n"
       "                       $ACL_RUNTIME) takes ART, the framework and the "
       "rest\n"
@@ -1409,6 +1414,28 @@ int cmd_run(const std::vector<std::string>& args) {
   if (apk_path.empty()) {
     std::fprintf(stderr, "run: missing <app.apk>\n");
     return kUsage;
+  }
+  // A package name in place of a path: the app installed in the package
+  // directory, its newest version with the splits beside it. A file of that
+  // name in the current directory is still a file.
+  if (apk_path.find('/') == std::string::npos &&
+      acl::broker::valid_package(apk_path) &&
+      ::access(apk_path.c_str(), F_OK)) {
+    const std::string dir = acl::broker::default_packages_dir();
+    const std::string base = acl::broker::installed_apk(dir, apk_path);
+    if (base.empty()) {
+      std::fprintf(
+          stderr, "run: %s is not installed in %s\n", apk_path.c_str(),
+          dir.empty() ? "a package directory (none is set)" : dir.c_str());
+      return kUsage;
+    }
+    if (const std::string splits = acl::broker::installed_splits(base);
+        !splits.empty())
+      ::setenv("ACL_SPLIT_APKS", splits.c_str(), 1);
+    else
+      ::unsetenv("ACL_SPLIT_APKS");
+    acl::log::i(kTag, "{} is installed: running {}", apk_path, base);
+    apk_path = base;
   }
 
   // Select the backend.

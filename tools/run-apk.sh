@@ -535,4 +535,6 @@ fi
 # Optional exec wrapper inserted just before the a4l binary (inside the sandbox), e.g. for
 # tracing: ACL_EXEC_WRAP="strace -f -e trace=openat -qq -o /tmp/x.strace". Unset in normal runs.
 read -r -a EXEC_WRAP <<< "${ACL_EXEC_WRAP:-}"
-"${SANDBOX[@]}" "${RUNNER[@]}" "${EXEC_WRAP[@]}" "$ACL_BIN" run "$APK" --vm=art "$@" 2>&1
+# ACL_RUN_NAME: what a4l run is given in place of the APK's path, the package name of an
+# installed app (the APK named here is then only what this script prepares for).
+"${SANDBOX[@]}" "${RUNNER[@]}" "${EXEC_WRAP[@]}" "$ACL_BIN" run "${ACL_RUN_NAME:-$APK}" --vm=art "$@" 2>&1

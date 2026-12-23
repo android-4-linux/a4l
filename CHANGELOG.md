@@ -123,6 +123,9 @@ Releases are source only. Each is a tag on `main`.
   at low priority; Install does not wait for it. It needs `dex2oat64` and a boot image in
   the runtime, which an arm64 runtime does not have yet. `ACL_INSTALL_AOT=0` leaves it
   out (#655).
+- `a4l run <package>` starts an app installed in the package directory by its package
+  name, with the splits installed beside it. An installed app could be opened only from
+  the app that installed it (#656).
 
 ## 0.1.0 - 2026-12-01
 
