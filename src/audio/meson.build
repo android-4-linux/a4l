@@ -41,7 +41,8 @@ module_libs += audio_lib
 # the global scope where it would clash with AOSP conscrypt's BoringSSL.
 if have_ffmpeg
   # dlopen is in libdl before glibc 2.34.
-  sp_deps = [fmt_dep, jni_dep, cxx.find_library('dl', required : false)] + ff_dep
+  # threads: glibc before 2.34 has pthread_* in libpthread, and the link has no-undefined.
+  sp_deps = [fmt_dep, jni_dep, cxx.find_library('dl', required : false), dependency('threads')] + ff_dep
   if have_pipewire
     sp_deps += pw_dep
   endif
@@ -95,7 +96,7 @@ if have_alsa
     files('alsa_volume_probe_main.cpp'),
     include_directories : [config_inc, core_inc],
     link_with : [audio_lib, acl_log],
-    dependencies : [fmt_dep, alsa_dep],
+    dependencies : [fmt_dep, alsa_dep, dependency('threads')],
     install : false,
     build_rpath : a4l_lib_rpath,
   )
