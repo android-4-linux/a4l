@@ -176,6 +176,11 @@ Releases are source only. Each is a tag on `main`.
   longer was dropped with the app.
 - What an uninstall that was cut short left set aside in the data and cache homes is
   deleted by the next uninstall.
+- Other running apps are told when a package is installed, updated or removed: the broker
+  sends each registered process `PackageChanged` (protocol version 10), and the app drops
+  what it kept of the package and gives its receivers `PACKAGE_ADDED`, `PACKAGE_REPLACED`,
+  `PACKAGE_REMOVED` and `PACKAGE_FULLY_REMOVED`. Before, only the installer's own
+  processes heard, and another app kept a stale record of the package (#656).
 - The app broker is started when it is needed and leaves when it is not:
   - `a4l open`, and `a4l run` with `ACL_BROKER=1`, start a broker on the default socket
     when none runs there, so a desktop entry an install wrote works with nothing started by

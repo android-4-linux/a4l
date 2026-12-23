@@ -926,10 +926,11 @@ final class AppInstaller extends IPackageInstaller.Stub {
             android.util.Log.w(TAG, "session " + s.id + ": result not delivered: " + t);
         }
         event(FINISHED, s.id, ok ? 1 : 0);
-        // Last: what ran of the package is stopped, as Android stops a package it updates.
+        // Last: the other apps are told by the broker, and what ran of the package is
+        // stopped, as Android stops a package it updates.
         // This process is, where the installer updated itself, with its result sent and
         // the session over; the broker starts it again from what is installed now.
-        if (ok) BinderLink.replaced(installed);
+        if (ok) BinderLink.installed(installed, s.replacing);
     }
 
     // The desktop gets an entry for the package, as a launcher gets an icon on Android: where
@@ -1001,7 +1002,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
 
     // The package is there now: what this process kept of an older version is dropped,
     // and the app's receivers are told as Android tells them, before the installer has
-    // its result. Receivers in other apps are not told yet.
+    // its result. Receivers in other apps are told by the broker (BinderLink.installed).
     private static void announce(String name, boolean replacing) {
         try {
             HostBootstrap.AppPackageManager.forgetOther(name);
@@ -1223,7 +1224,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         // this one is in place, the higher one too where a downgrade was asked for. Set
         // aside first, so the broker never reads half of one. An app that still runs from
         // one has only the files it has open: the broker stops it when the install ends
-        // (BinderLink.replaced), as Android stops a package it updates.
+        // (BinderLink.installed), as Android stops a package it updates.
         if (have != null) {
             for (File d : have) {
                 if (described(d) == null || d.getName().equals(to.getName())) continue;

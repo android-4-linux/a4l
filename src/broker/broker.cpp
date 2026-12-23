@@ -492,11 +492,13 @@ class Broker {
         return false;
       return uninstall(app.id, request, package);
     }
-    if (type == Replaced) {
+    if (type == Installed) {
       std::string package;
-      if (!r.str(package, kMaxName) || r.n != 0)
+      std::uint32_t replacing;
+      if (!r.str(package, kMaxName) || !r.u32(replacing) || replacing > 1 ||
+          r.n != 0)
         return false;
-      replaced(app.id, package);
+      installed(app.id, package, replacing == 1);
       // The asking app may be gone with the rest, and `app` with it.
       return true;
     }
@@ -637,6 +639,8 @@ class Broker {
     }
     remove_later(gone, homes);
     facts_.erase(package);
+    // With the uid it had: the registry keeps it for a package that returns.
+    tell_package(kPackageRemoved, package, asker_name);
     log::i(kTag, "{} uninstalled {}: {} process(es) stopped", asker_name,
            package, stopped.count);
     return answer(kUninstalled, uids_.find(package));
@@ -690,23 +694,52 @@ class Broker {
     return out;
   }
 
-  // Replaced: a version of `package` was installed over the code its
+  // Installed: a version of `package` was installed, maybe over the code its
   // processes run. They are stopped, as Android stops a package it updates,
   // and the main process is started again where one ran: what it published
   // is asked for by the apps that had links to it. No screen is opened for
   // it; `a4l open` does that.
-  void replaced(std::uint32_t asker_id, const std::string& package) {
+  // Tells the apps that a package came, changed or went: every registered
+  // process but the installer's, which the installer tells itself, and the
+  // package's own. A message that cannot be sent is a connection the next
+  // read drops.
+  void tell_package(PackageChange change,
+                    const std::string& package,
+                    const std::string& installer) {
+    Writer w;
+    w.u32(PackageChanged).u32(change).str(package).u32(uids_.find(package));
+    int told = 0;
+    for (const auto& [id, a] : apps_) {
+      if (a.uid == 0 || a.package == installer || a.package == package)
+        continue;
+      if (send_to(a.fd, w))
+        ++told;
+    }
+    if (told > 0)
+      log::i(kTag, "{} process(es) told that {} was {}", told, package,
+             change == kPackageAdded      ? "installed"
+             : change == kPackageReplaced ? "updated"
+                                          : "removed");
+  }
+
+  void installed(std::uint32_t asker_id,
+                 const std::string& package,
+                 bool replacing) {
     const App& asker = apps_.at(asker_id);
     if (asker.uid == 0 || !valid_package(package) ||
         installed_apk(packages_dir_, package).empty())
       return;
     if (installed_installer(packages_dir_, package) != asker.package) {
-      log::w(kTag, "{} may not have {} stopped: it did not install it",
+      log::w(kTag, "{} is not heard on {}: it did not install it",
              asker.package, package);
       return;
     }
     const std::string asker_name = asker.package;  // `asker` may go below
     facts_.erase(package);
+    tell_package(replacing ? kPackageReplaced : kPackageAdded, package,
+                 asker_name);
+    // Whatever the installer says of it, a process of the package that runs
+    // is one of the code there was.
     const Stopped stopped = stop_package(package);
     if (stopped.count == 0)
       return;

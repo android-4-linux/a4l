@@ -36,7 +36,7 @@ namespace acl::broker {
 // message follows), then u32 type and the fields of that type, little-endian;
 // a string is u32 length then UTF-8 bytes. This framing is BinderLink's, so
 // the Java side reads it with the link's own natives.
-inline constexpr std::uint32_t kVersion = 9;
+inline constexpr std::uint32_t kVersion = 10;
 inline constexpr std::uint32_t kFrame = 1;
 // The most session variables an Open carries.
 inline constexpr std::size_t kMaxSessionEnv = 16;
@@ -119,13 +119,26 @@ enum Msg : std::uint32_t {
   // screen open starts the Activity a launcher would, as when another app
   // asks for it; a run in the background opens a window for it.
   Show = 20,
-  // app -> broker: string package. The app installed a version of the
-  // package over the one there was, or over the APK it was run from. Not
-  // answered: the broker stops the package's processes, which run the code
-  // there was, the asking app's own where it replaced itself, and starts the
-  // package's main process again where one ran. Only the app the package's
-  // description names as its installer is heard.
-  Replaced = 21,
+  // app -> broker: string package, u32 replacing (1: over a version there
+  // was, or over the APK the package was run from; 0: a package that was not
+  // there). The app installed it. Not answered: the other apps are told
+  // (PackageChanged), and the broker stops the package's processes, which
+  // run the code there was, the asking app's own where it replaced itself,
+  // and starts the package's main process again where one ran. Only the app
+  // the package's description names as its installer is heard.
+  Installed = 21,
+  // broker -> app: u32 PackageChange, string package, u32 the package's uid
+  // (0: it has none). A package was installed, updated or removed by another
+  // app: the app drops what it kept of the package and tells its receivers,
+  // as Android's PACKAGE_ADDED, PACKAGE_REPLACED and PACKAGE_REMOVED do. Sent
+  // to every registered process but the installer's own, which its installer
+  // tells, and the package's own, which are stopped.
+  PackageChanged = 22,
+};
+enum PackageChange : std::uint32_t {
+  kPackageAdded = 0,
+  kPackageReplaced = 1,
+  kPackageRemoved = 2,
 };
 enum OpenStatus : std::uint32_t {
   kOpenShown = 0,     // the app runs: it was asked to show itself

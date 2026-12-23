@@ -3,10 +3,15 @@
 // sources.
 //
 // The app the installer fixture installs: its launcher Activity logs that it was started,
-// with its version, so the test sees a run from the package directory.
+// with its version, so the test sees a run from the package directory. It also logs the
+// package broadcasts it gets, which for a package another app installs come from the broker.
 package com.acl.target;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Bundle;
 import android.util.Log;
 
@@ -32,5 +37,21 @@ public class Main extends Activity {
             Log.w("acl", "INSTALL: target maps: " + e);
         }
         Log.i("acl", "INSTALL: target compiled=" + compiled);
+        final IntentFilter f = new IntentFilter();
+        f.addAction(Intent.ACTION_PACKAGE_ADDED);
+        f.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        f.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        f.addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED);
+        f.addDataScheme("package");
+        registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                final String name = i.getData().getSchemeSpecificPart();
+                Log.i("acl", "INSTALL: target heard "
+                        + i.getAction().substring(i.getAction().lastIndexOf('.') + 1) + " "
+                        + name + " replacing=" + i.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                        + " data_removed=" + i.getBooleanExtra(Intent.EXTRA_DATA_REMOVED, false)
+                        + " uid=" + (i.getIntExtra(Intent.EXTRA_UID, -1) > 0));
+            }
+        }, f, 2 /* Context.RECEIVER_EXPORTED */);
     }
 }

@@ -309,13 +309,14 @@ public final class BinderLink {
     }
 
     /**
-     * Tells the broker that this app installed a version of {@code pkg} over the one there
-     * was: its processes run code that is no longer the package's, and are stopped. This
-     * process too, where it replaced itself.
+     * Tells the broker that this app installed {@code pkg}, over a version there was where
+     * {@code replacing}: the other apps are told, and the package's processes, which run
+     * code that is no longer the package's, are stopped. This process too, where it replaced
+     * itself.
      */
-    static void replaced(String pkg) {
+    static void installed(String pkg, boolean replacing) {
         Broker b = sBroker;
-        if (b != null && pkg != null) b.replaced(pkg);
+        if (b != null && pkg != null) b.installed(pkg, replacing);
     }
 
     static boolean hasBroker() {
@@ -551,7 +552,8 @@ public final class BinderLink {
         static final int LIST_PACKAGES = 14, PACKAGES = 15;
         static final int UNINSTALL = 16, UNINSTALLED = 17;
         static final int SHOW = 20;
-        static final int REPLACED = 21;
+        static final int INSTALLED = 21;
+        static final int PACKAGE_CHANGED = 22;
         static final int MAX_VERSION_NAME = 1024;
         // What a PACKAGE answer of "not found" puts on its queue.
         static final Package NO_PACKAGE = new Package(0, 0, "", 0, 0, -1);
@@ -704,12 +706,12 @@ public final class BinderLink {
             }
         }
 
-        /** Tells the broker a version of {@code pkg} was installed over the one that ran. */
-        boolean replaced(String pkg) {
+        /** Tells the broker {@code pkg} was installed, over the one that ran or new. */
+        boolean installed(String pkg, boolean replacing) {
             byte[] n = pkg.getBytes(java.nio.charset.StandardCharsets.UTF_8);
             if (n.length == 0 || n.length > MAX_NAME) return false;
-            ByteBuffer m = message(REPLACED, 4 + n.length);
-            m.putInt(n.length).put(n);
+            ByteBuffer m = message(INSTALLED, 4 + n.length + 4);
+            m.putInt(n.length).put(n).putInt(replacing ? 1 : 0);
             return send(array(m));
         }
 
@@ -811,6 +813,19 @@ public final class BinderLink {
                 if (type == SHOW) {
                     if (b.hasRemaining() || fds.length != 0) return false;
                     AppServices.show();
+                    return true;
+                }
+                if (type == PACKAGE_CHANGED) {
+                    int change = b.getInt();
+                    int len = b.getInt();
+                    if (len <= 0 || len > MAX_NAME || len > b.remaining()) return false;
+                    byte[] n = new byte[len];
+                    b.get(n);
+                    int uid = b.getInt();
+                    if (b.hasRemaining() || fds.length != 0 || change < 0 || change > 2)
+                        return false;
+                    HostBootstrap.packageChanged(change,
+                            new String(n, java.nio.charset.StandardCharsets.UTF_8), uid);
                     return true;
                 }
                 if (type == UNINSTALLED) {

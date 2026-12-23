@@ -31,6 +31,8 @@ import os
 import re
 import shutil
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -96,6 +98,42 @@ CHECKS = [
     "INSTALL: session callbacks first=cA progress=true succeeded=7 failed=14 made=21",
     "INSTALL: PASS",
 ]
+
+
+# The broker's wire (src/broker/broker.h), for the stand-in app that tells and is told.
+BROKER_VERSION = 10
+REGISTER, REGISTERED, UNINSTALL, UNINSTALLED, INSTALLED, PACKAGE_CHANGED = 1, 2, 16, 17, 21, 22
+ADDED, REPLACED, REMOVED = 0, 1, 2
+
+
+def wire(*fields):
+    out = struct.pack("<I", 1)
+    for f in fields:
+        if isinstance(f, bytes):
+            out += struct.pack("<I", len(f)) + f
+        elif isinstance(f, tuple):
+            out += struct.pack("<Q", f[1])
+        else:
+            out += struct.pack("<I", f)
+    return out
+
+
+def package_changes(sock, seconds):
+    """The PackageChanged messages that come within `seconds`: (change, package, has uid)."""
+    got = []
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        sock.settimeout(max(0.05, end - time.monotonic()))
+        try:
+            m = sock.recv(4096)
+        except OSError:
+            break
+        if len(m) >= 16 and struct.unpack_from("<II", m) == (1, PACKAGE_CHANGED):
+            change, n = struct.unpack_from("<II", m, 8)
+            got.append((change, m[16:16 + n].decode(), struct.unpack_from("<I", m, 16 + n)[0] > 0))
+            if change == REMOVED:
+                break
+    return got
 
 
 def first(*paths):
@@ -591,7 +629,60 @@ def main():
         running = re.search(rf"app \d+: {re.escape(TARGET)} pid (\d+)", text)
         # What an uninstall that was cut short left in the data home goes with this one.
         os.makedirs(os.path.join(data, "a4l", ".gone.com.acl.cut.1.1", "files"))
+        # Receivers in other apps. A stand-in for the app that installed com.acl.byother
+        # tells the broker of it, of an update of a second package, and uninstalls that one:
+        # the target, which runs, drops what it kept and hears what Android would send. A
+        # package the stand-in did not install is not announced for it.
+        gone_pkg = os.path.join(third, "com.acl.gone", "1")
+        os.makedirs(gone_pkg)
+        shutil.copy(os.path.join(apks, "base.apk"), os.path.join(gone_pkg, "base.apk"))
+        with open(os.path.join(gone_pkg, "package.properties"), "w") as fh:
+            fh.write("package=com.acl.gone\nversionCode=1\ninstaller=com.acl.other\n")
+        other_app = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        other_app.settimeout(10)
+        other_app.connect(sock2)
+        other_app.send(wire(REGISTER, BROKER_VERSION, b"com.acl.other", b"", b"", 0, 0))
+        if struct.unpack_from("<II", other_app.recv(4096)) != (1, REGISTERED):
+            sys.stderr.write("FAIL: the stand-in app was not registered\n")
+            return 1
+        other_app.send(wire(INSTALLED, TARGET.encode(), 1))  # not its to tell
+        other_app.send(wire(INSTALLED, b"com.acl.byother", 0))
+        other_app.send(wire(INSTALLED, b"com.acl.gone", 1))
+        other_app.send(wire(UNINSTALL, ("q", 7), b"com.acl.gone"))
+        heard = [
+            "INSTALL: target heard PACKAGE_ADDED com.acl.byother replacing=false"
+            " data_removed=false uid=false",
+            "INSTALL: target heard PACKAGE_ADDED com.acl.gone replacing=true"
+            " data_removed=false uid=false",
+            "INSTALL: target heard PACKAGE_REPLACED com.acl.gone replacing=true"
+            " data_removed=false uid=false",
+            "INSTALL: target heard PACKAGE_REMOVED com.acl.gone replacing=false"
+            " data_removed=true uid=false",
+            "INSTALL: target heard PACKAGE_FULLY_REMOVED com.acl.gone replacing=false"
+            " data_removed=false uid=false",
+        ]
+        for _ in range(80):
+            log2.seek(0)
+            text = log2.read()
+            if all(h in text for h in heard):
+                break
+            time.sleep(0.25)
+        missing = [h for h in heard if h not in text]
+        if missing or text.count("INSTALL: target heard ") != len(heard) \
+                or f"com.acl.other is not heard on {TARGET}" not in text:
+            sys.stderr.write(f"FAIL: package broadcasts to another app: missing {missing}\n"
+                             + "\n".join(ln for ln in text.splitlines()
+                                         if "target heard" in ln or "told that" in ln
+                                         or "not heard" in ln) + "\n")
+            return 1
         code, out = launch(third, "uninstall", broker=sock2)
+        # The stand-in, another app, is told that the fixture removed the target, with
+        # the uid it had; the answer to its own uninstall came first.
+        told = package_changes(other_app, 5)
+        other_app.close()
+        if told != [(REMOVED, TARGET, True)]:
+            sys.stderr.write(f"FAIL: another app was told {told} of the uninstall\n")
+            return 1
         for want in ("INSTALL: uninstall of another's 2/com.acl.byother",
                      f"INSTALL: uninstall 0/{TARGET} before=true after=false intent=false"
                      f" removed=true again 1/{TARGET}"):
