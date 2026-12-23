@@ -63,7 +63,9 @@ void on_remove(void*, wl_registry*, std::uint32_t) {}
 
 void on_ping(void*, wl_proxy* base, std::uint32_t serial) {
   constexpr std::uint32_t kPong = 3;  // xdg_wm_base's fourth request
-  wl_proxy_marshal_flags(base, kPong, nullptr, 1, 0, serial);
+  // wl_proxy_marshal: every libwayland has it (wl_proxy_marshal_flags came in
+  // 1.20, which an older sysroot lacks).
+  wl_proxy_marshal(base, kPong, serial);
 }
 
 bool answered(std::uint32_t serial, int ms) {
