@@ -106,6 +106,11 @@ Releases are source only. Each is a tag on `main`.
   in "Pending" on its verifier before each install. Such a package is not installed now, so
   the bind is refused at once, and a connection whose target fails to start gets
   `onBindingDied`.
+- Two build options, both `auto` by default so a default build does not change. `-Dmodem`
+  is ModemManager behind `TelephonyManager`, calls and SMS; it needs sdbus-c++ and follows
+  it. `-Dlocation` is the location sources: GeoClue2, gpsd, NMEA and replay. Disabled, the
+  code is left out and the app gets the answer of a host without the daemon: no SIM and no
+  service, and no location provider unless `ACL_LOCATION_LATLON` sets a position by hand.
 
 ## 0.1.0 - 2026-12-01
 

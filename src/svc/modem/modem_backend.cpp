@@ -6,7 +6,7 @@
 
 #include "acl_config.h"
 #include "log/log.h"
-#if ACL_HAVE_SDBUS
+#if ACL_HAVE_MODEM
 #include "svc/bus_names.h"
 #endif
 
@@ -22,7 +22,7 @@
 #include <utility>
 #include <vector>
 
-#if ACL_HAVE_SDBUS
+#if ACL_HAVE_MODEM
 #include <sdbus-c++/sdbus-c++.h>
 #endif
 
@@ -42,7 +42,7 @@ class NullBackend : public IModemBackend {
   void set_report_sink(std::function<void(const SmsReport&)>) override {}
 };
 
-#if ACL_HAVE_SDBUS
+#if ACL_HAVE_MODEM
 
 constexpr const char* kService = "org.freedesktop.ModemManager1";
 constexpr const char* kRoot = "/org/freedesktop/ModemManager1";
@@ -588,12 +588,12 @@ class ModemManagerBackend : public IModemBackend {
   std::function<void(const SmsReport&)> report_sink_;
 };
 
-#endif  // ACL_HAVE_SDBUS
+#endif  // ACL_HAVE_MODEM
 
 }  // namespace
 
 std::unique_ptr<IModemBackend> make_modem_backend() {
-#if ACL_HAVE_SDBUS
+#if ACL_HAVE_MODEM
   const char* env = std::getenv("ACL_MODEM_BACKEND");
   const std::string_view pref = env != nullptr ? env : "";
   if (pref == "null")
@@ -608,7 +608,7 @@ std::unique_ptr<IModemBackend> make_modem_backend() {
   } catch (const sdbus::Error& e) {
     log::w(kTag, "no system bus ({}); no modem", e.getMessage());
   }
-#endif  // ACL_HAVE_SDBUS
+#endif  // ACL_HAVE_MODEM
   return std::make_unique<NullBackend>();
 }
 
