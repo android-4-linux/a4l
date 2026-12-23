@@ -449,6 +449,20 @@ conf.set10('ACL_HAVE_GBM_SURFACE_MODIFIERS2',
            have_gl and cxx.has_function('gbm_surface_create_with_modifiers2',
                                         prefix : '#include <gbm.h>', dependencies : gbm_dep))
 conf.set10('ACL_HAVE_SDBUS', have_sdbus)
+# The modem is ModemManager's, over D-Bus. Location has sources with no D-Bus in them (gpsd,
+# replay), so it stands without sdbus; GeoClue2 is its D-Bus source, and the satellites and
+# sentences of a receiver behind ModemManager need the modem too.
+if get_option('modem').enabled() and not have_sdbus
+  error('-Dmodem=enabled needs sdbus-c++ (-Dsdbus)')
+endif
+have_modem = have_sdbus and not get_option('modem').disabled()
+have_location = not get_option('location').disabled()
+have_geoclue = have_location and have_sdbus
+have_modem_gnss = have_geoclue and have_modem
+conf.set10('ACL_HAVE_MODEM', have_modem)
+conf.set10('ACL_HAVE_LOCATION', have_location)
+conf.set10('ACL_HAVE_GEOCLUE', have_geoclue)
+conf.set10('ACL_HAVE_MODEM_GNSS', have_modem_gnss)
 conf.set10('ACL_FILE_CHOOSER_ZENITY', get_option('file_chooser') == 'zenity')
 # The GLSurfaceView present path (jvm_vm.cpp, media_codec_jni.cpp) calls wm::present_gl_loop,
 # wm::active_video_presenter and create_gl_session_core, which exist only with the wcs

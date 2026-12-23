@@ -8,7 +8,7 @@ modem_lib = static_library(
   'acl_svc_modem',
   files('call_keeper.cpp', 'modem_backend.cpp', 'modem_jni.cpp', 'modem_state.cpp'),
   include_directories : [config_inc, core_inc],
-  dependencies : [fmt_dep, sdbus_dep, jni_dep],
+  dependencies : [fmt_dep, jni_dep] + (have_modem ? [sdbus_dep] : []),
 )
 module_libs += modem_lib
 
@@ -18,7 +18,7 @@ modem_probe = executable(
   files('modem_probe_main.cpp'),
   include_directories : [config_inc, core_inc],
   link_with : [modem_lib, acl_log],
-  dependencies : [fmt_dep, sdbus_dep, dependency('threads')],
+  dependencies : [fmt_dep, dependency('threads')] + (have_modem ? [sdbus_dep] : []),
   install : false,
   build_rpath : a4l_lib_rpath,
 )

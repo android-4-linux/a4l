@@ -100,6 +100,11 @@ Releases are source only. Each is a tag on `main`.
 - The main thread has its NDK `ALooper` before an Activity's `onCreate`. It was made when the
   frame loop started, which is later; `GameActivity` asks in `onCreate` and ended on a null
   one, as did a `NativeActivity` library that asked in `ANativeActivity_onCreate`.
+- Two build options, both `auto` by default so a default build does not change. `-Dmodem`
+  is ModemManager behind `TelephonyManager`, calls and SMS; it needs sdbus-c++ and follows
+  it. `-Dlocation` is the location sources: GeoClue2, gpsd, NMEA and replay. Disabled, the
+  code is left out and the app gets the answer of a host without the daemon: no SIM and no
+  service, and no location provider unless `ACL_LOCATION_LATLON` sets a position by hand.
 
 ## 0.1.0 - 2026-12-01
 

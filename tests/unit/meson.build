@@ -25,10 +25,6 @@ unit_test_sources = files(
   'rs_blur_test.cpp',
   'backlight_test.cpp',
   'broker_test.cpp',
-  'gpsd_tpv_test.cpp',
-  'location_sources_test.cpp',
-  'location_kalman_test.cpp',
-  'nmea_sky_test.cpp',
   'wired_as_wifi_test.cpp',
   'default_route_test.cpp',
   'modem_state_test.cpp',
@@ -73,6 +69,15 @@ unit_test_sources = files(
   'h264_color_test.cpp',
   'ff_open_test.cpp',
 )
+# The location sources, which -Dlocation=disabled leaves out of the build.
+if have_location
+  unit_test_sources += files(
+    'gpsd_tpv_test.cpp',
+    'location_sources_test.cpp',
+    'location_kalman_test.cpp',
+    'nmea_sky_test.cpp',
+  )
+endif
 
 # The ALSA sink and source exist only in a build with alsa-lib.
 if have_alsa

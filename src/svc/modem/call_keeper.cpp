@@ -30,7 +30,7 @@
 #include <utility>
 #include <vector>
 
-#if ACL_HAVE_SDBUS
+#if ACL_HAVE_MODEM
 #include <sdbus-c++/sdbus-c++.h>
 #endif
 
@@ -47,7 +47,7 @@ std::mutex g_mu;
 int g_keeper = -1;
 bool g_running = false;
 
-#if ACL_HAVE_SDBUS
+#if ACL_HAVE_MODEM
 
 constexpr const char* kService = "org.freedesktop.ModemManager1";
 constexpr const char* kRoot = "/org/freedesktop/ModemManager1";
@@ -480,12 +480,12 @@ bool read_line(std::string& out) {
   return false;
 }
 
-#endif  // ACL_HAVE_SDBUS
+#endif  // ACL_HAVE_MODEM
 
 }  // namespace
 
 int run_call_keeper() {
-#if ACL_HAVE_SDBUS
+#if ACL_HAVE_MODEM
   // Taken only where the call is waited on; no thread made later gets them.
   sigset_t stops;
   sigemptyset(&stops);

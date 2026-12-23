@@ -215,7 +215,7 @@ endif
 
 # svc/modem follows a modem that comes, goes, roams and wants its PIN, as python-dbusmock plays
 # ModemManager on a private bus. SKIPs without dbus-daemon or python-dbusmock.
-if py3.found() and have_sdbus
+if py3.found() and have_modem
   test(
     'modem',
     py3,
@@ -854,48 +854,58 @@ if py3.found() and have_gl and have_ffmpeg
       # What an app reads from TelephonyManager and is told by its callbacks follows the
       # host's modem, which python-dbusmock plays on a private system bus. Needs host ART;
       # SKIPs otherwise, which includes CI.
-      test(
-        'modem-app',
-        py3,
-        args : [files('run_modem_app_test.py'), acl_exe, framework_android_jar],
-        depends : [acl_exe],
-        timeout : 300,
-      )
+      if have_modem
+        test(
+          'modem-app',
+          py3,
+          args : [files('run_modem_app_test.py'), acl_exe, framework_android_jar],
+          depends : [acl_exe],
+          timeout : 300,
+        )
+      endif
       # An app follows the calls of such a modem, and is told who calls only if it may know.
-      test(
-        'calls-app',
-        py3,
-        args : [files('run_calls_app_test.py'), acl_exe, framework_android_jar],
-        depends : [acl_exe],
-        timeout : 300,
-      )
+      if have_modem
+        test(
+          'calls-app',
+          py3,
+          args : [files('run_calls_app_test.py'), acl_exe, framework_android_jar],
+          depends : [acl_exe],
+          timeout : 300,
+        )
+      endif
       # An app that may makes calls by such a modem; one that may not does not, and a call ends
       # with the app that made it.
-      test(
-        'call-make-app',
-        py3,
-        args : [files('run_call_make_app_test.py'), acl_exe, framework_android_jar],
-        depends : [acl_exe],
-        timeout : 300,
-      )
+      if have_modem
+        test(
+          'call-make-app',
+          py3,
+          args : [files('run_call_make_app_test.py'), acl_exe, framework_android_jar],
+          depends : [acl_exe],
+          timeout : 300,
+        )
+      endif
       # The SMS such a modem receives reach an app that may read them, as they were sent, and
       # no other. Needs host ART; SKIPs otherwise, which includes CI.
-      test(
-        'sms-app',
-        py3,
-        args : [files('run_sms_app_test.py'), acl_exe, framework_android_jar],
-        depends : [acl_exe],
-        timeout : 400,
-      )
+      if have_modem
+        test(
+          'sms-app',
+          py3,
+          args : [files('run_sms_app_test.py'), acl_exe, framework_android_jar],
+          depends : [acl_exe],
+          timeout : 400,
+        )
+      endif
       # An app that may sends SMS by such a modem and is told the results; one that may not,
       # and one that sends too many or to a short number, does not.
-      test(
-        'sms-send-app',
-        py3,
-        args : [files('run_sms_send_app_test.py'), acl_exe, framework_android_jar],
-        depends : [acl_exe],
-        timeout : 400,
-      )
+      if have_modem
+        test(
+          'sms-send-app',
+          py3,
+          args : [files('run_sms_send_app_test.py'), acl_exe, framework_android_jar],
+          depends : [acl_exe],
+          timeout : 400,
+        )
+      endif
       # An app's network callbacks, its requests and CONNECTIVITY_ACTION follow the host's
       # network as it comes, changes and goes. Runs a private system bus with the stand-in
       # networkd on it, and a headless Weston. Needs host ART; SKIPs otherwise, which includes
@@ -1477,44 +1487,52 @@ if py3.found() and have_gl and have_ffmpeg
     # getCurrentLocation's timeout and cancel, and GNSS status with satellites, as an app sees
     # them, against a stand-in gpsd that is slow to give a fix. Needs host ART; SKIPs otherwise,
     # which includes CI.
-    test(
-      'location-app',
-      py3,
-      args : [files('run_location_app_test.py'), acl_exe, framework_android_jar],
-      depends : [acl_exe],
-      timeout : 300,
-      is_parallel : false,
-    )
+    if have_location
+      test(
+        'location-app',
+        py3,
+        args : [files('run_location_app_test.py'), acl_exe, framework_android_jar],
+        depends : [acl_exe],
+        timeout : 300,
+        is_parallel : false,
+      )
+    endif
     # Proximity alerts (requestGeofence) against a replayed track: enter, exit, and nothing for
     # an expired or a removed alert. Needs host ART; SKIPs otherwise, which includes CI.
-    test(
-      'location-geofence',
-      py3,
-      args : [files('run_location_geofence_test.py'), acl_exe, framework_android_jar],
-      depends : [acl_exe],
-      timeout : 300,
-      is_parallel : false,
-    )
+    if have_location
+      test(
+        'location-geofence',
+        py3,
+        args : [files('run_location_geofence_test.py'), acl_exe, framework_android_jar],
+        depends : [acl_exe],
+        timeout : 300,
+        is_parallel : false,
+      )
+    endif
     # NMEA (addNmeaListener) from a replayed capture: the good sentences in order, stamped
     # now, and not an AIS line or a bad one. Needs host ART; SKIPs otherwise, which includes CI.
-    test(
-      'location-nmea',
-      py3,
-      args : [files('run_location_nmea_test.py'), acl_exe, framework_android_jar],
-      depends : [acl_exe],
-      timeout : 300,
-      is_parallel : false,
-    )
+    if have_location
+      test(
+        'location-nmea',
+        py3,
+        args : [files('run_location_nmea_test.py'), acl_exe, framework_android_jar],
+        depends : [acl_exe],
+        timeout : 300,
+        is_parallel : false,
+      )
+    endif
     # The apps for checks on a device build, and the GPS walk app counts what a recorded
     # receiver gives. Needs host ART; SKIPs otherwise, which includes CI.
-    test(
-      'device-apps',
-      py3,
-      args : [files('run_device_apps_test.py'), acl_exe, framework_android_jar],
-      depends : [acl_exe],
-      timeout : 300,
-      is_parallel : false,
-    )
+    if have_location and have_modem
+      test(
+        'device-apps',
+        py3,
+        args : [files('run_device_apps_test.py'), acl_exe, framework_android_jar],
+        depends : [acl_exe],
+        timeout : 300,
+        is_parallel : false,
+      )
+    endif
     # The Bluetooth LE and GATT classes, used as an app uses them with no device in reach.
     # Needs host ART; SKIPs otherwise, which includes CI.
     test(
@@ -2269,33 +2287,39 @@ endif
 # The gpsd location source against a stand-in gpsd (a TCP server in the test): the ?WATCH
 # handshake, a report split across packets, a dropped connection and the reconnection, and
 # no daemon at all. Needs nothing but the probe.
-test(
-  'location-gpsd',
-  py3,
-  args : [files('run_location_gpsd_test.py'), location_probe],
-  depends : [location_probe],
-  timeout : 120,
-)
+if have_location
+  test(
+    'location-gpsd',
+    py3,
+    args : [files('run_location_gpsd_test.py'), location_probe],
+    depends : [location_probe],
+    timeout : 120,
+  )
+endif
 
 # The replay location source (a gpsd capture played back fast, at its pace, looping, and with
 # untimed reports) and the auto source with a stand-in gpsd. Needs nothing but the probe.
-test(
-  'location-replay',
-  py3,
-  args : [files('run_location_replay_test.py'), location_probe],
-  depends : [location_probe],
-  timeout : 120,
-)
+if have_location
+  test(
+    'location-replay',
+    py3,
+    args : [files('run_location_replay_test.py'), location_probe],
+    depends : [location_probe],
+    timeout : 120,
+  )
+endif
 
 # tools/gps-track.py: FIT, TCX and GPX tracks (made in the test) and made-up ones as gpsd
 # captures, and one replayed through the probe. Needs nothing but Python and the probe.
-test(
-  'gps-track',
-  py3,
-  args : [files('run_gps_track_test.py'), files('../../tools/gps-track.py'), location_probe],
-  depends : [location_probe],
-  timeout : 120,
-)
+if have_location
+  test(
+    'gps-track',
+    py3,
+    args : [files('run_gps_track_test.py'), files('../../tools/gps-track.py'), location_probe],
+    depends : [location_probe],
+    timeout : 120,
+  )
+endif
 
 # Values, callbacks and exceptions across a4l and libsdbus-c++, over a private bus; and when
 # sdbus-c++ is built from subprojects/sdbus-c++.wrap, that the library needs no libsystemd
@@ -2354,7 +2378,7 @@ endif
 # The auto location source changing over to GeoClue2 after 5 s of gpsd's silence and back
 # when gpsd has fixes again: a stand-in gpsd, and a stand-in GeoClue2 on a private bus standing
 # in for the system bus. Needs sdbus-c++ and dbus-daemon; SKIPs without the latter.
-if have_sdbus
+if have_geoclue
   geoclue_stub = executable(
     'acl-geoclue-stub',
     files('geoclue_stub_main.cpp'),
@@ -2379,13 +2403,15 @@ if have_sdbus
   )
   # GeoClue2 as the source, with a receiver behind ModemManager: the satellites, the NMEA
   # sentences and an accuracy from the receiver's dilution of precision.
-  test(
-    'location-geoclue-gnss',
-    py3,
-    args : [files('run_location_geoclue_gnss_test.py'), location_probe, geoclue_stub],
-    depends : [location_probe, geoclue_stub],
-    timeout : 120,
-  )
+  if have_modem_gnss
+    test(
+      'location-geoclue-gnss',
+      py3,
+      args : [files('run_location_geoclue_gnss_test.py'), location_probe, geoclue_stub],
+      depends : [location_probe, geoclue_stub],
+      timeout : 120,
+    )
+  endif
   # Stopping the hub while GeoClue2 fixes arrive every 2 ms: no hang, no crash.
   test(
     'location-hub-stop',

@@ -9,15 +9,16 @@
 # sources need no D-Bus (gpsd is read over its JSON socket, with no libgps); the GeoClue2
 # source is compiled in only when sdbus-c++ is present (#if ACL_HAVE_SDBUS in location.cpp).
 location_deps = [fmt_dep, jni_dep, dependency('threads')]
-if have_sdbus
+if have_geoclue
   location_deps += sdbus_dep
 endif
 
 location_lib = static_library(
   'acl_svc_location',
-  files('fallback_source.cpp', 'gpsd_source.cpp', 'gpsd_tpv.cpp', 'kalman_cv.cpp',
-        'location.cpp', 'location_jni.cpp', 'nmea_sky.cpp', 'replay_source.cpp')
-        + (have_sdbus ? files('modem_gnss.cpp') : []),
+  files('location.cpp', 'location_jni.cpp')
+        + (have_location ? files('fallback_source.cpp', 'gpsd_source.cpp', 'gpsd_tpv.cpp',
+                                 'kalman_cv.cpp', 'nmea_sky.cpp', 'replay_source.cpp') : [])
+        + (have_modem_gnss ? files('modem_gnss.cpp') : []),
   include_directories : [config_inc, core_inc],
   dependencies : location_deps,
 )
