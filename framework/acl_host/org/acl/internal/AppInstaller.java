@@ -74,10 +74,12 @@ import java.util.Set;
  * the directory (src/broker/installed.h), and the installing app's own receivers get
  * ACTION_PACKAGE_ADDED (and ACTION_PACKAGE_REPLACED for an update).
  *
- * <p>What is not done yet: nothing starts an app from that directory, and other apps'
- * receivers get no package broadcast. Sessions that add splits
- * to an installed package (MODE_INHERIT_EXISTING), staged, multi-package and streamed
- * sessions are refused. Uninstalling does nothing.
+ * <p>Uninstalling is the broker's to do, for the app that installed the package
+ * ({@link #uninstall}).
+ *
+ * <p>What is not done yet: other apps' receivers get no package broadcast. Sessions that
+ * add splits to an installed package (MODE_INHERIT_EXISTING), staged, multi-package and
+ * streamed sessions are refused.
  */
 final class AppInstaller extends IPackageInstaller.Stub {
     private static final String TAG = "acl.install";
@@ -652,11 +654,97 @@ final class AppInstaller extends IPackageInstaller.Stub {
         }
     }
 
-    // a4l has no installed packages to remove or enable (see the class comment).
+    // The broker removes the package, for the app that installed it only: it stops the
+    // package's processes and deletes its data with it, as Android does. On another thread,
+    // as the broker answers when that is done.
     @Override public void uninstall(VersionedPackage versionedPackage, String callerPackageName,
-            int flags, IntentSender statusReceiver, int userId) {}
+            int flags, IntentSender statusReceiver, int userId) {
+        final String name = versionedPackage == null ? null : versionedPackage.getPackageName();
+        final Thread t = new Thread(() -> removed(name, statusReceiver, null),
+                "a4l-uninstall");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /**
+     * PackageManager.deletePackage: the same removal, its result to the observer
+     * (PackageManager.DELETE_SUCCEEDED or DELETE_FAILED_INTERNAL_ERROR). The Play Store
+     * uninstalls with this.
+     */
+    static void delete(String name, android.content.pm.IPackageDeleteObserver observer) {
+        final Thread t = new Thread(() -> removed(name, null, observer), "a4l-uninstall");
+        t.setDaemon(true);
+        t.start();
+    }
     @Override public void uninstallExistingPackage(VersionedPackage versionedPackage,
-            String callerPackageName, IntentSender statusReceiver, int userId) {}
+            String callerPackageName, IntentSender statusReceiver, int userId) {
+        uninstall(versionedPackage, callerPackageName, 0, statusReceiver, userId);
+    }
+
+    private static void removed(String name, IntentSender statusReceiver,
+            android.content.pm.IPackageDeleteObserver observer) {
+        int status = PackageInstaller.STATUS_FAILURE;
+        String message;
+        int uid = 0;
+        if (name == null || !validPackageName(name)) {
+            message = "Invalid package name";
+        } else {
+            final int[] answer = BinderLink.uninstall(name);
+            if (answer == null) {
+                message = "a4l: uninstalling needs the app broker";
+            } else if (answer[0] == BinderLink.UNINSTALLED_OK) {
+                status = PackageInstaller.STATUS_SUCCESS;
+                message = "DELETE_SUCCEEDED";
+                uid = answer[1];
+            } else if (answer[0] == BinderLink.UNINSTALL_NOT_INSTALLED) {
+                message = "Package " + name + " is not installed";
+            } else if (answer[0] == BinderLink.UNINSTALL_NOT_INSTALLER) {
+                status = PackageInstaller.STATUS_FAILURE_BLOCKED;
+                message = "a4l: only the app that installed " + name + " can uninstall it";
+            } else {
+                message = "a4l: " + name + " could not be removed";
+            }
+        }
+        final boolean ok = status == PackageInstaller.STATUS_SUCCESS;
+        android.util.Log.i(TAG, "uninstall of " + name + (ok ? ": done" : " failed (" + status
+                + "): " + message));
+        if (ok) {
+            // Told as Android tells it, before the installer has its result.
+            try {
+                HostBootstrap.AppPackageManager.forgetOther(name);
+                final Intent gone = new Intent(Intent.ACTION_PACKAGE_REMOVED,
+                        android.net.Uri.fromParts("package", name, null));
+                if (uid > 0) gone.putExtra(Intent.EXTRA_UID, uid);
+                gone.putExtra(Intent.EXTRA_DATA_REMOVED, true);
+                context().sendBroadcast(gone);
+                final Intent fully = new Intent(Intent.ACTION_PACKAGE_FULLY_REMOVED,
+                        android.net.Uri.fromParts("package", name, null));
+                if (uid > 0) fully.putExtra(Intent.EXTRA_UID, uid);
+                context().sendBroadcast(fully);
+            } catch (Throwable t) {
+                android.util.Log.w(TAG, "package " + name + ": removal not announced: " + t);
+            }
+        }
+        if (observer != null) {
+            try {
+                observer.packageDeleted(name, ok ? 1 : -1);
+            } catch (Throwable t) {
+                android.util.Log.w(TAG, "uninstall of " + name + ": observer not told: " + t);
+            }
+        }
+        if (statusReceiver == null) return;
+        final Intent result = new Intent();
+        result.putExtra(PackageInstaller.EXTRA_STATUS, status);
+        result.putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, message);
+        if (name != null) result.putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, name);
+        // PackageManager.DELETE_SUCCEEDED, or DELETE_FAILED_INTERNAL_ERROR.
+        result.putExtra(PackageInstaller.EXTRA_LEGACY_STATUS, ok ? 1 : -1);
+        try {
+            statusReceiver.sendIntent(context(), 0, result, null, null);
+        } catch (Throwable t) {
+            android.util.Log.w(TAG, "uninstall of " + name + ": result not delivered: " + t);
+        }
+    }
     @Override public void installExistingPackage(String packageName, int installFlags,
             int installReason, IntentSender statusReceiver, int userId,
             List<String> whiteListedPermissions) {}

@@ -295,6 +295,19 @@ public final class BinderLink {
         return out;
     }
 
+    // The broker's answers to an uninstall (src/broker/broker.h UninstallStatus).
+    static final int UNINSTALLED_OK = 0, UNINSTALL_NOT_INSTALLED = 1,
+            UNINSTALL_NOT_INSTALLER = 2, UNINSTALL_FAILED = 3;
+
+    /**
+     * Has the broker uninstall {@code pkg}, which this app installed: {status, the uid the
+     * package had}. Null with no broker, or when it does not answer.
+     */
+    static int[] uninstall(String pkg) {
+        Broker b = sBroker;
+        return b == null || pkg == null ? null : b.uninstall(pkg);
+    }
+
     static boolean hasBroker() {
         return sBroker != null;
     }
@@ -526,6 +539,7 @@ public final class BinderLink {
         static final int FIND_PACKAGE = 9, PACKAGE = 10, FOUND = 0;
         static final int OWN_ACCOUNT_TYPE = 11, LIST_ACCOUNT_TYPES = 12, ACCOUNT_TYPES = 13;
         static final int LIST_PACKAGES = 14, PACKAGES = 15;
+        static final int UNINSTALL = 16, UNINSTALLED = 17;
         static final int MAX_VERSION_NAME = 1024;
         // What a PACKAGE answer of "not found" puts on its queue.
         static final Package NO_PACKAGE = new Package(0, 0, "", 0, 0, -1);
@@ -652,6 +666,32 @@ public final class BinderLink {
             return list(LIST_PACKAGES);
         }
 
+        /** Asks the broker to uninstall: {status, uid}, or null when it does not answer. */
+        int[] uninstall(String pkg) {
+            byte[] n = pkg.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (n.length == 0 || n.length > MAX_NAME) return null;
+            long request = nextRequest.getAndIncrement();
+            LinkedBlockingQueue<Object[]> answer = new LinkedBlockingQueue<>();
+            synchronized (pending) {
+                pendingLists.put(request, answer);
+            }
+            try {
+                ByteBuffer m = message(UNINSTALL, 8 + 4 + n.length);
+                m.putLong(request).putInt(n.length).put(n);
+                if (!send(array(m))) return null;
+                // It stops the package's processes and deletes its files before it answers.
+                Object[] got = answer.poll(30, TimeUnit.SECONDS);
+                return got == null ? null : new int[] {(Integer) got[0], (Integer) got[1]};
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } finally {
+                synchronized (pending) {
+                    pendingLists.remove(request);
+                }
+            }
+        }
+
         private Object[] list(int what) {
             long request = nextRequest.getAndIncrement();
             LinkedBlockingQueue<Object[]> answer = new LinkedBlockingQueue<>();
@@ -745,6 +785,18 @@ public final class BinderLink {
                     int app = b.getInt(), uid = b.getInt(), pid = b.getInt();
                     if (b.hasRemaining() || fds.length != 1) return false;
                     adopt(fds[0], app, uid, pid);
+                    return true;
+                }
+                if (type == UNINSTALLED) {
+                    long request = b.getLong();
+                    int status = b.getInt();
+                    int uid = b.getInt();
+                    if (b.hasRemaining() || fds.length != 0) return false;
+                    LinkedBlockingQueue<Object[]> q;
+                    synchronized (pending) {
+                        q = pendingLists.get(request);
+                    }
+                    if (q != null) q.add(new Object[] {status, uid});
                     return true;
                 }
                 if (type == PACKAGES) {

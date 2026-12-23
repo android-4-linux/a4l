@@ -165,4 +165,9 @@ bool LaunchRecords::load(const std::string& package, Launch& out) const {
   return true;
 }
 
+void LaunchRecords::remove(const std::string& package) const {
+  if (valid_package(package))
+    ::unlink((dir_ + "/" + package).c_str());
+}
+
 }  // namespace acl::broker

@@ -322,5 +322,22 @@ TEST_CASE("broker: what the package directory has installed", "[broker]") {
             (d / "com.g.h/3/split_config.en.apk").string());
   CHECK(installed_splits((d / "com.a.b/10/base.apk").string()).empty());
   CHECK(installed_splits("base.apk").empty());
+  // Who installed it, and its removal: every version, and nothing left over.
+  using acl::broker::installed_installer;
+  using acl::broker::remove_installed;
+  std::ofstream(d / "com.a.b/10/package.properties")
+      << "package=com.a.b\nversionCode=10\ninstaller=com.shop\nfiles=base."
+         "apk\n";
+  CHECK(installed_installer(d.string(), "com.a.b") == "com.shop");
+  CHECK(installed_installer(d.string(), "com.g.h").empty());
+  CHECK(installed_installer(d.string(), "com.c.d").empty());
+  CHECK_FALSE(remove_installed(d.string(), "com.c.d"));  // not installed
+  CHECK_FALSE(remove_installed(d.string(), "../com.a.b"));
+  CHECK(remove_installed(d.string(), "com.a.b"));
+  CHECK_FALSE(std::filesystem::exists(d / "com.a.b"));
+  CHECK_FALSE(std::filesystem::exists(d / ".incoming.gone.com.a.b"));
+  CHECK(installed_apk(d.string(), "com.a.b").empty());
+  CHECK(installed_packages(d.string(), 16) ==
+        std::vector<std::string>{"com.g.h"});
   std::filesystem::remove_all(d);
 }

@@ -11,7 +11,9 @@
 // ACL_TEST_PHASE=watch it binds Watcher, which the manifest puts in the ":watch" process,
 // installs once and asks Watcher what its session callback was told.
 // With ACL_TEST_PHASE=open it asks for the launch intent of the package that run installed
-// and starts it.
+// and starts it, and with ACL_TEST_PHASE=uninstall it uninstalls it, and tries a package
+// another app installed. With ACL_TEST_PHASE=delete it installs the package again and
+// removes it with PackageManager.deletePackage, as the Play Store does.
 package com.acl.inst;
 
 import android.app.Activity;
@@ -533,6 +535,73 @@ public class Main extends Activity {
         Thread.sleep(2000);
     }
 
+    /** Asks for an uninstall and waits for the result: "status/package". */
+    private String uninstallOf(String pkg) throws Exception {
+        final PendingIntent pi = PendingIntent.getBroadcast(this, codes++,
+                new Intent(RESULT).setPackage(getPackageName()),
+                PendingIntent.FLAG_UPDATE_CURRENT | 0x02000000 /* FLAG_MUTABLE */);
+        getPackageManager().getPackageInstaller().uninstall(pkg, pi.getIntentSender());
+        final Intent i = results.poll(40, TimeUnit.SECONDS);
+        if (i == null) return "no result";
+        return i.getIntExtra(PackageInstaller.EXTRA_STATUS, -99) + "/"
+                + i.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME);
+    }
+
+    private boolean installed(String pkg) {
+        try {
+            return getPackageManager().getPackageInfo(pkg, 0) != null;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    private void uninstall() throws Exception {
+        registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) { results.add(i); }
+        }, new IntentFilter(RESULT));
+        final LinkedBlockingQueue<Intent> gone = new LinkedBlockingQueue<>();
+        final IntentFilter removed = new IntentFilter(Intent.ACTION_PACKAGE_REMOVED);
+        removed.addDataScheme("package");
+        registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) { gone.add(i); }
+        }, removed);
+        final boolean before = installed(TARGET);
+        say("uninstall of another's " + uninstallOf("com.acl.byother"));
+        final String result = uninstallOf(TARGET);
+        final Intent g = gone.poll(10, TimeUnit.SECONDS);
+        say("uninstall " + result + " before=" + before + " after=" + installed(TARGET)
+                + " intent=" + (getPackageManager().getLaunchIntentForPackage(TARGET) != null)
+                + " removed=" + (g != null && g.getData() != null
+                        && TARGET.equals(g.getData().getSchemeSpecificPart())
+                        && g.getBooleanExtra(Intent.EXTRA_DATA_REMOVED, false))
+                + " again " + uninstallOf(TARGET));
+    }
+
+    /** PackageManager.deletePackage, which is hidden: "code" from its observer. */
+    private String deleteOf(String pkg) throws Exception {
+        final LinkedBlockingQueue<String> told = new LinkedBlockingQueue<>();
+        final Class<?> iface = Class.forName("android.content.pm.IPackageDeleteObserver");
+        final Object observer = java.lang.reflect.Proxy.newProxyInstance(
+                getClassLoader(), new Class<?>[] {iface}, (proxy, method, args) -> {
+                    if (method.getName().equals("packageDeleted")) told.add(args[0] + "/" + args[1]);
+                    return null;
+                });
+        getPackageManager().getClass().getMethod("deletePackage", String.class, iface, int.class)
+                .invoke(getPackageManager(), pkg, observer, 0);
+        final String got = told.poll(40, TimeUnit.SECONDS);
+        return got == null ? "no result" : got;
+    }
+
+    private void delete() throws Exception {
+        registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) { results.add(i); }
+        }, new IntentFilter(RESULT));
+        final String put = install(TARGET, "base.apk", "base.apk");
+        final boolean before = installed(TARGET);
+        say("delete after install " + put + ": " + deleteOf(TARGET) + " before=" + before + " after=" + installed(TARGET)
+                + " again " + deleteOf(TARGET));
+    }
+
     private void find() throws Exception {
         final PackageInstaller pi = getPackageManager().getPackageInstaller();
         final java.util.List<PackageInstaller.SessionInfo> mine = pi.getMySessions();
@@ -563,6 +632,10 @@ public class Main extends Activity {
                     watch();
                 } else if ("open".equals(phase)) {
                     open();
+                } else if ("uninstall".equals(phase)) {
+                    uninstall();
+                } else if ("delete".equals(phase)) {
+                    delete();
                 } else {
                     jobs();
                     sessions();
