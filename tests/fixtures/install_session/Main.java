@@ -525,6 +525,17 @@ public class Main extends Activity {
                         Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                         .setPackage(TARGET), 0) != null)
                 + " another class=" + (getPackageManager().resolveActivity(other, 0) != null));
+        // The target's services, as a client library looks one up before it binds.
+        say("open services " + services(new Intent(TARGET + ".BIND").setPackage(TARGET))
+                + " by class=" + services(new Intent().setClassName(TARGET, TARGET + ".Named"))
+                + " resolved=" + (getPackageManager().resolveService(
+                        new Intent(TARGET + ".BIND").setPackage(TARGET), 0) != null)
+                + " hidden=" + services(new Intent(TARGET + ".HIDDEN").setPackage(TARGET))
+                + " unfiltered=" + services(
+                        new Intent().setClassName(TARGET, TARGET + ".Plain"))
+                + " no action=" + services(new Intent(TARGET + ".NONE").setPackage(TARGET))
+                + " not installed=" + services(
+                        new Intent(TARGET + ".BIND").setPackage("com.acl.none")));
         final CountDownLatch started = new CountDownLatch(1);
         sMain.post(() -> {
             startActivity(launch);
@@ -600,6 +611,17 @@ public class Main extends Activity {
         final boolean before = installed(TARGET);
         say("delete after install " + put + ": " + deleteOf(TARGET) + " before=" + before + " after=" + installed(TARGET)
                 + " again " + deleteOf(TARGET));
+    }
+
+    private String services(Intent intent) {
+        final StringBuilder sb = new StringBuilder("[");
+        for (android.content.pm.ResolveInfo ri
+                : getPackageManager().queryIntentServices(intent, 0)) {
+            if (sb.length() > 1) sb.append(',');
+            sb.append(ri.serviceInfo.packageName).append('/').append(ri.serviceInfo.name)
+                    .append(ri.serviceInfo.exported ? "" : " unexported");
+        }
+        return sb.append(']').toString();
     }
 
     private void find() throws Exception {

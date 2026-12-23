@@ -149,4 +149,6 @@ void ANativeActivity_onCreate(ANativeActivity* a,
   a->callbacks->onInputQueueDestroyed = queue_destroyed;
   LOG("create sdk=%d saved=%zu internal=%s", a->sdkVersion, saved_size,
       a->internalDataPath != 0 ? "yes" : "no");
+  // The main thread has its looper before any app code runs.
+  LOG("looper at create %s", ALooper_forThread() != 0 ? "yes" : "no");
 }

@@ -93,6 +93,13 @@ Releases are source only. Each is a tag on `main`.
   device's mount matrix and negated. A device lying screen up read -g on z.
 - A GL view under an app's views keeps its window when the app makes another GL window:
   a second map on a `SurfaceTexture` took the first map's window and ended the app.
+- An app finds another installed app's services. `queryIntentServices` and `resolveService`
+  answered only for the app's own, so a library that looks a service up before binding
+  found none: Play Billing reported billing unavailable, and Candy Crush Saga waited at its
+  first screen. The exported, enabled services of the other package's manifest answer now.
+- The main thread has its NDK `ALooper` before an Activity's `onCreate`. It was made when the
+  frame loop started, which is later; `GameActivity` asks in `onCreate` and ended on a null
+  one, as did a `NativeActivity` library that asked in `ANativeActivity_onCreate`.
 
 ## 0.1.0 - 2026-12-01
 

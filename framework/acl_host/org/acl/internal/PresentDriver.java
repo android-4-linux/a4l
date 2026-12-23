@@ -277,9 +277,17 @@ public final class PresentDriver {
      * stay at 10 percent.
      */
     public static void onNativeLibraryLoaded() {
-        if (!sLoopStarted || sAloopBridged) return;
+        if (sAloopBridged) return;
         final Looper main = Looper.getMainLooper();
         if (main == null) return;
+        if (!sLoopStarted) {
+            // On Android the main thread has its ALooper before any app code runs. An
+            // Activity that asks for it in onCreate, which runs before the loop here, must
+            // find one: GameActivity ends on a null one. Made now, watched when the loop
+            // starts.
+            if (Looper.myLooper() == main) nGlAloopFd();
+            return;
+        }
         if (Looper.myLooper() == main) {
             bridgeNativeLooper();
         } else {
