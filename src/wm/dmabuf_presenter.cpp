@@ -41,6 +41,7 @@
 #include <memory>
 #include <mutex>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -783,6 +784,10 @@ class DataSourceH : public CWlDataSource<DataSourceH> {
 class Presenter : public IPresenter, public wl::ime::TextInputListener {
  public:
   ~Presenter() override {
+    if (second_reader_.joinable()) {
+      second_reader_stop_ = true;
+      second_reader_.join();
+    }
     ping_.stop();
     presentation_.Release();
     ti_.Release();
@@ -972,6 +977,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     // nothing for this queue, and wl_display_dispatch() would wait for an
     // event that is not coming, with the looper inside it.
     wl_display* const d = display_.Get();
+    if (second_reader_wanted_ && !second_reader_.joinable())
+      start_second_reader();
     bool ok = true;
     while (ok && wl_display_prepare_read(d) != 0)
       ok = wl_display_dispatch_pending(d) >= 0;
@@ -1010,8 +1017,14 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   std::uint64_t ready_in_ns() const noexcept override {
     if (!configured_ || suspended_ || need_frame_)
       return 0;
+    // A frame callback is outstanding, and it may already be here. Another
+    // thread (a driver's swapchain, EGL) reads this connection on a queue of
+    // its own; an event it reads for this queue is queued, and wakes no one,
+    // since the fd is no longer readable. The caller looks again in a tick.
     const std::uint64_t wait = stalled_wait_ns();
-    return wait == UINT64_MAX ? 0 : wait;
+    return wait == UINT64_MAX
+               ? static_cast<std::uint64_t>(kTickMs) * 1'000'000ull
+               : wait;
   }
   // A frame the producer's swapchain presents carries the frame callback (see
   // arm_external). Where a frame was dropped, the callback rides a commit of
@@ -2883,6 +2896,32 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // toplevel occluded, so a frame can be dumped (ACL_GPU_DUMP) for headless
   // validation when no display is actively viewing.
   const bool ignore_suspend_ = std::getenv("ACL_IGNORE_SUSPEND") != nullptr;
+  // Diagnostic, ACL_WL_SECOND_READER: a thread that reads the connection on a
+  // queue of its own, as a driver's swapchain does, so that this queue's
+  // events are often read by someone else. For the test of that case.
+  const bool second_reader_wanted_ =
+      std::getenv("ACL_WL_SECOND_READER") != nullptr;
+  std::thread second_reader_;
+  std::atomic<bool> second_reader_stop_{false};
+  void start_second_reader() noexcept {
+    wl_display* const d = display_.Get();
+    wl_event_queue* const q = wl_display_create_queue(d);
+    if (q == nullptr)
+      return;
+    log::i(kTag, "ACL_WL_SECOND_READER: a second thread reads the connection");
+    second_reader_ = std::thread([this, d, q] {
+      while (!second_reader_stop_.load(std::memory_order_relaxed)) {
+        while (wl_display_prepare_read_queue(d, q) != 0)
+          wl_display_dispatch_queue_pending(d, q);
+        pollfd pfd{wl_display_get_fd(d), POLLIN, 0};
+        if (::poll(&pfd, 1, 20) > 0)
+          wl_display_read_events(d);
+        else
+          wl_display_cancel_read(d);
+      }
+      wl_event_queue_destroy(q);
+    });
+  }
 };
 
 }  // namespace
