@@ -71,6 +71,7 @@ CHECKS = [
     "INSTALL: package before installed=false installer=null listed=1",
     f"INSTALL: package installed version=7 uid=true signers=1 installer={PACKAGE}"
     f" source={PACKAGE} listed=true apps=true own installer=null",
+    "INSTALL: package checksums kinds=[2, 8] sha256 same=true unknown=not found",
     "INSTALL: session after the install refused",
     "INSTALL: package updated version=8 same uid=true",
     "INSTALL: package versions [8]",

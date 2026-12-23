@@ -379,6 +379,40 @@ public class Main extends Activity {
                     + pm.getInstallSourceInfo(TARGET).getInstallingPackageName() + " listed="
                     + listed + " apps=" + apps + " own installer="
                     + pm.getInstallerPackageName(getPackageName()));
+            // The installed APK's digests, as Play services asks for each added package.
+            final java.util.concurrent.LinkedBlockingQueue<java.util.List<
+                    android.content.pm.ApkChecksum>> sums =
+                    new java.util.concurrent.LinkedBlockingQueue<>();
+            pm.requestChecksums(TARGET, false, android.content.pm.Checksum.TYPE_WHOLE_MD5
+                    | android.content.pm.Checksum.TYPE_WHOLE_SHA256,
+                    android.content.pm.PackageManager.TRUST_NONE, sums::add);
+            final java.util.List<android.content.pm.ApkChecksum> had =
+                    sums.poll(20, java.util.concurrent.TimeUnit.SECONDS);
+            final java.security.MessageDigest sha =
+                    java.security.MessageDigest.getInstance("SHA-256");
+            sha.update(java.nio.file.Files.readAllBytes(
+                    java.nio.file.Paths.get(got.applicationInfo.sourceDir)));
+            final java.util.List<Integer> kinds = new java.util.ArrayList<>();
+            boolean same = false;
+            if (had != null) {
+                for (android.content.pm.ApkChecksum c : had) {
+                    kinds.add(c.getType());
+                    if (c.getType() == android.content.pm.Checksum.TYPE_WHOLE_SHA256)
+                        same = java.util.Arrays.equals(c.getValue(), sha.digest())
+                                && c.getSplitName() == null;
+                }
+            }
+            String unknown;
+            try {
+                pm.requestChecksums("com.acl.nosuch", false,
+                        android.content.pm.Checksum.TYPE_WHOLE_MD5,
+                        android.content.pm.PackageManager.TRUST_NONE, sums::add);
+                unknown = "taken";
+            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                unknown = "not found";
+            }
+            say("package checksums kinds=" + kinds + " sha256 same=" + same + " unknown="
+                    + unknown);
         }
         String late;
         try {
