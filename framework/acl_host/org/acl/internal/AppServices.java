@@ -576,6 +576,38 @@ final class AppServices {
         if (caller != null) reply.writeStrongBinder(sAlive);
     }
 
+    /**
+     * Show, from the broker ({@code a4l open}, the desktop entry an install wrote): an app
+     * with no screen open starts the Activity a launcher starts, as when another app asks for
+     * it, and a run in the background opens a window for it. Not on the broker's reader
+     * thread, which the wait for the Application would hold.
+     */
+    static void show() {
+        final Thread t = new Thread(() -> {
+            final Context ctx = awaitApplication() ? HostBootstrap.sAppContext : null;
+            final String pkg = appPackage(ctx);
+            final String name = ctx == null ? null : HostBootstrap.launcherActivityName();
+            if (name == null) {
+                android.util.Log.w(TAG, "services: asked to show, and the app has no"
+                        + " Activity a launcher starts");
+                return;
+            }
+            final Intent intent = new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setComponent(new ComponentName(pkg, name))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // As a launcher does it: an app with a screen open keeps the one it has.
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                final boolean open = !HostBootstrap.sTask.isEmpty();
+                android.util.Log.i(TAG, "services: asked to show: "
+                        + (open ? "a screen is open" : name));
+                if (!open) HostBootstrap.startRoutedActivity(intent, true, null, null);
+            });
+        }, "a4l-show");
+        t.setDaemon(true);
+        t.start();
+    }
+
     /** ROOT_START_SERVICE: startService from another process of this app. */
     static void serveStart(BinderLink link, android.os.Parcel data, android.os.Parcel reply) {
         serveStartStop(link, data, reply, true);

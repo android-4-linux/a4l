@@ -708,6 +708,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         final boolean ok = status == PackageInstaller.STATUS_SUCCESS;
         android.util.Log.i(TAG, "uninstall of " + name + (ok ? ": done" : " failed (" + status
                 + "): " + message));
+        if (ok) DesktopInstall.uninstalled(name);
         if (ok) {
             // Told as Android tells it, before the installer has its result.
             try {
@@ -901,6 +902,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         result.putExtra(PackageInstaller.EXTRA_LEGACY_STATUS, ok ? 1 : -110);
         if (ok) announce(installed, s.replacing);
         if (ok) compile(installed);
+        if (ok) desktopEntry(installed);
         try {
             statusReceiver.sendIntent(context(), 0, result, null, null);
         } catch (Throwable t) {
@@ -909,12 +911,20 @@ final class AppInstaller extends IPackageInstaller.Stub {
         event(FINISHED, s.id, ok ? 1 : 0);
     }
 
-    // The package's code is compiled ahead of time, as Android does after an install, with
-    // the profile that came with it (base.dm) or the APK's own. `a4l dexopt` does it in a
-    // process of its own, at low priority, and the installer has its result meanwhile: an
-    // app started before it ends runs from the JIT that once. ACL_INSTALL_AOT=0 leaves it.
-    private static void compile(String name) {
-        if ("0".equals(System.getenv("ACL_INSTALL_AOT"))) return;
+    // The desktop gets an entry for the package, as a launcher gets an icon on Android: where
+    // it has an Activity a launcher starts, and this installer runs under a broker, which
+    // the entry's command asks to start the app. Before the installer has its result, so
+    // an installer that ends on it leaves the entry behind.
+    private static void desktopEntry(String name) {
+        final File base = newestBase(name);
+        if (base == null) return;
+        final String why = DesktopInstall.installed(base.getAbsolutePath(), name);
+        android.util.Log.i(TAG, "package " + name + ": "
+                + (why == null ? "desktop entry written" : "no desktop entry: " + why));
+    }
+
+    // The base APK of a version of the package, the last the directory lists.
+    private static File newestBase(String name) {
         File apk = null;
         final File[] versions = new File(packagesDir(), name).listFiles();
         if (versions != null) {
@@ -923,8 +933,17 @@ final class AppInstaller extends IPackageInstaller.Stub {
                 if (base.isFile()) apk = base;
             }
         }
-        if (apk == null) return;
-        final File base = apk;
+        return apk;
+    }
+
+    // The package's code is compiled ahead of time, as Android does after an install, with
+    // the profile that came with it (base.dm) or the APK's own. `a4l dexopt` does it in a
+    // process of its own, at low priority, and the installer has its result meanwhile: an
+    // app started before it ends runs from the JIT that once. ACL_INSTALL_AOT=0 leaves it.
+    private static void compile(String name) {
+        if ("0".equals(System.getenv("ACL_INSTALL_AOT"))) return;
+        final File base = newestBase(name);
+        if (base == null) return;
         final Thread t = new Thread(() -> {
             try {
                 final List<String> cmd = new ArrayList<>();

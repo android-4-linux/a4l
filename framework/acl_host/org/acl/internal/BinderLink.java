@@ -540,6 +540,7 @@ public final class BinderLink {
         static final int OWN_ACCOUNT_TYPE = 11, LIST_ACCOUNT_TYPES = 12, ACCOUNT_TYPES = 13;
         static final int LIST_PACKAGES = 14, PACKAGES = 15;
         static final int UNINSTALL = 16, UNINSTALLED = 17;
+        static final int SHOW = 20;
         static final int MAX_VERSION_NAME = 1024;
         // What a PACKAGE answer of "not found" puts on its queue.
         static final Package NO_PACKAGE = new Package(0, 0, "", 0, 0, -1);
@@ -785,6 +786,11 @@ public final class BinderLink {
                     int app = b.getInt(), uid = b.getInt(), pid = b.getInt();
                     if (b.hasRemaining() || fds.length != 1) return false;
                     adopt(fds[0], app, uid, pid);
+                    return true;
+                }
+                if (type == SHOW) {
+                    if (b.hasRemaining() || fds.length != 0) return false;
+                    AppServices.show();
                     return true;
                 }
                 if (type == UNINSTALLED) {

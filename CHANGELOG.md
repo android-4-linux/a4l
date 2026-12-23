@@ -126,6 +126,15 @@ Releases are source only. Each is a tag on `main`.
 - `a4l run <package>` starts an app installed in the package directory by its package
   name, with the splits installed beside it. An installed app could be opened only from
   the app that installed it (#656).
+- An app installed through an install session gets a desktop entry, as it gets a launcher
+  icon on Android: `<package>.desktop` and its icon in the data home, where the app has an
+  Activity a launcher starts and the installer runs under the broker. The entry runs
+  `a4l open <package>` (new), which asks the broker to show the app: one that does not run
+  is started as the broker starts it for another app, with what its installer was run
+  with if it has never run, and one that runs with no screen open starts its launcher
+  Activity. An uninstall removes the entry. `ACL_INSTALL_DESKTOP=0` leaves it out, and
+  `ACL_DESKTOP_DATA_HOME` names the data home where `XDG_DATA_HOME` is the app's own. The
+  broker's protocol is version 7 (#656).
 
 ## 0.1.0 - 2026-12-01
 
