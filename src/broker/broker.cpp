@@ -783,6 +783,14 @@ class Broker {
     if (apk.empty()) {
       if (!recorded)
         return false;
+      // A record outlives its APK when the file is removed by hand. Such a
+      // package is not installed: starting it would only fail, after the
+      // asking app was told it is on its way.
+      if (::access(l.apk.c_str(), R_OK) != 0) {
+        log::i(kTag, "{} was run from {}, which is gone: not started", package,
+               l.apk);
+        return false;
+      }
       out = std::move(l);
       return true;
     }

@@ -398,9 +398,17 @@ def main():
         os.mkdir(os.path.dirname(sock2), 0o700)
         log2 = open(os.path.join(work, "broker2.log"), "w+", errors="replace")
         broker_logs.append(log2)
+        # Two packages that ran once and cannot now: the APK of one is gone, and that of the
+        # other is not an APK any more.
+        launch2 = os.path.join(work, "launch2")
+        os.mkdir(launch2, 0o700)
+        with open(os.path.join(launch2, "com.acl.gone"), "w") as fh:
+            fh.write("apk " + os.path.join(work, "gone.apk") + "\n")
+        with open(os.path.join(launch2, "com.acl.junk"), "w") as fh:
+            fh.write("apk " + os.path.join(apks, "junk.apk") + "\n")
         broker = subprocess.Popen(
             [acl, "broker", "--socket=" + sock2, "--uids=" + os.path.join(work, "uids"),
-             "--packages=" + third],
+             "--packages=" + third, "--launch=" + launch2],
             stdout=log2, stderr=subprocess.STDOUT,
             env=dict(os.environ, WAYLAND_DISPLAY=display))
         for _ in range(100):
@@ -414,8 +422,11 @@ def main():
         looked = (f"INSTALL: open services [{TARGET}/{TARGET}.Svc] by class="
                   f"[{TARGET}/{TARGET}.Named] resolved=true hidden=[] unfiltered=[]"
                   " no action=[] not installed=[]")
+        # A bind to the one whose APK is gone is refused at once; a bind to the one that
+        # cannot start says yes, and the connection is told when the start has failed.
+        bound = "INSTALL: open bind gone=false junk=true/died"
         if code != 0 or opened not in out or resolved not in out or looked not in out \
-                or "INSTALL: open started=true" not in out:
+                or bound not in out or "INSTALL: open started=true" not in out:
             sys.stderr.write(f"FAIL: missing '{opened}': exit {code}\n{said(out)}\n"
                              f"{out[-3000:]}\n")
             return 1
