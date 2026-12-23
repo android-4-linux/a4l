@@ -116,6 +116,13 @@ Releases are source only. Each is a tag on `main`.
   queue woke no one, and the frame loop waited for it until some other event came. The Play
   Store stayed white on the PinePhone Pro. While a frame callback is outstanding the loop
   now looks again each tick, less often when nothing comes (#652).
+- An app installed through an install session is compiled ahead of time. The session ran
+  no compiler, and the profile a store hands over for it (`base.dm`) was stored and ignored,
+  so the app started from the JIT. After the commit, `a4l dexopt` (new) compiles the base
+  APK with that profile, or with the APK's own, to `oat/` beside it, in a process of its own
+  at low priority; Install does not wait for it. It needs `dex2oat64` and a boot image in
+  the runtime, which an arm64 runtime does not have yet. `ACL_INSTALL_AOT=0` leaves it
+  out (#655).
 
 ## 0.1.0 - 2026-12-01
 

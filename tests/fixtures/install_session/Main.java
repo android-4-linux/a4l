@@ -487,6 +487,7 @@ public class Main extends Activity {
         final int id = pi.createSession(params(TARGET));
         final PackageInstaller.Session s = pi.openSession(id);
         put(s, "base.apk", apk("base.apk"));
+        put(s, "base.dm", apk("base.dm"));
         s.setStagingProgress(0.5f);
         final String result = commit(s, id);
         // The events cross to the other process after the result is sent here.

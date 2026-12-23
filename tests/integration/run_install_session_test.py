@@ -254,9 +254,21 @@ def main():
             dex = os.path.join(tdex, "classes.dex") if name == "base" else None
             shutil.copy(package(name, manifest, dex=dex, key=key),
                         os.path.join(apks, name + ".apk"))
-        # The base's dex metadata: a zip with a profile in it.
+        # The base's dex metadata: a zip with a profile in it, which names the target's
+        # Activity and its onCreate, as a store's profile names what an app runs first.
+        listed = os.path.join(work, "profile.txt")
+        with open(listed, "w") as fh:
+            fh.write(f"L{TARGET.replace('.', '/')}/Main;\n"
+                     f"HSPL{TARGET.replace('.', '/')}/Main;->onCreate(Landroid/os/Bundle;)V\n")
+        prof = os.path.join(work, "primary.prof")
+        made = subprocess.run(
+            [os.path.join(home, "bin", "profman"), "--create-profile-from=" + listed,
+             "--apk=" + os.path.join(apks, "base.apk"), "--dex-location=base.apk",
+             "--reference-profile-file=" + prof], capture_output=True, text=True)
+        if made.returncode != 0 or not os.path.getsize(prof):
+            return skip("profman made no profile", made.stdout + made.stderr)
         with zipfile.ZipFile(os.path.join(apks, "base.dm"), "w") as z:
-            z.writestr("primary.prof", b"pro\x00010\x00")
+            z.write(prof, "primary.prof")
         with open(os.path.join(apks, "junk.apk"), "wb") as fh:
             fh.write(b"not an apk " * 400)
 
@@ -321,6 +333,24 @@ def main():
             sys.stderr.write(f"FAIL: exit {code}\n{out[-3000:]}\n")
             return 1
 
+        # The installed base is compiled with the profile that came with it, beside the
+        # APK where ART looks, by a process the installer does not wait for.
+        isa = "arm64" if os.uname().machine == "aarch64" else "x86_64"
+        oat = os.path.join(packages, TARGET, "7", "oat", isa)
+        for _ in range(300):
+            if os.path.isfile(os.path.join(oat, "base.odex")):
+                break
+            time.sleep(0.2)
+        if not os.path.isfile(os.path.join(oat, "base.odex")) \
+                or not os.path.isfile(os.path.join(oat, "base.vdex")):
+            sys.stderr.write(f"FAIL: version 7 was not compiled: "
+                             f"{os.listdir(oat) if os.path.isdir(oat) else 'no oat'}\n"
+                             f"{out[-2500:]}\n")
+            return 1
+        if sorted(os.listdir(oat)) != ["base.odex", "base.vdex"]:
+            sys.stderr.write(f"FAIL: left beside the compiled code: {os.listdir(oat)}\n")
+            return 1
+
         # What is in the package directory: version 7 with its split, version 8, each
         # described, the APKs byte for byte, and nothing half done beside them.
         home_dir = os.path.join(packages, TARGET)
@@ -333,7 +363,8 @@ def main():
         signer = signer_of(os.path.join(keys, "testkey.x509.pem"))
         for version, files in want.items():
             d = os.path.join(home_dir, version)
-            if sorted(os.listdir(d)) != sorted(list(files) + ["package.properties"]):
+            if sorted(n for n in os.listdir(d) if n != "oat") \
+                    != sorted(list(files) + ["package.properties"]):
                 sys.stderr.write(f"FAIL: version {version} holds {sorted(os.listdir(d))}\n")
                 return 1
             for stored, source in files.items():
@@ -415,6 +446,12 @@ def main():
             if os.path.exists(sock2) or broker.poll() is not None:
                 break
             time.sleep(0.05)
+        # What the run before installed is compiled by now, or soon.
+        oat3 = os.path.join(third, TARGET, "7", "oat", isa, "base.odex")
+        for _ in range(300):
+            if os.path.isfile(oat3):
+                break
+            time.sleep(0.2)
         code, out = launch(third, "open", broker=sock2)
         opened = f"INSTALL: open intent {TARGET}/{TARGET}.Main none for another=true"
         resolved = (f"INSTALL: open resolves {TARGET}/{TARGET}.Main exported=true listed=1"
@@ -439,6 +476,17 @@ def main():
             if ran in text:
                 break
             time.sleep(0.25)
+        # The target ran its compiled code: ART mapped the odex file beside its APK.
+        for _ in range(40):
+            if "INSTALL: target compiled=" in text:
+                break
+            time.sleep(0.25)
+            log2.seek(0)
+            text = log2.read()
+        if "INSTALL: target compiled=true" not in text:
+            sys.stderr.write(f"FAIL: the target did not run its compiled code "
+                             f"(odex there: {os.path.isfile(oat3)})\n{text[-4000:]}\n")
+            return 1
         if ran not in text or f"{TARGET} is installed and has not run" not in text:
             sys.stderr.write(f"FAIL: missing '{ran}'\n{text[-4000:]}\n")
             return 1
