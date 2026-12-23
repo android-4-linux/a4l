@@ -176,6 +176,18 @@ Releases are source only. Each is a tag on `main`.
   longer was dropped with the app.
 - What an uninstall that was cut short left set aside in the data and cache homes is
   deleted by the next uninstall.
+- The app broker is started when it is needed and leaves when it is not:
+  - `a4l open`, and `a4l run` with `ACL_BROKER=1`, start a broker on the default socket
+    when none runs there, so a desktop entry an install wrote works with nothing started by
+    hand. `ACL_BROKER_START=0` leaves it; `ACL_BROKER_LOG=<file>` keeps its log.
+  - `a4l broker --idle-exit=<seconds>` leaves when no app has been connected for that long.
+  - `a4l-broker.socket` and `a4l-broker.service`, systemd user units (`-Dsystemd_units`):
+    systemd listens on the default socket and starts the broker for the first app. The
+    broker serves a listening socket passed to it (`LISTEN_FDS`).
+  - One broker serves a socket however each was started: it holds a lock beside the socket.
+    Two started at once could both take the socket file, the second from under the first.
+  - A broker started outside the session takes the display and the session's bus from the
+    `a4l open` that asks it (protocol version 9), for the apps it starts.
 - An app is asked about before it installs or uninstalls: a dialog, "Allow <app> to install
   and remove apps?", whose answer the permission store keeps for the app (`install-apps`;
   `ACL_ALLOW_DEVICES=install-apps` where there is no store). Without a yes the session ends

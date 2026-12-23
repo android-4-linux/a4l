@@ -217,6 +217,20 @@ TEST_CASE("broker: a launch record it can write and run", "[broker]") {
   CHECK_FALSE(valid_launch(many));
 }
 
+TEST_CASE("broker: what it takes of an asker's session", "[broker]") {
+  using acl::broker::session_env_name;
+  CHECK(session_env_name("WAYLAND_DISPLAY"));
+  CHECK(session_env_name("DBUS_SESSION_BUS_ADDRESS"));
+  CHECK(session_env_name("LANG"));
+  // Nothing that changes what code an app it starts runs.
+  CHECK_FALSE(session_env_name("LD_PRELOAD"));
+  CHECK_FALSE(session_env_name("LD_LIBRARY_PATH"));
+  CHECK_FALSE(session_env_name("PATH"));
+  CHECK_FALSE(session_env_name("ACL_PACKAGES_DIR"));
+  CHECK_FALSE(session_env_name("XDG_DATA_HOME"));
+  CHECK_FALSE(session_env_name(""));
+}
+
 TEST_CASE("broker: a record another app is started from", "[broker]") {
   acl::broker::Launch l;
   l.apk = "/apps/shop.apk";
