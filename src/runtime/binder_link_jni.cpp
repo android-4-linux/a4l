@@ -593,6 +593,16 @@ void register_parcel_natives(JNIEnv* env) {
   env->DeleteLocalRef(parcel);
 }
 
+// Calls from other processes this thread is answering, one inside another.
+thread_local int t_answering = 0;
+
+void link_answering(JNIEnv*, jclass, jboolean on) {
+  if (on != JNI_FALSE)
+    ++t_answering;
+  else if (t_answering > 0)
+    --t_answering;
+}
+
 void register_link_natives(JNIEnv* env) {
   jclass link = env->FindClass("org/acl/internal/BinderLink");
   if (link == nullptr) {
@@ -612,6 +622,8 @@ void register_link_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&link_close)},
       {const_cast<char*>("nShutdown"), const_cast<char*>("(I)V"),
        reinterpret_cast<void*>(&link_shutdown)},
+      {const_cast<char*>("nAnswering"), const_cast<char*>("(Z)V"),
+       reinterpret_cast<void*>(&link_answering)},
   };
   if (env->RegisterNatives(link, m, sizeof m / sizeof m[0]) != JNI_OK) {
     clear(env);
@@ -621,6 +633,10 @@ void register_link_natives(JNIEnv* env) {
 }
 
 }  // namespace
+
+bool binder_answering() noexcept {
+  return t_answering > 0;
+}
 
 void register_binder_natives(JNIEnv* env) {
   load_parcel_api();

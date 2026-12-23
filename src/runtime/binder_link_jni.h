@@ -13,6 +13,11 @@ namespace acl::runtime {
 // the file descriptors they carry.
 void register_binder_natives(JNIEnv* env);
 
+// Whether this thread is answering a call from another process, as
+// Binder.isDirectlyHandlingTransaction() tells it. Clearing the calling
+// identity leaves it true, as on Android.
+bool binder_answering() noexcept;
+
 }  // namespace acl::runtime
 
 #endif  // ACL_RUNTIME_BINDER_LINK_JNI_H

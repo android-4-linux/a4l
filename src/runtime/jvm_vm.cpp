@@ -9707,6 +9707,12 @@ class ArtVm final : public JniVm {
              return id < 0 ? static_cast<jint>(::getpid())
                            : static_cast<jint>(id & 0xffffffff);
            })},
+          // getCallingUidOrThrow asks this first: Play services' games
+          // module does, for each call it answers.
+          {const_cast<char*>("isDirectlyHandlingTransaction"),
+           const_cast<char*>("()Z"), reinterpret_cast<void*>(+[]() -> jboolean {
+             return binder_answering() ? JNI_TRUE : JNI_FALSE;
+           })},
           {const_cast<char*>("clearCallingIdentity"), const_cast<char*>("()J"),
            reinterpret_cast<void*>(+[]() -> jlong {
              const std::int64_t id = t_calling_identity;

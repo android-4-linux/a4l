@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `Binder.isDirectlyHandlingTransaction` and `getCallingUidOrThrow` work: true and the caller's
+  uid on a thread answering a call from another process, also with the calling identity
+  cleared. The method was missing, so the games module of Play services ended its Binder
+  thread on the first call from a game, which then got no answer.
+
 - An app's jobs run. `JobScheduler.schedule` answered success and dropped the job; now the
   app's `JobService` is bound in its own process when the job is due, and `jobFinished`,
   `onStopJob`, `cancel`, enqueued work, periodic jobs and the backoff of a job that asks to

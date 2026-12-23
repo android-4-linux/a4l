@@ -1336,6 +1336,7 @@ public final class BinderLink {
         // callback into our own call gets the same, as it comes from the other side too.
         final long identity = android.os.Binder.clearCallingIdentity();
         android.os.Binder.restoreCallingIdentity(mPeerIdentity);
+        nAnswering(true);
         try {
             IBinder target = in.target == 0 ? null : exported(in.target);
             if (in.target != 0 && target == null) {
@@ -1378,6 +1379,7 @@ public final class BinderLink {
             android.util.Log.w(TAG, "answering call " + in.code, e);
             status = FAILED;
         } finally {
+            nAnswering(false);
             android.os.Binder.restoreCallingIdentity(identity);
             sAnswering.set(before);
         }
@@ -1707,4 +1709,6 @@ public final class BinderLink {
     static native byte[] nRecv(int sock, int[] fdsOut);
     static native void nClose(int fd);
     static native void nShutdown(int fd);
+    // This thread starts or ends answering a call: Binder.isDirectlyHandlingTransaction.
+    static native void nAnswering(boolean on);
 }
