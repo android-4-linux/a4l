@@ -170,6 +170,21 @@ public class Main extends Activity {
         js.cancelAll();
         say("jobs cancelled all " + before + "->" + js.getAllPendingJobs().size());
 
+        // A periodic job does not run when it is scheduled, and one due far off does not
+        // keep a background app from ending, where a job due soon does.
+        sEvents.clear();
+        final java.lang.reflect.Method keeps =
+                Class.forName("org.acl.internal.AppJobs").getDeclaredMethod("any");
+        keeps.setAccessible(true);
+        js.schedule(job(10, "now").setPeriodic(60 * 60 * 1000L, 15 * 60 * 1000L).build());
+        final String early = sEvents.poll(1500, TimeUnit.MILLISECONDS);
+        final Object far = keeps.invoke(null);
+        js.schedule(job(11, "hold").setMinimumLatency(60000).build());
+        final Object soon = keeps.invoke(null);
+        js.cancelAll();
+        say("job periodic ran at once=" + (early != null) + " keeps the app=" + far
+                + " one due in a minute keeps it=" + soon + " none=" + keeps.invoke(null));
+
         // Asks to run again: a second run after the backoff, ten seconds at the least.
         Jobs.starts = 0;
         sEvents.clear();
@@ -394,6 +409,55 @@ public class Main extends Activity {
             say("package updated version=" + pm.getPackageInfo(TARGET, 0).getLongVersionCode()
                     + " same uid=" + (pm.getPackageUid(TARGET, 0) == uid));
         }
+        // One version is installed: the update removed the one before it. A downgrade that
+        // is asked for puts the lower version there alone, and the broker has that one.
+        say("package versions " + versions());
+        final PackageInstaller.SessionParams down = params(TARGET);
+        final java.lang.reflect.Field flags = down.getClass().getField("installFlags");
+        flags.setInt(down, flags.getInt(down) | 0x00000080 /* INSTALL_REQUEST_DOWNGRADE */);
+        final int downId = pi.createSession(down);
+        final PackageInstaller.Session ds = pi.openSession(downId);
+        put(ds, "base.apk", apk("older.apk"));
+        say("install a requested downgrade " + commit(ds, downId) + " versions=" + versions()
+                + (broker ? " version=" + pm.getPackageInfo(TARGET, 0).getLongVersionCode()
+                        : ""));
+        // Two commits at once, each on a thread of the installer's: both are installed.
+        final int[] ids = {pi.createSession(params(TARGET)), pi.createSession(params(TARGET))};
+        final PackageInstaller.Session[] both = {pi.openSession(ids[0]), pi.openSession(ids[1])};
+        for (PackageInstaller.Session b : both) put(b, "base.apk", apk("newer.apk"));
+        for (PackageInstaller.Session b : both) {
+            b.commit(PendingIntent.getBroadcast(this, codes++, new Intent(RESULT)
+                    .setPackage(getPackageName()), 0x02000000).getIntentSender());
+        }
+        String together = "";
+        for (int n = 0; n < 2; n++) {
+            final Intent i = results.poll(25, TimeUnit.SECONDS);
+            together += (i == null ? "none"
+                    : String.valueOf(i.getIntExtra(PackageInstaller.EXTRA_STATUS, -99))) + " ";
+        }
+        for (PackageInstaller.Session b : both) b.close();
+        say("install two at once " + together.trim() + " versions=" + versions());
+        // Signers: one more signer than the installed version has is another signer, and a
+        // key the installed one rotated to (APK Signature Scheme v3) is the same one.
+        say("install by two signers " + install(TARGET, "base.apk", "two-signers.apk"));
+        say("install by a rotated key " + install(TARGET, "base.apk", "rotated.apk")
+                + " versions=" + versions());
+        say("install by the key before it " + install(TARGET, "base.apk", "newest.apk"));
+        // An installer names itself, as on Android: the hidden call the public one makes.
+        String named;
+        try {
+            final java.lang.reflect.Field f = PackageInstaller.class.getDeclaredField("mInstaller");
+            f.setAccessible(true);
+            final Object raw = f.get(pi);
+            raw.getClass().getMethod("createSession", PackageInstaller.SessionParams.class,
+                    String.class, String.class, int.class)
+                    .invoke(raw, params(TARGET), "com.android.vending", null, 0);
+            named = "taken";
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            named = e.getCause() instanceof SecurityException ? "refused"
+                    : String.valueOf(e.getCause());
+        }
+        say("session in another installer's name " + named);
         final int dropped = pi.createSession(params(TARGET));
         final PackageInstaller.Session d = pi.openSession(dropped);
         put(d, "base.apk", apk("base.apk"));
@@ -411,6 +475,19 @@ public class Main extends Activity {
         say("session callbacks first=" + t.substring(0, Math.min(2, t.length())) + " progress="
                 + (t.indexOf('p') > 0) + " succeeded=" + count(t, 'F') + " failed="
                 + count(t, 'f') + " made=" + count(t, 'c'));
+    }
+
+    // The versions of the target in the package directory, sorted.
+    private static String versions() {
+        final String[] names = new File(System.getenv("ACL_PACKAGES_DIR"), TARGET).list();
+        final java.util.List<String> out = new java.util.ArrayList<>();
+        if (names != null) {
+            for (String n : names) {
+                if (!n.startsWith(".")) out.add(n);
+            }
+        }
+        java.util.Collections.sort(out);
+        return out.toString();
     }
 
     private static int count(String s, char c) {

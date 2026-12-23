@@ -520,6 +520,11 @@ final class AppInstaller extends IPackageInstaller.Stub {
         if (params.isStaged || params.isMultiPackage || params.dataLoaderParams != null)
             throw new IllegalArgumentException(
                     "a4l: staged, multi-package and streamed sessions are not supported");
+        // As Android: an app names itself as the installer, or no one. (Android lets a
+        // holder of INSTALL_PACKAGES name another; no app here holds it.)
+        if (installerPackageName != null && !installerPackageName.equals(pkg))
+            throw new SecurityException("Package " + installerPackageName
+                    + " does not belong to the caller, " + pkg);
         final Session s;
         try {
             synchronized (this) {
@@ -923,14 +928,22 @@ final class AppInstaller extends IPackageInstaller.Stub {
                 + (why == null ? "desktop entry written" : "no desktop entry: " + why));
     }
 
-    // The base APK of a version of the package, the last the directory lists.
+    // The base APK of the package's newest version, by its version code as the broker
+    // takes it (installed.h): one install ending as another starts may leave two.
     private static File newestBase(String name) {
         File apk = null;
+        long newest = -1;
         final File[] versions = new File(packagesDir(), name).listFiles();
         if (versions != null) {
             for (File v : versions) {
+                final Properties p = described(v);
                 final File base = new File(v, "base.apk");
-                if (base.isFile()) apk = base;
+                if (p == null || !base.isFile()) continue;
+                final long code = Long.parseLong(p.getProperty("versionCode", "0"));
+                if (code > newest) {
+                    newest = code;
+                    apk = base;
+                }
             }
         }
         return apk;
@@ -1019,18 +1032,25 @@ final class AppInstaller extends IPackageInstaller.Stub {
         if (!root.isDirectory() && !root.mkdirs()) throw new IOException("cannot make " + root);
         chmod(root, 0700);
         final File hold = new File(root, ".incoming." + s.id);
-        // One install at a time in the directory, across the apps that install into it.
-        try (FileOutputStream lockFile = new FileOutputStream(new File(root, ".lock"));
-                java.nio.channels.FileLock lock = lockFile.getChannel().lock()) {
-            sweep(root);
-            delete(hold);
-            if (!hold.mkdir()) throw new IOException("cannot make " + hold);
-            chmod(hold, 0700);
-            return placeLocked(s, names, root, hold);
-        } finally {
-            delete(hold);
+        // One install at a time in the directory: across the apps that install into it by
+        // the file lock, and across this process's commits, each on a thread of its own, by
+        // the monitor. The file lock is the process's, not the thread's: a second one here
+        // is refused, and closing its file would release the first.
+        synchronized (PLACING) {
+            try (FileOutputStream lockFile = new FileOutputStream(new File(root, ".lock"));
+                    java.nio.channels.FileLock lock = lockFile.getChannel().lock()) {
+                sweep(root);
+                delete(hold);
+                if (!hold.mkdir()) throw new IOException("cannot make " + hold);
+                chmod(hold, 0700);
+                return placeLocked(s, names, root, hold);
+            } finally {
+                delete(hold);
+            }
         }
     }
+
+    private static final Object PLACING = new Object();
 
     // What an install that did not end left behind, a day on: a directory of files being
     // checked, or a version on its way in or out.
@@ -1045,11 +1065,22 @@ final class AppInstaller extends IPackageInstaller.Stub {
                 final File[] versions = f.listFiles();
                 if (versions == null) continue;
                 for (File v : versions) {
+                    // A replace of a version by itself that stopped between its two renames:
+                    // what was set aside goes back, whatever its age.
+                    final java.util.regex.Matcher m = ASIDE.matcher(v.getName());
+                    if (m.matches() && !new File(f, m.group(1)).exists()
+                            && v.renameTo(new File(f, m.group(1)))) {
+                        continue;
+                    }
                     if (v.getName().startsWith(".") && v.lastModified() < old) delete(v);
                 }
             }
         }
     }
+
+    // A version set aside while the same version takes its place: ".<version>.<session>.old".
+    private static final java.util.regex.Pattern ASIDE =
+            java.util.regex.Pattern.compile("\\.(\\d+)\\.\\d+\\.old");
 
     private String placeLocked(Session s, String[] names, File root, File hold)
             throws Refused, IOException {
@@ -1109,6 +1140,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
                 throw invalid(a.staged + " has another signer than the base");
         }
         final String signer = sha256(base.signing.getSignatures()[0].toByteArray());
+        final String signers = signersOf(base.signing);
 
         final File home = new File(root, name);
         if (!home.isDirectory() && !home.mkdir()) throw new IOException("cannot make " + home);
@@ -1120,7 +1152,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
                 final Properties p = described(d);
                 if (p == null) continue;
                 existed = true;
-                if (!signer.equals(p.getProperty("signer")))
+                if (!sameSigners(base.signing, signers, p))
                     throw new Refused(PackageInstaller.STATUS_FAILURE_CONFLICT,
                             "Existing package " + name + " has another signer");
                 if (Long.parseLong(p.getProperty("versionCode", "0")) > version
@@ -1154,6 +1186,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         p.setProperty("package", name);
         p.setProperty("versionCode", Long.toString(version));
         p.setProperty("signer", signer);
+        if (base.signing.getSignatures().length > 1) p.setProperty("signers", signers);
         p.setProperty("installer", s.installer != null ? s.installer : "");
         p.setProperty("files", files.toString());
         p.setProperty("installed", Long.toString(System.currentTimeMillis()));
@@ -1170,8 +1203,48 @@ final class AppInstaller extends IPackageInstaller.Stub {
         }
         sync(home);
         if (replaced) delete(old);
+        // One version of a package is installed, as on Android: the others go now that
+        // this one is in place, the higher one too where a downgrade was asked for. Set
+        // aside first, so the broker never reads half of one. An app that still runs from
+        // one keeps the files it has open.
+        if (have != null) {
+            for (File d : have) {
+                if (described(d) == null || d.getName().equals(to.getName())) continue;
+                final File gone = new File(home, "." + d.getName() + "." + s.id + ".gone");
+                if (d.renameTo(gone)) delete(gone);
+                else android.util.Log.w(TAG, "package " + name + ": version " + d.getName()
+                        + " could not be removed");
+            }
+            sync(home);
+        }
         s.replacing = existed;
         return name;
+    }
+
+    // Every signer's certificate digest, sorted and joined: a set to compare.
+    private static String signersOf(SigningDetails signing) throws IOException {
+        final List<String> all = new ArrayList<>();
+        for (android.content.pm.Signature sig : signing.getSignatures())
+            all.add(sha256(sig.toByteArray()));
+        java.util.Collections.sort(all);
+        return String.join(" ", all);
+    }
+
+    // Whether an update signed as `now` may replace the version `p` describes: by the same
+    // set of signers, or, both having one signer, by a signer whose proof of rotation (APK
+    // Signature Scheme v3) has the old one in it, as Android takes a rotated key.
+    private static boolean sameSigners(SigningDetails now, String signers, Properties p) {
+        final String was = p.getProperty("signers", p.getProperty("signer", ""));
+        if (signers.equals(was)) return true;
+        if (now.getSignatures().length != 1 || was.length() != 64) return false;
+        final byte[] digest = new byte[32];
+        try {
+            for (int i = 0; i < 32; i++)
+                digest[i] = (byte) Integer.parseInt(was.substring(2 * i, 2 * i + 2), 16);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        return now.hasSha256Certificate(digest);
     }
 
     private static boolean zip(File f) {

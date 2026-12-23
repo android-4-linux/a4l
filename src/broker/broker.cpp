@@ -545,13 +545,24 @@ class Broker {
       drop(id);
     // Gone before their files are: half a second at most, as every app waits
     // on this thread.
+    // A run the broker started is its child, and is there for kill(2) until
+    // it is collected: reap() does that, here too.
     for (int n = 0; n < 50 && !pids.empty(); ++n) {
+      reap();
       std::erase_if(
           pids, [](pid_t p) { return ::kill(p, 0) != 0 && errno == ESRCH; });
       if (!pids.empty())
         ::usleep(10'000);
     }
-    if (!remove_installed(packages_dir_, package)) {
+    // Out of the package directory and the data homes in a rename each, so
+    // the package is gone when the answer is: deleting what it had, which
+    // for a large app takes seconds, is left to a child and holds up no
+    // other app's lookups.
+    std::vector<std::string> gone;
+    if (std::string aside = set_aside_installed(packages_dir_, package);
+        !aside.empty()) {
+      gone.push_back(std::move(aside));
+    } else {
       log::w(kTag, "{} could not be removed from {}", package, packages_dir_);
       return answer(kUninstallFailed, 0);
     }
@@ -565,16 +576,20 @@ class Broker {
           if (std::string_view(e).substr(0, home.size()) != home ||
               e.size() <= home.size() || e[home.size()] != '/')
             continue;
-          std::error_code ec;
-          std::filesystem::remove_all(e.substr(home.size()) + "/a4l/" + package,
-                                      ec);
-          if (ec)
-            log::w(kTag, "{}: its files under {} were not all removed: {}",
-                   package, e.substr(home.size()), ec.message());
+          const std::string in = e.substr(home.size()) + "/a4l/";
+          const std::string aside = in + ".gone." + package + "." +
+                                    std::to_string(::getpid()) + "." +
+                                    std::to_string(++removals_);
+          if (::rename((in + package).c_str(), aside.c_str()) == 0)
+            gone.push_back(aside);
+          else if (errno != ENOENT)
+            log::w(kTag, "{}: its files under {} were not removed: {}", package,
+                   in, std::strerror(errno));
         }
       }
       records_.remove(package);
     }
+    remove_later(gone);
     facts_.erase(package);
     log::i(kTag, "{} uninstalled {}: {} process(es) stopped", asker_name,
            package, ids.size());
@@ -845,16 +860,13 @@ class Broker {
         return false;
       log::i(kTag, "{} is installed and has not run: started as {} was",
              package, as);
+      // Without what was that app's own: its signer pin would refuse this
+      // one, and its surface id is taken.
+      inherit_launch(&l);
+    } else {
+      // This package's own, from the version the record was made with.
+      without_own_env(&l);
     }
-    // The asking app's own, and this package's from an older version.
-    static constexpr std::array<std::string_view, 6> kOwn = {
-        "ACL_SPLIT_APKS=",  "ACL_SPLIT_NAMES=",   "ACL_BIONIC_APP_LIBS=",
-        "ACL_SHARED_LIBS=", "ACL_MEDIA_SERVICE=", "ACL_IVI_SURFACE_ID="};
-    std::erase_if(l.env, [](const std::string& e) {
-      return std::any_of(kOwn.begin(), kOwn.end(), [&](std::string_view own) {
-        return std::string_view(e).substr(0, own.size()) == own;
-      });
-    });
     l.apk = apk;
     if (const std::string splits = installed_splits(apk);
         !splits.empty() && splits.size() <= kMaxLaunchString)
@@ -962,12 +974,40 @@ class Broker {
     }
   }
 
+  // Deletes the directories in a child, which the broker collects as it does
+  // a run that ended. The child has none of the apps' connections: one the
+  // broker closes meanwhile must read as closed to its app. Where no child
+  // can be made they are deleted here.
+  void remove_later(const std::vector<std::string>& dirs) {
+    if (dirs.empty())
+      return;
+    const pid_t pid = ::fork();
+    if (pid > 0) {
+      removers_.insert(pid);
+      return;
+    }
+    if (pid == 0) {
+      ::close(listen_);
+      for (const auto& [id, a] : apps_)
+        ::close(a.fd);
+      ::nice(10);
+    }
+    for (const std::string& d : dirs) {
+      std::error_code ec;
+      std::filesystem::remove_all(d, ec);
+    }
+    if (pid == 0)
+      ::_exit(0);
+  }
+
   // Every child that ended is collected, so none is left a zombie; one being
   // started fails its waiters.
   void reap() {
     int status;
     pid_t pid;
     while ((pid = ::waitpid(-1, &status, WNOHANG)) > 0) {
+      if (removers_.erase(pid) != 0)
+        continue;
       // Every child is a run the broker started; how it ended is the one
       // record of an app that left without a word.
       if (WIFSIGNALED(status))
@@ -1012,6 +1052,8 @@ class Broker {
   }
 
   int listen_;
+  std::set<pid_t> removers_;  // children deleting what an uninstall set aside
+  unsigned removals_ = 0;
   UidRegistry& uids_;
   AccountOwners& owners_;
   const LaunchRecords& records_;

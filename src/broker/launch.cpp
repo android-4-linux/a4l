@@ -76,6 +76,29 @@ bool launch_env_kept(std::string_view name) {
          std::find(kExact.begin(), kExact.end(), name) != kExact.end();
 }
 
+void inherit_launch(Launch* l) {
+  static constexpr std::array<std::string_view, 4> kKept = {
+      "--runtime", "--vm", "--framework", "--verify"};
+  std::erase_if(l->args, [](const std::string& a) {
+    return std::none_of(kKept.begin(), kKept.end(), [&](std::string_view k) {
+      return a == k || (a.size() > k.size() && a[k.size()] == '=' &&
+                        std::string_view(a).substr(0, k.size()) == k);
+    });
+  });
+  without_own_env(l);
+}
+
+void without_own_env(Launch* l) {
+  static constexpr std::array<std::string_view, 6> kOwn = {
+      "ACL_SPLIT_APKS=",  "ACL_SPLIT_NAMES=",   "ACL_BIONIC_APP_LIBS=",
+      "ACL_SHARED_LIBS=", "ACL_MEDIA_SERVICE=", "ACL_IVI_SURFACE_ID="};
+  std::erase_if(l->env, [](const std::string& e) {
+    return std::any_of(kOwn.begin(), kOwn.end(), [&](std::string_view own) {
+      return std::string_view(e).substr(0, own.size()) == own;
+    });
+  });
+}
+
 void without_rseq(std::vector<std::string>* env) {
   static constexpr std::string_view kName = "GLIBC_TUNABLES=";
   static constexpr std::string_view kRseq = "glibc.pthread.rseq=";

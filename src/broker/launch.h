@@ -40,6 +40,19 @@ bool launch_arg_kept(std::string_view arg);
 // are made new for each run, nor --split's.
 bool launch_env_kept(std::string_view name);
 
+// Makes the record of one app the way to start another that has none: a
+// package installed and never run is started as the app that asks for it, or
+// the app that installed it, was. What was that app's own is taken out: of
+// the options, all but the ones that name the runtime and how APKs are
+// checked (--runtime, --vm, --framework, --verify), so not its signer pin,
+// its surface id, its class path or its cache; of the variables, its splits,
+// its libraries, its media service and its surface id.
+void inherit_launch(Launch* l);
+
+// The variables part of that alone, for a record of the package's own that is
+// used with another of its APKs: an installed version, with its own splits.
+void without_own_env(Launch* l);
+
 // Adds glibc.pthread.rseq=0 to GLIBC_TUNABLES in `env` (NAME=value), unless it
 // sets that one itself. glibc registers rseq(2) on each thread it starts, and
 // the seccomp filter an Android app puts on its own process need not allow

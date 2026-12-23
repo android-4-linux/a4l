@@ -217,6 +217,29 @@ TEST_CASE("broker: a launch record it can write and run", "[broker]") {
   CHECK_FALSE(valid_launch(many));
 }
 
+TEST_CASE("broker: a record another app is started from", "[broker]") {
+  acl::broker::Launch l;
+  l.apk = "/apps/shop.apk";
+  l.args = {"--runtime=/rt", "--vm=art",           "--verify=require",
+            "--signer=ab12", "--ivi-surface-id=7", "--classpath=/x.jar",
+            "--cache=/c",    "--framework=/f.jar", "--verifyx=1",
+            "--runtime"};
+  l.env = {"ACL_SPLIT_APKS=/a:/b", "ACL_IVI_SURFACE_ID=7",
+           "ACL_DENSITY_DPI=240", "XDG_DATA_HOME=/d", "ACL_MEDIA_SERVICE=x"};
+  acl::broker::Launch own = l;
+  acl::broker::inherit_launch(&l);
+  // The runtime and the checking of APKs are the session's; the pin, the
+  // surface and the paths were that app's.
+  CHECK(l.args == std::vector<std::string>{"--runtime=/rt", "--vm=art",
+                                           "--verify=require",
+                                           "--framework=/f.jar", "--runtime"});
+  CHECK(l.env ==
+        std::vector<std::string>{"ACL_DENSITY_DPI=240", "XDG_DATA_HOME=/d"});
+  acl::broker::without_own_env(&own);
+  CHECK(own.args.size() == 10);
+  CHECK(own.env == l.env);
+}
+
 TEST_CASE("broker: launch records are kept per package", "[broker]") {
   const auto dir = scratch() / "launch";
   const LaunchRecords records(dir.string());
@@ -335,7 +358,17 @@ TEST_CASE("broker: what the package directory has installed", "[broker]") {
   CHECK_FALSE(remove_installed(d.string(), "../com.a.b"));
   CHECK(remove_installed(d.string(), "com.a.b"));
   CHECK_FALSE(std::filesystem::exists(d / "com.a.b"));
-  CHECK_FALSE(std::filesystem::exists(d / ".incoming.gone.com.a.b"));
+  for (const auto& e : std::filesystem::directory_iterator(d))
+    CHECK(e.path().filename().string().rfind(".incoming.gone.", 0) != 0);
+  // Set aside only: out of the directory at once, and the caller's to delete
+  // under a name an install sweeps away.
+  using acl::broker::set_aside_installed;
+  const std::string aside = set_aside_installed(d.string(), "com.g.h");
+  CHECK(aside.rfind((d / ".incoming.gone.com.g.h.").string(), 0) == 0);
+  CHECK(std::filesystem::exists(aside + "/3/base.apk"));
+  CHECK(installed_apk(d.string(), "com.g.h").empty());
+  CHECK(set_aside_installed(d.string(), "com.g.h").empty());
+  std::filesystem::rename(aside, d / "com.g.h");
   CHECK(installed_apk(d.string(), "com.a.b").empty());
   CHECK(installed_packages(d.string(), 16) ==
         std::vector<std::string>{"com.g.h"});

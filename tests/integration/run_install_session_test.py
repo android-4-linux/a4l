@@ -54,6 +54,8 @@ CHECKS = [
     f"INSTALL: job work start 5 work {START} work one/1 two/1 then destroyed pending=false",
     "INSTALL: job for an undeclared service=0",
     "INSTALL: jobs cancelled all 2->0",
+    "INSTALL: job periodic ran at once=false keeps the app=false one due in a minute"
+    " keeps it=true none=false",
     f"INSTALL: job again start 9 again {START} kept=true start 9 again {START} backoff=true"
     " then destroyed pending=false",
     "INSTALL: sessions none at first=true unknown=true",
@@ -69,7 +71,14 @@ CHECKS = [
     f" source={PACKAGE} listed=true apps=true own installer=null",
     "INSTALL: session after the install refused",
     "INSTALL: package updated version=8 same uid=true",
-    "INSTALL: package broadcasts a-a+r+a+r+ first uid=true",
+    "INSTALL: package versions [8]",
+    f"INSTALL: install a requested downgrade 0/{TARGET}/true versions=[6] version=6",
+    "INSTALL: install two at once 0 0 versions=[8]",
+    f"INSTALL: install by two signers 5/{TARGET}/true",
+    f"INSTALL: install by a rotated key 0/{TARGET}/true versions=[9]",
+    f"INSTALL: install by the key before it 5/{TARGET}/true",
+    "INSTALL: session in another installer's name refused",
+    "INSTALL: package broadcasts a-a+r+a+r+a+r+a+r+a+r+a+r+ first uid=true",
     f"INSTALL: install unsigned 4/{TARGET}/true",
     f"INSTALL: install not an apk 4/{TARGET}/true",
     "INSTALL: install of another package 4/com.acl.other/true",
@@ -84,7 +93,7 @@ CHECKS = [
     f"INSTALL: install a higher version 0/{TARGET}/true",
     f"INSTALL: install the same version again 0/{TARGET}/true",
     "INSTALL: session abandoned gone=true left=0",
-    "INSTALL: session callbacks first=cA progress=true succeeded=3 failed=12 made=15",
+    "INSTALL: session callbacks first=cA progress=true succeeded=7 failed=14 made=21",
     "INSTALL: PASS",
 ]
 
@@ -185,8 +194,9 @@ def main():
         sys.path.insert(0, fixtures)
         from make_axml import build_axml  # noqa: E402
 
-        def package(name, manifest, dex=None, key=None):
-            """An aligned APK of the manifest (and dex), signed with the key if one is given."""
+        def package(name, manifest, dex=None, key=None, also=None, lineage=None):
+            """An aligned APK of the manifest (and dex), signed with the key if one is given:
+            by a second key too (also), which a lineage file makes the key the first rotated to."""
             d = os.path.join(work, "pkg-" + name)
             os.makedirs(d)
             with open(os.path.join(d, "AndroidManifest.xml"), "wb") as fh:
@@ -202,9 +212,17 @@ def main():
             if key is None:
                 return aligned
             signed = os.path.join(d, "s.apk")
-            run([java, "-jar", apksigner, "sign", "--key", os.path.join(keys, key + ".pk8"),
-                 "--cert", os.path.join(keys, key + ".x509.pem"), "--min-sdk-version", "24",
-                 "--out", signed, aligned])
+            def signer(k):
+                return ["--key", os.path.join(keys, k + ".pk8"),
+                        "--cert", os.path.join(keys, k + ".x509.pem")]
+
+            # Two keys with no lineage between them sign with the schemes before v3. With
+            # one, the second is the key the first rotated to: v3 is its, with the proof.
+            more = ["--next-signer"] + signer(also) if also else []
+            more += ["--lineage", lineage] if lineage else ["--v3-signing-enabled", "false"] \
+                if also else []
+            run([java, "-jar", apksigner, "sign"] + signer(key) + more
+                + ["--min-sdk-version", "24", "--out", signed, aligned])
             return signed
 
         cls = os.path.join(work, "cls")
@@ -254,6 +272,23 @@ def main():
             dex = os.path.join(tdex, "classes.dex") if name == "base" else None
             shutil.copy(package(name, manifest, dex=dex, key=key),
                         os.path.join(apks, name + ".apk"))
+        # Version 9 by the two keys together, and by the second as the first's successor;
+        # version 10 by the first key again, which the rotation left behind.
+        lineage = os.path.join(work, "lineage")
+
+        def key_args(k):
+            return ["--key", os.path.join(keys, k + ".pk8"),
+                    "--cert", os.path.join(keys, k + ".x509.pem")]
+
+        run([java, "-jar", apksigner, "rotate", "--out", lineage, "--old-signer"]
+            + key_args("testkey") + ["--new-signer"] + key_args("platform"))
+        shutil.copy(package("two-signers", target(version=9), key="testkey", also="platform"),
+                    os.path.join(apks, "two-signers.apk"))
+        shutil.copy(package("rotated", target(version=9), key="testkey", also="platform",
+                            lineage=lineage),
+                    os.path.join(apks, "rotated.apk"))
+        shutil.copy(package("newest", target(version=10), key="testkey"),
+                    os.path.join(apks, "newest.apk"))
         # The base's dex metadata: a zip with a profile in it, which names the target's
         # Activity and its onCreate, as a store's profile names what an app runs first.
         listed = os.path.join(work, "profile.txt")
@@ -333,52 +368,38 @@ def main():
             sys.stderr.write(f"FAIL: exit {code}\n{out[-3000:]}\n")
             return 1
 
-        # The installed base is compiled with the profile that came with it, beside the
-        # APK where ART looks, by a process the installer does not wait for.
         isa = "arm64" if os.uname().machine == "aarch64" else "x86_64"
-        oat = os.path.join(packages, TARGET, "7", "oat", isa)
-        for _ in range(300):
-            if os.path.isfile(os.path.join(oat, "base.odex")):
-                break
-            time.sleep(0.2)
-        if not os.path.isfile(os.path.join(oat, "base.odex")) \
-                or not os.path.isfile(os.path.join(oat, "base.vdex")):
-            sys.stderr.write(f"FAIL: version 7 was not compiled: "
-                             f"{os.listdir(oat) if os.path.isdir(oat) else 'no oat'}\n"
-                             f"{out[-2500:]}\n")
-            return 1
-        if sorted(os.listdir(oat)) != ["base.odex", "base.vdex"]:
-            sys.stderr.write(f"FAIL: left beside the compiled code: {os.listdir(oat)}\n")
-            return 1
 
-        # What is in the package directory: version 7 with its split, version 8, each
-        # described, the APKs byte for byte, and nothing half done beside them.
-        home_dir = os.path.join(packages, TARGET)
-        if sorted(os.listdir(home_dir)) != ["7", "8"]:
-            sys.stderr.write(f"FAIL: versions {sorted(os.listdir(home_dir))}\n")
+        def holds(directory, want, signer):
+            """Whether a package's directory has just these versions, each described, the
+            APKs byte for byte, and nothing half done beside them. Says what is wrong."""
+            home_dir = os.path.join(directory, TARGET)
+            if sorted(os.listdir(home_dir)) != sorted(want):
+                return f"versions {sorted(os.listdir(home_dir))}"
+            for version, files in want.items():
+                d = os.path.join(home_dir, version)
+                if sorted(n for n in os.listdir(d) if n != "oat") \
+                        != sorted(list(files) + ["package.properties"]):
+                    return f"version {version} holds {sorted(os.listdir(d))}"
+                for stored, source in files.items():
+                    with open(os.path.join(d, stored), "rb") as a, \
+                            open(os.path.join(apks, source), "rb") as b:
+                        if a.read() != b.read():
+                            return f"{version}/{stored} is not {source}"
+                p = properties(os.path.join(d, "package.properties"))
+                told = (p.get("package"), p.get("versionCode"), p.get("signer"),
+                        p.get("installer"), sorted(p.get("files", "").split()))
+                if told != (TARGET, version, signer, PACKAGE, sorted(files)):
+                    return f"version {version} is described as {told}"
+            return None
+
+        # What is in the package directory: the last version installed and no other, signed
+        # by the key the first rotated to.
+        wrong = holds(packages, {"9": {"base.apk": "rotated.apk"}},
+                      signer_of(os.path.join(keys, "platform.x509.pem")))
+        if wrong:
+            sys.stderr.write(f"FAIL: {wrong}\n")
             return 1
-        want = {"7": {"base.apk": "base.apk", "split_feat.apk": "split.apk",
-                      "base.dm": "base.dm"},
-                "8": {"base.apk": "newer.apk"}}
-        signer = signer_of(os.path.join(keys, "testkey.x509.pem"))
-        for version, files in want.items():
-            d = os.path.join(home_dir, version)
-            if sorted(n for n in os.listdir(d) if n != "oat") \
-                    != sorted(list(files) + ["package.properties"]):
-                sys.stderr.write(f"FAIL: version {version} holds {sorted(os.listdir(d))}\n")
-                return 1
-            for stored, source in files.items():
-                with open(os.path.join(d, stored), "rb") as a, \
-                        open(os.path.join(apks, source), "rb") as b:
-                    if a.read() != b.read():
-                        sys.stderr.write(f"FAIL: {version}/{stored} is not {source}\n")
-                        return 1
-            p = properties(os.path.join(d, "package.properties"))
-            told = (p.get("package"), p.get("versionCode"), p.get("signer"), p.get("installer"),
-                    sorted(p.get("files", "").split()))
-            if told != (TARGET, version, signer, PACKAGE, sorted(files)):
-                sys.stderr.write(f"FAIL: version {version} is described as {told}\n")
-                return 1
         if os.stat(packages).st_mode & 0o077:
             sys.stderr.write("FAIL: the package directory is open to other users\n")
             return 1
@@ -468,12 +489,23 @@ def main():
             if os.path.exists(sock2) or broker.poll() is not None:
                 break
             time.sleep(0.05)
-        # What the run before installed is compiled by now, or soon.
+        # What the run before installed is compiled by now, or soon: with the profile that
+        # came with it, beside the APK where ART looks, by a process the installer does
+        # not wait for, which leaves nothing else there.
         oat3 = os.path.join(third, TARGET, "7", "oat", isa, "base.odex")
         for _ in range(300):
             if os.path.isfile(oat3):
                 break
             time.sleep(0.2)
+        if sorted(os.listdir(os.path.dirname(oat3))) != ["base.odex", "base.vdex"]:
+            sys.stderr.write(f"FAIL: beside the compiled code: "
+                             f"{os.listdir(os.path.dirname(oat3))}\n")
+            return 1
+        wrong = holds(third, {"7": {"base.apk": "base.apk", "base.dm": "base.dm"}},
+                      signer_of(os.path.join(keys, "testkey.x509.pem")))
+        if wrong:
+            sys.stderr.write(f"FAIL: {wrong}\n")
+            return 1
         code, out = launch(third, "open", broker=sock2)
         opened = f"INSTALL: open intent {TARGET}/{TARGET}.Main none for another=true"
         resolved = (f"INSTALL: open resolves {TARGET}/{TARGET}.Main exported=true listed=1"
@@ -565,8 +597,19 @@ def main():
             return 1
         log2.seek(0)
         text = log2.read()
-        left = sorted(os.listdir(third))
-        if left != [".lock", "com.acl.byother"] or os.path.exists(target_data):
+        # The package and its data are out of sight when the answer is; what was set
+        # aside is deleted by a child of the broker's, soon after.
+        if os.path.exists(os.path.join(third, TARGET)) or os.path.exists(target_data):
+            sys.stderr.write("FAIL: the uninstall answered with the package still there\n")
+            return 1
+        for _ in range(100):
+            left = sorted(os.listdir(third))
+            aside = [n for n in os.listdir(os.path.dirname(target_data))
+                     if n.startswith(".gone.")]
+            if left == [".lock", "com.acl.byother"] and not aside:
+                break
+            time.sleep(0.1)
+        if left != [".lock", "com.acl.byother"] or aside or os.path.exists(target_data):
             sys.stderr.write(f"FAIL: after the uninstall the directory holds {left}, data "
                              f"{os.path.exists(target_data)}\n")
             return 1

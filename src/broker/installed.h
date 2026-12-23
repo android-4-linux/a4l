@@ -33,9 +33,16 @@ std::string installed_splits(const std::string& base_apk);
 std::string installed_installer(const std::string& dir,
                                 const std::string& package);
 
-// Removes every version of `package` from `dir`: the package's directory is
-// moved aside under the lock installs hold, then deleted. False when it is
-// not there, an install holds the lock, or it cannot be moved.
+// Takes every version of `package` out of `dir`: the package's directory is
+// moved aside under the lock installs hold, to a name of its own in `dir`
+// that AppInstaller sweeps away should it be left. The package is not
+// installed from then on, and the path returned is the caller's to delete,
+// which for a large app takes time. Empty when the package is not there, an
+// install holds the lock, or it cannot be moved.
+std::string set_aside_installed(const std::string& dir,
+                                const std::string& package);
+
+// set_aside_installed, and what was set aside deleted before it returns.
 bool remove_installed(const std::string& dir, const std::string& package);
 
 // The packages installed in `dir`, sorted; at most `limit` of them.
