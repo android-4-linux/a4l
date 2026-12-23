@@ -190,6 +190,20 @@ def main() -> int:
         if not any("com.acl.idlegate.Main$Fill" in m for m in missed):
             failed.append(f"check without views' invalidates: reported {missed}, not the "
                           f"color change of Main$Fill")
+        # With a second thread reading the connection, as a driver's swapchain does, the
+        # frame callback is often read by it and wakes no one: the frames still come.
+        _, out = launch(ACL_WL_SECOND_READER="1")
+        m = re.search(r"IG: animated draws=(\d+)", out)
+        shared = int(m.group(1)) if m else -1
+        if "ACL_WL_SECOND_READER: a second thread" not in out:
+            failed.append("second reader: it was not started")
+        elif "IG: done" not in out:
+            failed.append("second reader: the fixture did not finish")
+        elif shared < 20:
+            failed.append(f"second reader: the view was drawn {shared} times in the second "
+                          f"it asked for every frame")
+        elif colored(os.path.join(work, "last.ppm"), (0, 0, 255)) < 1000:
+            failed.append("second reader: the last frame drawn has not the new color")
         if failed:
             sys.stderr.write("FAIL:\n  " + "\n  ".join(failed) + "\n")
             return 1

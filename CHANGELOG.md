@@ -105,6 +105,11 @@ Releases are source only. Each is a tag on `main`.
   it. `-Dlocation` is the location sources: GeoClue2, gpsd, NMEA and replay. Disabled, the
   code is left out and the app gets the answer of a host without the daemon: no SIM and no
   service, and no location provider unless `ACL_LOCATION_LATLON` sets a position by hand.
+- A window no longer stops drawing until it is touched. A driver's swapchain reads the
+  Wayland connection from a thread of its own; a frame callback it read for the window's
+  queue woke no one, and the frame loop waited for it until some other event came. The Play
+  Store stayed white on the PinePhone Pro. While a frame callback is outstanding the loop
+  now looks again each tick, less often when nothing comes (#652).
 
 ## 0.1.0 - 2026-12-01
 

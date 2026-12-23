@@ -414,9 +414,21 @@ public final class PresentDriver {
         }
 
         // Retry for a vsync the rate cap held back (clockVsync).
+        // It also takes the events another thread read off the connection for this
+        // queue (a driver's swapchain reads it too): those wake no one, and the frame
+        // callback among them would not be seen until something else woke the loop. While
+        // nothing comes it asks less and less often, down to four times a second.
+        final int[] quiet = new int[1];
         vsyncRetry[0] = new Runnable() {
             @Override public void run() {
-                if (sSession == s) clockVsync(s, handler, this);
+                if (sSession != s) return;
+                if (!nDispatch(s)) { quitLooper(looper, s); return; }
+                final long waitNs = nMaybeDeliverVsync(s);
+                if (waitNs <= 0L) { quiet[0] = 0; return; }
+                final long ms = (waitNs + 999_999L) / 1_000_000L;
+                final int shift = Math.min(quiet[0]++, 3);
+                handler.removeCallbacks(this);
+                handler.postDelayed(this, Math.min(ms << shift, 250L));
             }
         };
 
@@ -425,6 +437,7 @@ public final class PresentDriver {
         final MessageQueue.OnFileDescriptorEventListener wlListener =
             new MessageQueue.OnFileDescriptorEventListener() {
                 @Override public int onFileDescriptorEvents(FileDescriptor fd, int events) {
+                    quiet[0] = 0;
                     if (!nDispatch(s)) { quitLooper(looper, s); return 0; }
                     clockVsync(s, handler, vsyncRetry[0]);
                     return EVENT_INPUT;
