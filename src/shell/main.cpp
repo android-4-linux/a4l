@@ -666,7 +666,11 @@ int cmd_dexopt(const std::vector<std::string>& args) {
 
   const fs::path dir = apk_file.parent_path() / "oat" / isa;
   std::error_code ec;
-  fs::create_directories(dir, ec);
+  // One level at a time, so the APK's own directory is never made: a version
+  // an update removed while this waited to run must not come back empty.
+  fs::create_directory(dir.parent_path(), ec);
+  if (!ec)
+    fs::create_directory(dir, ec);
   if (ec || ::access(dir.c_str(), W_OK) != 0) {
     std::fprintf(stderr, "dexopt: not compiled: cannot write %s\n",
                  dir.c_str());

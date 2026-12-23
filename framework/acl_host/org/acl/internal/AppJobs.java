@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>What is kept of Android's rules: a job scheduled with an id that has one replaces it;
  * the minimum latency is waited for (an expedited job starts at once); a periodic job runs
- * again each interval; a job that asks to be rescheduled runs again after its backoff; work
+ * late in its first period, not at once, and again each interval; a job that asks to be rescheduled runs again after its backoff; work
  * enqueued for a job is handed out by dequeueWork and the job ends when none is left.
  * What is not: network, charging, idle and storage constraints count as met; nothing limits
  * how long a job runs; a persisted job is not kept for the next start of the app. A job due
@@ -55,6 +55,7 @@ final class AppJobs {
         int nextWorkId = 1;
         int failures;               // runs that asked to be rescheduled, for the backoff
         ScheduledFuture<?> future;  // while waiting
+        long dueAt;                 // while waiting: when it runs, by SystemClock.uptimeMillis
         Run run;                    // while running
 
         Job(JobInfo info) { this.info = info; }
@@ -222,14 +223,25 @@ final class AppJobs {
         return JobScheduler.RESULT_SUCCESS;
     }
 
+    // A periodic job runs in the last "flex" of each period, the first one too. Where the
+    // flex is the whole period (setPeriodic with one argument) Android may run it at any
+    // time: here not in the first minute, which is the app's start, where an app that
+    // schedules its jobs anew each start would do its background work every time.
+    private static final long PERIODIC_GRACE_MS = 60_000;
+
     private static long firstDelay(JobInfo info) {
         if (info.isExpedited()) return 0;
-        if (info.isPeriodic()) return 0;
+        if (info.isPeriodic()) {
+            return Math.max(PERIODIC_GRACE_MS,
+                    Math.max(info.getIntervalMillis(), JobInfo.getMinPeriodMillis())
+                            - Math.max(info.getFlexMillis(), JobInfo.getMinFlexMillis()));
+        }
         return Math.max(0, info.getMinLatencyMillis());
     }
 
     private static void waitLocked(Context ctx, Job job, long delayMs) {
         job.run = null;
+        job.dueAt = android.os.SystemClock.uptimeMillis() + delayMs;
         job.future = timer().schedule(() -> begin(ctx, job), delayMs, TimeUnit.MILLISECONDS);
     }
 
@@ -362,8 +374,20 @@ final class AppJobs {
         return job != null ? job.info : null;
     }
 
-    /** Whether any job waits or runs: a background app with one is not idle. */
+    // How far off a waiting job may be due and still keep a background app from ending.
+    private static final long KEEPS_MS = 5L * 60 * 1000;
+
+    /**
+     * Whether a job runs, or waits and is due soon: a background app with one is not idle.
+     * A job due later than that does not keep it: a periodic job always waits, and an app
+     * that has one would never end. It is lost with the app, as any job due after the app
+     * has ended is, and the app schedules it again at its next start.
+     */
     static synchronized boolean any() {
-        return !sJobs.isEmpty();
+        final long soon = android.os.SystemClock.uptimeMillis() + KEEPS_MS;
+        for (Job job : sJobs.values()) {
+            if (job.run != null || job.dueAt <= soon) return true;
+        }
+        return false;
     }
 }

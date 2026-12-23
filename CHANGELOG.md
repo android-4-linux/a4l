@@ -140,6 +140,30 @@ Releases are source only. Each is a tag on `main`.
 - `-Ddesktop_entry` is a build option, `auto` (enabled) by default. Disabled, for a system
   whose shell reads no desktop entries, an install session writes neither the entry nor the
   icon; `a4l open` is there either way.
+- Install sessions, after a review:
+  - One version of a package is installed. An update went in beside the version before it,
+    which stayed for good with its compiled code; the compile and the desktop entry took
+    whichever of the two the directory listed last. The versions before go when the new one
+    is in place, and a downgrade that is asked for leaves the lower version, where it
+    reported success and the broker went on with the higher.
+  - Two commits at once in one process are both installed. The second failed on the
+    directory's file lock, which is the process's, and released the first one's.
+  - An update signed by one more signer than the installed version is refused; only the
+    first signer was compared. An update signed by a key the installed one rotated to (APK
+    Signature Scheme v3) is taken; it was refused.
+  - `createSession` refuses an installer name that is not the caller's, as Android does.
+  - A same-version replace that stopped between its two renames is put back by the next
+    install.
+- A periodic job no longer runs when it is scheduled, which for an app that schedules its
+  jobs at each start was every start: it runs in the last flex of its period, and not in the
+  first minute. A background app is kept from ending by a job that runs or is due within
+  five minutes, not by any job that waits: with a periodic job it never ended.
+- A package that has never run is started with the runtime and APK checking of the app it is
+  started as, and none of that app's other options: with the installer's `--signer` it
+  refused to run, and its `--ivi-surface-id` was taken.
+- An uninstall does not hold up the broker while a large app's files are deleted: the package
+  and its data are renamed out of sight, the answer is sent, and a child deletes them.
+- `SECURITY.md` says who can install and uninstall: any app, as the app it says it is.
 
 ## 0.1.0 - 2026-12-01
 

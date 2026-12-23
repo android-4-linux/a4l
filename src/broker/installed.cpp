@@ -159,31 +159,39 @@ std::string installed_installer(const std::string& dir,
   return {};
 }
 
-bool remove_installed(const std::string& dir, const std::string& package) {
+std::string set_aside_installed(const std::string& dir,
+                                const std::string& package) {
   if (installed_apk(dir, package).empty())
-    return false;
+    return {};
   // AppInstaller's lock (a java.nio FileLock, which is fcntl's): not waited
   // for, as the broker serves every app from one thread.
   const int lock =
       ::open((dir + "/.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
   if (lock < 0)
-    return false;
+    return {};
   struct flock fl{};
   fl.l_type = F_WRLCK;
   fl.l_whence = SEEK_SET;
   bool ok = ::fcntl(lock, F_SETLK, &fl) == 0;
-  // Out of sight first, so nothing reads a package half removed. The name is
-  // one AppInstaller sweeps away should the delete not finish.
-  const std::string aside = dir + "/.incoming.gone." + package;
-  std::error_code ec;
-  if (ok) {
-    std::filesystem::remove_all(aside, ec);
-    ok = ::rename((dir + "/" + package).c_str(), aside.c_str()) == 0;
-  }
-  if (ok)
-    std::filesystem::remove_all(aside, ec);
+  // Out of sight in one step, so nothing reads a package half removed. The
+  // name is one AppInstaller sweeps away should the delete not finish, and
+  // is this removal's own: one before it may still be on its way out.
+  static unsigned serial = 0;
+  const std::string aside = dir + "/.incoming.gone." + package + "." +
+                            std::to_string(::getpid()) + "." +
+                            std::to_string(++serial);
+  ok = ok && ::rename((dir + "/" + package).c_str(), aside.c_str()) == 0;
   ::close(lock);  // releases the lock
-  return ok;
+  return ok ? aside : std::string();
+}
+
+bool remove_installed(const std::string& dir, const std::string& package) {
+  const std::string aside = set_aside_installed(dir, package);
+  if (aside.empty())
+    return false;
+  std::error_code ec;
+  std::filesystem::remove_all(aside, ec);
+  return true;
 }
 
 std::vector<std::string> installed_packages(const std::string& dir,
