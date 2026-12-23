@@ -33,6 +33,10 @@
 #include "pkg/apk.h"
 #include "pkg/manifest.h"
 
+// At global scope: declared in the unnamed namespace below it has internal
+// linkage to GCC, which then looks for a variable of that name there.
+extern "C" char** environ;
+
 namespace acl::broker {
 namespace {
 
@@ -45,8 +49,6 @@ constexpr std::size_t kMaxDatagram = 64 * 1024;
 constexpr std::size_t kMaxWaiters = 64;
 
 using Clock = std::chrono::steady_clock;
-
-extern "C" char** environ;
 
 // ── Messages ───────────────────────────────────────────────────────────────
 
