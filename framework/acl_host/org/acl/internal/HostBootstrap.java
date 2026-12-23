@@ -3963,6 +3963,60 @@ public final class HostBootstrap {
         }
     }
 
+    /**
+     * The enabled, exported services the APK at {@code apk} declares for package {@code p}:
+     * class name to the actions of its intent filters. A service that does not say is
+     * exported when it has an intent filter, as on Android. Empty when the APK cannot be
+     * read.
+     */
+    static java.util.Map<String, java.util.Set<String>> servicesOf(String apk, String p) {
+        final java.util.Map<String, java.util.Set<String>> out = new java.util.LinkedHashMap<>();
+        if (apk == null) return out;
+        final String NS = "http://schemas.android.com/apk/res/android";
+        final java.util.Set<String> unsaid = new java.util.HashSet<>();
+        android.content.res.AssetManager am = null;
+        android.content.res.XmlResourceParser xml = null;
+        try {
+            am = new android.content.res.AssetManager();
+            final int cookie = am.addAssetPath(apk);
+            if (cookie == 0) return out;
+            xml = am.openXmlResourceParser(cookie, "AndroidManifest.xml");
+            java.util.Set<String> current = null;
+            for (int ev = xml.getEventType();
+                 ev != android.content.res.XmlResourceParser.END_DOCUMENT; ev = xml.next()) {
+                if (ev != android.content.res.XmlResourceParser.START_TAG) continue;
+                final String tag = xml.getName();
+                if ("service".equals(tag)) {
+                    current = null;
+                    final String name = normalizeClass(xml.getAttributeValue(NS, "name"), p);
+                    if (name == null || !xml.getAttributeBooleanValue(NS, "enabled", true))
+                        continue;
+                    final String exported = xml.getAttributeValue(NS, "exported");
+                    if (exported == null) unsaid.add(name);
+                    else if (!xml.getAttributeBooleanValue(NS, "exported", false)) continue;
+                    current = new java.util.HashSet<>(2);
+                    out.put(name, current);
+                } else if ("activity".equals(tag) || "activity-alias".equals(tag)
+                        || "receiver".equals(tag) || "provider".equals(tag)) {
+                    current = null;
+                } else if ("action".equals(tag) && current != null) {
+                    final String a = xml.getAttributeValue(NS, "name");
+                    if (a != null) current.add(a);
+                }
+            }
+            for (String name : unsaid) {
+                final java.util.Set<String> actions = out.get(name);
+                if (actions != null && actions.isEmpty()) out.remove(name);
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "services of " + p + ": " + t);
+        } finally {
+            if (xml != null) xml.close();
+            if (am != null) am.close();
+        }
+        return out;
+    }
+
     // The launcher Activity a manifest names for package p, or "".
     private static String launcherIn(android.content.res.XmlResourceParser xml, String p)
             throws org.xmlpull.v1.XmlPullParserException, java.io.IOException {
@@ -4669,6 +4723,12 @@ public final class HostBootstrap {
                 }
                 return launcher.isEmpty() ? null : launcher;
             }
+            // Its exported services and their actions, read once.
+            private java.util.Map<String, java.util.Set<String>> services;
+            synchronized java.util.Map<String, java.util.Set<String>> services(String name) {
+                if (services == null) services = servicesOf(apkPathOf(p), name);
+                return services;
+            }
         }
         private static final java.util.Map<String, Other> sOthers = new java.util.HashMap<>();
         // Packages found missing, each logged once; guarded by sOthers.
@@ -5264,7 +5324,13 @@ public final class HostBootstrap {
             if (intent == null) return out;
             android.content.ComponentName cn = intent.getComponent();
             String target = cn != null ? cn.getPackageName() : intent.getPackage();
-            if (target != null && !target.equals(pkg)) return out;
+            if (target != null && !target.equals(pkg)) {
+                // A service of another installed app, which a client library looks up before
+                // it binds: Play Billing reports billing unavailable when the Store's is
+                // not found.
+                if (service) otherServices(intent, target, out);
+                return out;
+            }
             boolean disabledToo =
                     (flags & android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS) != 0;
             String action = intent.getAction();
@@ -5280,6 +5346,28 @@ public final class HostBootstrap {
                 }
             }
             return out;
+        }
+        private void otherServices(android.content.Intent intent, String target,
+                java.util.List<android.content.pm.ResolveInfo> out) {
+            final android.content.ComponentName cn = intent.getComponent();
+            final String action = intent.getAction();
+            if (cn == null && action == null) return;
+            final Other other = otherPackage(target);
+            if (other == null) return;
+            for (java.util.Map.Entry<String, java.util.Set<String>> e
+                    : other.services(target).entrySet()) {
+                if (cn != null ? !e.getKey().equals(cn.getClassName())
+                               : !e.getValue().contains(action)) continue;
+                final android.content.pm.ServiceInfo si = new android.content.pm.ServiceInfo();
+                si.packageName = target;
+                si.name = e.getKey();
+                si.enabled = true;
+                si.exported = true;
+                si.applicationInfo = otherApplicationInfo(target, other);
+                final android.content.pm.ResolveInfo ri = new android.content.pm.ResolveInfo();
+                ri.serviceInfo = si;
+                out.add(ri);
+            }
         }
         private android.content.pm.ResolveInfo resolveInfoFor(String name, Declared d, int flags) {
             android.content.pm.ComponentInfo ci = d.service

@@ -233,8 +233,15 @@ def main():
             dex=os.path.join(dexdir, "classes.dex"))
 
         def target(version=7, split=None):
+            # Services for the lookup from another app: one found by its action, one named
+            # by class, one not exported, and one with neither a filter nor a word on it.
             return build_axml(utf8=True, package=TARGET, launcher=f"{TARGET}.Main",
-                              version_code=version, split=split)
+                              version_code=version, split=split,
+                              services=[(f"{TARGET}.Svc", [f"{TARGET}.BIND"]),
+                                        (f"{TARGET}.Named", [], {"exported": True}),
+                                        (f"{TARGET}.Hidden", [f"{TARGET}.HIDDEN"],
+                                         {"exported": False}),
+                                        (f"{TARGET}.Plain", [])])
 
         for name, manifest, key in (
                 ("base", target(), "testkey"),
@@ -404,7 +411,10 @@ def main():
         opened = f"INSTALL: open intent {TARGET}/{TARGET}.Main none for another=true"
         resolved = (f"INSTALL: open resolves {TARGET}/{TARGET}.Main exported=true listed=1"
                     " by package=true another class=false")
-        if code != 0 or opened not in out or resolved not in out \
+        looked = (f"INSTALL: open services [{TARGET}/{TARGET}.Svc] by class="
+                  f"[{TARGET}/{TARGET}.Named] resolved=true hidden=[] unfiltered=[]"
+                  " no action=[] not installed=[]")
+        if code != 0 or opened not in out or resolved not in out or looked not in out \
                 or "INSTALL: open started=true" not in out:
             sys.stderr.write(f"FAIL: missing '{opened}': exit {code}\n{said(out)}\n"
                              f"{out[-3000:]}\n")

@@ -31,8 +31,8 @@ from run_gl_surfaceview_test import H, W, shot, start_weston
 from run_video_plane_test import skip
 
 TOLERANCE = 12
-STEPS = ("create sdk=", "start", "resume", "input queue", "window ", "motion action=0",
-         "motion action=1", "green")
+STEPS = ("create sdk=", "looper at create yes", "start", "resume", "input queue", "window ",
+         "motion action=0", "motion action=1", "green")
 
 
 def main() -> int:
