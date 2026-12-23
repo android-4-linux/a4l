@@ -4497,17 +4497,19 @@ void run_test_pinch(PresentSession* s,
 // skips the Up (keeps the pressed state for a capture). Run from both the view
 // present loop (nTraverse) and a GL session's vsync (nGlVsync), so a game that
 // draws with its own GL can be tapped too.
+struct TestTap {
+  float x, y;
+  long at;
+  int state;  // 0 waits, 1 is down, 2 is done
+  std::uint64_t down_ms;
+};
+std::vector<TestTap> g_test_taps;  // the main thread's
+
 void run_test_taps(PresentSession* s,
                    const std::function<bool(long)>& reached,
                    std::uint64_t elapsed_ms,
                    bool test_ms) {
-  struct TapEvt {
-    float x, y;
-    long at;
-    int state;
-    std::uint64_t down_ms;
-  };
-  static std::vector<TapEvt> taps;
+  std::vector<TestTap>& taps = g_test_taps;
   static bool tap_parsed = false;
   if (!tap_parsed) {
     tap_parsed = true;
@@ -4542,6 +4544,38 @@ void run_test_taps(PresentSession* s,
       }
     }
   }
+}
+
+// DIAG: ACL_TEST_TAP by the clock. The present loop runs the taps when it
+// traverses, so a tap whose time comes while the loop is not traversing waits
+// for a frame, which the tap itself may be the one to cause. With ACL_TEST_MS
+// the loop also calls this from a timer of its own. No timer is made where
+// the two variables are not set. Runs what is due and
+// returns the milliseconds to the next down or up, or -1 when none is left
+// (or the taps go by frame count).
+jlong JNICALL PresentDriver_nTestTaps(JNIEnv*, jclass, jlong sp) {
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  static const bool by_clock = std::getenv("ACL_TEST_TAP") != nullptr &&
+                               std::getenv("ACL_TEST_MS") != nullptr;
+  if (s == nullptr || !by_clock)
+    return -1;
+  const std::uint64_t elapsed_ms =
+      (present_now_ns() - g_proc_start_ns) / 1000000ull;
+  run_test_taps(
+      s, [&](long p) { return elapsed_ms >= static_cast<std::uint64_t>(p); },
+      elapsed_ms, true);
+  const bool hold = std::getenv("ACL_TEST_HOLD") != nullptr;
+  jlong next = -1;
+  for (const TestTap& tp : g_test_taps) {
+    jlong in = -1;
+    if (tp.state == 0)
+      in = std::max<jlong>(0, tp.at - static_cast<jlong>(elapsed_ms));
+    else if (tp.state == 1 && !hold)
+      in = std::max<jlong>(0, 80 - static_cast<jlong>(elapsed_ms - tp.down_ms));
+    if (in >= 0 && (next < 0 || in < next))
+      next = in;
+  }
+  return next;
 }
 
 // The GPU refused an app's first frame, so none will come: no window would ever
@@ -5581,6 +5615,8 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nSetVsyncDelivered)},
       {const_cast<char*>("nMaybeDeliverVsync"), const_cast<char*>("(J)J"),
        reinterpret_cast<void*>(PresentDriver_nMaybeDeliverVsync)},
+      {const_cast<char*>("nTestTaps"), const_cast<char*>("(J)J"),
+       reinterpret_cast<void*>(PresentDriver_nTestTaps)},
       {const_cast<char*>("nTraverse"), const_cast<char*>("(J)V"),
        reinterpret_cast<void*>(PresentDriver_nTraverse)},
       {const_cast<char*>("nViewInvalidated"), const_cast<char*>("()V"),

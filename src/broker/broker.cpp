@@ -203,6 +203,7 @@ class Broker {
   // when poll failed.
   bool loop() {
     Clock::time_point idle_since = Clock::now();
+    bool busy = false;
     for (;;) {
       // Idle: no connection, no app on its way, nothing being deleted. An
       // app is connected for as long as it runs. A connection that waits in
@@ -210,18 +211,26 @@ class Broker {
       long idle_left = -1;
       if (idle_exit_ms_ > 0) {
         const auto now = Clock::now();
-        if (!apps_.empty() || !starting_.empty() || !removers_.empty())
-          idle_since = now;
-        idle_left = idle_exit_ms_ -
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        now - idle_since)
-                        .count();
-        if (idle_left <= 0) {
-          pollfd waiting{listen_, POLLIN, 0};
-          if (::poll(&waiting, 1, 0) <= 0)
-            return true;
-          idle_since = now;
-          idle_left = idle_exit_ms_;
+        if (!apps_.empty() || !starting_.empty() || !removers_.empty()) {
+          // No timer while there is work: an app that goes wakes the poll,
+          // and the idle time is counted from then. A broker with apps
+          // connected is not woken to find that it is not idle.
+          busy = true;
+        } else {
+          if (busy)
+            idle_since = now;
+          busy = false;
+          idle_left = idle_exit_ms_ -
+                      std::chrono::duration_cast<std::chrono::milliseconds>(
+                          now - idle_since)
+                          .count();
+          if (idle_left <= 0) {
+            pollfd waiting{listen_, POLLIN, 0};
+            if (::poll(&waiting, 1, 0) <= 0)
+              return true;
+            idle_since = now;
+            idle_left = idle_exit_ms_;
+          }
         }
       }
       std::vector<pollfd> fds;
@@ -236,7 +245,9 @@ class Broker {
       const std::size_t sockets = fds.size();
       if (bus_)
         bus_->add_poll(fds);
-      int timeout = starting_.empty() ? -1 : 1000;
+      // A second at most while an app is on its way or a delete runs: their
+      // ends come by SIGCHLD, which may land just before the poll.
+      int timeout = starting_.empty() && removers_.empty() ? -1 : 1000;
       if (idle_left > 0 && (timeout < 0 || idle_left < timeout))
         timeout = static_cast<int>(std::min(idle_left, 60'000L));
       if (::poll(fds.data(), fds.size(), timeout) < 0 && errno != EINTR) {

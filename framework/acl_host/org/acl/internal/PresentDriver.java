@@ -35,6 +35,9 @@ public final class PresentDriver {
     // the wm presenter, the GPU begin/end-frame entry points, and the input plumbing.
     private static native long nOpen(View decor, int w, int h, String title, String appId);
     private static native int nFd(long s);              // Wayland connection fd
+    // DIAG: runs the ACL_TEST_TAP taps that are due by the clock (ACL_TEST_MS); the
+    // milliseconds to the next, or -1 when there is none.
+    private static native long nTestTaps(long s);
     private static native void nSetImeVisible(long s, boolean visible); // show/hide compositor text-input
     private static native void nSetClipboard(long s, String text);       // put UTF-8 text on the host clipboard
 
@@ -443,6 +446,22 @@ public final class PresentDriver {
                     return EVENT_INPUT;
                 }
             };
+        // DIAG: test taps by the clock (ACL_TEST_TAP with ACL_TEST_MS), on a timer of their
+        // own, so a tap does not wait for a traversal it may be the one to cause. Without
+        // the two variables nTestTaps returns -1 and nothing is posted.
+        final long firstTap = nTestTaps(s);
+        if (firstTap >= 0L) {
+            final Runnable[] taps = new Runnable[1];
+            taps[0] = new Runnable() {
+                @Override public void run() {
+                    if (sSession != s) return;
+                    final long next = nTestTaps(s);
+                    clockVsync(s, handler, vsyncRetry[0]);
+                    if (next >= 0L) handler.postDelayed(this, Math.max(next, 10L));
+                }
+            };
+            handler.postDelayed(taps[0], Math.max(firstTap, 10L));
+        }
         final java.util.List<FileDescriptor> watched = new java.util.ArrayList<>();
         watched.add(makeFd(nFd(s)));
         mq.addOnFileDescriptorEventListener(watched.get(0), 0x1 /*EVENT_INPUT*/ | 0x4 /*EVENT_ERROR*/,
