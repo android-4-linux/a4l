@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -990,7 +991,7 @@ class Broker {
       ::close(listen_);
       for (const auto& [id, a] : apps_)
         ::close(a.fd);
-      ::nice(10);
+      ::setpriority(PRIO_PROCESS, 0, 10);
     }
     for (const std::string& d : dirs) {
       std::error_code ec;
