@@ -31,6 +31,13 @@ Releases are source only. Each is a tag on `main`.
   directory, with the splits beside it, as the app that asks was started (its `a4l run`
   options and environment). A package that has run is started from its newest installed
   version, not the APK it last ran from. The Play Store's "Open" takes this path.
+- Uninstall: `PackageInstaller.uninstall`, and the hidden `PackageManager.deletePackage`
+  the Play Store uses, remove a package from the package directory, for the app that
+  installed it; another app is refused (`STATUS_FAILURE_BLOCKED`). As on
+  Android the package's processes are killed and its data and cache deleted with it, and
+  its launch record. The installing app's receivers get `ACTION_PACKAGE_REMOVED` and
+  `ACTION_PACKAGE_FULLY_REMOVED`. It needs the broker, which does the removing; both calls
+  did nothing before, and the Play Store's page stayed on "Uninstalling".
 - Install sessions: a session callback is told of a session another of the app's processes
   made, changed or finished, with the processes apart (`ACL_PROCESSES=split`); only the
   process that installed was told, and the Play Store's page, drawn by another, kept a

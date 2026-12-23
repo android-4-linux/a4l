@@ -92,6 +92,20 @@ enum Msg : std::uint32_t {
   // many as one datagram holds (PackageManager.getInstalledPackages). Each is
   // then asked for with FindPackage.
   Packages = 15,
+  // app -> broker: u64 request, string package. Removes a package from the
+  // package directory for the app that installed it: its processes are
+  // stopped, and its data, cache and launch record deleted with it. Answered
+  // by Uninstalled.
+  Uninstall = 16,
+  // broker -> app: u64 request, u32 UninstallStatus, u32 the uid the package
+  // had (0: none).
+  Uninstalled = 17,
+};
+enum UninstallStatus : std::uint32_t {
+  kUninstalled = 0,
+  kUninstallNotInstalled = 1,  // not in the package directory
+  kUninstallNotInstaller = 2,  // another app installed it
+  kUninstallFailed = 3,        // an install is under way, or it would not move
 };
 inline constexpr std::uint32_t kFound = 0;
 enum LookupStatus : std::uint32_t {

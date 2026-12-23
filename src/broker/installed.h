@@ -27,6 +27,17 @@ std::string installed_apk(const std::string& dir, const std::string& package);
 // ACL_SPLIT_APKS takes them. Empty when there are none.
 std::string installed_splits(const std::string& base_apk);
 
+// The package that installed `package`, as the description of its newest
+// version in `dir` names it ("installer="). Empty when the package is not
+// installed or the description names none.
+std::string installed_installer(const std::string& dir,
+                                const std::string& package);
+
+// Removes every version of `package` from `dir`: the package's directory is
+// moved aside under the lock installs hold, then deleted. False when it is
+// not there, an install holds the lock, or it cannot be moved.
+bool remove_installed(const std::string& dir, const std::string& package);
+
 // The packages installed in `dir`, sorted; at most `limit` of them.
 std::vector<std::string> installed_packages(const std::string& dir,
                                             std::size_t limit);

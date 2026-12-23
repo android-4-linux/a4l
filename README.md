@@ -76,7 +76,8 @@ runs. An app that installs others can stage APKs through `PackageInstaller`: a4l
 set (one package, one version, one signer, valid signatures, no other signer or lower version
 than what is there) and puts it in `$XDG_DATA_HOME/a4l/packages`, or the directory
 `ACL_PACKAGES_DIR` names. Apps that run with the broker then see the package as installed,
-and one of them can start it (the installer's "Open"); `a4l run` does not take a package name yet.
+and one of them can start it (the installer's "Open"); the app that installed it can uninstall
+it, which deletes its data too. `a4l run` does not take a package name yet.
 
 Not there yet: installing from the Play Store, and confinement of an app's native code. An app
 that checks its own integrity will usually refuse to start. [`docs/app-corpus-status.md`](docs/app-corpus-status.md) has the

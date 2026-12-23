@@ -3567,6 +3567,14 @@ public final class HostBootstrap {
             AppInstaller.served(intent);  // a4l's own, not for the app's receivers
             return;
         }
+        // A package another of the app's processes installed or removed: what this one
+        // kept of it is from before.
+        final String action = intent.getAction();
+        if ((android.content.Intent.ACTION_PACKAGE_ADDED.equals(action)
+                || android.content.Intent.ACTION_PACKAGE_REPLACED.equals(action)
+                || android.content.Intent.ACTION_PACKAGE_REMOVED.equals(action))
+                && intent.getData() != null)
+            AppPackageManager.forgetOther(intent.getData().getSchemeSpecificPart());
         android.util.Log.i("acl.broadcast", "from another process: " + intent.getAction());
         deliverBroadcast(intent, code);
         ManifestReceivers.deliver(intent, code);
@@ -4402,6 +4410,16 @@ public final class HostBootstrap {
         }
         // The app's own launch intent, as a launcher would start it. A media app builds its
         // notification's content intent from this, and PendingIntent.getActivity throws on null.
+        // The hidden call an installer with DELETE_PACKAGES uses; the stub did nothing and
+        // told nobody, so the Play Store's page stayed on "Uninstalling".
+        @Override public void deletePackage(String p,
+                android.content.pm.IPackageDeleteObserver observer, int flags) {
+            AppInstaller.delete(p, observer);
+        }
+        @Override public void deletePackageAsUser(String p,
+                android.content.pm.IPackageDeleteObserver observer, int flags, int userId) {
+            AppInstaller.delete(p, observer);
+        }
         // Another app's, where the broker knows the package: read from its APK. An installer
         // starts what it installed with this (the Play Store's "Open").
         @Override public android.content.Intent getLaunchIntentForPackage(String packageName) {

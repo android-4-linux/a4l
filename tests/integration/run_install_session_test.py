@@ -421,6 +421,50 @@ def main():
         if ran not in text or f"{TARGET} is installed and has not run" not in text:
             sys.stderr.write(f"FAIL: missing '{ran}'\n{text[-4000:]}\n")
             return 1
+
+        # Uninstall, with the target still running from the Open above: the installer may,
+        # the broker stops the target and its data goes with it. A package whose
+        # description names another installer stays.
+        target_data = os.path.join(data, "a4l", TARGET)
+        other = os.path.join(third, "com.acl.byother", "3")
+        os.makedirs(other)
+        shutil.copy(os.path.join(apks, "base.apk"), os.path.join(other, "base.apk"))
+        with open(os.path.join(other, "package.properties"), "w") as fh:
+            fh.write("package=com.acl.byother\nversionCode=3\ninstaller=com.acl.other\n")
+        if not os.path.isdir(target_data):
+            sys.stderr.write(f"FAIL: the target that ran left no data at {target_data}\n")
+            return 1
+        running = re.search(rf"app \d+: {re.escape(TARGET)} pid (\d+)", text)
+        code, out = launch(third, "uninstall", broker=sock2)
+        for want in ("INSTALL: uninstall of another's 2/com.acl.byother",
+                     f"INSTALL: uninstall 0/{TARGET} before=true after=false intent=false"
+                     f" removed=true again 1/{TARGET}"):
+            if code != 0 or want not in out:
+                log2.seek(0)
+                sys.stderr.write(f"FAIL: missing '{want}': exit {code}\n{said(out)}\n"
+                                 f"{out[-3000:]}\n{log2.read()[-3000:]}\n")
+                return 1
+        log2.seek(0)
+        text = log2.read()
+        left = sorted(os.listdir(third))
+        if left != [".lock", "com.acl.byother"] or os.path.exists(target_data):
+            sys.stderr.write(f"FAIL: after the uninstall the directory holds {left}, data "
+                             f"{os.path.exists(target_data)}\n")
+            return 1
+        if f"uninstalled {TARGET}: 1 process(es) stopped" not in text or not running \
+                or os.path.exists(f"/proc/{running.group(1)}"):
+            sys.stderr.write(f"FAIL: the running target was not stopped\n{text[-3000:]}\n")
+            return 1
+
+        # The hidden PackageManager.deletePackage, which the Play Store uninstalls with:
+        # installed again, then removed, the result to its observer.
+        code, out = launch(third, "delete", broker=sock2)
+        deleted = (f"INSTALL: delete after install 0/{TARGET}/true: {TARGET}/1 before=true"
+                   f" after=false again {TARGET}/-1")
+        if code != 0 or deleted not in out or os.path.exists(os.path.join(third, TARGET)):
+            sys.stderr.write(f"FAIL: missing '{deleted}': exit {code}\n{said(out)}\n"
+                             f"{out[-3000:]}\n")
+            return 1
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
         return 1

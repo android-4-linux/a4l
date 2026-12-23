@@ -3,13 +3,18 @@
 #include "broker/installed.h"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string_view>
+#include <system_error>
 
 #include "broker/broker.h"
 
@@ -136,6 +141,49 @@ std::string installed_splits(const std::string& base_apk) {
     out += f;
   }
   return out;
+}
+
+std::string installed_installer(const std::string& dir,
+                                const std::string& package) {
+  const std::string apk = installed_apk(dir, package);
+  if (apk.empty())
+    return {};
+  std::ifstream in(apk.substr(0, apk.rfind('/')) + "/package.properties");
+  constexpr std::string_view kKey = "installer=";
+  std::string line;
+  // A description is a few short lines; one that is not is not read through.
+  for (int n = 0; n < 64 && std::getline(in, line); ++n) {
+    if (std::string_view(line).substr(0, kKey.size()) == kKey)
+      return line.substr(kKey.size());
+  }
+  return {};
+}
+
+bool remove_installed(const std::string& dir, const std::string& package) {
+  if (installed_apk(dir, package).empty())
+    return false;
+  // AppInstaller's lock (a java.nio FileLock, which is fcntl's): not waited
+  // for, as the broker serves every app from one thread.
+  const int lock =
+      ::open((dir + "/.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  if (lock < 0)
+    return false;
+  struct flock fl{};
+  fl.l_type = F_WRLCK;
+  fl.l_whence = SEEK_SET;
+  bool ok = ::fcntl(lock, F_SETLK, &fl) == 0;
+  // Out of sight first, so nothing reads a package half removed. The name is
+  // one AppInstaller sweeps away should the delete not finish.
+  const std::string aside = dir + "/.incoming.gone." + package;
+  std::error_code ec;
+  if (ok) {
+    std::filesystem::remove_all(aside, ec);
+    ok = ::rename((dir + "/" + package).c_str(), aside.c_str()) == 0;
+  }
+  if (ok)
+    std::filesystem::remove_all(aside, ec);
+  ::close(lock);  // releases the lock
+  return ok;
 }
 
 std::vector<std::string> installed_packages(const std::string& dir,

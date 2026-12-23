@@ -62,6 +62,8 @@ class LaunchRecords {
   bool save(const std::string& package, const Launch& l) const;
   // False when there is none, or it does not parse or is not valid.
   bool load(const std::string& package, Launch& out) const;
+  // Deletes the package's record, if it has one.
+  void remove(const std::string& package) const;
 
  private:
   std::string dir_;

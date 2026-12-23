@@ -410,6 +410,13 @@ class Broker {
         return false;
       return list_packages(app, request);
     }
+    if (type == Uninstall) {
+      std::uint64_t request;
+      std::string package;
+      if (!r.u64(request) || !r.str(package, kMaxName) || r.n != 0)
+        return false;
+      return uninstall(app.id, request, package);
+    }
     return false;
   }
 
@@ -481,6 +488,89 @@ class Broker {
     for (std::size_t i = 0; i < count; ++i)
       w.str(names[i]);
     return send_to(app.fd, w);
+  }
+
+  // Answers Uninstall. Only the app the package's description names as its
+  // installer may remove it, and never itself. As Android does, the package's
+  // processes are killed first, and what the package kept goes with it: its
+  // data and cache, where its launch record says it ran, and the record.
+  bool uninstall(std::uint32_t asker_id,
+                 std::uint64_t request,
+                 const std::string& package) {
+    const App& asker = apps_.at(asker_id);
+    const int fd = asker.fd;
+    auto answer = [&](UninstallStatus status, std::uint32_t uid) {
+      return send_to(
+          fd, Writer().u32(Uninstalled).u64(request).u32(status).u32(uid));
+    };
+    if (asker.uid == 0)
+      return false;
+    if (installed_apk(packages_dir_, package).empty())
+      return answer(kUninstallNotInstalled, 0);
+    if (package == asker.package ||
+        installed_installer(packages_dir_, package) != asker.package) {
+      log::w(kTag, "{} may not uninstall {}: it did not install it",
+             asker.package, package);
+      return answer(kUninstallNotInstaller, 0);
+    }
+    const std::string asker_name = asker.package;
+    // Its processes, the ones still starting too (each a session of its own).
+    std::vector<std::uint32_t> ids;
+    std::vector<pid_t> pids;
+    for (const auto& [id, a] : apps_) {
+      if (a.uid != 0 && a.package == package) {
+        ids.push_back(id);
+        pids.push_back(static_cast<pid_t>(a.pid));
+        ::kill(static_cast<pid_t>(a.pid), SIGKILL);
+      }
+    }
+    for (auto it = starting_.begin(); it != starting_.end();) {
+      std::string_view of;
+      if (valid_process(it->first, of) && of == package) {
+        ::kill(-it->second.pid, SIGKILL);
+        it = starting_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (const std::uint32_t id : ids)
+      drop(id);
+    // Gone before their files are: half a second at most, as every app waits
+    // on this thread.
+    for (int n = 0; n < 50 && !pids.empty(); ++n) {
+      std::erase_if(
+          pids, [](pid_t p) { return ::kill(p, 0) != 0 && errno == ESRCH; });
+      if (!pids.empty())
+        ::usleep(10'000);
+    }
+    if (!remove_installed(packages_dir_, package)) {
+      log::w(kTag, "{} could not be removed from {}", package, packages_dir_);
+      return answer(kUninstallFailed, 0);
+    }
+    Launch launch;
+    if (records_.load(package, launch)) {
+      for (const std::string_view home :
+           {std::string_view("XDG_DATA_HOME="),
+            std::string_view("XDG_CACHE_HOME=")}) {
+        for (const std::string& e : launch.env) {
+          // An absolute home only; remove_all does not follow a link.
+          if (std::string_view(e).substr(0, home.size()) != home ||
+              e.size() <= home.size() || e[home.size()] != '/')
+            continue;
+          std::error_code ec;
+          std::filesystem::remove_all(e.substr(home.size()) + "/a4l/" + package,
+                                      ec);
+          if (ec)
+            log::w(kTag, "{}: its files under {} were not all removed: {}",
+                   package, e.substr(home.size()), ec.message());
+        }
+      }
+      records_.remove(package);
+    }
+    facts_.erase(package);
+    log::i(kTag, "{} uninstalled {}: {} process(es) stopped", asker_name,
+           package, ids.size());
+    return answer(kUninstalled, uids_.find(package));
   }
 
   // Answers FindPackage: the facts of a package that is in the package
