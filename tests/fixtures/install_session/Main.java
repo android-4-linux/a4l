@@ -7,10 +7,14 @@
 // thread walks through the cases and logs an "INSTALL:" line for each; the test reads them. The
 // last is "INSTALL: PASS", after which the process exits 0. A case that throws logs
 // "INSTALL: FAIL <why>" and exits 1. With ACL_TEST_PHASE=leave it makes one session, writes a
-// file into it and exits, and with ACL_TEST_PHASE=find it looks for that session.
+// file into it and exits, and with ACL_TEST_PHASE=find it looks for that session. With
+// ACL_TEST_PHASE=watch it binds Watcher, which the manifest puts in the ":watch" process,
+// installs once and asks Watcher what its session callback was told.
 package com.acl.inst;
 
 import android.app.Activity;
+import android.app.Application;
+import android.app.Service;
 import android.app.PendingIntent;
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
@@ -22,10 +26,14 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.ServiceConnection;
 import android.content.pm.PackageInstaller;
+import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
+import android.os.Parcel;
 import android.os.PersistableBundle;
 import android.util.Log;
 
@@ -243,6 +251,20 @@ public class Main extends Activity {
             }
         }, sMain);
 
+        // Two services the Play Store asks for after an install; neither is public API.
+        String services;
+        try {
+            final Object rollbacks = getSystemService("rollback");
+            final Object art = getPackageManager().getClass().getMethod("getArtManager")
+                    .invoke(getPackageManager());
+            services = "rollbacks=" + ((java.util.List<?>) rollbacks.getClass()
+                    .getMethod("getAvailableRollbacks").invoke(rollbacks)).size()
+                    + " profiling=" + art.getClass()
+                            .getMethod("isRuntimeProfilingEnabled", int.class).invoke(art, 0);
+        } catch (Exception | LinkageError e) {
+            services = String.valueOf(e);
+        }
+        say("services " + services);
         say("sessions none at first=" + pi.getMySessions().isEmpty() + " unknown="
                 + (pi.getSessionInfo(12345) == null));
 
@@ -404,6 +426,86 @@ public class Main extends Activity {
         say("left session " + id);
     }
 
+    /**
+     * Listens for session events in its own process. A call answers with the process name
+     * and what it was told: c created, p progress, f+ or f- finished.
+     */
+    public static class Watcher extends Service {
+        private final StringBuffer seen = new StringBuffer();
+
+        @Override public void onCreate() {
+            super.onCreate();
+            getPackageManager().getPackageInstaller().registerSessionCallback(
+                    new PackageInstaller.SessionCallback() {
+                        @Override public void onCreated(int id) { seen.append('c'); }
+                        @Override public void onBadgingChanged(int id) {}
+                        @Override public void onActiveChanged(int id, boolean active) {}
+                        @Override public void onProgressChanged(int id, float progress) {
+                            seen.append('p');
+                        }
+                        @Override public void onFinished(int id, boolean success) {
+                            seen.append(success ? "f+" : "f-");
+                        }
+                    }, sMain);
+        }
+
+        @Override public IBinder onBind(Intent i) {
+            return new Binder() {
+                @Override protected boolean onTransact(int code, Parcel data, Parcel reply,
+                        int flags) {
+                    if (code != FIRST_CALL_TRANSACTION) return false;
+                    reply.writeString(Application.getProcessName());
+                    reply.writeString(seen.toString());
+                    return true;
+                }
+            };
+        }
+    }
+
+    private void watch() throws Exception {
+        final LinkedBlockingQueue<IBinder> bound = new LinkedBlockingQueue<>();
+        sMain.post(() -> bindService(new Intent(this, Watcher.class), new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName n, IBinder b) {
+                bound.add(b);
+            }
+
+            @Override public void onServiceDisconnected(ComponentName n) {}
+        }, BIND_AUTO_CREATE));
+        final IBinder watcher = bound.poll(60, TimeUnit.SECONDS);
+        if (watcher == null) {
+            say("watch: not bound");
+            return;
+        }
+        registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) { results.add(i); }
+        }, new IntentFilter(RESULT));
+        final PackageInstaller pi = getPackageManager().getPackageInstaller();
+        final int id = pi.createSession(params(TARGET));
+        final PackageInstaller.Session s = pi.openSession(id);
+        put(s, "base.apk", apk("base.apk"));
+        s.setStagingProgress(0.5f);
+        final String result = commit(s, id);
+        // The events cross to the other process after the result is sent here.
+        String where = "", seen = "";
+        for (int n = 0; n < 100 && !seen.contains("f"); n++) {
+            Thread.sleep(100);
+            final Parcel d = Parcel.obtain();
+            final Parcel r = Parcel.obtain();
+            try {
+                watcher.transact(IBinder.FIRST_CALL_TRANSACTION, d, r, 0);
+                where = r.readString();
+                seen = r.readString();
+            } finally {
+                d.recycle();
+                r.recycle();
+            }
+        }
+        say("watch " + result + " in " + where + " created=" + seen.startsWith("c")
+                + " progress=" + seen.contains("p") + " finished="
+                + seen.substring(seen.indexOf('f') < 0 ? seen.length() : seen.indexOf('f'))
+                + " here=" + Application.getProcessName());
+    }
+
     private void find() throws Exception {
         final PackageInstaller pi = getPackageManager().getPackageInstaller();
         final java.util.List<PackageInstaller.SessionInfo> mine = pi.getMySessions();
@@ -430,6 +532,8 @@ public class Main extends Activity {
                     leave();
                 } else if ("find".equals(phase)) {
                     find();
+                } else if ("watch".equals(phase)) {
+                    watch();
                 } else {
                     jobs();
                     sessions();

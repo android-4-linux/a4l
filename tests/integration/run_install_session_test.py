@@ -61,6 +61,7 @@ CHECKS = [
     "INSTALL: session staged names=[base.apk, base.dm, feature] commit while open=refused progress=0.8"
     " active=true",
     f"INSTALL: session committed 0/{TARGET}/true gone=true",
+    "INSTALL: services rollbacks=0 profiling=false",
     "INSTALL: package before installed=false installer=null listed=1",
     f"INSTALL: package installed version=7 uid=true signers=1 installer={PACKAGE}"
     f" source={PACKAGE} listed=true apps=true own installer=null",
@@ -215,7 +216,8 @@ def main():
         app = package("app", build_axml(
             utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
             services=[(f"{PACKAGE}.Main$Jobs", [],
-                       {"permission": "android.permission.BIND_JOB_SERVICE"})]),
+                       {"permission": "android.permission.BIND_JOB_SERVICE"}),
+                      (f"{PACKAGE}.Main$Watcher", [], {"process": ":watch"})]),
             dex=os.path.join(dexdir, "classes.dex"))
 
         def target(version=7, split=None):
@@ -245,12 +247,15 @@ def main():
 
         data = os.path.join(work, "data")
 
-        def launch(packages, phase=None, broker=None):
+        def launch(packages, phase=None, broker=None, split=False):
             env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="90", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", ACL_TEST_APKS=apks, ACL_PACKAGES_DIR=packages,
                        XDG_CACHE_HOME=os.path.join(work, "cache"), XDG_DATA_HOME=data)
             env.pop("ACL_TEST_PHASE", None)
             env.pop("ACL_BROKER", None)
+            env.pop("ACL_PROCESSES", None)
+            if split:
+                env["ACL_PROCESSES"] = "split"
             if phase:
                 env["ACL_TEST_PHASE"] = phase
             if broker:
@@ -347,6 +352,18 @@ def main():
         if not os.path.isfile(os.path.join(second, TARGET, "7", "base.apk")) \
                 or os.listdir(staged):
             sys.stderr.write("FAIL: the session found was not installed and cleared\n")
+            return 1
+
+        # The app's processes apart: one installs, and the session callback of another,
+        # which the broker starts, is told of it.
+        third = os.path.join(work, "packages3")
+        code, out = launch(third, "watch", broker=broker_sock, split=True)
+        watched = (f"INSTALL: watch 0/{TARGET}/true in {PACKAGE}:watch created=true"
+                   f" progress=true finished=f+ here={PACKAGE}")
+        if code != 0 or not any(ln.endswith(watched) for ln in out.splitlines()):
+            broker_log.seek(0)
+            sys.stderr.write(f"FAIL: missing '{watched}': exit {code}\n{said(out)}\n"
+                             f"{out[-3000:]}\n{broker_log.read()[-3000:]}\n")
             return 1
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

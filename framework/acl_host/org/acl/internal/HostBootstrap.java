@@ -1715,6 +1715,11 @@ public final class HostBootstrap {
             if ("jobscheduler".equals(name)) {
                 return new AppJobScheduler(this);  // androidx WorkManager's SystemJobScheduler
             }
+            if ("rollback".equals(name)) {
+                // No install here keeps a rollback, so there is none to list or commit. The
+                // Play Store takes a null manager as a broken device and throws.
+                return new android.content.rollback.RollbackManager(this, new NoRollbacks());
+            }
             if ("display".equals(name)) {
                 // DisplayManager(Context); its calls route via DisplayManagerGlobal →
                 // ServiceManager("display") IDisplayManager proxy (registerDisplayListener etc.
@@ -2481,6 +2486,7 @@ public final class HostBootstrap {
             if (serviceClass == android.appwidget.AppWidgetManager.class) return "appwidget";
             if (serviceClass == android.media.MediaRouter.class) return "media_router";
             if (serviceClass == android.app.job.JobScheduler.class) return "jobscheduler";
+            if (serviceClass == android.content.rollback.RollbackManager.class) return "rollback";
             if (serviceClass == android.view.accessibility.AccessibilityManager.class) return "accessibility";
             if (serviceClass == android.view.autofill.AutofillManager.class) return "autofill";
             if (serviceClass == android.content.ClipboardManager.class) return "clipboard";
@@ -3557,6 +3563,10 @@ public final class HostBootstrap {
         final int code = data.readInt();
         if (link.peerUid() != android.os.Process.myUid() || sAppContext == null) return;
         intent.setExtrasClassLoader(sAppContext.getClassLoader());
+        if (AppInstaller.ACTION_SESSION_EVENT.equals(intent.getAction())) {
+            AppInstaller.served(intent);  // a4l's own, not for the app's receivers
+            return;
+        }
         android.util.Log.i("acl.broadcast", "from another process: " + intent.getAction());
         deliverBroadcast(intent, code);
         ManifestReceivers.deliver(intent, code);
@@ -4230,6 +4240,60 @@ public final class HostBootstrap {
         return pi;
     }
 
+    /** The rollback service of a device that keeps no rollbacks. */
+    private static final class NoRollbacks extends android.content.rollback.IRollbackManager.Stub {
+        @Override public android.content.pm.ParceledListSlice getAvailableRollbacks() {
+            return android.content.pm.ParceledListSlice.emptyList();
+        }
+        @Override public android.content.pm.ParceledListSlice getRecentlyCommittedRollbacks() {
+            return android.content.pm.ParceledListSlice.emptyList();
+        }
+        @Override public void commitRollback(int rollbackId,
+                android.content.pm.ParceledListSlice causePackages, String callerPackageName,
+                android.content.IntentSender statusReceiver) {
+            if (statusReceiver == null) return;
+            final android.content.Intent result = new android.content.Intent()
+                    .putExtra(android.content.rollback.RollbackManager.EXTRA_STATUS,
+                            android.content.rollback.RollbackManager
+                                    .STATUS_FAILURE_ROLLBACK_UNAVAILABLE)
+                    .putExtra(android.content.rollback.RollbackManager.EXTRA_STATUS_MESSAGE,
+                            "no rollback " + rollbackId);
+            try {
+                statusReceiver.sendIntent(sAppContext, 0, result, null, null);
+            } catch (android.content.IntentSender.SendIntentException | RuntimeException e) {
+                android.util.Log.w("acl", "rollback " + rollbackId + ": result not sent: " + e);
+            }
+        }
+        @Override public void snapshotAndRestoreUserData(String packageName, int[] userIds,
+                int appId, long ceDataInode, String seInfo, int token) {}
+        @Override public void reloadPersistedData() {}
+        @Override public void expireRollbackForPackage(String packageName) {}
+        @Override public int notifyStagedSession(int sessionId) { return -1; }
+        @Override public void blockRollbackManager(long millis) {}
+    }
+
+    /**
+     * The ART service as an app sees it: runtime profiles are not collected for reading,
+     * so profiling is off and a snapshot fails as it does for a package with no profile.
+     */
+    private static final class NoArtProfiles extends android.content.pm.dex.IArtManager.Stub {
+        @Override public void snapshotRuntimeProfile(int profileType, String packageName,
+                String codePath, android.content.pm.dex.ISnapshotRuntimeProfileCallback callback,
+                String callingPackage) {
+            if (callback == null) return;
+            try {
+                callback.onError(
+                        android.content.pm.dex.ArtManager.SNAPSHOT_FAILED_INTERNAL_ERROR);
+            } catch (android.os.RemoteException | RuntimeException e) {
+                android.util.Log.w("acl", "profile snapshot: error not told: " + e);
+            }
+        }
+        @Override public boolean isRuntimeProfilingEnabled(int profileType,
+                String callingPackage) {
+            return false;
+        }
+    }
+
     static final class AppPackageManager extends StubPackageManager {
         // A permission as the platform or the app declares it, as Android answers; null was
         // a NullPointerException in Play services, which reads its protection level.
@@ -4283,6 +4347,11 @@ public final class HostBootstrap {
             return new String[]{nameForUid(uid)};
         }
         @Override public String getNameForUid(int uid) { return nameForUid(uid); }
+        // The Play Store asks for it in a job after each install, and the stub's throw
+        // failed the job.
+        @Override public android.content.pm.dex.ArtManager getArtManager() {
+            return new android.content.pm.dex.ArtManager(sAppContext, new NoArtProfiles());
+        }
         // The uid a package runs with: this app's own, or the one the broker gave or gives
         // an installed package.
         @Override public int getPackageUid(String p, int flags)

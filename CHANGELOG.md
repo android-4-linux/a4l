@@ -26,6 +26,12 @@ Releases are source only. Each is a tag on `main`.
   installed it, `getPackageUid` is answered, and the installing app's receivers get
   `ACTION_PACKAGE_ADDED` and `ACTION_PACKAGE_REPLACED`. `a4l broker --packages=<dir>` names
   the directory. Nothing starts an app from there yet.
+- Install sessions: a session callback is told of a session another of the app's processes
+  made, changed or finished, with the processes apart (`ACL_PROCESSES=split`); only the
+  process that installed was told, and the Play Store's page, drawn by another, kept a
+  dead "Cancel" after its install. `RollbackManager` answers that there are no rollbacks
+  and `PackageManager.getArtManager` that profiling is off; both threw, the first where
+  the Play Store loads the page of an installed app.
 - Settings report a device past its setup wizard: `Settings.Global.DEVICE_PROVISIONED` and
   `Settings.Secure.USER_SETUP_COMPLETE` read 1, where both were unset. The Play Store holds
   every install back while they read 0.
