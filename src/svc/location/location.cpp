@@ -32,8 +32,10 @@
 #include "svc/location/nmea_sky.h"
 #include "svc/location/replay_source.h"
 
-#if ACL_HAVE_SDBUS
+#if ACL_HAVE_GEOCLUE
 #include <sdbus-c++/sdbus-c++.h>
+#endif
+#if ACL_HAVE_MODEM_GNSS
 #include "svc/location/modem_gnss.h"
 #endif
 
@@ -135,7 +137,7 @@ class NullSource final : public LocationSource {
   void stop() override {}
 };
 
-#if ACL_HAVE_SDBUS
+#if ACL_HAVE_GEOCLUE
 // GeoClue2 RequestedAccuracyLevel enum
 // (org.freedesktop.GeoClue2.AccuracyLevel).
 enum : uint32_t { kAccExact = 8 };
@@ -174,7 +176,9 @@ class GeoClue2Source final : public LocationSource {
     satellite_sink_ = std::move(sink);
   }
   void set_nmea_sink(NmeaSink sink) override { nmea_sink_ = std::move(sink); }
+#if ACL_HAVE_MODEM_GNSS
   void set_nmea_wanted(bool wanted) override { gnss_.set_nmea_wanted(wanted); }
+#endif
 
   // Sets the client up on its own thread and returns true; the outcome is
   // logged when it is known. stop() waits for that thread.
@@ -184,12 +188,16 @@ class GeoClue2Source final : public LocationSource {
     sink_ = std::move(sink);
     stopping_ = false;
     setup_ = std::thread([this] { setup(); });
+#if ACL_HAVE_MODEM_GNSS
     gnss_.start(satellite_sink_, nmea_sink_);
+#endif
     return true;
   }
 
   void stop() override {
+#if ACL_HAVE_MODEM_GNSS
     gnss_.stop();
+#endif
     stopping_ = true;
     if (setup_.joinable())
       setup_.join();
@@ -335,9 +343,11 @@ class GeoClue2Source final : public LocationSource {
     // GeoClue2 states a satellite fix's accuracy as 0, 1 or 3 m, by the
     // dilution of precision alone. With the receiver's own figure at hand,
     // never claim better than it supports.
+#if ACL_HAVE_MODEM_GNSS
     float hdop = 0.0F;
     if (gnss_.fix_hdop(&hdop) && f.accuracy_m < accuracy_from_hdop(hdop))
       f.accuracy_m = accuracy_from_hdop(hdop);
+#endif
     if (sink_)
       sink_(f);
   }
@@ -345,7 +355,9 @@ class GeoClue2Source final : public LocationSource {
   LocationSink sink_;
   SatelliteSink satellite_sink_;
   NmeaSink nmea_sink_;
+#if ACL_HAVE_MODEM_GNSS
   ModemGnss gnss_;  // the satellites and sentences GeoClue2 leaves out
+#endif
   std::unique_ptr<sdbus::IConnection>
       conn_;  // async loop: LocationUpdated + async Location reads
   std::unique_ptr<sdbus::IProxy> client_;
@@ -354,14 +366,15 @@ class GeoClue2Source final : public LocationSource {
   std::thread setup_;
   std::atomic<bool> stopping_{false};
 };
-#endif  // ACL_HAVE_SDBUS
+#endif  // ACL_HAVE_GEOCLUE
 
 }  // namespace
 
+#if ACL_HAVE_LOCATION
 namespace {
 // The host's GeoClue2, or no source where a4l was built without sdbus-c++.
 std::unique_ptr<LocationSource> make_geoclue_source() {
-#if ACL_HAVE_SDBUS
+#if ACL_HAVE_GEOCLUE
   return std::make_unique<GeoClue2Source>();
 #else
   return std::make_unique<NullSource>();
@@ -408,9 +421,8 @@ std::unique_ptr<LocationSource> make_source_from_env() {
   if (want == "geoclue") {
     auto g = make_geoclue_source();
     log::i(kTag, "location source: {}",
-           std::strcmp(g->name(), "none") == 0
-               ? "none (built without sdbus-c++)"
-               : "GeoClue2");
+           std::strcmp(g->name(), "none") == 0 ? "none (built without GeoClue2)"
+                                               : "GeoClue2");
     return g;
   }
   if (want.substr(0, 5) == "file:") {
@@ -441,8 +453,23 @@ std::unique_ptr<LocationSource> make_source_from_env() {
   return make_fallback_source(make_gpsd_from_env(false), make_geoclue_source());
 }
 }  // namespace
+#endif  // ACL_HAVE_LOCATION
 
 std::unique_ptr<LocationSource> make_location_source() {
+#if !ACL_HAVE_LOCATION
+  // Built with -Dlocation=disabled: only the position set by hand.
+  LocationFix synth{};
+  if (parse_latlon(std::getenv("ACL_LOCATION_LATLON"), &synth)) {
+    log::i(kTag,
+           "location source: synthetic ({},{} +/-{}m) from ACL_LOCATION_LATLON",
+           synth.latitude, synth.longitude, synth.accuracy_m);
+    return std::make_unique<SyntheticSource>(synth);
+  }
+  log::i(kTag,
+         "location source: none (built without location; ACL_LOCATION_LATLON "
+         "sets a position)");
+  return std::make_unique<NullSource>();
+#else
   auto source = make_source_from_env();
   // ACL_LOCATION_FILTER=kalman.cv[?q=<m^2/s^3>] smooths the source's fixes.
   const char* spec = std::getenv("ACL_LOCATION_FILTER");
@@ -460,6 +487,7 @@ std::unique_ptr<LocationSource> make_location_source() {
     return source;
   log::i(kTag, "location filter: kalman.cv (q={})", q);
   return make_filtered_source(std::move(source), q);
+#endif  // ACL_HAVE_LOCATION
 }
 
 LocationHub& LocationHub::instance() {
