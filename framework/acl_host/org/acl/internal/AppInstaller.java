@@ -900,12 +900,55 @@ final class AppInstaller extends IPackageInstaller.Stub {
         // PackageManager.INSTALL_SUCCEEDED, or INSTALL_FAILED_INTERNAL_ERROR.
         result.putExtra(PackageInstaller.EXTRA_LEGACY_STATUS, ok ? 1 : -110);
         if (ok) announce(installed, s.replacing);
+        if (ok) compile(installed);
         try {
             statusReceiver.sendIntent(context(), 0, result, null, null);
         } catch (Throwable t) {
             android.util.Log.w(TAG, "session " + s.id + ": result not delivered: " + t);
         }
         event(FINISHED, s.id, ok ? 1 : 0);
+    }
+
+    // The package's code is compiled ahead of time, as Android does after an install, with
+    // the profile that came with it (base.dm) or the APK's own. `a4l dexopt` does it in a
+    // process of its own, at low priority, and the installer has its result meanwhile: an
+    // app started before it ends runs from the JIT that once. ACL_INSTALL_AOT=0 leaves it.
+    private static void compile(String name) {
+        if ("0".equals(System.getenv("ACL_INSTALL_AOT"))) return;
+        File apk = null;
+        final File[] versions = new File(packagesDir(), name).listFiles();
+        if (versions != null) {
+            for (File v : versions) {
+                final File base = new File(v, "base.apk");
+                if (base.isFile()) apk = base;
+            }
+        }
+        if (apk == null) return;
+        final File base = apk;
+        final Thread t = new Thread(() -> {
+            try {
+                final List<String> cmd = new ArrayList<>();
+                cmd.add(android.system.Os.readlink("/proc/self/exe"));
+                cmd.add("dexopt");
+                cmd.add(base.getAbsolutePath());
+                final File dm = new File(base.getParentFile(), "base.dm");
+                if (dm.isFile()) cmd.add("--dm=" + dm.getAbsolutePath());
+                final Process p = new ProcessBuilder(cmd).redirectErrorStream(true)
+                        .redirectInput(new File("/dev/null")).start();
+                String last = "";
+                try (java.io.BufferedReader r = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(p.getInputStream()))) {
+                    for (String line; (line = r.readLine()) != null; ) last = line;
+                }
+                final int rc = p.waitFor();
+                android.util.Log.i(TAG, "package " + name + ": "
+                        + (rc == 0 ? "compiled" : "not compiled (" + rc + ")") + ": " + last);
+            } catch (Throwable e) {
+                android.util.Log.w(TAG, "package " + name + ": not compiled: " + e);
+            }
+        }, "a4l-dexopt-" + name);
+        t.setDaemon(true);
+        t.start();
     }
 
     // The package is there now: what this process kept of an older version is dropped,

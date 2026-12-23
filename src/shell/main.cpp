@@ -21,6 +21,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <fcntl.h>
@@ -88,7 +89,8 @@ enum : int {
   kUsage = 1,
   kBackendUnavailable = 2,
   kRuntimeError = 3,
-  kNoProfile = 4,  // a4l profile: the APK carries no baseline profile
+  kNoProfile = 4,   // a4l profile: the APK carries no baseline profile
+  kNoCompiler = 5,  // a4l dexopt: the runtime has no dex2oat or boot image
 };
 
 void print_version() {
@@ -126,6 +128,14 @@ void print_usage() {
       "                       the app runs from, if not the APK's; exit 4 if "
       "the APK\n"
       "                       has no profile\n"
+      "  dexopt <app.apk> [--dm=<file>] [--filter=speed-profile|speed]\n"
+      "                       compile the app's code with the runtime's "
+      "dex2oat, to\n"
+      "                       oat/ beside the APK; the profile is the .dm "
+      "file's or\n"
+      "                       the APK's own; exit 4 with no profile, 5 with "
+      "no\n"
+      "                       compiler\n"
       "  tone [options]       play a test tone through the audio backend "
       "(manual\n"
       "                       audio check); streams to PipeWire, else silent "
@@ -570,6 +580,199 @@ int cmd_profile(const std::vector<std::string>& args) {
                "profile: %zu classes, %zu methods in %zu dex files "
                "(%zu entries for other dex files left out)\n",
                prof->classes, prof->methods, prof->dex_files, prof->skipped);
+  return kOk;
+}
+
+// a4l dexopt: compile an app's own code ahead of time with the runtime's
+// dex2oat, to where ART looks for it: oat/<isa>/<name>.odex beside the APK,
+// whose directory has to be writable. The runtime is the one this process was
+// started with (ACL_ART_HOME, ACL_ART_BOOT_IMAGE, ACL_ART_HOST_BOOTSTRAP), so
+// what is compiled matches the boot image the app will run on. ART checks what
+// it finds against the APK and that image, and ignores it when either changed.
+int cmd_dexopt(const std::vector<std::string>& args) {
+  namespace fs = std::filesystem;
+  std::string apk_path, dm_path, filter = "speed-profile";
+  for (const std::string& a : args) {
+    std::string v;
+    if (match_opt(a, "--dm", v)) {
+      dm_path = v;
+    } else if (match_opt(a, "--filter", v)) {
+      filter = v;
+    } else if (!a.empty() && a[0] == '-') {
+      std::fprintf(stderr, "dexopt: unknown option '%s'\n", a.c_str());
+      return kUsage;
+    } else if (apk_path.empty()) {
+      apk_path = a;
+    } else {
+      std::fprintf(stderr, "dexopt: unexpected argument '%s'\n", a.c_str());
+      return kUsage;
+    }
+  }
+  if (apk_path.empty() || (filter != "speed-profile" && filter != "speed")) {
+    std::fprintf(stderr,
+                 "dexopt: expected <app.apk> [--dm=<file>] "
+                 "[--filter=speed-profile|speed]\n");
+    return kUsage;
+  }
+  // The path is ART's name for the app's code and is compared as text; ':'
+  // separates paths in the lists dex2oat takes.
+  const fs::path apk_file(apk_path);
+  if (!apk_file.is_absolute() || apk_path.find(':') != std::string::npos ||
+      apk_file.lexically_normal() != apk_file || !apk_file.has_extension()) {
+    std::fprintf(stderr, "dexopt: %s: not a plain absolute path to an APK\n",
+                 apk_path.c_str());
+    return kUsage;
+  }
+  const auto env = [](const char* name) {
+    const char* v = std::getenv(name);
+    return std::string(v != nullptr ? v : "");
+  };
+  const std::string home = env("ACL_ART_HOME");
+  const std::string image = env("ACL_ART_BOOT_IMAGE");
+  const std::string hostboot = env("ACL_ART_HOST_BOOTSTRAP");
+  const std::string framework = env("ACL_ART_FRAMEWORK");
+#if defined(__aarch64__)
+  const std::string isa = "arm64";
+#else
+  const std::string isa = "x86_64";
+#endif
+  const std::string dex2oat = home + "/bin/dex2oat64";
+  if (home.empty() || ::access(dex2oat.c_str(), X_OK) != 0) {
+    std::fprintf(stderr,
+                 "dexopt: not compiled: the runtime has no dex2oat64\n");
+    return kNoCompiler;
+  }
+  std::string bcp;
+  if (!image.empty()) {
+    std::ifstream in(fs::path(image).parent_path() / isa / "boot.bcp");
+    std::getline(in, bcp);
+  }
+  if (bcp.empty() || hostboot.empty()) {
+    std::fprintf(stderr,
+                 "dexopt: not compiled: no boot image with its boot.bcp\n");
+    return kNoCompiler;
+  }
+
+  const fs::path dir = apk_file.parent_path() / "oat" / isa;
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  if (ec || ::access(dir.c_str(), W_OK) != 0) {
+    std::fprintf(stderr, "dexopt: not compiled: cannot write %s\n",
+                 dir.c_str());
+    return kRuntimeError;
+  }
+  const std::string stem = apk_file.stem().string();
+  const std::string tmp =
+      (dir / ("." + stem + "." + std::to_string(::getpid()))).string();
+  const std::string log = (dir / (stem + ".dexopt.log")).string();
+  const auto clean = [&] {
+    for (const char* ext : {".odex", ".vdex", ".prof"})
+      std::remove((tmp + ext).c_str());
+  };
+
+  // The profile: the one that came with the APK (a .dm file, already in the
+  // form ART reads) or else the baseline profile inside the APK.
+  std::vector<std::string> argv = {dex2oat};
+  if (filter == "speed-profile") {
+    std::vector<std::uint8_t> bytes;
+    acl::pkg::ZipError zerr;
+    if (!dm_path.empty()) {
+      if (auto dm = acl::pkg::Apk::open(dm_path, zerr); dm.has_value()) {
+        if (auto got = dm->read("primary.prof", zerr); got.has_value())
+          bytes = std::move(*got);
+      }
+    }
+    // ART's limit for an app profile.
+    constexpr std::size_t kMaxProfile = 1'500'000;
+    if (bytes.size() < 8 || bytes.size() > kMaxProfile ||
+        std::memcmp(bytes.data(),
+                    "pro\0"
+                    "015\0",
+                    8) != 0) {
+      bytes.clear();
+      auto apk = acl::pkg::Apk::open(apk_path, zerr);
+      if (!apk.has_value()) {
+        std::fprintf(stderr, "dexopt: cannot open %s: %s\n", apk_path.c_str(),
+                     zerr.message.c_str());
+        return kRuntimeError;
+      }
+      std::string error;
+      if (auto prof = acl::pkg::art_profile_from_apk(*apk, apk_path, error);
+          prof.has_value()) {
+        bytes = std::move(prof->bytes);
+      } else if (!error.empty()) {
+        std::fprintf(stderr, "dexopt: %s: %s\n", apk_path.c_str(),
+                     error.c_str());
+        return kRuntimeError;
+      }
+    }
+    if (bytes.empty()) {
+      std::fprintf(stderr, "dexopt: not compiled: %s has no profile\n",
+                   apk_path.c_str());
+      return kNoProfile;
+    }
+    std::ofstream out(tmp + ".prof", std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    if (!out) {
+      std::fprintf(stderr, "dexopt: cannot write %s.prof\n", tmp.c_str());
+      clean();
+      return kRuntimeError;
+    }
+    argv.push_back("--profile-file=" + tmp + ".prof");
+  }
+  // Half the processors: an install is not what the user is waiting for.
+  const unsigned cores = std::max(1u, std::thread::hardware_concurrency() / 2);
+  argv.insert(argv.end(),
+              {"--instruction-set=" + isa, "--instruction-set-features=default",
+               "--compiler-filter=" + filter, "--boot-image=" + image,
+               "--runtime-arg", "-Xbootclasspath:" + bcp, "--runtime-arg",
+               "-Xbootclasspath-locations:" + bcp,
+               "--class-loader-context=PCL[" +
+                   (framework.empty() ? "" : framework + ":") + hostboot + "]",
+               "--dex-file=" + apk_path, "--dex-location=" + apk_path,
+               "--oat-file=" + tmp + ".odex", "--android-root=" + home,
+               "--host", "-j" + std::to_string(cores)});
+  std::vector<char*> cargv;
+  for (std::string& a : argv)
+    cargv.push_back(a.data());
+  cargv.push_back(nullptr);
+
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    clean();
+    return kRuntimeError;
+  }
+  if (pid == 0) {
+    const int fd =
+        ::open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+      ::dup2(fd, 1);
+      ::dup2(fd, 2);
+    }
+    ::setpriority(PRIO_PROCESS, 0, 10);
+    ::execv(cargv[0], cargv.data());
+    ::_exit(127);
+  }
+  int status = 0;
+  while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
+  const std::string odex = (dir / (stem + ".odex")).string();
+  const std::string vdex = (dir / (stem + ".vdex")).string();
+  const bool ok = WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+                  ::rename((tmp + ".vdex").c_str(), vdex.c_str()) == 0 &&
+                  ::rename((tmp + ".odex").c_str(), odex.c_str()) == 0;
+  clean();
+  if (!ok) {
+    std::fprintf(stderr, "dexopt: not compiled: dex2oat failed (see %s)\n",
+                 log.c_str());
+    return kRuntimeError;
+  }
+  std::remove(log.c_str());
+  std::uintmax_t size = fs::file_size(odex, ec);
+  std::fprintf(stderr, "dexopt: %ju bytes of %s code in %s\n",
+               ec ? std::uintmax_t{0} : size, isa.c_str(), odex.c_str());
   return kOk;
 }
 
@@ -2146,6 +2349,9 @@ int main(int argc, char** argv) {
   }
   if (cmd == "profile") {
     return cmd_profile({args.begin() + 1, args.end()});
+  }
+  if (cmd == "dexopt") {
+    return cmd_dexopt({args.begin() + 1, args.end()});
   }
   if (cmd == "tone") {
     return cmd_tone({args.begin() + 1, args.end()});
