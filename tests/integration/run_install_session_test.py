@@ -420,6 +420,23 @@ def main():
                              f"{out[-3000:]}\n{broker_log.read()[-3000:]}\n")
             return 1
 
+        # The install under a broker left the desktop its entry for the target, which has
+        # an Activity a launcher starts: the command asks that broker to show the app.
+        entry = os.path.join(data, "applications", TARGET + ".desktop")
+        try:
+            with open(entry) as fh:
+                entry_text = fh.read()
+        except OSError:
+            entry_text = ""
+        command = (f'Exec="{os.path.realpath(acl)}" "open" "{TARGET}" '
+                   f'"--socket={broker_sock}"\n')
+        if command not in entry_text or f"X-A4L-Package={TARGET}\n" not in entry_text \
+                or "[Desktop Entry]\nType=Application\nName=" not in entry_text:
+            sys.stderr.write(f"FAIL: the install wrote no desktop entry with {command}"
+                             f"{entry}:\n{entry_text}\n")
+            return 1
+
+
         # Open: the installer asks for the launch intent of what that run installed and
         # starts it. A broker that reads that run's directory starts the app, which has
         # never run, from there.
@@ -538,6 +555,9 @@ def main():
                 sys.stderr.write(f"FAIL: missing '{want}': exit {code}\n{said(out)}\n"
                                  f"{out[-3000:]}\n{log2.read()[-3000:]}\n")
                 return 1
+        if os.path.exists(entry):
+            sys.stderr.write(f"FAIL: the uninstall left the desktop entry {entry}\n")
+            return 1
         log2.seek(0)
         text = log2.read()
         left = sorted(os.listdir(third))
@@ -558,6 +578,66 @@ def main():
         if code != 0 or deleted not in out or os.path.exists(os.path.join(third, TARGET)):
             sys.stderr.write(f"FAIL: missing '{deleted}': exit {code}\n{said(out)}\n"
                              f"{out[-3000:]}\n")
+            return 1
+        if os.path.exists(entry):
+            sys.stderr.write(f"FAIL: deletePackage left the desktop entry {entry}\n")
+            return 1
+
+        # `a4l open`, the desktop entry's command. The target is put in the package
+        # directory again, by the fixture as its description has it, and has no launch
+        # record: the broker starts it as its installer was started, and it shows the
+        # Activity a launcher starts. Asked again, the app that runs is told, and keeps
+        # the screen it has open.
+        again = os.path.join(third, TARGET, "7")
+        os.makedirs(again)
+        shutil.copy(os.path.join(apks, "base.apk"), os.path.join(again, "base.apk"))
+        with open(os.path.join(again, "package.properties"), "w") as fh:
+            fh.write(f"package={TARGET}\nversionCode=7\ninstaller={PACKAGE}\n")
+
+        def ask(package, sock):
+            p = subprocess.run([acl, "open", package, "--socket=" + sock],
+                               capture_output=True, text=True, timeout=30)
+            return p.returncode, p.stdout + p.stderr
+
+        def broker_says(want, more_than):
+            seen = ""
+            for _ in range(240):
+                log2.seek(0)
+                seen = log2.read()
+                if seen.count(want) > more_than:
+                    break
+                time.sleep(0.25)
+            return seen.count(want) > more_than, seen
+
+        log2.seek(0)
+        before = log2.read()
+        shows = f"services: asked to show: {TARGET}.Main"
+        code, out = ask(TARGET, sock2)
+        for want in (f"{TARGET} is installed and has not run: started as {PACKAGE} was",
+                     f"asked for {TARGET}: started it, pid", ran, shows):
+            ok, text = broker_says(want, before.count(want))
+            if code != 0 or not ok:
+                sys.stderr.write(f"FAIL: `a4l open {TARGET}`: exit {code}, missing "
+                                 f"'{want}'\n{out}\n{text[-4000:]}\n")
+                return 1
+        code, out = ask(TARGET, sock2)
+        for want in (f"asked for {TARGET}: it runs, and is asked to show",
+                     "services: asked to show: a screen is open"):
+            ok, text = broker_says(want, before.count(want))
+            if code != 0 or not ok:
+                sys.stderr.write(f"FAIL: `a4l open {TARGET}` of the app that runs: exit "
+                                 f"{code}, missing '{want}'\n{out}\n{text[-4000:]}\n")
+                return 1
+        # A package the broker does not know, and a socket no broker listens on (the first
+        # broker's, which the entry above named): each is said, and nothing is started.
+        code, out = ask("com.acl.absent", sock2)
+        if code != 1 or "open: com.acl.absent is not installed" not in out:
+            sys.stderr.write(f"FAIL: `a4l open` of a package not installed: exit {code}\n"
+                             f"{out}\n")
+            return 1
+        code, out = ask(TARGET, broker_sock)
+        if code != 1 or "open: no broker runs on " + broker_sock not in out:
+            sys.stderr.write(f"FAIL: `a4l open` with no broker: exit {code}\n{out}\n")
             return 1
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

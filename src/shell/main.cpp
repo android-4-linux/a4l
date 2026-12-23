@@ -121,6 +121,12 @@ void print_usage() {
       "                       $ACL_RUNTIME) takes ART, the framework and the "
       "rest\n"
       "                       from a directory tools/stage-runtime.sh made\n"
+      "  open <package> [--socket=<path>]\n"
+      "                       ask the broker to show the package's app: "
+      "started if\n"
+      "                       it does not run, as the desktop entry of an "
+      "installed\n"
+      "                       app does\n"
       "  dex <file>           dump classes/methods of a .dex or .apk\n"
       "  verify <app.apk>     check the APK's v2/v3 signature and print its "
       "signer\n"
@@ -2367,6 +2373,12 @@ int main(int argc, char** argv) {
     for (std::size_t i = 1; i < args.size(); ++i)
       rest.push_back(args[i].c_str());
     return acl::broker::run(static_cast<int>(rest.size()), rest.data());
+  }
+  if (cmd == "open") {
+    std::vector<const char*> rest;
+    for (std::size_t i = 1; i < args.size(); ++i)
+      rest.push_back(args[i].c_str());
+    return acl::broker::open_app(static_cast<int>(rest.size()), rest.data());
   }
   if (cmd == "dex") {
     return cmd_dex({args.begin() + 1, args.end()});

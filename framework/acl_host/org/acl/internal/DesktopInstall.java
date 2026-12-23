@@ -28,6 +28,9 @@ import java.util.List;
  * ACL_DESKTOP_EXEC, the launch command with one argument per line. ACL_ART_FRAMEWORK_RES
  * resolves a reference to an android: resource.
  *
+ * <p>An install session writes the same entry for the package it installed, with the broker's
+ * {@code a4l open} as the command ({@link #installed}), and an uninstall removes it.
+ *
  * <p>The entry is $XDG_DATA_HOME/applications/&lt;package&gt;.desktop and the icon is
  * $XDG_DATA_HOME/icons/hicolor/256x256/apps/&lt;package&gt;.png. The window's app id is the
  * package, which is how the desktop pairs the two. A file at the entry's path that this class
@@ -58,52 +61,116 @@ public final class DesktopInstall {
         final String apk = System.getenv("ACL_DESKTOP_APK");
         if (apk == null || !new File(apk).isFile()) return fail("ACL_DESKTOP_APK names no file");
 
-        final AssetManager am = AssetManager.class.getDeclaredConstructor().newInstance();
-        final java.lang.reflect.Method add =
-                AssetManager.class.getMethod("addAssetPath", String.class);
-        final String fres = System.getenv("ACL_ART_FRAMEWORK_RES");
-        if (fres != null && !fres.isEmpty()) add.invoke(am, fres);
-        add.invoke(am, apk);
-        final Resources sys = Resources.getSystem();
-        final Resources res = new Resources(am, sys.getDisplayMetrics(), sys.getConfiguration());
-
-        final App app = readManifest(am, apk, res);
+        final App app = load(apk, System.getenv("ACL_ART_FRAMEWORK_RES"));
         if (!validPackage(app.pkg)) return fail("the manifest's package is not a package name");
-
         final File data = dataHome();
         if (data == null) return fail("neither XDG_DATA_HOME nor HOME gives a data directory");
-        final File entry = new File(data, "applications/" + app.pkg + ".desktop");
-        final File icon = new File(data, "icons/hicolor/" + ICON_EDGE + "x" + ICON_EDGE
-                + "/apps/" + app.pkg + ".png");
-
-        if (entry.exists() && !ours(entry, app.pkg)) {
-            return fail(entry + " exists and was not written by a4l");
+        if (entry(data, app.pkg).exists() && !ours(entry(data, app.pkg), app.pkg)) {
+            return fail(entry(data, app.pkg) + " exists and was not written by a4l");
         }
         if ("remove".equals(action)) {
-            // Only what an install wrote: the icon goes with an entry that is ours.
-            if (entry.exists()) {
-                Files.deleteIfExists(icon.toPath());
-                Files.delete(entry.toPath());
-                System.out.println("DESKTOP: removed " + entry);
-            } else {
-                System.out.println("DESKTOP: nothing to remove for " + app.pkg);
-            }
+            System.out.println(remove(data, app.pkg)
+                    ? "DESKTOP: removed " + entry(data, app.pkg)
+                    : "DESKTOP: nothing to remove for " + app.pkg);
             return 0;
         }
         if (!"install".equals(action)) return fail("ACL_DESKTOP_ACTION is not install or remove");
 
         final String exec = execLine(System.getenv("ACL_DESKTOP_EXEC"));
         if (exec == null) return fail("ACL_DESKTOP_EXEC is empty or has a control character");
+        for (String line : write(data, app, exec)) System.out.println("DESKTOP: " + line);
+        return 0;
+    }
 
+    /**
+     * An install session put {@code apk}, the base APK of {@code pkg}, in the package
+     * directory: where the app has an Activity a launcher starts, its entry is written, with
+     * {@code a4l open <package>} as the command, so the broker this installer runs under
+     * starts it as it does for another app. An installer with no broker writes none.
+     * ACL_INSTALL_DESKTOP=0 leaves it. The reason when no entry was written, else null.
+     */
+    static String installed(String apk, String pkg) {
+        if ("0".equals(System.getenv("ACL_INSTALL_DESKTOP"))) return "ACL_INSTALL_DESKTOP=0";
+        final String broker = System.getenv("ACL_BROKER");
+        if (broker == null || broker.isEmpty()) return "no broker";
+        try {
+            final App app = load(apk, HostBootstrap.sFrameworkResPath);
+            if (!validPackage(app.pkg) || !app.pkg.equals(pkg)) return "not the package's APK";
+            if (!app.launcher) return "no Activity a launcher starts";
+            final File data = dataHome();
+            if (data == null) return "no data directory";
+            if (entry(data, pkg).exists() && !ours(entry(data, pkg), pkg)) {
+                return entry(data, pkg) + " was not written by a4l";
+            }
+            String args = android.system.Os.readlink("/proc/self/exe") + "\nopen\n" + pkg;
+            // "1" is the default socket, which a4l open finds by itself.
+            if (!"1".equals(broker)) args += "\n--socket=" + broker;
+            final String exec = execLine(args);
+            if (exec == null) return "the command has a control character";
+            write(data, app, exec);
+            return null;
+        } catch (Throwable t) {
+            return t.toString();
+        }
+    }
+
+    /** {@code pkg} was uninstalled: the entry and icon an install wrote are removed. */
+    static void uninstalled(String pkg) {
+        try {
+            final File data = dataHome();
+            if (data == null || !validPackage(pkg)) return;
+            if (entry(data, pkg).exists() && ours(entry(data, pkg), pkg)) remove(data, pkg);
+        } catch (Throwable t) {
+            android.util.Log.w("acl.install", "desktop entry of " + pkg + " not removed: " + t);
+        }
+    }
+
+    private static File entry(File data, String pkg) {
+        return new File(data, "applications/" + pkg + ".desktop");
+    }
+
+    private static File icon(File data, String pkg) {
+        return new File(data, "icons/hicolor/" + ICON_EDGE + "x" + ICON_EDGE + "/apps/" + pkg
+                + ".png");
+    }
+
+    // The APK's manifest and resources, read with an AssetManager of its own: none of its
+    // code runs, and the process's own resources are not touched.
+    private static App load(String apk, String frameworkRes) throws Exception {
+        final AssetManager am = AssetManager.class.getDeclaredConstructor().newInstance();
+        final java.lang.reflect.Method add =
+                AssetManager.class.getMethod("addAssetPath", String.class);
+        if (frameworkRes != null && !frameworkRes.isEmpty()) add.invoke(am, frameworkRes);
+        add.invoke(am, apk);
+        final Resources sys = Resources.getSystem();
+        final Resources res = new Resources(am, sys.getDisplayMetrics(), sys.getConfiguration());
+        final App app = readManifest(am, apk, res);
+        app.res = res;
+        return app;
+    }
+
+    // Only what an install wrote: the icon goes with an entry that is ours, which the caller
+    // has checked. False when there was no entry.
+    private static boolean remove(File data, String pkg) throws IOException {
+        if (!entry(data, pkg).exists()) return false;
+        Files.deleteIfExists(icon(data, pkg).toPath());
+        Files.delete(entry(data, pkg).toPath());
+        return true;
+    }
+
+    // Writes the icon, where the app has one that draws, and the entry. What was done, a
+    // line each.
+    private static List<String> write(File data, App app, String exec) throws IOException {
+        final List<String> did = new java.util.ArrayList<>();
         boolean haveIcon = false;
         if (app.icon != 0) {
             try {
-                writeIcon(res, app.icon, icon);
+                writeIcon(app.res, app.icon, icon(data, app.pkg));
                 haveIcon = true;
-                System.out.println("DESKTOP: wrote " + icon);
+                did.add("wrote " + icon(data, app.pkg));
             } catch (Throwable t) {
                 // An entry with a name and no icon is still better than none.
-                System.out.println("DESKTOP: no icon (" + t + ")");
+                did.add("no icon (" + t + ")");
             }
         }
         final StringBuilder sb = new StringBuilder();
@@ -116,9 +183,9 @@ public final class DesktopInstall {
         sb.append("StartupWMClass=").append(app.pkg).append('\n');
         sb.append("Terminal=false\n");
         sb.append(MARK).append(app.pkg).append('\n');
-        writeAtomically(entry, sb.toString().getBytes(StandardCharsets.UTF_8));
-        System.out.println("DESKTOP: wrote " + entry);
-        return 0;
+        writeAtomically(entry(data, app.pkg), sb.toString().getBytes(StandardCharsets.UTF_8));
+        did.add("wrote " + entry(data, app.pkg));
+        return did;
     }
 
     private static int fail(String why) {
@@ -130,6 +197,8 @@ public final class DesktopInstall {
         String pkg;
         String label;
         int icon;
+        boolean launcher;  // it has an enabled MAIN/LAUNCHER activity
+        Resources res;
     }
 
     // The package, and the label and icon a launcher would show: those of the first
@@ -169,6 +238,7 @@ public final class DesktopInstall {
         } finally {
             xml.close();
         }
+        app.launcher = found;
         app.label = found && actLabel != null ? actLabel : appLabel;
         app.icon = found && actIcon != 0 ? actIcon : appIcon;
         return app;
@@ -190,7 +260,11 @@ public final class DesktopInstall {
                 && pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+");
     }
 
+    // ACL_DESKTOP_DATA_HOME is for a run whose XDG_DATA_HOME is the app's own and not the
+    // desktop's.
     private static File dataHome() {
+        final String own = System.getenv("ACL_DESKTOP_DATA_HOME");
+        if (own != null && own.startsWith("/")) return new File(own);
         final String xdg = System.getenv("XDG_DATA_HOME");
         if (xdg != null && xdg.startsWith("/")) return new File(xdg);
         final String home = System.getenv("HOME");

@@ -36,7 +36,7 @@ namespace acl::broker {
 // message follows), then u32 type and the fields of that type, little-endian;
 // a string is u32 length then UTF-8 bytes. This framing is BinderLink's, so
 // the Java side reads it with the link's own natives.
-inline constexpr std::uint32_t kVersion = 6;
+inline constexpr std::uint32_t kVersion = 7;
 inline constexpr std::uint32_t kFrame = 1;
 enum Msg : std::uint32_t {
   // app -> broker: u32 version, string package, string process (empty: the
@@ -100,6 +100,26 @@ enum Msg : std::uint32_t {
   // broker -> app: u64 request, u32 UninstallStatus, u32 the uid the package
   // had (0: none).
   Uninstalled = 17,
+  // any process of the user -> broker, as a connection's first message, in
+  // place of Register: u32 version, string package. Shows the package's app,
+  // for `a4l open` and the desktop entry an install writes: an app whose
+  // main process runs is sent Show; one that does not is started as a lookup
+  // starts it and sent Show when it registers. A package installed and never
+  // run is started as the app that installed it was. Answered by Opened,
+  // and the connection is then closed.
+  Open = 18,
+  // broker -> asker: u32 OpenStatus.
+  Opened = 19,
+  // broker -> app, a package's main process: no fields. An app with no
+  // screen open starts the Activity a launcher would, as when another app
+  // asks for it; a run in the background opens a window for it.
+  Show = 20,
+};
+enum OpenStatus : std::uint32_t {
+  kOpenShown = 0,     // the app runs: it was asked to show itself
+  kOpenStarting = 1,  // the app is being started
+  kOpenUnknown = 2,   // not installed, and no record of how it was run
+  kOpenFailed = 3,    // it could not be started
 };
 enum UninstallStatus : std::uint32_t {
   kUninstalled = 0,
@@ -155,6 +175,12 @@ std::string default_uids_path();
 // SIGTERM or SIGINT. Launch records go in DIR, by default "launch" beside
 // the uid file. The account types' owners go in "accounts" beside it.
 int run(int argc, const char* const* argv);
+
+// `a4l open <package> [--socket=PATH]`: asks the broker on PATH, else the
+// one $ACL_BROKER names, else the default one, to show the package's app.
+// 0 when the broker shows or starts it; 1 with a line on stderr when there
+// is no broker, the package is not known to it, or it cannot be started.
+int open_app(int argc, const char* const* argv);
 
 // For `a4l run`: when ACL_BROKER is set (a socket path, or "1" for the
 // default one), registers `package` with the broker before the VM starts,

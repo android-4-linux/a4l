@@ -171,6 +171,7 @@ struct PackageFacts {
 struct Start {
   pid_t pid = -1;
   Clock::time_point deadline;
+  bool show = false;  // Open asked for it: sent Show when it registers
   std::vector<std::pair<std::uint32_t, std::uint64_t>> waiters;
 };
 
@@ -288,12 +289,17 @@ class Broker {
       Launch launch;
       // The version first: an a4l of another version is told apart from one
       // that breaks the protocol.
-      if (type != Register || !r.u32(version))
+      if ((type != Register && type != Open) || !r.u32(version))
         return false;
       if (version != kVersion) {
         log::w(kTag, "pid {}: refused (version {}, not {})", app.pid, version,
                kVersion);
         return false;
+      }
+      if (type == Open) {
+        if (r.str(package, kMaxName) && r.n == 0)
+          send_to(app.fd, Writer().u32(Opened).u32(open(app, package)));
+        return false;  // answered: the connection has no other use
       }
       if (!r.str(package, kMaxName) || !r.str(process, kMaxName) ||
           !r.str(launch.apk, kMaxLaunchString) ||
@@ -327,7 +333,7 @@ class Broker {
         log::w(kTag, "app {}: no launch record kept for {}", app.id, package);
       if (!send_to(app.fd, Writer().u32(Registered).u32(uid).u32(app.id)))
         return false;
-      started(process);
+      started(process, app);
       return true;
     }
     if (type == ListProcesses) {
@@ -771,11 +777,48 @@ class Broker {
     return answer(kStarting);
   }
 
+  // Open: the package's app is shown. `asker` is a connection that has not
+  // registered, and is none of the apps.
+  OpenStatus open(const App& asker, const std::string& package) {
+    if (!valid_package(package))
+      return kOpenUnknown;
+    if (const std::uint32_t id = owner_of(std::string(kAppPrefix) + package);
+        id != 0) {
+      log::i(kTag, "pid {} asked for {}: it runs, and is asked to show",
+             asker.pid, package);
+      if (!send_to(apps_.at(id).fd, Writer().u32(Show))) {
+        drop(id);
+        return kOpenFailed;
+      }
+      return kOpenShown;
+    }
+    if (auto it = starting_.find(package); it != starting_.end()) {
+      it->second.show = true;
+      return kOpenStarting;
+    }
+    Launch launch;
+    if (starting_.size() >= kMaxApps || !launch_of(asker, package, launch))
+      return kOpenUnknown;
+    launch.args.push_back("--process=" + package);
+    const pid_t pid = spawn(launch);
+    if (pid < 0)
+      return kOpenFailed;
+    log::i(kTag, "pid {} asked for {}: started it, pid {}", asker.pid, package,
+           pid);
+    Start s;
+    s.pid = pid;
+    s.deadline = Clock::now() + std::chrono::milliseconds(kStartTimeoutMs);
+    s.show = true;
+    starting_.emplace(package, std::move(s));
+    return kOpenStarting;
+  }
+
   // How `package` is started: by its launch record, and where it is in the
   // package directory, from the APK installed there with the splits beside
   // it, whatever APK the record was made with. A package installed and never
   // run has no record: it is run as the app that asks is, by that app's
-  // record without what was that app's own.
+  // record without what was that app's own. For an asker that is no app
+  // (Open), as the app that installed it is.
   bool launch_of(const App& asker, const std::string& package, Launch& out) {
     Launch l;
     const bool recorded = records_.load(package, l);
@@ -795,11 +838,13 @@ class Broker {
       return true;
     }
     if (!recorded) {
-      if (asker.uid == 0 || asker.package.empty() ||
-          !records_.load(asker.package, l))
+      const std::string as = asker.uid != 0
+                                 ? asker.package
+                                 : installed_installer(packages_dir_, package);
+      if (as.empty() || !records_.load(as, l))
         return false;
       log::i(kTag, "{} is installed and has not run: started as {} was",
-             package, asker.package);
+             package, as);
     }
     // The asking app's own, and this package's from an older version.
     static constexpr std::array<std::string_view, 6> kOwn = {
@@ -875,14 +920,19 @@ class Broker {
     return pid;
   }
 
-  // `process` registered: the lookups waiting on it are answered as any
-  // lookup of it is.
-  void started(const std::string& process) {
+  // `process` registered, as `app`: the lookups waiting on it are answered
+  // as any lookup of it is, and it is sent Show where Open asked for it. A
+  // Show that cannot be sent is a connection the next read drops. `app` may
+  // be gone when this returns: a lookup drops an app it cannot reach.
+  void started(const std::string& process, const App& app) {
     auto it = starting_.find(process);
     if (it == starting_.end())
       return;
     const auto waiters = std::move(it->second.waiters);
+    const bool show = it->second.show;
     starting_.erase(it);
+    if (show)
+      send_to(app.fd, Writer().u32(Show));
     const std::string name = std::string(kAppPrefix) + process;
     for (const auto& [id, request] : waiters) {
       auto a = apps_.find(id);
@@ -1227,6 +1277,75 @@ bool register_app(const std::string& package,
   log::i(kTag, "registered {} with the broker: uid {}, app {}",
          process.empty() ? package : process, uid, id);
   return true;
+}
+
+int open_app(int argc, const char* const* argv) {
+  std::string path, package;
+  for (int i = 0; i < argc; ++i) {
+    const std::string_view a = argv[i];
+    if (a.rfind("--socket=", 0) == 0) {
+      path = a.substr(9);
+    } else if (package.empty() && valid_package(a)) {
+      package = a;
+    } else {
+      std::fprintf(stderr, "usage: a4l open <package> [--socket=PATH]\n");
+      return 1;
+    }
+  }
+  if (package.empty()) {
+    std::fprintf(stderr, "usage: a4l open <package> [--socket=PATH]\n");
+    return 1;
+  }
+  if (path.empty()) {
+    const char* want = std::getenv("ACL_BROKER");
+    path = want != nullptr && *want != '\0' && std::string_view(want) != "1"
+               ? want
+               : default_socket_path();
+  }
+  const int fd = path.empty() ? -1 : connect_to(path);
+  if (fd < 0) {
+    std::fprintf(stderr, "open: no broker runs on %s; start `a4l broker`\n",
+                 path.empty() ? "the default socket" : path.c_str());
+    return 1;
+  }
+  // The broker answers at once; a broker that does not is not waited on.
+  timeval tv{5, 0};
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  Writer w;
+  w.u32(Open).u32(kVersion).str(package);
+  std::uint8_t buf[32];
+  ssize_t got = -1;
+  if (::send(fd, w.b.data(), w.b.size(), MSG_NOSIGNAL) ==
+      static_cast<ssize_t>(w.b.size())) {
+    do {
+      got = ::recv(fd, buf, sizeof buf, 0);
+    } while (got < 0 && errno == EINTR);
+  }
+  ::close(fd);
+  Reader r{buf, got > 0 ? static_cast<std::size_t>(got) : 0};
+  std::uint32_t frame = 0, type = 0, status = 0;
+  if (got <= 0 || !r.u32(frame) || !r.u32(type) || !r.u32(status) ||
+      frame != kFrame || type != Opened) {
+    std::fprintf(stderr,
+                 "open: the broker on %s did not answer (another version of "
+                 "a4l?)\n",
+                 path.c_str());
+    return 1;
+  }
+  switch (status) {
+    case kOpenShown:
+    case kOpenStarting:
+      return 0;
+    case kOpenUnknown:
+      std::fprintf(stderr,
+                   "open: %s is not installed, and the broker has no record "
+                   "of how it was run\n",
+                   package.c_str());
+      return 1;
+    default:
+      std::fprintf(stderr, "open: %s could not be started\n", package.c_str());
+      return 1;
+  }
 }
 
 }  // namespace acl::broker
