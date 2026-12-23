@@ -2627,15 +2627,15 @@ public final class HostBootstrap {
             final java.util.List<android.content.BroadcastReceiver> targets = receiversFor(action);
             android.util.Log.i("acl.broadcast", "deliver " + action + " -> " + targets.size()
                     + " receiver(s)");
+            // Each with a PendingResult, as Android gives every receiver: one that goes on
+            // with goAsync is handed it, and finishes it later. Without one goAsync
+            // returns null, and Play services' receiver of PACKAGE_ADDED then ended its
+            // process on the null.
             for (android.content.BroadcastReceiver r : targets) {
-                if (code != 0) {
-                    receive(r, new android.content.BroadcastReceiver.PendingResult(code, null,
-                            null, android.content.BroadcastReceiver.PendingResult.TYPE_REGISTERED,
-                            false /*ordered*/, false /*sticky*/, null, 0, intent.getFlags()),
-                            intent);
-                    continue;
-                }
-                try { r.onReceive(this, intent); } catch (Throwable ignored) {}
+                receive(r, new android.content.BroadcastReceiver.PendingResult(code, null,
+                        null, android.content.BroadcastReceiver.PendingResult.TYPE_REGISTERED,
+                        false /*ordered*/, false /*sticky*/, null, 0, intent.getFlags()),
+                        intent);
             }
         }
         // The receivers registered for an action, in the order they were registered.

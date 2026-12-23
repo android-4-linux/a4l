@@ -651,15 +651,15 @@ def main():
         other_app.send(wire(UNINSTALL, ("q", 7), b"com.acl.gone"))
         heard = [
             "INSTALL: target heard PACKAGE_ADDED com.acl.byother replacing=false"
-            " data_removed=false uid=false",
+            " data_removed=false uid=false async=true",
             "INSTALL: target heard PACKAGE_ADDED com.acl.gone replacing=true"
-            " data_removed=false uid=false",
+            " data_removed=false uid=false async=true",
             "INSTALL: target heard PACKAGE_REPLACED com.acl.gone replacing=true"
-            " data_removed=false uid=false",
+            " data_removed=false uid=false async=true",
             "INSTALL: target heard PACKAGE_REMOVED com.acl.gone replacing=false"
-            " data_removed=true uid=false",
+            " data_removed=true uid=false async=true",
             "INSTALL: target heard PACKAGE_FULLY_REMOVED com.acl.gone replacing=false"
-            " data_removed=false uid=false",
+            " data_removed=false uid=false async=true",
         ]
         for _ in range(80):
             log2.seek(0)
