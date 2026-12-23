@@ -43,6 +43,18 @@ if py3.found()
   # agrees with the genrule's shell pipeline, every file of each directory is stamped, and
   # `a4l check-runtime` tells a current library from a stale and an unstamped one. Needs no
   # AOSP tree, so it runs in CI, where the libraries themselves cannot be built.
+  # How the app broker comes to run: one to a socket, a socket passed in as systemd passes
+  # one, the exit when idle, and `a4l open` starting the broker that is not there. No app
+  # and no AOSP tree, so it runs in CI.
+  test(
+    'broker-activation',
+    py3,
+    args : [files('run_broker_activation_test.py'), acl_exe],
+    depends : [acl_exe],
+    timeout : 120,
+    is_parallel : false,
+  )
+
   test(
     'jni-stamp',
     py3,

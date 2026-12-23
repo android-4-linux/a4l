@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: original a4l design. systemd.socket(5). No GPL-3.0 sources.
+#
+# The app broker's socket, for a user session: systemd listens, and starts the broker for
+# the first app or `a4l open` that connects. Clients that come before the broker is up wait
+# in the queue. The path is the broker's default one (a4l broker, broker.h).
+[Unit]
+Description=a4l app broker socket
+
+[Socket]
+ListenSequentialPacket=%t/a4l/broker.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

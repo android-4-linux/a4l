@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: original a4l design. systemd.service(5). No GPL-3.0 sources.
+#
+# The app broker, started by a4l-broker.socket. It leaves when no app has been connected
+# for a minute; the socket stays with systemd, which starts it again for the next one. The
+# apps it starts are in this unit's control group and end with it.
+#
+# The broker takes the display from the first `a4l open` (broker.h) where the user
+# manager's environment has none.
+[Unit]
+Description=a4l app broker
+Requires=a4l-broker.socket
+
+[Service]
+ExecStart=@bindir@/a4l broker --idle-exit=60

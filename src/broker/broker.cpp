@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -183,17 +184,42 @@ class Broker {
          AccountOwners& owners,
          const LaunchRecords& records,
          std::string socket_path,
-         std::string packages_dir)
+         std::string packages_dir,
+         long idle_exit_ms)
       : listen_(listen_fd),
         uids_(uids),
         owners_(owners),
         records_(records),
         socket_path_(std::move(socket_path)),
         packages_dir_(std::move(packages_dir)),
+        idle_exit_ms_(idle_exit_ms),
         buf_(kMaxDatagram) {}
 
-  void loop() {
+  // True when it left because nothing was connected for the idle time; false
+  // when poll failed.
+  bool loop() {
+    Clock::time_point idle_since = Clock::now();
     for (;;) {
+      // Idle: no connection, no app on its way, nothing being deleted. An
+      // app is connected for as long as it runs. A connection that waits in
+      // the queue is served first: the broker does not leave under it.
+      long idle_left = -1;
+      if (idle_exit_ms_ > 0) {
+        const auto now = Clock::now();
+        if (!apps_.empty() || !starting_.empty() || !removers_.empty())
+          idle_since = now;
+        idle_left = idle_exit_ms_ -
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        now - idle_since)
+                        .count();
+        if (idle_left <= 0) {
+          pollfd waiting{listen_, POLLIN, 0};
+          if (::poll(&waiting, 1, 0) <= 0)
+            return true;
+          idle_since = now;
+          idle_left = idle_exit_ms_;
+        }
+      }
       std::vector<pollfd> fds;
       fds.push_back({listen_, POLLIN, 0});
       std::vector<std::uint32_t> ids;
@@ -203,10 +229,12 @@ class Broker {
       }
       // While an app is being started, wake at least once a second: for its
       // deadline, and for its end, should SIGCHLD come just before poll.
-      const int timeout = starting_.empty() ? -1 : 1000;
+      int timeout = starting_.empty() ? -1 : 1000;
+      if (idle_left > 0 && (timeout < 0 || idle_left < timeout))
+        timeout = static_cast<int>(std::min(idle_left, 60'000L));
       if (::poll(fds.data(), fds.size(), timeout) < 0 && errno != EINTR) {
         log::e(kTag, "poll: {}", std::strerror(errno));
-        return;
+        return false;
       }
       reap();
       expire();
@@ -298,8 +326,25 @@ class Broker {
         return false;
       }
       if (type == Open) {
-        if (r.str(package, kMaxName) && r.n == 0)
+        std::vector<std::string> session;
+        if (r.str(package, kMaxName) && r.strs(session, kMaxSessionEnv) &&
+            r.n == 0) {
+          // What this broker has is kept: it is the session it was started in.
+          std::string took;
+          for (const std::string& e : session) {
+            const auto eq = e.find('=');
+            if (eq == std::string::npos || eq + 1 >= e.size() ||
+                !session_env_name(std::string_view(e).substr(0, eq)))
+              continue;
+            const std::string name = e.substr(0, eq);
+            if (std::getenv(name.c_str()) == nullptr &&
+                ::setenv(name.c_str(), e.c_str() + eq + 1, 0) == 0)
+              took += (took.empty() ? "" : ", ") + name;
+          }
+          if (!took.empty())
+            log::i(kTag, "took {} from the session of pid {}", took, app.pid);
           send_to(app.fd, Writer().u32(Opened).u32(open(app, package)));
+        }
         return false;  // answered: the connection has no other use
       }
       if (!r.str(package, kMaxName) || !r.str(process, kMaxName) ||
@@ -1139,6 +1184,7 @@ class Broker {
   const LaunchRecords& records_;
   std::string socket_path_;
   std::string packages_dir_;  // empty: none
+  long idle_exit_ms_;         // 0: never
   std::vector<std::uint8_t> buf_;
   std::map<std::string, Start> starting_;
   std::map<std::string, PackageFacts> facts_;
@@ -1214,6 +1260,102 @@ bool valid_process(std::string_view name, std::string_view& package) {
   return valid_package(name.substr(colon + 1));
 }
 
+namespace {
+
+// The listening socket systemd passed (sd_listen_fds(3): LISTEN_PID names
+// this process, LISTEN_FDS is 1, the descriptor is 3), or -1. It must be
+// what the broker would have made: a listening SOCK_SEQPACKET unix socket.
+int passed_socket() {
+  const char* pid = std::getenv("LISTEN_PID");
+  const char* fds = std::getenv("LISTEN_FDS");
+  const bool ours = pid != nullptr && fds != nullptr &&
+                    std::string_view(pid) == std::to_string(::getpid()) &&
+                    std::string_view(fds) == "1";
+  ::unsetenv("LISTEN_PID");
+  ::unsetenv("LISTEN_FDS");
+  ::unsetenv("LISTEN_FDNAMES");
+  if (!ours)
+    return -1;
+  const int fd = 3;
+  int type = 0, listening = 0;
+  socklen_t len = sizeof type;
+  socklen_t len2 = sizeof listening;
+  if (::getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) != 0 ||
+      type != SOCK_SEQPACKET ||
+      ::getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &len2) != 0 ||
+      listening == 0) {
+    log::e(kTag,
+           "the descriptor passed in is not a listening SOCK_SEQPACKET "
+           "socket");
+    return -1;
+  }
+  ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+  ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+  return fd;
+}
+
+}  // namespace
+
+bool session_env_name(std::string_view name) {
+  static constexpr std::array<std::string_view, 7> kNames = {
+      "WAYLAND_DISPLAY",         "DISPLAY", "XDG_CURRENT_DESKTOP",
+      "XDG_SESSION_TYPE",        "LANG",    "XDG_SESSION_DESKTOP",
+      "DBUS_SESSION_BUS_ADDRESS"};
+  return std::find(kNames.begin(), kNames.end(), name) != kNames.end();
+}
+
+bool start_broker(const std::string& path) {
+  if (path.empty() || path != default_socket_path())
+    return false;
+  if (const char* no = std::getenv("ACL_BROKER_START");
+      no != nullptr && std::string_view(no) == "0")
+    return false;
+  std::error_code ec;
+  const std::string self =
+      std::filesystem::read_symlink("/proc/self/exe", ec).string();
+  if (ec || self.empty())
+    return false;
+  const std::string socket = "--socket=" + path;
+  // Twice forked and in a session of its own: it is no child of this
+  // process, which may be a launcher's and gone in a moment.
+  const pid_t pid = ::fork();
+  if (pid < 0)
+    return false;
+  if (pid == 0) {
+    if (::setsid() < 0 || ::fork() != 0)
+      ::_exit(0);
+    // Nothing of the caller's is kept open: a launcher that reads this
+    // process's output must not wait on the broker and the apps it starts.
+    // Their log goes to the file ACL_BROKER_LOG names, else nowhere: the
+    // apps write a great deal, and the runtime directory is memory.
+    const int null = ::open("/dev/null", O_RDWR);
+    const char* log_path = std::getenv("ACL_BROKER_LOG");
+    const int out =
+        log_path != nullptr && *log_path == '/'
+            ? ::open(log_path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600)
+            : -1;
+    if (null >= 0) {
+      ::dup2(null, 0);
+      ::dup2(null, 1);
+      ::dup2(out >= 0 ? out : null, 2);
+    }
+    ::execl(self.c_str(), self.c_str(), "broker", socket.c_str(),
+            "--idle-exit=30", static_cast<char*>(nullptr));
+    ::_exit(127);
+  }
+  int status = 0;
+  while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
+  for (int n = 0; n < 60; ++n) {
+    if (const int fd = connect_to(path); fd >= 0) {
+      ::close(fd);
+      return true;
+    }
+    ::usleep(50'000);
+  }
+  return false;
+}
+
 std::string default_socket_path() {
   const char* run = std::getenv("XDG_RUNTIME_DIR");
   if (run == nullptr || *run == '\0')
@@ -1235,6 +1377,7 @@ int run(int argc, const char* const* argv) {
   std::string uids_path = default_uids_path();
   std::string launch_dir;
   std::string packages_dir = default_packages_dir();
+  long idle_exit_ms = 0;
   for (int i = 0; i < argc; ++i) {
     std::string v;
     if (match(argv[i], "--socket=", v)) {
@@ -1245,12 +1388,30 @@ int run(int argc, const char* const* argv) {
       launch_dir = v;
     } else if (match(argv[i], "--packages=", v)) {
       packages_dir = v;
+    } else if (match(argv[i], "--idle-exit=", v) && !v.empty() &&
+               v.size() <= 6 &&
+               v.find_first_not_of("0123456789") == std::string::npos) {
+      idle_exit_ms = std::stol(v) * 1000;
     } else {
       log::e(kTag,
              "usage: a4l broker [--socket=PATH] [--uids=PATH] [--launch=DIR]"
-             " [--packages=DIR]");
+             " [--packages=DIR] [--idle-exit=SECONDS]");
       return 2;
     }
+  }
+  // A socket systemd listens on for this broker names itself.
+  int listen_fd = passed_socket();
+  const bool passed = listen_fd >= 0;
+  if (passed) {
+    sockaddr_un name{};
+    socklen_t len = sizeof name;
+    if (::getsockname(listen_fd, reinterpret_cast<sockaddr*>(&name), &len) !=
+            0 ||
+        name.sun_family != AF_UNIX || name.sun_path[0] != '/') {
+      log::e(kTag, "the socket passed in has no path");
+      return 1;
+    }
+    socket_path = name.sun_path;
   }
   if (socket_path.empty() || uids_path.empty()) {
     log::e(kTag, "no socket or uid file path (XDG_RUNTIME_DIR, HOME)");
@@ -1270,30 +1431,36 @@ int run(int argc, const char* const* argv) {
   if (!owners.load())
     return 1;
 
-  // A socket left by a broker that ended is removed; one a broker answers on
-  // is not taken over.
-  if (const int fd = connect_to(socket_path); fd >= 0) {
-    ::close(fd);
+  // One broker to a socket, however each was started: the lock is held until
+  // this process ends, and is the kernel's to release if it dies. Only under
+  // it is a socket file left by a broker that ended taken away.
+  const std::string lock_path = socket_path + ".lock";
+  const int lock = ::open(lock_path.c_str(),
+                          O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (lock < 0 || ::flock(lock, LOCK_EX | LOCK_NB) != 0) {
     log::e(kTag, "a broker already runs on {}", socket_path);
     return 1;
   }
-  ::unlink(socket_path.c_str());
-  sockaddr_un addr{};
-  if (socket_path.size() >= sizeof addr.sun_path) {
-    log::e(kTag, "{}: path too long", socket_path);
-    return 1;
-  }
-  addr.sun_family = AF_UNIX;
-  std::memcpy(addr.sun_path, socket_path.c_str(), socket_path.size() + 1);
-  // Non-blocking, so an app that goes between poll and accept costs nothing.
-  const int listen_fd =
-      ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-  if (listen_fd < 0 ||
-      ::bind(listen_fd, reinterpret_cast<const sockaddr*>(&addr),
-             sizeof addr) != 0 ||
-      ::chmod(socket_path.c_str(), 0600) != 0 || ::listen(listen_fd, 16) != 0) {
-    log::e(kTag, "{}: {}", socket_path, std::strerror(errno));
-    return 1;
+  if (!passed) {
+    ::unlink(socket_path.c_str());
+    sockaddr_un addr{};
+    if (socket_path.size() >= sizeof addr.sun_path) {
+      log::e(kTag, "{}: path too long", socket_path);
+      return 1;
+    }
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, socket_path.c_str(), socket_path.size() + 1);
+    // Non-blocking, so an app that goes between poll and accept costs nothing.
+    listen_fd =
+        ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (listen_fd < 0 ||
+        ::bind(listen_fd, reinterpret_cast<const sockaddr*>(&addr),
+               sizeof addr) != 0 ||
+        ::chmod(socket_path.c_str(), 0600) != 0 ||
+        ::listen(listen_fd, 16) != 0) {
+      log::e(kTag, "{}: {}", socket_path, std::strerror(errno));
+      return 1;
+    }
   }
   // The apps it starts end with a SIGCHLD that wakes poll, so they are
   // collected as they end.
@@ -1302,11 +1469,25 @@ int run(int argc, const char* const* argv) {
   sigemptyset(&sa.sa_mask);
   ::sigaction(SIGCHLD, &sa, nullptr);
   log::i(kTag,
-         "listening on {} (uids in {}, launch records in {}, packages in {})",
-         socket_path, uids_path, launch_dir, packages_dir);
+         "listening on {}{} (uids in {}, launch records in {}, packages in "
+         "{}){}",
+         socket_path, passed ? ", a socket passed in" : "", uids_path,
+         launch_dir, packages_dir,
+         idle_exit_ms > 0
+             ? ", until idle for " + std::to_string(idle_exit_ms / 1000) + " s"
+             : std::string());
   const LaunchRecords records(launch_dir);
-  Broker(listen_fd, uids, owners, records, socket_path, packages_dir).loop();
-  return 1;
+  if (!Broker(listen_fd, uids, owners, records, socket_path, packages_dir,
+              idle_exit_ms)
+           .loop())
+    return 1;
+  // Idle. Its own socket goes first, still under the lock, so an app that
+  // comes now finds no broker and starts one; a socket passed in stays with
+  // whoever listens on it, and the app that connects to it waits there.
+  if (!passed)
+    ::unlink(socket_path.c_str());
+  log::i(kTag, "no app for {} s: leaving", idle_exit_ms / 1000);
+  return 0;
 }
 
 bool register_app(const std::string& package,
@@ -1325,7 +1506,11 @@ bool register_app(const std::string& package,
     log::w(kTag, "package '{}' cannot register", package);
     return false;
   }
-  const int fd = connect_to(path);
+  int fd = connect_to(path);
+  if (fd < 0 && start_broker(path)) {
+    log::i(kTag, "no broker ran on {}: started one", path);
+    fd = connect_to(path);
+  }
   if (fd < 0) {
     log::w(kTag, "no broker on {}: {}", path, std::strerror(errno));
     return false;
@@ -1424,26 +1609,45 @@ int open_app(int argc, const char* const* argv) {
                ? want
                : default_socket_path();
   }
-  const int fd = path.empty() ? -1 : connect_to(path);
-  if (fd < 0) {
-    std::fprintf(stderr, "open: no broker runs on %s; start `a4l broker`\n",
-                 path.empty() ? "the default socket" : path.c_str());
-    return 1;
+  // What of this session a broker started outside it lacks.
+  std::vector<std::string> session;
+  for (char** e = environ; *e != nullptr; ++e) {
+    const std::string_view kv(*e);
+    if (session_env_name(kv.substr(0, kv.find('='))) &&
+        kv.size() <= kMaxLaunchString && session.size() < kMaxSessionEnv)
+      session.emplace_back(kv);
   }
-  // The broker answers at once; a broker that does not is not waited on.
-  timeval tv{5, 0};
-  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
   Writer w;
-  w.u32(Open).u32(kVersion).str(package);
+  w.u32(Open).u32(kVersion).str(package).u32(
+      static_cast<std::uint32_t>(session.size()));
+  for (const std::string& e : session)
+    w.str(e);
   std::uint8_t buf[32];
   ssize_t got = -1;
-  if (::send(fd, w.b.data(), w.b.size(), MSG_NOSIGNAL) ==
-      static_cast<ssize_t>(w.b.size())) {
-    do {
-      got = ::recv(fd, buf, sizeof buf, 0);
-    } while (got < 0 && errno == EINTR);
+  // Twice at most: a broker that left as idle just as this connected takes
+  // the connection with it, and the next is to the one started here.
+  for (int attempt = 0; attempt < 2 && got <= 0; ++attempt) {
+    int fd = path.empty() ? -1 : connect_to(path);
+    if (fd < 0 && start_broker(path))
+      fd = connect_to(path);
+    if (fd < 0) {
+      std::fprintf(stderr, "open: no broker runs on %s; start `a4l broker`\n",
+                   path.empty() ? "the default socket" : path.c_str());
+      return 1;
+    }
+    // The broker answers at once; a broker that does not is not waited on.
+    timeval tv{5, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    if (::send(fd, w.b.data(), w.b.size(), MSG_NOSIGNAL) ==
+        static_cast<ssize_t>(w.b.size())) {
+      do {
+        got = ::recv(fd, buf, sizeof buf, 0);
+      } while (got < 0 && errno == EINTR);
+    }
+    ::close(fd);
+    if (got <= 0 && path != default_socket_path())
+      break;
   }
-  ::close(fd);
   Reader r{buf, got > 0 ? static_cast<std::size_t>(got) : 0};
   std::uint32_t frame = 0, type = 0, status = 0;
   if (got <= 0 || !r.u32(frame) || !r.u32(type) || !r.u32(status) ||

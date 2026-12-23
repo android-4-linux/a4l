@@ -36,8 +36,10 @@ namespace acl::broker {
 // message follows), then u32 type and the fields of that type, little-endian;
 // a string is u32 length then UTF-8 bytes. This framing is BinderLink's, so
 // the Java side reads it with the link's own natives.
-inline constexpr std::uint32_t kVersion = 8;
+inline constexpr std::uint32_t kVersion = 9;
 inline constexpr std::uint32_t kFrame = 1;
+// The most session variables an Open carries.
+inline constexpr std::size_t kMaxSessionEnv = 16;
 enum Msg : std::uint32_t {
   // app -> broker: u32 version, string package, string process (empty: the
   // package's main process; else "<package>:<name>", one of its others), then
@@ -101,12 +103,15 @@ enum Msg : std::uint32_t {
   // had (0: none).
   Uninstalled = 17,
   // any process of the user -> broker, as a connection's first message, in
-  // place of Register: u32 version, string package. Shows the package's app,
+  // place of Register: u32 version, string package, u32 count and that many
+  // NAME=value strings of the asker's session (session_env). Shows the app,
   // for `a4l open` and the desktop entry an install writes: an app whose
   // main process runs is sent Show; one that does not is started as a lookup
   // starts it and sent Show when it registers. A package installed and never
-  // run is started as the app that installed it was. Answered by Opened,
-  // and the connection is then closed.
+  // run is started as the app that installed it was. A broker started with
+  // no display of its own (by systemd, or the session bus) takes the asker's
+  // for the apps it starts: the variables it does not have. Answered by
+  // Opened, and the connection is then closed.
   Open = 18,
   // broker -> asker: u32 OpenStatus.
   Opened = 19,
@@ -178,15 +183,37 @@ std::string default_socket_path();
 // $XDG_DATA_HOME/a4l/uids (or ~/.local/share/a4l/uids), or empty.
 std::string default_uids_path();
 
-// `a4l broker [--socket=PATH] [--uids=PATH] [--launch=DIR]`: runs until
-// SIGTERM or SIGINT. Launch records go in DIR, by default "launch" beside
-// the uid file. The account types' owners go in "accounts" beside it.
+// `a4l broker [--socket=PATH] [--uids=PATH] [--launch=DIR] [--packages=DIR]
+// [--idle-exit=SECONDS]`: runs until SIGTERM or SIGINT, or with --idle-exit
+// until no app has been connected for that long (exit 0). Launch records go
+// in DIR, by default "launch" beside the uid file. The account types' owners
+// go in "accounts" beside it.
+//
+// One broker serves a socket: it holds a lock on "<socket>.lock" while it
+// runs, and a socket file left by a broker that died is taken over under
+// that lock only. A listening socket passed by systemd (LISTEN_FDS=1, a
+// SOCK_SEQPACKET unix socket) is served in place of one the broker makes;
+// its file is systemd's, and is left where it is at exit.
 int run(int argc, const char* const* argv);
+
+// The variables of a session that an app needs to reach it, which a broker
+// started outside the session lacks: the names Open carries.
+bool session_env_name(std::string_view name);
+
+// Starts `a4l broker --socket=<path> --idle-exit=30` in a session of its own
+// and waits until it answers, three seconds at most. For the default socket
+// only, where a4l is its own session manager: `a4l open`, and `a4l run`
+// with ACL_BROKER=1, start the broker that is not there. ACL_BROKER_START=0
+// leaves it. The broker keeps none of the caller's descriptors; what it and
+// its apps log goes to the file ACL_BROKER_LOG names, else nowhere. False
+// when it is not allowed here or did not come up.
+bool start_broker(const std::string& path);
 
 // `a4l open <package> [--socket=PATH]`: asks the broker on PATH, else the
 // one $ACL_BROKER names, else the default one, to show the package's app.
 // 0 when the broker shows or starts it; 1 with a line on stderr when there
-// is no broker, the package is not known to it, or it cannot be started.
+// is no broker, the package is not known to it, or it cannot be started. On
+// the default socket a broker that does not run is started (start_broker).
 int open_app(int argc, const char* const* argv);
 
 // For `a4l run`: when ACL_BROKER is set (a socket path, or "1" for the
