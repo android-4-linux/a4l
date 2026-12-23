@@ -176,6 +176,12 @@ Releases are source only. Each is a tag on `main`.
   longer was dropped with the app.
 - What an uninstall that was cut short left set aside in the data and cache homes is
   deleted by the next uninstall.
+- A thread dump (`kill -QUIT`) of an app with native threads comes at once and no longer
+  ends the app (#653). ART's dumper signals each thread to read its stack. Its handler ran
+  under bionic's thread pointer on a thread in the app's native code, which on arm64 ended
+  the process; it now runs through a4l's signal shim. The dumper also waited five seconds
+  on every thread that keeps the signal blocked (a GPU driver's workers, GLib's): over a
+  minute for one dump. Those threads are now reported as unreadable without the wait.
 - Other running apps are told when a package is installed, updated or removed: the broker
   sends each registered process `PackageChanged` (protocol version 10), and the app drops
   what it kept of the package and gives its receivers `PACKAGE_ADDED`, `PACKAGE_REPLACED`,
