@@ -308,6 +308,16 @@ public final class BinderLink {
         return b == null || pkg == null ? null : b.uninstall(pkg);
     }
 
+    /**
+     * Tells the broker that this app installed a version of {@code pkg} over the one there
+     * was: its processes run code that is no longer the package's, and are stopped. This
+     * process too, where it replaced itself.
+     */
+    static void replaced(String pkg) {
+        Broker b = sBroker;
+        if (b != null && pkg != null) b.replaced(pkg);
+    }
+
     static boolean hasBroker() {
         return sBroker != null;
     }
@@ -541,6 +551,7 @@ public final class BinderLink {
         static final int LIST_PACKAGES = 14, PACKAGES = 15;
         static final int UNINSTALL = 16, UNINSTALLED = 17;
         static final int SHOW = 20;
+        static final int REPLACED = 21;
         static final int MAX_VERSION_NAME = 1024;
         // What a PACKAGE answer of "not found" puts on its queue.
         static final Package NO_PACKAGE = new Package(0, 0, "", 0, 0, -1);
@@ -691,6 +702,15 @@ public final class BinderLink {
                     pendingLists.remove(request);
                 }
             }
+        }
+
+        /** Tells the broker a version of {@code pkg} was installed over the one that ran. */
+        boolean replaced(String pkg) {
+            byte[] n = pkg.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (n.length == 0 || n.length > MAX_NAME) return false;
+            ByteBuffer m = message(REPLACED, 4 + n.length);
+            m.putInt(n.length).put(n);
+            return send(array(m));
         }
 
         private Object[] list(int what) {

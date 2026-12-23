@@ -54,8 +54,8 @@ CHECKS = [
     f"INSTALL: job work start 5 work {START} work one/1 two/1 then destroyed pending=false",
     "INSTALL: job for an undeclared service=0",
     "INSTALL: jobs cancelled all 2->0",
-    "INSTALL: job periodic ran at once=false keeps the app=false one due in a minute"
-    " keeps it=true none=false",
+    "INSTALL: job periodic ran at once=false keeps the app=false one to run once in an"
+    " hour keeps it=true none=false",
     f"INSTALL: job again start 9 again {START} kept=true start 9 again {START} backoff=true"
     " then destroyed pending=false",
     "INSTALL: sessions none at first=true unknown=true",
@@ -268,8 +268,9 @@ def main():
                 ("other-signer", target(), "platform"),
                 ("older", target(version=6), "testkey"),
                 ("newer", target(version=8), "testkey"),
+                ("update", target(version=8), "testkey"),
                 ("unsigned", target(), None)):
-            dex = os.path.join(tdex, "classes.dex") if name == "base" else None
+            dex = os.path.join(tdex, "classes.dex") if name in ("base", "update") else None
             shutil.copy(package(name, manifest, dex=dex, key=key),
                         os.path.join(apks, name + ".apk"))
         # Version 9 by the two keys together, and by the second as the first's successor;
@@ -583,6 +584,8 @@ def main():
             sys.stderr.write(f"FAIL: the target that ran left no data at {target_data}\n")
             return 1
         running = re.search(rf"app \d+: {re.escape(TARGET)} pid (\d+)", text)
+        # What an uninstall that was cut short left in the data home goes with this one.
+        os.makedirs(os.path.join(data, "a4l", ".gone.com.acl.cut.1.1", "files"))
         code, out = launch(third, "uninstall", broker=sock2)
         for want in ("INSTALL: uninstall of another's 2/com.acl.byother",
                      f"INSTALL: uninstall 0/{TARGET} before=true after=false intent=false"
@@ -640,7 +643,8 @@ def main():
         os.makedirs(again)
         shutil.copy(os.path.join(apks, "base.apk"), os.path.join(again, "base.apk"))
         with open(os.path.join(again, "package.properties"), "w") as fh:
-            fh.write(f"package={TARGET}\nversionCode=7\ninstaller={PACKAGE}\n")
+            fh.write(f"package={TARGET}\nversionCode=7\ninstaller={PACKAGE}\n"
+                     f"signer={signer_of(os.path.join(keys, 'testkey.x509.pem'))}\n")
 
         def ask(package, sock):
             p = subprocess.run([acl, "open", package, "--socket=" + sock],
@@ -676,6 +680,41 @@ def main():
                 sys.stderr.write(f"FAIL: `a4l open {TARGET}` of the app that runs: exit "
                                  f"{code}, missing '{want}'\n{out}\n{text[-4000:]}\n")
                 return 1
+        # An update of the target while it runs: its process runs code that is no longer
+        # the package's. The broker stops it, as Android stops a package it updates, and
+        # starts it again from the version installed.
+        log2.seek(0)
+        before = log2.read()
+        was = re.findall(rf"app \d+: {re.escape(TARGET)} pid (\d+)", before)[-1]
+        code, out = launch(third, "update", broker=sock2)
+        if code != 0 or f"INSTALL: update 0/{TARGET}/true" not in out:
+            sys.stderr.write(f"FAIL: the update: exit {code}\n{said(out)}\n{out[-3000:]}\n")
+            return 1
+        # It is started as any app the broker starts is, with no screen: asked to show
+        # one, it is the new version that does.
+        registered = f": {TARGET} pid "
+        for want in (f"{PACKAGE} replaced {TARGET}: 1 process(es) stopped, started again",
+                     registered):
+            ok, text = broker_says(want, before.count(want))
+            if not ok:
+                sys.stderr.write(f"FAIL: after the update, missing '{want}'\n"
+                                 f"{text[-4000:]}\n")
+                return 1
+        code, out = ask(TARGET, sock2)
+        want = (f"INSTALL: target created version=8 from "
+                f"{os.path.join(third, TARGET, '8', 'base.apk')}")
+        ok, text = broker_says(want, 0)
+        if code != 0 or not ok:
+            sys.stderr.write(f"FAIL: the target after the update: exit {code}, missing "
+                             f"'{want}'\n{out}\n{text[-4000:]}\n")
+            return 1
+        if os.path.exists(f"/proc/{was}"):
+            sys.stderr.write(f"FAIL: the target of the version before still runs ({was})\n")
+            return 1
+        if os.listdir(os.path.join(third, TARGET)) != ["8"]:
+            sys.stderr.write(f"FAIL: versions {os.listdir(os.path.join(third, TARGET))}\n")
+            return 1
+
         # A package the broker does not know, and a socket no broker listens on (the first
         # broker's, which the entry above named): each is said, and nothing is started.
         code, out = ask("com.acl.absent", sock2)

@@ -374,19 +374,20 @@ final class AppJobs {
         return job != null ? job.info : null;
     }
 
-    // How far off a waiting job may be due and still keep a background app from ending.
+    // How far off a periodic job may be due and still keep a background app from ending.
     private static final long KEEPS_MS = 5L * 60 * 1000;
 
     /**
-     * Whether a job runs, or waits and is due soon: a background app with one is not idle.
-     * A job due later than that does not keep it: a periodic job always waits, and an app
-     * that has one would never end. It is lost with the app, as any job due after the app
-     * has ended is, and the app schedules it again at its next start.
+     * Whether a job keeps a background app from ending: one that runs, one that waits to
+     * run once (an install that backs off must not be dropped), or a periodic one due soon.
+     * A periodic job due later does not: it always waits, and an app that has one would
+     * never end. It is lost with the app, as any job due after the app has ended is, and
+     * the app schedules it again at its next start.
      */
     static synchronized boolean any() {
         final long soon = android.os.SystemClock.uptimeMillis() + KEEPS_MS;
         for (Job job : sJobs.values()) {
-            if (job.run != null || job.dueAt <= soon) return true;
+            if (job.run != null || !job.info.isPeriodic() || job.dueAt <= soon) return true;
         }
         return false;
     }

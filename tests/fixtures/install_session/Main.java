@@ -171,7 +171,7 @@ public class Main extends Activity {
         say("jobs cancelled all " + before + "->" + js.getAllPendingJobs().size());
 
         // A periodic job does not run when it is scheduled, and one due far off does not
-        // keep a background app from ending, where a job due soon does.
+        // keep a background app from ending, where a job that runs once does.
         sEvents.clear();
         final java.lang.reflect.Method keeps =
                 Class.forName("org.acl.internal.AppJobs").getDeclaredMethod("any");
@@ -179,11 +179,12 @@ public class Main extends Activity {
         js.schedule(job(10, "now").setPeriodic(60 * 60 * 1000L, 15 * 60 * 1000L).build());
         final String early = sEvents.poll(1500, TimeUnit.MILLISECONDS);
         final Object far = keeps.invoke(null);
-        js.schedule(job(11, "hold").setMinimumLatency(60000).build());
-        final Object soon = keeps.invoke(null);
+        js.schedule(job(11, "hold").setMinimumLatency(60 * 60 * 1000L).build());
+        final Object once = keeps.invoke(null);
         js.cancelAll();
         say("job periodic ran at once=" + (early != null) + " keeps the app=" + far
-                + " one due in a minute keeps it=" + soon + " none=" + keeps.invoke(null));
+                + " one to run once in an hour keeps it=" + once + " none="
+                + keeps.invoke(null));
 
         // Asks to run again: a second run after the backoff, ten seconds at the least.
         Jobs.starts = 0;
@@ -759,6 +760,11 @@ public class Main extends Activity {
                     uninstall();
                 } else if ("delete".equals(phase)) {
                     delete();
+                } else if ("update".equals(phase)) {
+                    registerReceiver(new BroadcastReceiver() {
+                        @Override public void onReceive(Context c, Intent i) { results.add(i); }
+                    }, new IntentFilter(RESULT));
+                    say("update " + install(TARGET, "base.apk", "update.apk"));
                 } else {
                     jobs();
                     sessions();
