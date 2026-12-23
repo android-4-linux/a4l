@@ -72,6 +72,12 @@ TEST_CASE("permission: Play services has the position unless it is denied",
     CHECK(access.allowed("phone-state", "com.google.android.gms") == may);
     CHECK(access.allowed("camera", "com.google.android.gms") ==
           (a == Access::kYes));
+    // Installing: the Play Store and Play services, and no other app.
+    CHECK(access.allowed("install-apps", "com.android.vending") == may);
+    CHECK(access.allowed("install-apps", "com.google.android.gms") == may);
+    CHECK(access.allowed("install-apps", "com.example") == (a == Access::kYes));
+    CHECK(access.allowed("camera", "com.android.vending") ==
+          (a == Access::kYes));
     CHECK(access.allowed("nearby", "com.example") == (a == Access::kYes));
     CHECK(access.allowed("location", "com.google.android.gms.x") ==
           (a == Access::kYes));

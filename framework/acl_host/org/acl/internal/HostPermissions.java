@@ -298,6 +298,23 @@ public final class HostPermissions {
         asking.start();
     }
 
+    /**
+     * Whether the app {@code pkg} may install and remove apps: the store's answer, with
+     * the user asked where it has none. Android asks before an app that does not hold
+     * the install permission installs; the Play Store and Play services hold it, and the
+     * store answers yes for them. Waits for the user, so not for the main thread.
+     */
+    static boolean mayInstall(android.content.Context app, String pkg) {
+        final String device = "install-apps";
+        if (allowed(device, pkg)) return true;
+        try {
+            nDeviceRequest(device, pkg, label(app, pkg), false);
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "permission dialog: " + t);  // stays denied
+        }
+        return allowed(device, pkg);
+    }
+
     /** The app's name for the dialog. */
     static String label(android.content.Context app, String pkg) {
         try {

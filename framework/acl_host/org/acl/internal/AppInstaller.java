@@ -696,6 +696,9 @@ final class AppInstaller extends IPackageInstaller.Stub {
         int uid = 0;
         if (name == null || !validPackageName(name)) {
             message = "Invalid package name";
+        } else if (!HostPermissions.mayInstall(context(), context().getPackageName())) {
+            status = PackageInstaller.STATUS_FAILURE_ABORTED;
+            message = "DELETE_FAILED_ABORTED: User rejected";
         } else {
             final int[] answer = BinderLink.uninstall(name);
             if (answer == null) {
@@ -885,6 +888,12 @@ final class AppInstaller extends IPackageInstaller.Stub {
         String message = "INSTALL_SUCCEEDED";
         String installed = s.params.appPackageName;
         try {
+            // As Android asks before an app without the install permission installs
+            // (STATUS_PENDING_USER_ACTION, then its dialog): here the dialog is the
+            // host's, and its answer is kept for the app.
+            if (!HostPermissions.mayInstall(context(), context().getPackageName()))
+                throw new Refused(PackageInstaller.STATUS_FAILURE_ABORTED,
+                        "INSTALL_FAILED_ABORTED: User rejected permissions");
             installed = place(s);
         } catch (Refused r) {
             status = r.status;

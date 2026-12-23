@@ -760,6 +760,12 @@ public class Main extends Activity {
                     uninstall();
                 } else if ("delete".equals(phase)) {
                     delete();
+                } else if ("refused".equals(phase)) {
+                    registerReceiver(new BroadcastReceiver() {
+                        @Override public void onReceive(Context c, Intent i) { results.add(i); }
+                    }, new IntentFilter(RESULT));
+                    say("install not allowed " + install(TARGET, "base.apk", "base.apk")
+                            + " uninstall not allowed " + uninstallOf(TARGET));
                 } else if ("update".equals(phase)) {
                     registerReceiver(new BroadcastReceiver() {
                         @Override public void onReceive(Context c, Intent i) { results.add(i); }
