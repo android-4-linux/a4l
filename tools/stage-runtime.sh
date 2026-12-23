@@ -450,6 +450,18 @@ mkdir -p "$R/licenses"
 for n in art bionic/libc libcore frameworks/base external/conscrypt external/icu external/roboto-fonts; do
   cp "$AOSP/$n/NOTICE" "$R/licenses/$(printf %s "$n" | tr / -).NOTICE"
 done
+# dex2oat64 on arm64 is one static program: what is linked into it is distributed with it.
+# All of it is under Apache-2.0, BSD-style, zlib or public-domain terms; the lz4 here is the
+# library (lib/, BSD 2-clause), not the project's GPL command-line programs.
+if [ "$ARCH" = aarch64 ] && [ -f "$R/art/bin/dex2oat64" ]; then
+  for n in external/lz4/lib/LICENSE external/vixl/LICENCE external/zlib/LICENSE \
+           external/lzma/NOTICE external/boringssl/NOTICE external/libcxx/NOTICE \
+           external/libcxxabi/NOTICE bionic/libm/NOTICE; do
+    if [ -f "$AOSP/$n" ]; then
+      cp "$AOSP/$n" "$R/licenses/$(printf %s "${n%/*}" | tr / -).NOTICE"
+    fi
+  done
+fi
 
 # --- MANIFEST -----------------------------------------------------------------
 {

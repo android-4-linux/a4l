@@ -65,6 +65,14 @@ if [ "$LIBC" = bionic ]; then
   cp -u "$INT/art/dex2oat/dex2oats/linux_bionic_arm64/dex2oats" "$DEST/bin/" 2>/dev/null
 else
   cp -u "$INT/art/dalvikvm/dalvikvm/linux_glibc_arm64/dalvikvm64" "$DEST/bin/" 2>/dev/null
+  # The compiler for an app's own code on the target (a4l dexopt, after an install). The tree
+  # builds it for arm64 as one static linux_bionic program, which runs beside glibc as it is;
+  # there is no linux_glibc_arm64 dex2oat. A runtime without it runs apps from the JIT.
+  if [ -f "$INT/art/dex2oat/dex2oats/linux_bionic_arm64/dex2oats" ]; then
+    cp "$INT/art/dex2oat/dex2oats/linux_bionic_arm64/dex2oats" "$DEST/bin/dex2oat64"
+  else
+    echo "  NOTE: dex2oats not built for linux_bionic_arm64; apps will not be compiled at install"
+  fi
   # Loaded by name at startup and not in any NEEDED list: the JIT, and conscrypt's JNI library
   # (without it no java.security provider loads, and the framework's system AssetManager fails).
   for nl in libart-compiler libjavacrypto; do
