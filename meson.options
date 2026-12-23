@@ -98,6 +98,8 @@ option('desktop_entry', type : 'feature', value : 'auto',
        description : 'An app installed through an install session gets a desktop entry and icon (freedesktop.org) in the data home, as tools/desktop-entry.sh writes one. Disabled, for a system with no desktop that reads them, an install writes neither; auto is enabled.')
 option('systemd_units', type : 'feature', value : 'auto',
        description : 'Install a4l-broker.socket and a4l-broker.service as systemd user units, so the app broker is started when the first app connects. auto installs them where systemd\'s pkg-config file is found.')
+option('bus_activation', type : 'feature', value : 'auto',
+       description : 'Install a D-Bus service file, so the session bus starts the app broker by its name io.github.android_4_linux.a4l.Broker. Needs sdbus; auto installs it where dbus-1\'s pkg-config file is found.')
 option('secret', type : 'feature', value : 'auto',
        description : 'AndroidKeyStore on the Secret Service (libsecret).')
 option('crypto', type : 'feature', value : 'auto',

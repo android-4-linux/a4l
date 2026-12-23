@@ -449,6 +449,38 @@ conf.set10('ACL_HAVE_GBM_SURFACE_MODIFIERS2',
            have_gl and cxx.has_function('gbm_surface_create_with_modifiers2',
                                         prefix : '#include <gbm.h>', dependencies : gbm_dep))
 conf.set10('ACL_HAVE_SDBUS', have_sdbus)
+# The broker's systemd user units: files only. Where they are not installed the broker is
+# started by `a4l open` and `a4l run` themselves (broker.h, start_broker).
+systemd_dep = dependency('systemd', required : get_option('systemd_units'))
+have_systemd_units = systemd_dep.found()
+if have_systemd_units
+  systemd_user_unit_dir = systemd_dep.get_variable('systemduserunitdir',
+                                                   pkgconfig_define : ['prefix', get_option('prefix')])
+  install_data('src/broker/systemd/a4l-broker.socket', install_dir : systemd_user_unit_dir)
+  configure_file(input : 'src/broker/systemd/a4l-broker.service.in',
+                 output : 'a4l-broker.service',
+                 configuration : {'bindir' : get_option('prefix') / get_option('bindir')},
+                 install : true,
+                 install_dir : systemd_user_unit_dir)
+endif
+# The broker's name on the session bus (src/broker/bus_name.h): a service file by which the
+# bus starts it. Without sdbus the broker cannot take the name, and the bus would wait on it.
+dbus1_dep = dependency('dbus-1', required : get_option('bus_activation').enabled() and have_sdbus)
+have_bus_activation = have_sdbus and dbus1_dep.found() and not get_option('bus_activation').disabled()
+if get_option('bus_activation').enabled() and not have_sdbus
+  error('bus_activation needs sdbus')
+endif
+if have_bus_activation
+  configure_file(input : 'src/broker/systemd/io.github.android_4_linux.a4l.Broker.service.in',
+                 output : 'io.github.android_4_linux.a4l.Broker.service',
+                 configuration : {
+                   'bindir' : get_option('prefix') / get_option('bindir'),
+                   'systemd_service' : have_systemd_units ? 'SystemdService=a4l-broker.service' : '',
+                 },
+                 install : true,
+                 install_dir : dbus1_dep.get_variable('session_bus_services_dir',
+                                                      pkgconfig_define : ['datadir', get_option('prefix') / get_option('datadir')]))
+endif
 # The modem is ModemManager's, over D-Bus. Location has sources with no D-Bus in them (gpsd,
 # replay), so it stands without sdbus; GeoClue2 is its D-Bus source, and the satellites and
 # sentences of a receiver behind ModemManager need the modem too.
@@ -466,20 +498,6 @@ conf.set10('ACL_HAVE_MODEM_GNSS', have_modem_gnss)
 # Files only, with no library behind them: off is for a system whose shell reads no desktop
 # entries (a kiosk, a head unit), where they would lie unused.
 have_desktop_entry = not get_option('desktop_entry').disabled()
-# The broker's systemd user units: files only. Where they are not installed the broker is
-# started by `a4l open` and `a4l run` themselves (broker.h, start_broker).
-systemd_dep = dependency('systemd', required : get_option('systemd_units'))
-have_systemd_units = systemd_dep.found()
-if have_systemd_units
-  systemd_user_unit_dir = systemd_dep.get_variable('systemduserunitdir',
-                                                   pkgconfig_define : ['prefix', get_option('prefix')])
-  install_data('src/broker/systemd/a4l-broker.socket', install_dir : systemd_user_unit_dir)
-  configure_file(input : 'src/broker/systemd/a4l-broker.service.in',
-                 output : 'a4l-broker.service',
-                 configuration : {'bindir' : get_option('prefix') / get_option('bindir')},
-                 install : true,
-                 install_dir : systemd_user_unit_dir)
-endif
 conf.set10('ACL_HAVE_DESKTOP_ENTRY', have_desktop_entry)
 conf.set10('ACL_FILE_CHOOSER_ZENITY', get_option('file_chooser') == 'zenity')
 # The GLSurfaceView present path (jvm_vm.cpp, media_codec_jni.cpp) calls wm::present_gl_loop,
@@ -579,4 +597,5 @@ summary({
   'file chooser'       : get_option('file_chooser'),
   'desktop entries'    : have_desktop_entry,
   'systemd user units' : have_systemd_units,
+  'bus activation'     : have_bus_activation,
 }, section : 'a4l')

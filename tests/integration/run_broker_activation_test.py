@@ -14,7 +14,11 @@
 #   - a broker started outside the session takes the display `a4l open` sends, and no
 #     variable that is not the session's.
 #
-# Usage: run_broker_activation_test.py <a4l>
+#   - with --bus (a4l built with sdbus-c++, and dbus-daemon installed): on a private session
+#     bus with a service file for the broker's name, `a4l open` has the bus start the
+#     broker, which then has the name; a broker on a socket of its own does not take it.
+#
+# Usage: run_broker_activation_test.py <a4l> [--bus]
 import os
 import shutil
 import socket
@@ -28,6 +32,20 @@ import time
 BROKER_VERSION = 9
 OPEN, OPENED, OPEN_UNKNOWN = 18, 19, 2
 ABSENT = b"com.acl.absent"
+BUS_NAME = "io.github.android_4_linux.a4l.Broker"
+BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:dir={work}</listen>
+  <servicedir>{services}</servicedir>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
 
 
 def wire(*fields):
@@ -71,8 +89,10 @@ def main():
     try:
         run_dir = os.path.join(work, "run")
         os.mkdir(run_dir, 0o700)
+        # No bus but one the test makes: the broker asks the session bus for its name.
         env = dict(os.environ, XDG_RUNTIME_DIR=run_dir, HOME=work,
-                   XDG_DATA_HOME=os.path.join(work, "data"))
+                   XDG_DATA_HOME=os.path.join(work, "data"),
+                   DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent")
         for k in ("ACL_BROKER", "ACL_BROKER_START", "LISTEN_FDS", "LISTEN_PID",
                   "WAYLAND_DISPLAY", "DISPLAY"):
             env.pop(k, None)
@@ -260,8 +280,91 @@ def main():
         if len(pids) != 1 or any("com.acl.absent is not installed" not in o for o in outs):
             sys.stderr.write(f"FAIL: two `a4l open` at once: brokers {pids}\n{outs}\n")
             return 1
+        bus_said = "; no bus part"
+        if "--bus" in sys.argv[2:]:
+            daemon = shutil.which("dbus-daemon")
+            if daemon is None:
+                bus_said = "; dbus-daemon not installed, bus part skipped"
+            else:
+                if not wait_for(lambda: not subprocess.run(
+                        ["pgrep", "-f", f"broker --socket={default} "],
+                        capture_output=True).stdout):
+                    sys.stderr.write("FAIL: a broker from the earlier part still runs\n")
+                    return 1
+                if os.path.exists(default):
+                    os.unlink(default)
+                services = os.path.join(work, "services")
+                os.mkdir(services)
+                with open(os.path.join(services, BUS_NAME + ".service"), "w") as fh:
+                    fh.write(f"[D-BUS Service]\nName={BUS_NAME}\n"
+                             f"Exec={acl} broker --idle-exit=2\n")
+                config = os.path.join(work, "bus.conf")
+                with open(config, "w") as fh:
+                    fh.write(BUS_CONFIG.format(work=work, services=services))
+                # What the bus starts gets the bus's environment, and its stderr.
+                bus_log = open(os.path.join(work, "bus.log"), "w+")
+                bus = subprocess.Popen([daemon, f"--config-file={config}", "--nofork",
+                                        "--print-address=1"], env=env, text=True,
+                                       stdout=subprocess.PIPE, stderr=bus_log)
+                started.append(bus)
+                address = bus.stdout.readline().strip()
+                if not address:
+                    sys.stderr.write("FAIL: dbus-daemon did not start\n")
+                    return 1
+                on_bus = dict(env, DBUS_SESSION_BUS_ADDRESS=address)
+
+                def log():
+                    bus_log.flush()
+                    with open(bus_log.name) as fh:
+                        return fh.read()
+
+                # A broker on a socket of its own is not the session's: no name.
+                own = broker("--socket=" + named, env=on_bus)
+                if not wait_for(lambda: ask(named) == OPEN_UNKNOWN):
+                    sys.stderr.write("FAIL: the broker on the bus does not answer\n")
+                    return 1
+                own.terminate()
+                said = own.communicate(timeout=10)[1]
+                if "the bus name" in said:
+                    sys.stderr.write(f"FAIL: a broker on a named socket took the name\n{said}\n")
+                    return 1
+                os.unlink(named)
+                # `a4l open` asks the bus, which starts the one in its service file.
+                p = subprocess.run([acl, "open", ABSENT.decode()], env=on_bus,
+                                   capture_output=True, text=True, timeout=30)
+                by_bus = subprocess.run(
+                    ["pgrep", "-f", "broker --idle-exit=2"], capture_output=True,
+                    text=True).stdout.split()
+                by_open = subprocess.run(
+                    ["pgrep", "-f", f"broker --socket={default} --idle-exit=30"],
+                    capture_output=True, text=True).stdout.split()
+                if "com.acl.absent is not installed" not in p.stderr or len(by_bus) != 1 \
+                        or by_open or f"has the bus name {BUS_NAME}" not in log():
+                    sys.stderr.write(f"FAIL: `a4l open` by the bus: brokers by the bus {by_bus}, "
+                                     f"by open {by_open}\n{p.stderr}\n{log()}\n")
+                    return 1
+                # A second broker is refused the socket, name or no name.
+                again = broker(env=on_bus)
+                code = again.wait(timeout=10)
+                if code != 1 or "a broker already runs on " + default \
+                        not in again.stderr.read():
+                    sys.stderr.write(f"FAIL: a second broker beside the bus's: exit {code}\n")
+                    return 1
+                # Idle, it leaves, and the bus starts it again for the next.
+                if not wait_for(lambda: "no app for 2 s: leaving" in log(), 15):
+                    sys.stderr.write(f"FAIL: the bus's broker did not leave when idle\n{log()}\n")
+                    return 1
+                p = subprocess.run([acl, "open", ABSENT.decode()], env=on_bus,
+                                   capture_output=True, text=True, timeout=30)
+                if "com.acl.absent is not installed" not in p.stderr \
+                        or log().count(f"has the bus name {BUS_NAME}") != 2:
+                    sys.stderr.write(f"FAIL: the bus did not start the broker a second time\n"
+                                     f"{p.stderr}\n{log()}\n")
+                    return 1
+                wait_for(lambda: log().count("leaving") == 2, 15)
+                bus_said = "; the bus starts the broker by its name"
         print("OK: one broker to a socket; a passed socket is served; idle exit; "
-              "`a4l open` starts the broker")
+              "`a4l open` starts the broker" + bus_said)
         return 0
     finally:
         for p in started:
