@@ -3922,39 +3922,9 @@ public final class HostBootstrap {
         if (c == null) return null;
         android.content.res.XmlResourceParser xml = null;
         try {
-            final String NS = "http://schemas.android.com/apk/res/android";
-            final String p = c.getPackageName();
             xml = openBaseManifest(c.getResources().getAssets(),
                     c.getApplicationInfo() != null ? c.getApplicationInfo().sourceDir : null);
-            String current = null;
-            boolean main = false, launcher = false;
-            for (int ev = xml.getEventType();
-                 ev != android.content.res.XmlResourceParser.END_DOCUMENT; ev = xml.next()) {
-                if (ev != android.content.res.XmlResourceParser.START_TAG) continue;
-                final String tag = xml.getName();
-                if ("activity".equals(tag)) {
-                    current = normalizeClass(xml.getAttributeValue(NS, "name"), p);
-                } else if ("activity-alias".equals(tag)) {
-                    current = xml.getAttributeBooleanValue(NS, "enabled", true)
-                            ? normalizeClass(xml.getAttributeValue(NS, "targetActivity"), p)
-                            : null;
-                } else if ("service".equals(tag) || "receiver".equals(tag)
-                        || "provider".equals(tag)) {
-                    current = null;
-                } else if ("intent-filter".equals(tag)) {
-                    main = launcher = false;
-                } else if ("action".equals(tag)) {
-                    main |= android.content.Intent.ACTION_MAIN
-                            .equals(xml.getAttributeValue(NS, "name"));
-                } else if ("category".equals(tag)) {
-                    launcher |= android.content.Intent.CATEGORY_LAUNCHER
-                            .equals(xml.getAttributeValue(NS, "name"));
-                }
-                if (current != null && main && launcher) {
-                    found = current;
-                    break;
-                }
-            }
+            found = launcherIn(xml, c.getPackageName());
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: launcher activity parse failed: " + t);
         } finally {
@@ -3962,6 +3932,60 @@ public final class HostBootstrap {
         }
         sLauncherActivity = found;
         return found.isEmpty() ? null : found;
+    }
+
+    /** The launcher Activity of the APK at {@code apk}, package {@code p}; null with none. */
+    static String launcherActivityOf(String apk, String p) {
+        if (apk == null) return null;
+        android.content.res.AssetManager am = null;
+        android.content.res.XmlResourceParser xml = null;
+        try {
+            am = new android.content.res.AssetManager();
+            final int cookie = am.addAssetPath(apk);
+            if (cookie == 0) return null;
+            xml = am.openXmlResourceParser(cookie, "AndroidManifest.xml");
+            final String found = launcherIn(xml, p);
+            return found.isEmpty() ? null : found;
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "launcher Activity of " + p + ": " + t);
+            return null;
+        } finally {
+            if (xml != null) xml.close();
+            if (am != null) am.close();
+        }
+    }
+
+    // The launcher Activity a manifest names for package p, or "".
+    private static String launcherIn(android.content.res.XmlResourceParser xml, String p)
+            throws org.xmlpull.v1.XmlPullParserException, java.io.IOException {
+        final String NS = "http://schemas.android.com/apk/res/android";
+        String current = null;
+        boolean main = false, launcher = false;
+        for (int ev = xml.getEventType();
+             ev != android.content.res.XmlResourceParser.END_DOCUMENT; ev = xml.next()) {
+            if (ev != android.content.res.XmlResourceParser.START_TAG) continue;
+            final String tag = xml.getName();
+            if ("activity".equals(tag)) {
+                current = normalizeClass(xml.getAttributeValue(NS, "name"), p);
+            } else if ("activity-alias".equals(tag)) {
+                current = xml.getAttributeBooleanValue(NS, "enabled", true)
+                        ? normalizeClass(xml.getAttributeValue(NS, "targetActivity"), p)
+                        : null;
+            } else if ("service".equals(tag) || "receiver".equals(tag)
+                    || "provider".equals(tag)) {
+                current = null;
+            } else if ("intent-filter".equals(tag)) {
+                main = launcher = false;
+            } else if ("action".equals(tag)) {
+                main |= android.content.Intent.ACTION_MAIN
+                        .equals(xml.getAttributeValue(NS, "name"));
+            } else if ("category".equals(tag)) {
+                launcher |= android.content.Intent.CATEGORY_LAUNCHER
+                        .equals(xml.getAttributeValue(NS, "name"));
+            }
+            if (current != null && main && launcher) return current;
+        }
+        return "";
     }
 
     // The <application>'s android:label, a string or a string resource. "" once the manifest
@@ -4378,13 +4402,21 @@ public final class HostBootstrap {
         }
         // The app's own launch intent, as a launcher would start it. A media app builds its
         // notification's content intent from this, and PendingIntent.getActivity throws on null.
+        // Another app's, where the broker knows the package: read from its APK. An installer
+        // starts what it installed with this (the Play Store's "Open").
         @Override public android.content.Intent getLaunchIntentForPackage(String packageName) {
-            if (packageName == null || !packageName.equals(pkg)) return null;
-            final String cls = launcherActivityName();
+            if (packageName == null) return null;
+            final String cls;
+            if (packageName.equals(pkg)) {
+                cls = launcherActivityName();
+            } else {
+                final Other other = otherPackage(packageName);
+                cls = other == null ? null : other.launcher(packageName);
+            }
             if (cls == null) return null;
             return new android.content.Intent(android.content.Intent.ACTION_MAIN)
                     .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-                    .setClassName(pkg, cls)
+                    .setClassName(packageName, cls)
                     .setFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
         }
         // Report a4l's portal-backed email handler for an email launch (Intent.resolveActivity() /
@@ -4397,6 +4429,8 @@ public final class HostBootstrap {
             if (!own.isEmpty()) return own.get(0);
             // The Files app, asked to open a documents provider of the app's own.
             if (FilesActivity.wants(intent)) return filesResolveInfo();
+            final android.content.pm.ResolveInfo launcher = otherLauncher(intent);
+            if (launcher != null) return launcher;
             if (intent != null && intent.getComponent() != null) return unresolved(intent, null);
             if (isEmailIntent(intent)) return emailResolveInfo();
             if (HostPermissions.isSettingsPage(intent, pkg)) return settingsResolveInfo();
@@ -4419,6 +4453,30 @@ public final class HostBootstrap {
             System.out.println("acl HostBootstrap: no activity on a4l takes " + said);
             return none;
         }
+        // The launcher Activity of another installed package, for an Intent that names it or
+        // asks for that package's launcher: what getLaunchIntentForPackage gave is checked
+        // with this before it is started. Its other Activities are not known here.
+        private android.content.pm.ResolveInfo otherLauncher(android.content.Intent intent) {
+            if (intent == null) return null;
+            final android.content.ComponentName cn = intent.getComponent();
+            final String p = cn != null ? cn.getPackageName() : intent.getPackage();
+            if (p == null || p.equals(pkg)) return null;
+            if (cn == null && !(android.content.Intent.ACTION_MAIN.equals(intent.getAction())
+                    && intent.hasCategory(android.content.Intent.CATEGORY_LAUNCHER)))
+                return null;
+            final Other other = otherPackage(p);
+            final String cls = other == null ? null : other.launcher(p);
+            if (cls == null || (cn != null && !cls.equals(cn.getClassName()))) return null;
+            final android.content.pm.ActivityInfo ai = new android.content.pm.ActivityInfo();
+            ai.packageName = p;
+            ai.name = cls;
+            ai.exported = true;
+            ai.enabled = true;
+            ai.applicationInfo = otherApplicationInfo(p, other);
+            final android.content.pm.ResolveInfo ri = new android.content.pm.ResolveInfo();
+            ri.activityInfo = ai;
+            return ri;
+        }
         private android.content.pm.ResolveInfo filesResolveInfo() {
             final android.content.pm.ResolveInfo ri = new android.content.pm.ResolveInfo();
             ri.activityInfo = ownActivityInfo(FilesActivity.CLASS, null);
@@ -4433,6 +4491,12 @@ public final class HostBootstrap {
             if (FilesActivity.wants(intent)) {
                 java.util.List<android.content.pm.ResolveInfo> l = new java.util.ArrayList<>(1);
                 l.add(filesResolveInfo());
+                return l;
+            }
+            final android.content.pm.ResolveInfo launcher = otherLauncher(intent);
+            if (launcher != null) {
+                java.util.List<android.content.pm.ResolveInfo> l = new java.util.ArrayList<>(1);
+                l.add(launcher);
                 return l;
             }
             if (intent != null && intent.getComponent() != null) return unresolved(intent, own);
@@ -4577,6 +4641,15 @@ public final class HostBootstrap {
             Other(BinderLink.Package p, android.content.pm.SigningDetails signing) {
                 this.p = p;
                 this.signing = signing;
+            }
+            // The launcher Activity, read once: "" when the APK names none.
+            private String launcher;
+            synchronized String launcher(String name) {
+                if (launcher == null) {
+                    final String found = launcherActivityOf(apkPathOf(p), name);
+                    launcher = found == null ? "" : found;
+                }
+                return launcher.isEmpty() ? null : launcher;
             }
         }
         private static final java.util.Map<String, Other> sOthers = new java.util.HashMap<>();

@@ -22,6 +22,11 @@ std::string default_packages_dir();
 // are regular files. Empty when there is none, or `dir` is empty.
 std::string installed_apk(const std::string& dir, const std::string& package);
 
+// The splits installed beside the base APK at `base_apk`: the split_*.apk
+// that are regular files in its directory, sorted, joined with ':' as
+// ACL_SPLIT_APKS takes them. Empty when there are none.
+std::string installed_splits(const std::string& base_apk);
+
 // The packages installed in `dir`, sorted; at most `limit` of them.
 std::vector<std::string> installed_packages(const std::string& dir,
                                             std::size_t limit);
