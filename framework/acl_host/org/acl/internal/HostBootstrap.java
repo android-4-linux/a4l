@@ -3556,6 +3556,44 @@ public final class HostBootstrap {
         return sProcesses;
     }
 
+    /**
+     * The broker's PackageChanged: another app installed (0), updated (1) or removed (2) a
+     * package. What this process kept of it is dropped, and its receivers are told what
+     * Android's package manager tells them. {@code uid} is 0 where the package has none.
+     */
+    static void packageChanged(int change, String name, int uid) {
+        if (sAppContext == null || name == null) return;
+        AppPackageManager.forgetOther(name);
+        final android.net.Uri data = android.net.Uri.fromParts("package", name, null);
+        final java.util.List<android.content.Intent> tell = new java.util.ArrayList<>();
+        if (change == 2) {
+            final android.content.Intent gone =
+                    new android.content.Intent(android.content.Intent.ACTION_PACKAGE_REMOVED, data);
+            gone.putExtra(android.content.Intent.EXTRA_DATA_REMOVED, true);
+            tell.add(gone);
+            tell.add(new android.content.Intent(
+                    android.content.Intent.ACTION_PACKAGE_FULLY_REMOVED, data));
+        } else {
+            final android.content.Intent added =
+                    new android.content.Intent(android.content.Intent.ACTION_PACKAGE_ADDED, data);
+            tell.add(added);
+            if (change == 1) {
+                added.putExtra(android.content.Intent.EXTRA_REPLACING, true);
+                final android.content.Intent replaced = new android.content.Intent(
+                        android.content.Intent.ACTION_PACKAGE_REPLACED, data);
+                replaced.putExtra(android.content.Intent.EXTRA_REPLACING, true);
+                tell.add(replaced);
+            }
+        }
+        android.util.Log.i("acl.broadcast", "from the broker: package " + name
+                + (change == 2 ? " removed" : change == 1 ? " updated" : " installed"));
+        for (android.content.Intent i : tell) {
+            if (uid > 0) i.putExtra(android.content.Intent.EXTRA_UID, uid);
+            deliverBroadcast(i, 0);
+            ManifestReceivers.deliver(i, 0);
+        }
+    }
+
     /** ROOT_BROADCAST: a broadcast another process of the app sent, for the receivers here. */
     static void serveBroadcast(BinderLink link, android.os.Parcel data) {
         final android.content.Intent intent =

@@ -29,7 +29,7 @@ import tempfile
 import time
 
 # The broker's wire (src/broker/broker.h).
-BROKER_VERSION = 9
+BROKER_VERSION = 10
 OPEN, OPENED, OPEN_UNKNOWN = 18, 19, 2
 ABSENT = b"com.acl.absent"
 BUS_NAME = "io.github.android_4_linux.a4l.Broker"
