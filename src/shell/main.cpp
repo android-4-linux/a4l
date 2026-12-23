@@ -1633,6 +1633,12 @@ int cmd_run(const std::vector<std::string>& args) {
     ::setenv("ACL_PROCESS", process_name.c_str(), 1);
     acl::log::i(kTag, "process: {}", process_name);
   }
+#if !ACL_HAVE_DESKTOP_ENTRY
+  // Built with -Ddesktop_entry=disabled: an install session in this app
+  // writes no desktop entry, whatever the environment says. Before the app
+  // registers, so the apps the broker starts from its record have it too.
+  ::setenv("ACL_INSTALL_DESKTOP", "0", 1);
+#endif
   // A run of another of the app's processes registers under that process's
   // name, and leaves no launch record: the broker started it from one.
   if (!manifest.package.empty()) {
