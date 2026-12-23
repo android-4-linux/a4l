@@ -164,6 +164,18 @@ Releases are source only. Each is a tag on `main`.
 - An uninstall does not hold up the broker while a large app's files are deleted: the package
   and its data are renamed out of sight, the answer is sent, and a child deletes them.
 - `SECURITY.md` says who can install and uninstall: any app, as the app it says it is.
+- A package that is updated while it runs is stopped, as Android stops it, and its main
+  process started again from the version installed: an update removes the version before
+  it, and the app went on with only the files it had open. The installer tells the broker
+  when its install ends (protocol version 8). This holds for an installer that updates
+  itself, and for Play services updated under the apps that use it, which the Play Store
+  does with both: the update is taken, and the package runs it from then on. No screen is
+  opened for the package started again.
+- A job that waits to run once keeps a background app from ending whenever it is due; only
+  a periodic job due more than five minutes off does not. An install that backed off for
+  longer was dropped with the app.
+- What an uninstall that was cut short left set aside in the data and cache homes is
+  deleted by the next uninstall.
 
 ## 0.1.0 - 2026-12-01
 

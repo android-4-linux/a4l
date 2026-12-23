@@ -426,6 +426,14 @@ class Broker {
         return false;
       return uninstall(app.id, request, package);
     }
+    if (type == Replaced) {
+      std::string package;
+      if (!r.str(package, kMaxName) || r.n != 0)
+        return false;
+      replaced(app.id, package);
+      // The asking app may be gone with the rest, and `app` with it.
+      return true;
+    }
     return false;
   }
 
@@ -523,43 +531,13 @@ class Broker {
       return answer(kUninstallNotInstaller, 0);
     }
     const std::string asker_name = asker.package;
-    // Its processes, the ones still starting too (each a session of its own).
-    std::vector<std::uint32_t> ids;
-    std::vector<pid_t> pids;
-    for (const auto& [id, a] : apps_) {
-      if (a.uid != 0 && a.package == package) {
-        ids.push_back(id);
-        pids.push_back(static_cast<pid_t>(a.pid));
-        ::kill(static_cast<pid_t>(a.pid), SIGKILL);
-      }
-    }
-    for (auto it = starting_.begin(); it != starting_.end();) {
-      std::string_view of;
-      if (valid_process(it->first, of) && of == package) {
-        ::kill(-it->second.pid, SIGKILL);
-        it = starting_.erase(it);
-      } else {
-        ++it;
-      }
-    }
-    for (const std::uint32_t id : ids)
-      drop(id);
-    // Gone before their files are: half a second at most, as every app waits
-    // on this thread.
-    // A run the broker started is its child, and is there for kill(2) until
-    // it is collected: reap() does that, here too.
-    for (int n = 0; n < 50 && !pids.empty(); ++n) {
-      reap();
-      std::erase_if(
-          pids, [](pid_t p) { return ::kill(p, 0) != 0 && errno == ESRCH; });
-      if (!pids.empty())
-        ::usleep(10'000);
-    }
+    const Stopped stopped = stop_package(package);
     // Out of the package directory and the data homes in a rename each, so
     // the package is gone when the answer is: deleting what it had, which
     // for a large app takes seconds, is left to a child and holds up no
     // other app's lookups.
     std::vector<std::string> gone;
+    std::vector<std::string> homes;
     if (std::string aside = set_aside_installed(packages_dir_, package);
         !aside.empty()) {
       gone.push_back(std::move(aside));
@@ -581,6 +559,7 @@ class Broker {
           const std::string aside = in + ".gone." + package + "." +
                                     std::to_string(::getpid()) + "." +
                                     std::to_string(++removals_);
+          homes.push_back(in);
           if (::rename((in + package).c_str(), aside.c_str()) == 0)
             gone.push_back(aside);
           else if (errno != ENOENT)
@@ -590,11 +569,98 @@ class Broker {
       }
       records_.remove(package);
     }
-    remove_later(gone);
+    remove_later(gone, homes);
     facts_.erase(package);
     log::i(kTag, "{} uninstalled {}: {} process(es) stopped", asker_name,
-           package, ids.size());
+           package, stopped.count);
     return answer(kUninstalled, uids_.find(package));
+  }
+
+  struct Stopped {
+    std::size_t count = 0;
+    bool main = false;  // its main process ran, or was being started
+  };
+
+  // Stops every process of `package`, the ones still starting too (each a
+  // session of its own), and waits for them to be gone: half a second at
+  // most, as every app waits on this thread.
+  Stopped stop_package(const std::string& package) {
+    Stopped out;
+    std::vector<std::uint32_t> ids;
+    std::vector<pid_t> pids;
+    for (const auto& [id, a] : apps_) {
+      if (a.uid != 0 && a.package == package) {
+        ids.push_back(id);
+        pids.push_back(static_cast<pid_t>(a.pid));
+        out.main = out.main || a.process == package;
+        ::kill(static_cast<pid_t>(a.pid), SIGKILL);
+      }
+    }
+    std::vector<std::string> starting;
+    for (const auto& [process, start] : starting_) {
+      std::string_view of;
+      if (valid_process(process, of) && of == package) {
+        starting.push_back(process);
+        ::kill(-start.pid, SIGKILL);
+      }
+    }
+    for (const std::string& process : starting) {
+      out.main = out.main || process == package;
+      fail(process, "was stopped while it started");
+      ++out.count;
+    }
+    for (const std::uint32_t id : ids)
+      drop(id);
+    out.count += ids.size();
+    // A run the broker started is its child, and is there for kill(2) until
+    // it is collected: reap() does that, here too.
+    for (int n = 0; n < 50 && !pids.empty(); ++n) {
+      reap();
+      std::erase_if(
+          pids, [](pid_t p) { return ::kill(p, 0) != 0 && errno == ESRCH; });
+      if (!pids.empty())
+        ::usleep(10'000);
+    }
+    return out;
+  }
+
+  // Replaced: a version of `package` was installed over the code its
+  // processes run. They are stopped, as Android stops a package it updates,
+  // and the main process is started again where one ran: what it published
+  // is asked for by the apps that had links to it. No screen is opened for
+  // it; `a4l open` does that.
+  void replaced(std::uint32_t asker_id, const std::string& package) {
+    const App& asker = apps_.at(asker_id);
+    if (asker.uid == 0 || !valid_package(package) ||
+        installed_apk(packages_dir_, package).empty())
+      return;
+    if (installed_installer(packages_dir_, package) != asker.package) {
+      log::w(kTag, "{} may not have {} stopped: it did not install it",
+             asker.package, package);
+      return;
+    }
+    const std::string asker_name = asker.package;  // `asker` may go below
+    facts_.erase(package);
+    const Stopped stopped = stop_package(package);
+    if (stopped.count == 0)
+      return;
+    pid_t pid = -1;
+    Launch launch;
+    if (stopped.main && starting_.size() < kMaxApps &&
+        launch_of(App{}, package, launch)) {
+      launch.args.push_back("--process=" + package);
+      pid = spawn(launch);
+      if (pid >= 0) {
+        Start s;
+        s.pid = pid;
+        s.deadline = Clock::now() + std::chrono::milliseconds(kStartTimeoutMs);
+        starting_.emplace(package, std::move(s));
+      }
+    }
+    log::i(kTag, "{} replaced {}: {} process(es) stopped{}", asker_name,
+           package, stopped.count,
+           pid >= 0 ? ", started again, pid " + std::to_string(pid)
+                    : std::string());
   }
 
   // Answers FindPackage: the facts of a package that is in the package
@@ -979,7 +1045,8 @@ class Broker {
   // a run that ended. The child has none of the apps' connections: one the
   // broker closes meanwhile must read as closed to its app. Where no child
   // can be made they are deleted here.
-  void remove_later(const std::vector<std::string>& dirs) {
+  void remove_later(const std::vector<std::string>& dirs,
+                    const std::vector<std::string>& homes) {
     if (dirs.empty())
       return;
     const pid_t pid = ::fork();
@@ -996,6 +1063,18 @@ class Broker {
     for (const std::string& d : dirs) {
       std::error_code ec;
       std::filesystem::remove_all(d, ec);
+    }
+    // And what a delete that was cut short left set aside in the same homes:
+    // nothing else sweeps those. (The package directory's is AppInstaller's.)
+    for (const std::string& home : homes) {
+      std::error_code ec;
+      std::vector<std::filesystem::path> left;
+      for (const auto& e : std::filesystem::directory_iterator(home, ec)) {
+        if (e.path().filename().string().rfind(".gone.", 0) == 0)
+          left.push_back(e.path());
+      }
+      for (const auto& l : left)
+        std::filesystem::remove_all(l, ec);
     }
     if (pid == 0)
       ::_exit(0);

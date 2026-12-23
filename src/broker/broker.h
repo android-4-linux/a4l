@@ -36,7 +36,7 @@ namespace acl::broker {
 // message follows), then u32 type and the fields of that type, little-endian;
 // a string is u32 length then UTF-8 bytes. This framing is BinderLink's, so
 // the Java side reads it with the link's own natives.
-inline constexpr std::uint32_t kVersion = 7;
+inline constexpr std::uint32_t kVersion = 8;
 inline constexpr std::uint32_t kFrame = 1;
 enum Msg : std::uint32_t {
   // app -> broker: u32 version, string package, string process (empty: the
@@ -114,6 +114,13 @@ enum Msg : std::uint32_t {
   // screen open starts the Activity a launcher would, as when another app
   // asks for it; a run in the background opens a window for it.
   Show = 20,
+  // app -> broker: string package. The app installed a version of the
+  // package over the one there was, or over the APK it was run from. Not
+  // answered: the broker stops the package's processes, which run the code
+  // there was, the asking app's own where it replaced itself, and starts the
+  // package's main process again where one ran. Only the app the package's
+  // description names as its installer is heard.
+  Replaced = 21,
 };
 enum OpenStatus : std::uint32_t {
   kOpenShown = 0,     // the app runs: it was asked to show itself

@@ -522,9 +522,12 @@ final class AppInstaller extends IPackageInstaller.Stub {
                     "a4l: staged, multi-package and streamed sessions are not supported");
         // As Android: an app names itself as the installer, or no one. (Android lets a
         // holder of INSTALL_PACKAGES name another; no app here holds it.)
-        if (installerPackageName != null && !installerPackageName.equals(pkg))
+        if (installerPackageName != null && !installerPackageName.equals(pkg)) {
+            android.util.Log.w(TAG, "createSession refused: " + pkg + " named "
+                    + installerPackageName + " as the installer");
             throw new SecurityException("Package " + installerPackageName
                     + " does not belong to the caller, " + pkg);
+        }
         final Session s;
         try {
             synchronized (this) {
@@ -914,6 +917,10 @@ final class AppInstaller extends IPackageInstaller.Stub {
             android.util.Log.w(TAG, "session " + s.id + ": result not delivered: " + t);
         }
         event(FINISHED, s.id, ok ? 1 : 0);
+        // Last: what ran of the package is stopped, as Android stops a package it updates.
+        // This process is, where the installer updated itself, with its result sent and
+        // the session over; the broker starts it again from what is installed now.
+        if (ok) BinderLink.replaced(installed);
     }
 
     // The desktop gets an entry for the package, as a launcher gets an icon on Android: where
@@ -1206,7 +1213,8 @@ final class AppInstaller extends IPackageInstaller.Stub {
         // One version of a package is installed, as on Android: the others go now that
         // this one is in place, the higher one too where a downgrade was asked for. Set
         // aside first, so the broker never reads half of one. An app that still runs from
-        // one keeps the files it has open.
+        // one has only the files it has open: the broker stops it when the install ends
+        // (BinderLink.replaced), as Android stops a package it updates.
         if (have != null) {
             for (File d : have) {
                 if (described(d) == null || d.getName().equals(to.getName())) continue;
