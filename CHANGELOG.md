@@ -121,8 +121,10 @@ Releases are source only. Each is a tag on `main`.
   so the app started from the JIT. After the commit, `a4l dexopt` (new) compiles the base
   APK with that profile, or with the APK's own, to `oat/` beside it, in a process of its own
   at low priority; Install does not wait for it. It needs `dex2oat64` and a boot image in
-  the runtime, which an arm64 runtime does not have yet. `ACL_INSTALL_AOT=0` leaves it
-  out (#655).
+  the runtime. `ACL_INSTALL_AOT=0` leaves it out (#655).
+- A staged arm64 runtime has `dex2oat64`: the tree's static `dex2oats` for linux_bionic
+  arm64, which runs beside glibc. An arm64 runtime had no compiler, so nothing installed
+  there was compiled (#655).
 - `a4l run <package>` starts an app installed in the package directory by its package
   name, with the splits installed beside it. An installed app could be opened only from
   the app that installed it (#656).
