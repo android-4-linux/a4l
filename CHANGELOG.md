@@ -135,6 +135,9 @@ Releases are source only. Each is a tag on `main`.
   Activity. An uninstall removes the entry. `ACL_INSTALL_DESKTOP=0` leaves it out, and
   `ACL_DESKTOP_DATA_HOME` names the data home where `XDG_DATA_HOME` is the app's own. The
   broker's protocol is version 7 (#656).
+- `-Ddesktop_entry` is a build option, `auto` (enabled) by default. Disabled, for a system
+  whose shell reads no desktop entries, an install session writes neither the entry nor the
+  icon; `a4l open` is there either way.
 
 ## 0.1.0 - 2026-12-01
 

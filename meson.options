@@ -94,6 +94,8 @@ option('modem', type : 'feature', value : 'auto',
        description : 'TelephonyManager, calls and SMS from ModemManager. Needs sdbus; auto follows it. Disabled, an app is told there is no SIM and no service.')
 option('location', type : 'feature', value : 'auto',
        description : 'LocationManager sources: GeoClue2 (needs sdbus), gpsd, NMEA and replay. Disabled, the only position is one set by hand with ACL_LOCATION_LATLON; without it an app is told there is no location provider.')
+option('desktop_entry', type : 'feature', value : 'auto',
+       description : 'An app installed through an install session gets a desktop entry and icon (freedesktop.org) in the data home, as tools/desktop-entry.sh writes one. Disabled, for a system with no desktop that reads them, an install writes neither; auto is enabled.')
 option('secret', type : 'feature', value : 'auto',
        description : 'AndroidKeyStore on the Secret Service (libsecret).')
 option('crypto', type : 'feature', value : 'auto',

@@ -463,6 +463,10 @@ conf.set10('ACL_HAVE_MODEM', have_modem)
 conf.set10('ACL_HAVE_LOCATION', have_location)
 conf.set10('ACL_HAVE_GEOCLUE', have_geoclue)
 conf.set10('ACL_HAVE_MODEM_GNSS', have_modem_gnss)
+# Files only, with no library behind them: off is for a system whose shell reads no desktop
+# entries (a kiosk, a head unit), where they would lie unused.
+have_desktop_entry = not get_option('desktop_entry').disabled()
+conf.set10('ACL_HAVE_DESKTOP_ENTRY', have_desktop_entry)
 conf.set10('ACL_FILE_CHOOSER_ZENITY', get_option('file_chooser') == 'zenity')
 # The GLSurfaceView present path (jvm_vm.cpp, media_codec_jni.cpp) calls wm::present_gl_loop,
 # wm::active_video_presenter and create_gl_session_core, which exist only with the wcs
@@ -559,4 +563,5 @@ summary({
   'tests'              : build_tests,
   'cpp_std'            : get_option('cpp_std'),
   'file chooser'       : get_option('file_chooser'),
+  'desktop entries'    : have_desktop_entry,
 }, section : 'a4l')

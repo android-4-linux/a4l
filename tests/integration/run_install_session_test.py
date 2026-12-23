@@ -430,7 +430,12 @@ def main():
             entry_text = ""
         command = (f'Exec="{os.path.realpath(acl)}" "open" "{TARGET}" '
                    f'"--socket={broker_sock}"\n')
-        if command not in entry_text or f"X-A4L-Package={TARGET}\n" not in entry_text \
+        # A build with -Ddesktop_entry=disabled writes none.
+        if os.environ.get("ACL_TEST_DESKTOP_ENTRY") == "0":
+            if entry_text or os.path.exists(os.path.join(data, "icons")):
+                sys.stderr.write(f"FAIL: a build without desktop entries wrote {entry}\n")
+                return 1
+        elif command not in entry_text or f"X-A4L-Package={TARGET}\n" not in entry_text \
                 or "[Desktop Entry]\nType=Application\nName=" not in entry_text:
             sys.stderr.write(f"FAIL: the install wrote no desktop entry with {command}"
                              f"{entry}:\n{entry_text}\n")

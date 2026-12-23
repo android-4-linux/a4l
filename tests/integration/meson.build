@@ -832,6 +832,7 @@ if py3.found() and have_gl and have_ffmpeg
       py3,
       args : [files('run_install_session_test.py'), acl_exe, framework_android_jar],
       depends : [acl_exe],
+      env : ['ACL_TEST_DESKTOP_ENTRY=' + (have_desktop_entry ? '1' : '0')],
       timeout : 420,
     )
     # A notification with a large icon and an action reaches the notification daemon, and the
