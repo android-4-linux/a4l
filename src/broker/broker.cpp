@@ -2,6 +2,7 @@
 // Provenance: original a4l design (#155); unix(7), SCM_RIGHTS, SO_PEERCRED,
 // poll(2), posix_spawn(3). No GPL-3.0 sources.
 #include "broker/broker.h"
+#include "broker/bus_name.h"
 #include "broker/installed.h"
 
 #include <algorithm>
@@ -195,6 +196,9 @@ class Broker {
         idle_exit_ms_(idle_exit_ms),
         buf_(kMaxDatagram) {}
 
+  // The broker's name on the session bus, served from this loop.
+  void hold(std::unique_ptr<BusName> bus) { bus_ = std::move(bus); }
+
   // True when it left because nothing was connected for the idle time; false
   // when poll failed.
   bool loop() {
@@ -229,6 +233,9 @@ class Broker {
       }
       // While an app is being started, wake at least once a second: for its
       // deadline, and for its end, should SIGCHLD come just before poll.
+      const std::size_t sockets = fds.size();
+      if (bus_)
+        bus_->add_poll(fds);
       int timeout = starting_.empty() ? -1 : 1000;
       if (idle_left > 0 && (timeout < 0 || idle_left < timeout))
         timeout = static_cast<int>(std::min(idle_left, 60'000L));
@@ -240,10 +247,13 @@ class Broker {
       expire();
       if ((fds[0].revents & POLLIN) != 0)
         accept_one();
-      for (std::size_t i = 1; i < fds.size(); ++i) {
+      for (std::size_t i = 1; i < sockets; ++i) {
         if (fds[i].revents != 0 && apps_.count(ids[i - 1]) != 0)
           read_one(ids[i - 1]);
       }
+      // A bus that went away takes the name with it; the socket is served on.
+      if (bus_ && !bus_->process())
+        bus_.reset();
     }
   }
 
@@ -1185,6 +1195,7 @@ class Broker {
   std::string socket_path_;
   std::string packages_dir_;  // empty: none
   long idle_exit_ms_;         // 0: never
+  std::unique_ptr<BusName> bus_;
   std::vector<std::uint8_t> buf_;
   std::map<std::string, Start> starting_;
   std::map<std::string, PackageFacts> facts_;
@@ -1315,6 +1326,20 @@ bool start_broker(const std::string& path) {
       std::filesystem::read_symlink("/proc/self/exe", ec).string();
   if (ec || self.empty())
     return false;
+  const auto up = [&path](int tries) {
+    for (int n = 0; n < tries; ++n) {
+      if (const int fd = connect_to(path); fd >= 0) {
+        ::close(fd);
+        return true;
+      }
+      ::usleep(50'000);
+    }
+    return false;
+  };
+  // By the session bus first, where a service file names the broker: it is
+  // then the session's to keep, not this process's.
+  if (start_by_bus_name() && up(60))
+    return true;
   const std::string socket = "--socket=" + path;
   // Twice forked and in a session of its own: it is no child of this
   // process, which may be a launcher's and gone in a moment.
@@ -1346,14 +1371,7 @@ bool start_broker(const std::string& path) {
   int status = 0;
   while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
   }
-  for (int n = 0; n < 60; ++n) {
-    if (const int fd = connect_to(path); fd >= 0) {
-      ::close(fd);
-      return true;
-    }
-    ::usleep(50'000);
-  }
-  return false;
+  return up(60);
 }
 
 std::string default_socket_path() {
@@ -1477,9 +1495,14 @@ int run(int argc, const char* const* argv) {
              ? ", until idle for " + std::to_string(idle_exit_ms / 1000) + " s"
              : std::string());
   const LaunchRecords records(launch_dir);
-  if (!Broker(listen_fd, uids, owners, records, socket_path, packages_dir,
-              idle_exit_ms)
-           .loop())
+  Broker broker(listen_fd, uids, owners, records, socket_path, packages_dir,
+                idle_exit_ms);
+  // The session's broker, on the default socket, has the bus name: by it the
+  // bus starts one and tells that one runs. A broker on a socket of its own
+  // (a test's, a second profile's) is not the session's.
+  if (socket_path == default_socket_path())
+    broker.hold(BusName::take());
+  if (!broker.loop())
     return 1;
   // Idle. Its own socket goes first, still under the lock, so an app that
   // comes now finds no broker and starts one; a socket passed in stays with

@@ -9,11 +9,13 @@ broker_lib = static_library(
   files(
     'account_owners.cpp',
     'broker.cpp',
+    'bus_name.cpp',
     'installed.cpp',
     'launch.cpp',
     'uid_registry.cpp',
   ),
   include_directories : [config_inc, core_inc],
-  dependencies : [fmt_dep],
+  # sdbus_dep, where there is one: the broker's name on the session bus (bus_name.cpp).
+  dependencies : [fmt_dep, sdbus_dep],
 )
 module_libs += broker_lib

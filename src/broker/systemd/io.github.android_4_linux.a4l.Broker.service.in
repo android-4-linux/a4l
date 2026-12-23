@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: original a4l design. D-Bus specification, "Message Bus Starting Services".
+# No GPL-3.0 sources.
+#
+# The session bus starts the app broker for whoever asks for its name: `a4l open` does,
+# before it starts one itself. Where the systemd units are installed the bus has systemd
+# start a4l-broker.service, so the bus and the socket lead to one broker.
+[D-BUS Service]
+Name=io.github.android_4_linux.a4l.Broker
+Exec=@bindir@/a4l broker --idle-exit=60
+@systemd_service@

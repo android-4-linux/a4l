@@ -186,6 +186,11 @@ Releases are source only. Each is a tag on `main`.
     broker serves a listening socket passed to it (`LISTEN_FDS`).
   - One broker serves a socket however each was started: it holds a lock beside the socket.
     Two started at once could both take the socket file, the second from under the first.
+  - The broker on the default socket has the bus name `io.github.android_4_linux.a4l.Broker`
+    on the session bus, and a D-Bus service file (`-Dbus_activation`) lets the bus start it.
+    `a4l open` asks the bus first and starts a broker itself where the bus has none. The
+    name takes no calls. Where the systemd units are installed too, the service file names
+    `a4l-broker.service`, so both lead to one broker.
   - A broker started outside the session takes the display and the session's bus from the
     `a4l open` that asks it (protocol version 9), for the apps it starts.
 - An app is asked about before it installs or uninstalls: a dialog, "Allow <app> to install
