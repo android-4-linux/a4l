@@ -109,6 +109,7 @@
 #include "runtime/tone_generator_jni.h"
 #include "runtime/vsync_cap.h"
 #include "svc/svc.h"
+#include "wm/back_gesture.h"
 #include "wm/present.h"
 #include "wm/shown_window.h"
 #include "wm/split_present.h"
@@ -2456,6 +2457,11 @@ struct PresentSession {
   // HostBootstrap.keyWindow()View: the Dialog over the Activity that takes keys
   // and typed text, or null for the Activity's own window.
   jmethodID key_window = nullptr;
+  // A swipe in from the left or right edge is the back action (BackGesture).
+  // Off with ACL_BACK_GESTURE=0.
+  wm::BackGesture back_gesture;
+  bool back_gesture_on = true;
+  bool back_replay = false;        // delivering what the gesture let through
   std::int64_t down_time = 0;      // of the touch in progress, input_now_ms()
   std::int64_t key_down_time = 0;  // of the last key press, input_now_ms()
   std::uint64_t frames = 0;        // presented-frame count (progress evidence)
@@ -3023,11 +3029,41 @@ bool present_try_extend_selection(PresentSession* s,
 // Deliver a compositor pointer/key event to the decor View (native side of
 // MotionEvent/ KeyEvent). Runs synchronously inside presenter->dispatch() on
 // the main thread.
+// The system back action: the top Activity's onBackPressed, which the app
+// takes or which finishes the Activity (HostBootstrap.dispatchBack).
+void present_back(JNIEnv* env) {
+  if (jclass hb = env->FindClass("org/acl/internal/HostBootstrap")) {
+    if (jmethodID m = env->GetStaticMethodID(hb, "dispatchBack", "()V"))
+      env->CallStaticVoidMethod(hb, m);
+    env->DeleteLocalRef(hb);
+  }
+  if (env->ExceptionCheck() == JNI_TRUE)
+    env->ExceptionClear();
+}
+
 void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
   JNIEnv* env = present_env(s);
   if (env == nullptr)
     return;
   if (const auto* p = std::get_if<wm::PointerInput>(&ev)) {
+    // A finger's swipe in from an edge is the back action, on a screen with
+    // no back key. The edge is Android's default for the gesture, 24 dp, as a
+    // share of a phone's width; the swipe is half as long again.
+    if (p->count > 0 && s->back_gesture_on && !s->back_replay && s->w > 0) {
+      const float edge =
+          std::clamp(static_cast<float>(s->w) / 15.0F, 24.0F, 64.0F);
+      const wm::BackGesture::Out out =
+          s->back_gesture.take(*p, static_cast<float>(s->w), edge, edge * 1.5F);
+      if (out.back) {
+        log::i(kTag, "input: a swipe in from the edge: back");
+        present_back(env);
+      }
+      s->back_replay = true;
+      for (std::size_t i = 0; i < out.count; ++i)
+        present_deliver_input(s, wm::InputEvent{out.pass[i]});
+      s->back_replay = false;
+      return;
+    }
     if (s->motionevent_cls == nullptr || s->me_obtain == nullptr ||
         s->dispatch_touch == nullptr)
       return;
@@ -3197,15 +3233,8 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
     // here on the press and consume both edges rather than dispatching BACK as
     // a plain KeyEvent.
     if (keycode == 4) {
-      if (key_down) {
-        if (jclass hb = env->FindClass("org/acl/internal/HostBootstrap")) {
-          if (jmethodID m = env->GetStaticMethodID(hb, "dispatchBack", "()V"))
-            env->CallStaticVoidMethod(hb, m);
-          env->DeleteLocalRef(hb);
-        }
-        if (env->ExceptionCheck() == JNI_TRUE)
-          env->ExceptionClear();
-      }
+      if (key_down)
+        present_back(env);
       return;
     }
     if (key_down) {
@@ -3391,6 +3420,9 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
     return 0;
   }
   auto* s = new PresentSession();
+  if (const char* e = std::getenv("ACL_BACK_GESTURE");
+      e != nullptr && *e == '0')
+    s->back_gesture_on = false;
   env->GetJavaVM(&s->vm);
   s->w = w;
   s->h = h;
@@ -4618,6 +4650,21 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
   // loop reaches frame N, interpolated Moves to (x2,y2) over the next `steps`
   // frames (12), then Up. Touch-drawing apps (S.N.A.K.E's fading-stroke canvas)
   // only produce content from a drag gesture, not a tap.
+  // ACL_TEST_DRAG_FINGER=1: the drag is a finger's, as a touchscreen's is
+  // (one contact), and not a mouse's: an edge swipe is then the back gesture.
+  static const bool drag_finger = [] {
+    const char* f = std::getenv("ACL_TEST_DRAG_FINGER");
+    return f != nullptr && *f == '1';
+  }();
+  const auto drag_event = [](wm::PointerInput::Action action, float x,
+                             float y) {
+    wm::PointerInput p{action, x, y};
+    if (drag_finger) {
+      p.count = 1;
+      p.contacts[0] = {0, x, y};
+    }
+    return p;
+  };
   static float drg[4] = {-1.f, 0.f, 0.f, 0.f};
   static long drag_frame = 120;
   static int drag_step = -1;  // -1 = not started; 0..kSteps = in progress
@@ -4643,7 +4690,7 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
   if (drg[0] >= 0.f) {
     if (drag_step < 0 && reached(drag_frame)) {
       present_deliver_input(
-          s, wm::PointerInput{wm::PointerInput::Action::Down, drg[0], drg[1]});
+          s, drag_event(wm::PointerInput::Action::Down, drg[0], drg[1]));
       log::i(kTag, "input: synthetic DRAG down at ({},{})", drg[0], drg[1]);
       drag_step = 0;
     } else if (drag_step >= 0 && drag_step < drag_steps) {
@@ -4652,11 +4699,11 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
           static_cast<float>(drag_step) / static_cast<float>(drag_steps);
       const float x = drg[0] + (drg[2] - drg[0]) * t;
       const float y = drg[1] + (drg[3] - drg[1]) * t;
-      present_deliver_input(
-          s, wm::PointerInput{wm::PointerInput::Action::Move, x, y});
+      present_deliver_input(s,
+                            drag_event(wm::PointerInput::Action::Move, x, y));
       if (drag_step == drag_steps) {
         present_deliver_input(
-            s, wm::PointerInput{wm::PointerInput::Action::Up, drg[2], drg[3]});
+            s, drag_event(wm::PointerInput::Action::Up, drg[2], drg[3]));
         log::i(kTag, "input: synthetic DRAG up at ({},{})", drg[2], drg[3]);
       }
     }
@@ -5252,6 +5299,9 @@ PresentSession* create_gl_session_core(JavaVM* vm,
     return nullptr;
   }
   auto* s = new PresentSession();
+  if (const char* e = std::getenv("ACL_BACK_GESTURE");
+      e != nullptr && *e == '0')
+    s->back_gesture_on = false;
   s->is_gl = true;
   s->vm = vm;
   s->w = w;

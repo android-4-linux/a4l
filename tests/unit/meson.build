@@ -19,6 +19,7 @@ unit_test_sources = files(
   'log_test.cpp',
   'ipc_test.cpp',
   'split_present_test.cpp',
+  'back_gesture_test.cpp',
   'touch_pointer_test.cpp',
   'thread_pointer_test.cpp',
   'egl_attribs_test.cpp',
