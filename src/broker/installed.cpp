@@ -110,6 +110,34 @@ std::string installed_apk(const std::string& dir, const std::string& package) {
                : std::string();
 }
 
+std::string installed_splits(const std::string& base_apk) {
+  const std::size_t slash = base_apk.rfind('/');
+  if (slash == std::string::npos || slash == 0)
+    return {};
+  const std::string dir = base_apk.substr(0, slash);
+  std::vector<std::string> found;
+  entries(dir, [&](std::string_view name) {
+    constexpr std::string_view kHead = "split_", kTail = ".apk";
+    // A ':' would end the path in the list it goes into.
+    if (name.size() <= kHead.size() + kTail.size() ||
+        name.substr(0, kHead.size()) != kHead ||
+        name.substr(name.size() - kTail.size()) != kTail ||
+        name.find(':') != std::string_view::npos)
+      return;
+    std::string at = dir + "/" + std::string(name);
+    if (regular(at))
+      found.push_back(std::move(at));
+  });
+  std::sort(found.begin(), found.end());
+  std::string out;
+  for (const std::string& f : found) {
+    if (!out.empty())
+      out += ':';
+    out += f;
+  }
+  return out;
+}
+
 std::vector<std::string> installed_packages(const std::string& dir,
                                             std::size_t limit) {
   std::vector<std::string> out;

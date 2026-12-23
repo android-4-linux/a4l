@@ -25,7 +25,12 @@ Releases are source only. Each is a tag on `main`.
   were empty. `getInstallSourceInfo` and `getInstallerPackageName` name the app that
   installed it, `getPackageUid` is answered, and the installing app's receivers get
   `ACTION_PACKAGE_ADDED` and `ACTION_PACKAGE_REPLACED`. `a4l broker --packages=<dir>` names
-  the directory. Nothing starts an app from there yet.
+  the directory.
+- An installed package can be started by another app: `getLaunchIntentForPackage` answers
+  for it, from its APK, and the broker starts a package that has never run from the package
+  directory, with the splits beside it, as the app that asks was started (its `a4l run`
+  options and environment). A package that has run is started from its newest installed
+  version, not the APK it last ran from. The Play Store's "Open" takes this path.
 - Install sessions: a session callback is told of a session another of the app's processes
   made, changed or finished, with the processes apart (`ACL_PROCESSES=split`); only the
   process that installed was told, and the Play Store's page, drawn by another, kept a

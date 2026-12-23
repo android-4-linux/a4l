@@ -10,6 +10,8 @@
 // file into it and exits, and with ACL_TEST_PHASE=find it looks for that session. With
 // ACL_TEST_PHASE=watch it binds Watcher, which the manifest puts in the ":watch" process,
 // installs once and asks Watcher what its session callback was told.
+// With ACL_TEST_PHASE=open it asks for the launch intent of the package that run installed
+// and starts it.
 package com.acl.inst;
 
 import android.app.Activity;
@@ -506,6 +508,31 @@ public class Main extends Activity {
                 + " here=" + Application.getProcessName());
     }
 
+    private void open() throws Exception {
+        final Intent launch = getPackageManager().getLaunchIntentForPackage(TARGET);
+        say("open intent " + (launch == null ? null : launch.getComponent().flattenToString())
+                + " none for another="
+                + (getPackageManager().getLaunchIntentForPackage("com.acl.none") == null));
+        if (launch == null) return;
+        final android.content.pm.ResolveInfo ri = getPackageManager().resolveActivity(launch, 0);
+        final Intent other = new Intent(launch).setClassName(TARGET, TARGET + ".Other");
+        say("open resolves " + (ri == null ? null : ri.activityInfo.packageName + "/"
+                + ri.activityInfo.name + " exported=" + ri.activityInfo.exported)
+                + " listed=" + getPackageManager().queryIntentActivities(launch, 0).size()
+                + " by package=" + (getPackageManager().resolveActivity(new Intent(
+                        Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setPackage(TARGET), 0) != null)
+                + " another class=" + (getPackageManager().resolveActivity(other, 0) != null));
+        final CountDownLatch started = new CountDownLatch(1);
+        sMain.post(() -> {
+            startActivity(launch);
+            started.countDown();
+        });
+        say("open started=" + started.await(30, TimeUnit.SECONDS));
+        // The broker starts the app; its Activity logs from there.
+        Thread.sleep(2000);
+    }
+
     private void find() throws Exception {
         final PackageInstaller pi = getPackageManager().getPackageInstaller();
         final java.util.List<PackageInstaller.SessionInfo> mine = pi.getMySessions();
@@ -534,6 +561,8 @@ public class Main extends Activity {
                     find();
                 } else if ("watch".equals(phase)) {
                     watch();
+                } else if ("open".equals(phase)) {
+                    open();
                 } else {
                     jobs();
                     sessions();

@@ -5,6 +5,7 @@
 #include "broker/installed.h"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -660,7 +661,7 @@ class Broker {
     }
     Launch launch;
     if (starting_.size() >= kMaxApps ||
-        !records_.load(std::string(package), launch))
+        !launch_of(asker, std::string(package), launch))
       return not_found();
     launch.args.push_back("--process=" + (process.size() > package.size()
                                               ? process.substr(package.size())
@@ -676,6 +677,45 @@ class Broker {
     s.waiters.emplace_back(asker.id, request);
     starting_.emplace(process, std::move(s));
     return answer(kStarting);
+  }
+
+  // How `package` is started: by its launch record, and where it is in the
+  // package directory, from the APK installed there with the splits beside
+  // it, whatever APK the record was made with. A package installed and never
+  // run has no record: it is run as the app that asks is, by that app's
+  // record without what was that app's own.
+  bool launch_of(const App& asker, const std::string& package, Launch& out) {
+    Launch l;
+    const bool recorded = records_.load(package, l);
+    const std::string apk = installed_apk(packages_dir_, package);
+    if (apk.empty()) {
+      if (!recorded)
+        return false;
+      out = std::move(l);
+      return true;
+    }
+    if (!recorded) {
+      if (asker.uid == 0 || asker.package.empty() ||
+          !records_.load(asker.package, l))
+        return false;
+      log::i(kTag, "{} is installed and has not run: started as {} was",
+             package, asker.package);
+    }
+    // The asking app's own, and this package's from an older version.
+    static constexpr std::array<std::string_view, 6> kOwn = {
+        "ACL_SPLIT_APKS=",  "ACL_SPLIT_NAMES=",   "ACL_BIONIC_APP_LIBS=",
+        "ACL_SHARED_LIBS=", "ACL_MEDIA_SERVICE=", "ACL_IVI_SURFACE_ID="};
+    std::erase_if(l.env, [](const std::string& e) {
+      return std::any_of(kOwn.begin(), kOwn.end(), [&](std::string_view own) {
+        return std::string_view(e).substr(0, own.size()) == own;
+      });
+    });
+    l.apk = apk;
+    if (const std::string splits = installed_splits(apk);
+        !splits.empty() && splits.size() <= kMaxLaunchString)
+      l.env.push_back("ACL_SPLIT_APKS=" + splits);
+    out = std::move(l);
+    return true;
   }
 
   // `a4l run <apk> <args> --background`, by this broker's own a4l, in its

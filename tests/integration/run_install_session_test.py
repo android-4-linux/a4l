@@ -28,7 +28,9 @@ import base64
 import glob
 import hashlib
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -178,6 +180,7 @@ def main():
     work = tempfile.mkdtemp(prefix="a4l-install-")
     weston = None
     broker = None
+    broker_logs = []  # they name what a broker started, each in a session of its own
     try:
         sys.path.insert(0, fixtures)
         from make_axml import build_axml  # noqa: E402
@@ -213,6 +216,15 @@ def main():
              os.path.join(fixtures, "install_session/Main.java")])
         run([d8, "--min-api", "26", "--lib", android_jar, "--output", dexdir]
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
+        # The app that gets installed: its launcher Activity says it runs.
+        tcls = os.path.join(work, "tcls")
+        tdex = os.path.join(work, "tdex")
+        for d in (tcls, tdex):
+            os.makedirs(d)
+        run([javac, "--release", "8", "-cp", android_jar, "-d", tcls,
+             os.path.join(fixtures, "install_session/target/Main.java")])
+        run([d8, "--min-api", "26", "--lib", android_jar, "--output", tdex]
+            + glob.glob(os.path.join(tcls, "**/*.class"), recursive=True))
         app = package("app", build_axml(
             utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
             services=[(f"{PACKAGE}.Main$Jobs", [],
@@ -232,7 +244,9 @@ def main():
                 ("older", target(version=6), "testkey"),
                 ("newer", target(version=8), "testkey"),
                 ("unsigned", target(), None)):
-            shutil.copy(package(name, manifest, key=key), os.path.join(apks, name + ".apk"))
+            dex = os.path.join(tdex, "classes.dex") if name == "base" else None
+            shutil.copy(package(name, manifest, dex=dex, key=key),
+                        os.path.join(apks, name + ".apk"))
         # The base's dex metadata: a zip with a profile in it.
         with zipfile.ZipFile(os.path.join(apks, "base.dm"), "w") as z:
             z.writestr("primary.prof", b"pro\x00010\x00")
@@ -275,10 +289,12 @@ def main():
         broker_sock = os.path.join(work, "run", "broker.sock")
         os.mkdir(os.path.dirname(broker_sock), 0o700)
         broker_log = open(os.path.join(work, "broker.log"), "w+")
+        broker_logs.append(broker_log)
         broker = subprocess.Popen(
             [acl, "broker", "--socket=" + broker_sock, "--uids=" + os.path.join(work, "uids"),
              "--packages=" + packages],
-            stdout=broker_log, stderr=subprocess.STDOUT)
+            stdout=broker_log, stderr=subprocess.STDOUT,
+            env=dict(os.environ, WAYLAND_DISPLAY=display))
         for _ in range(100):
             if os.path.exists(broker_sock) or broker.poll() is not None:
                 break
@@ -365,6 +381,46 @@ def main():
             sys.stderr.write(f"FAIL: missing '{watched}': exit {code}\n{said(out)}\n"
                              f"{out[-3000:]}\n{broker_log.read()[-3000:]}\n")
             return 1
+
+        # Open: the installer asks for the launch intent of what that run installed and
+        # starts it. A broker that reads that run's directory starts the app, which has
+        # never run, from there.
+        broker.terminate()
+        broker.wait(timeout=10)
+        sock2 = os.path.join(work, "run2", "broker.sock")
+        os.mkdir(os.path.dirname(sock2), 0o700)
+        log2 = open(os.path.join(work, "broker2.log"), "w+", errors="replace")
+        broker_logs.append(log2)
+        broker = subprocess.Popen(
+            [acl, "broker", "--socket=" + sock2, "--uids=" + os.path.join(work, "uids"),
+             "--packages=" + third],
+            stdout=log2, stderr=subprocess.STDOUT,
+            env=dict(os.environ, WAYLAND_DISPLAY=display))
+        for _ in range(100):
+            if os.path.exists(sock2) or broker.poll() is not None:
+                break
+            time.sleep(0.05)
+        code, out = launch(third, "open", broker=sock2)
+        opened = f"INSTALL: open intent {TARGET}/{TARGET}.Main none for another=true"
+        resolved = (f"INSTALL: open resolves {TARGET}/{TARGET}.Main exported=true listed=1"
+                    " by package=true another class=false")
+        if code != 0 or opened not in out or resolved not in out \
+                or "INSTALL: open started=true" not in out:
+            sys.stderr.write(f"FAIL: missing '{opened}': exit {code}\n{said(out)}\n"
+                             f"{out[-3000:]}\n")
+            return 1
+        ran = (f"INSTALL: target created version=7 from "
+               f"{os.path.join(third, TARGET, '7', 'base.apk')}")
+        text = ""
+        for _ in range(240):
+            log2.seek(0)
+            text = log2.read()
+            if ran in text:
+                break
+            time.sleep(0.25)
+        if ran not in text or f"{TARGET} is installed and has not run" not in text:
+            sys.stderr.write(f"FAIL: missing '{ran}'\n{text[-4000:]}\n")
+            return 1
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
         return 1
@@ -376,6 +432,14 @@ def main():
             except subprocess.TimeoutExpired:
                 broker.kill()
                 broker.wait()
+        for log in broker_logs:
+            log.seek(0)
+            for pid in re.findall(r"started it, pid (\d+)", log.read()):
+                try:
+                    os.killpg(int(pid), signal.SIGKILL)
+                except OSError:
+                    pass
+            log.close()
         if weston is not None:
             # SIGTERM, so Weston removes its socket and lock file.
             weston.terminate()

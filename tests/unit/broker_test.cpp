@@ -308,5 +308,19 @@ TEST_CASE("broker: what the package directory has installed", "[broker]") {
   CHECK(installed_packages(d.string(), 1) ==
         std::vector<std::string>{"com.a.b"});
   CHECK(installed_packages((d / "none").string(), 16).empty());
+  // The splits beside a base: files named as splits are, sorted.
+  put("com.g.h/3/split_config.en.apk");
+  put("com.g.h/3/split_abi.apk");
+  put("com.g.h/3/split_.txt");
+  put("com.g.h/3/other.apk");
+  put("com.g.h/3/split_a:b.apk");
+  std::filesystem::create_symlink(d / "com.g.h/3/base.apk",
+                                  d / "com.g.h/3/split_link.apk");
+  using acl::broker::installed_splits;
+  CHECK(installed_splits((d / "com.g.h/3/base.apk").string()) ==
+        (d / "com.g.h/3/split_abi.apk").string() + ":" +
+            (d / "com.g.h/3/split_config.en.apk").string());
+  CHECK(installed_splits((d / "com.a.b/10/base.apk").string()).empty());
+  CHECK(installed_splits("base.apk").empty());
   std::filesystem::remove_all(d);
 }
