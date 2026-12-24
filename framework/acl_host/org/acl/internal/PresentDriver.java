@@ -239,7 +239,14 @@ public final class PresentDriver {
         android.util.Log.i("acl.present", "opening a window for " + pkg + " ("
                 + dm.widthPixels + "x" + dm.heightPixels + "), started from another process");
         sWindowDone = false;
-        run(decor, dm.widthPixels, dm.heightPixels, pkg, pkg);
+        // An app whose window is all GL, a game, has the window for that: on the View-tree
+        // present its GL is on the plane under the views, where a game on GameActivity
+        // stayed on its first screen. One with views beside its GL view, a browser, keeps
+        // the View-tree present, which draws them.
+        if (HostBootstrap.glViewIsWholeWindow(decor) && HostBootstrap.hasGlSurfaceView(decor))
+            runGl(decor, dm.widthPixels, dm.heightPixels, pkg, pkg);
+        else
+            run(decor, dm.widthPixels, dm.heightPixels, pkg, pkg);
         // Back here when closeWindow closed it, or when none opened.
         sPresenting = false;
         if (sWindowDone)
@@ -612,37 +619,48 @@ public final class PresentDriver {
         if (looper == null) { nGlClose(s); return; }
         HostBootstrap.giveWindowFocus(decor);
         final MessageQueue mq = looper.getQueue();
+        // What the queue watches for this window: taken off it when the window is closed
+        // and the app runs on (presentFromBackground), their session freed by then.
+        final java.util.ArrayList<FileDescriptor> watched = new java.util.ArrayList<>();
 
         // Wayland fd: drain input / xdg / wp_presentation events (false once the toplevel closes).
-        mq.addOnFileDescriptorEventListener(makeFd(nFd(s)), 0x1 /*EVENT_INPUT*/ | 0x4 /*EVENT_ERROR*/,
+        final FileDescriptor wlFd = makeFd(nFd(s));
+        watched.add(wlFd);
+        mq.addOnFileDescriptorEventListener(wlFd, 0x1 /*EVENT_INPUT*/ | 0x4 /*EVENT_ERROR*/,
             new MessageQueue.OnFileDescriptorEventListener() {
                 @Override public int onFileDescriptorEvents(FileDescriptor fd, int events) {
-                    if (!nDispatch(s)) { quitLooper(looper, s); return 0; }
+                    if (!nDispatch(s)) { quitLooperGl(looper, s); return 0; }
                     return EVENT_INPUT;
                 }
             });
 
         // Vsync timerfd: each tick delivers a vsync to the real Choreographer.
         final int vfd = nGlVsyncFd(s);
-        if (vfd >= 0)
-            mq.addOnFileDescriptorEventListener(makeFd(vfd), 0x1 /*EVENT_INPUT*/,
+        if (vfd >= 0) {
+            final FileDescriptor vsyncFd = makeFd(vfd);
+            watched.add(vsyncFd);
+            mq.addOnFileDescriptorEventListener(vsyncFd, 0x1 /*EVENT_INPUT*/,
                 new MessageQueue.OnFileDescriptorEventListener() {
                     @Override public int onFileDescriptorEvents(FileDescriptor fd, int events) {
                         nGlVsync(s);
                         return EVENT_INPUT;
                     }
                 });
+        }
 
         // Held-key repeat (if a keyboard is present).
         final int repeatFd = nRepeatFd(s);
-        if (repeatFd >= 0)
-            mq.addOnFileDescriptorEventListener(makeFd(repeatFd), 0x1 /*EVENT_INPUT*/,
+        if (repeatFd >= 0) {
+            final FileDescriptor keyFd = makeFd(repeatFd);
+            watched.add(keyFd);
+            mq.addOnFileDescriptorEventListener(keyFd, 0x1 /*EVENT_INPUT*/,
                 new MessageQueue.OnFileDescriptorEventListener() {
                     @Override public int onFileDescriptorEvents(FileDescriptor fd, int events) {
                         nDispatchRepeat(s);
                         return EVENT_INPUT;
                     }
                 });
+        }
 
         // Bridge this thread's NDK ALooper into the Java Looper. Flutter's merged platform+UI task
         // runner posts its frame/microtask timerfd onto this (app main) thread's NDK ALooper, which
@@ -657,6 +675,7 @@ public final class PresentDriver {
         try {
             loop();
         } finally {
+            for (FileDescriptor fd : watched) mq.removeOnFileDescriptorEventListener(fd);
             nGlClose(s);
         }
     }
@@ -704,6 +723,16 @@ public final class PresentDriver {
             looper.quitSafely();
         } catch (Throwable t) {
             nClose(s);
+            System.exit(0);
+        }
+    }
+
+    // The same for the GL present, whose session nGlClose ends.
+    private static void quitLooperGl(Looper looper, long s) {
+        try {
+            looper.quitSafely();
+        } catch (Throwable t) {
+            nGlClose(s);
             System.exit(0);
         }
     }

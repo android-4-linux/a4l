@@ -21,6 +21,13 @@
 # needs sway, and is a test of its own so that a machine without sway reports a skip for
 # it: as one test, the layout part passing hid that the resize was not checked.
 #
+# With "broker" as a third argument the app is started by the app broker, as an installed
+# app is from its launcher entry (`a4l open`): the fixture runs once registered with a
+# broker, which records how it was run, and is then opened through it. The window an app
+# started that way gets must be the GL one too, and the same must hold. On the View-tree
+# present its GL was on the plane under the views, where a game on GameActivity stayed on
+# its first screen.
+#
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, bubblewrap and a Wayland
 # compositor; it starts a headless Weston on its own socket unless ACL_TEST_WAYLAND_DISPLAY
 # names one. Exits 77 (skip) where any of these is missing.
@@ -121,8 +128,9 @@ def start_sway(runtime_dir, work):
 
 def main() -> int:
     resize_only = len(sys.argv) == 4 and sys.argv[3] == "resize"
-    if len(sys.argv) != 3 and not resize_only:
-        sys.stderr.write("usage: run_gl_surface_test.py <a4l> <android.jar> [resize]\n")
+    broker_only = len(sys.argv) == 4 and sys.argv[3] == "broker"
+    if len(sys.argv) != 3 and not resize_only and not broker_only:
+        sys.stderr.write("usage: run_gl_surface_test.py <a4l> <android.jar> [resize|broker]\n")
         return 2
     acl, android_jar = sys.argv[1], sys.argv[2]
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -155,6 +163,7 @@ def main() -> int:
     work = tempfile.mkdtemp(prefix="a4l-glsurface-")
     weston = None
     sway = None
+    broker = None
     try:
         # 1. The fixture APK.
         app = os.path.join(work, "app")
@@ -179,7 +188,7 @@ def main() -> int:
 
         # 2. A compositor. The resize runs have sway, started below.
         display = os.environ.get("ACL_TEST_WAYLAND_DISPLAY", "")
-        if not display and not resize_only:
+        if not display and not resize_only:  # also for the broker part
             weston, display = start_weston(runtime_dir, os.path.join(work, "weston.log"))
             if weston is None:
                 return skip(display)
@@ -225,6 +234,63 @@ def main() -> int:
         def fail(why, out):
             sys.stderr.write(f"FAIL: {why}\n{out[-6000:]}\n")
             return 1
+
+        if broker_only:
+            # 6. Started by the broker.
+            sock = os.path.join(work, "run", "broker.sock")
+            os.mkdir(os.path.dirname(sock), 0o700)
+            benv = {k: v for k, v in env.items()
+                    if k not in ("ACL_BROKER", "ACL_BROKER_FD", "ACL_PROCESS", "ACL_APP_UID")}
+            benv["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nonexistent"
+            blog_path = os.path.join(work, "broker.log")
+            with open(blog_path, "w") as blog:
+                broker = subprocess.Popen(
+                    [acl, "broker", "--socket=" + sock, "--uids=" + os.path.join(work, "uids")],
+                    env=benv, stdout=blog, stderr=subprocess.STDOUT, start_new_session=True)
+
+            def said():
+                with open(blog_path, errors="replace") as fh:
+                    return fh.read()
+
+            for _ in range(100):
+                if os.path.exists(sock):
+                    break
+                time.sleep(0.05)
+            if not os.path.exists(sock):
+                return fail("the broker did not start", said())
+            # Once by hand, registered: the broker then knows how the app is run.
+            env.update(benv, ACL_BROKER=sock)
+            rc, out = launch(["--present"], "registered")
+            if rc == SKIP:
+                return skip("run-apk.sh (vendored framework not built)", out[-2000:])
+            if "needs the GPU present path" in out or "CreateWayland failed" in out:
+                return skip("no GL present path here", out[-2000:])
+            if "registered com.acl.glsurface with the broker" not in out:
+                return fail("the app did not register with the broker", out + said())
+            err, by_hand = check("run by hand", out)
+            if err:
+                return fail(f"run by hand, registered: {err}", out)
+            before = len(said())
+            p = subprocess.run([acl, "open", "com.acl.glsurface", "--socket=" + sock], env=benv,
+                               capture_output=True, text=True, timeout=30)
+            if p.returncode != 0:
+                return fail(f"`a4l open` exit {p.returncode}", p.stdout + p.stderr + said())
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline and "GLV: frames " not in said()[before:]:
+                time.sleep(0.3)
+            out = said()[before:]
+            if keep:
+                os.makedirs(keep, exist_ok=True)
+                with open(os.path.join(keep, "run-broker.log"), "w") as fh:
+                    fh.write(out)
+            if "started from another process" not in out:
+                return fail("the broker's run did not open its window as one started from"
+                            " another process", out)
+            err, opened = check("started by the broker", out)
+            if err:
+                return fail(f"started by the broker: {err}", out)
+            sys.stdout.write(f"OK: {by_hand}; {opened}\n")
+            return 0
 
         if not resize_only:
             # 3. Single process.
@@ -346,6 +412,20 @@ def main() -> int:
                 sway.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 sway.kill()
+        if broker is not None:
+            # With the apps it started: each is in a session of its own.
+            kids = subprocess.run(["pgrep", "-P", str(broker.pid)], capture_output=True,
+                                  text=True).stdout.split()
+            for pid in kids:
+                try:
+                    os.killpg(int(pid), 15)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            broker.terminate()
+            try:
+                broker.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                broker.kill()
         if weston is not None:
             weston.terminate()
             try:
