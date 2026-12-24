@@ -149,7 +149,45 @@ Access query_store(const std::string& device, const std::string& app) noexcept {
   }
 }
 
+namespace {
+
+bool store_has_yes(const std::string& device) noexcept {
+  try {
+    auto conn = sdbus::createSessionBusConnection();
+    auto store = sdbus::createProxy(
+        *conn,
+        sdbus::ServiceName{"org.freedesktop.impl.portal.PermissionStore"},
+        sdbus::ObjectPath{"/org/freedesktop/impl/portal/PermissionStore"});
+    const auto [table, id] = store_key(device);
+    StoreEntry permissions;
+    sdbus::Variant data;
+    store->callMethod("Lookup")
+        .onInterface(
+            sdbus::InterfaceName{"org.freedesktop.impl.portal.PermissionStore"})
+        .withTimeout(std::chrono::seconds(2))
+        .withArguments(table, id)
+        .storeResultsTo(permissions, data);
+    for (const auto& [app, list] : permissions) {
+      if (decode(list) == Access::kYes)
+        return true;
+    }
+  } catch (...) {
+    // No store, or no entry: nobody has it.
+  }
+  return false;
+}
+
+}  // namespace
+
 #else
+
+namespace {
+
+bool store_has_yes(const std::string&) noexcept {
+  return false;
+}
+
+}  // namespace
 
 Access query_store(const std::string&, const std::string&) noexcept {
   return Access::kUnavailable;
@@ -368,6 +406,13 @@ bool watch_store(std::function<void(const std::string&)>) {
 }
 
 #endif
+
+bool any_app_allowed(const std::string& device) noexcept {
+  if (is_location(device))
+    return false;
+  const char* allow = std::getenv("ACL_ALLOW_DEVICES");
+  return (allow != nullptr && listed(allow, device)) || store_has_yes(device);
+}
 
 bool device_allowed(const std::string& device, const std::string& app) {
   return process_access().allowed(device, app);

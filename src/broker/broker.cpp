@@ -31,6 +31,7 @@
 
 #include "broker/account_owners.h"
 #include "broker/launch.h"
+#include "broker/sms_keeper.h"
 #include "broker/uid_registry.h"
 #include "log/log.h"
 #include "pkg/apk.h"
@@ -1576,6 +1577,8 @@ int run(int argc, const char* const* argv) {
   // (a test's, a second profile's) is not the session's.
   if (socket_path == default_socket_path())
     broker.hold(BusName::take());
+  // The SMS that come while the default SMS app does not run are kept for it.
+  const SmsKeeper sms(default_sms_keep_dir());
   if (!broker.loop())
     return 1;
   // Idle. Its own socket goes first, still under the lock, so an app that

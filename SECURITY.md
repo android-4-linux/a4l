@@ -81,9 +81,12 @@ where the project is, stated so that nobody spends a report on them:
 
 - **Text messages are kept in a file of the user's.** Android's SMS store is one SQLite file,
   `$XDG_DATA_HOME/a4l/telephony/mmssms.db`, readable by the user alone (0600, in a 0700
-  directory) and not encrypted. It holds what the default SMS app wrote. An app reads it through `content://sms` only with
-  READ_SMS allowed, and writes it only with the SMS role; any process of the user's can open
-  the file itself.
+  directory) and not encrypted. It holds what the default SMS app wrote. An app reads it
+  through `content://sms` only with READ_SMS allowed, and writes it only with the SMS role;
+  any process of the user's can open the file itself. While an app has the SMS role, the
+  broker reads each SMS that comes and keeps it in a file of its own beside the store
+  (`kept/`, the same modes) until that app has been given it; with no such app it reads
+  none.
 
 The consequence is the thing to take away: **treat an APK you run under a4l as native code running
 with your own privileges, because that is what it is.** Running an untrusted APK is not yet a

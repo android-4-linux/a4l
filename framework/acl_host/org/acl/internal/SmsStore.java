@@ -90,6 +90,12 @@ public final class SmsStore extends ContentProvider {
         return true;
     }
 
+    /** Where the broker keeps the SMS that came while the default SMS app did not run. */
+    static File keptDir() {
+        final File f = file();
+        return f == null ? null : new File(f.getParentFile(), "kept");
+    }
+
     private static File file() {
         String base = System.getenv("XDG_DATA_HOME");
         if (base == null || base.isEmpty()) {

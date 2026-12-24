@@ -12,6 +12,7 @@ broker_lib = static_library(
     'bus_name.cpp',
     'installed.cpp',
     'launch.cpp',
+    'sms_keeper.cpp',
     'uid_registry.cpp',
   ),
   include_directories : [config_inc, core_inc],
