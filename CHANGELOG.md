@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Another installed app's `ApplicationInfo.metaData` is what its manifest declares. It was
+  empty, and Play services, which reads a game's Play Games id there, reported every game
+  as misconfigured and refused its sign-in (#690).
 - Touch mode is on at the start, off after a key that moves the focus or types, and on
   again at a touch, and each window is told of the change, as on Android. It was never on:
   every app took itself to be worked with keys.

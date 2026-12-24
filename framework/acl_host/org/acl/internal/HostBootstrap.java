@@ -4090,6 +4090,43 @@ public final class HostBootstrap {
         return out;
     }
 
+    // The <meta-data> of an APK's <application>, as ApplicationInfo.metaData has it: those
+    // directly in the element, not a component's. A value that names a resource is read from
+    // the APK's own resources. Empty when the APK cannot be read.
+    static android.os.Bundle applicationMetaDataOf(String apk, String p) {
+        final android.os.Bundle out = new android.os.Bundle();
+        if (apk == null) return out;
+        android.content.res.AssetManager am = null;
+        android.content.res.XmlResourceParser xml = null;
+        try {
+            am = new android.content.res.AssetManager();
+            final int cookie = am.addAssetPath(apk);
+            if (cookie == 0) return out;
+            final Resources sys = Resources.getSystem();
+            final Resources res = new Resources(am, sys.getDisplayMetrics(), sys.getConfiguration());
+            xml = am.openXmlResourceParser(cookie, "AndroidManifest.xml");
+            int app = -1;  // the depth of <application>, while inside it
+            for (int ev = xml.getEventType();
+                 ev != android.content.res.XmlResourceParser.END_DOCUMENT; ev = xml.next()) {
+                if (ev == android.content.res.XmlResourceParser.START_TAG) {
+                    if (app < 0 && "application".equals(xml.getName())) app = xml.getDepth();
+                    else if (app >= 0 && xml.getDepth() == app + 1
+                            && "meta-data".equals(xml.getName()))
+                        AppContext.putMetaData(out, xml, res);
+                } else if (ev == android.content.res.XmlResourceParser.END_TAG
+                        && xml.getDepth() == app && "application".equals(xml.getName())) {
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "meta-data of " + p + ": " + t);
+        } finally {
+            if (xml != null) xml.close();
+            if (am != null) am.close();
+        }
+        return out;
+    }
+
     // The launcher Activity a manifest names for package p, or "".
     private static String launcherIn(android.content.res.XmlResourceParser xml, String p)
             throws org.xmlpull.v1.XmlPullParserException, java.io.IOException {
@@ -4796,6 +4833,12 @@ public final class HostBootstrap {
                 }
                 return launcher.isEmpty() ? null : launcher;
             }
+            // Its <application>'s <meta-data>, read once.
+            private android.os.Bundle metaData;
+            synchronized android.os.Bundle metaData(String name) {
+                if (metaData == null) metaData = applicationMetaDataOf(apkPathOf(p), name);
+                return metaData;
+            }
             // Its exported services and their actions, read once.
             private java.util.Map<String, java.util.Set<String>> services;
             synchronized java.util.Map<String, java.util.Set<String>> services(String name) {
@@ -4868,6 +4911,10 @@ public final class HostBootstrap {
             // Play services checks an app's signature itself, in this file, before it answers
             // the app's calls: with no path it threw, and YouTube asked again for ever.
             ai.sourceDir = ai.publicSourceDir = apkPathOf(other);
+            // Whatever the flags, as for the app's own. Play services reads an app's
+            // com.google.android.gms.games.APP_ID here before it signs a game in to Play
+            // Games; with none it reported the game as misconfigured.
+            ai.metaData = new android.os.Bundle(o.metaData(p));
             return ai;
         }
         private static android.content.pm.PackageInfo otherPackageInfo(String p, Other o,

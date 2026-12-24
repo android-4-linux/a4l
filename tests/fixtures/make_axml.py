@@ -151,7 +151,7 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                receivers=None, label="Example", providers=None, application=None,
                component_factory=None, launcher_meta=None, uses_libraries=None,
                application_process=None, split=None, isolated_splits=None,
-               target_sdk=33, version_code=42):
+               target_sdk=33, version_code=42, application_meta=None):
     pool = Pool()
     uri = lambda: pool.sid(ANDROID_URI)          # noqa: E731
     a = lambda name, val: _attribute(pool, uri(), pool.sid(name), val)  # noqa: E731
@@ -195,6 +195,12 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
         body += start_elem(pool, "uses-library", [a("name", ("str", name)),
                                                   a("required", ("bool", required))])
         body += end_elem(pool, "uses-library")
+    # <meta-data android:name="..." android:value="..."> directly in <application>:
+    # application_meta is a list of (name, string value).
+    for name, value in (application_meta or []):
+        body += start_elem(pool, "meta-data", [a("name", ("str", name)),
+                                               a("value", ("str", value))])
+        body += end_elem(pool, "meta-data")
     if launcher is not None:
         launcher_attrs = [a("name", ("str", launcher))]
         if launcher_theme is not None:
