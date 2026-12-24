@@ -175,6 +175,7 @@ struct Start {
   pid_t pid = -1;
   Clock::time_point deadline;
   bool show = false;  // Open asked for it: sent Show when it registers
+  std::string link;   // ...with this link, the last one asked for
   std::vector<std::pair<std::uint32_t, std::uint64_t>> waiters;
 };
 
@@ -348,8 +349,10 @@ class Broker {
       }
       if (type == Open) {
         std::vector<std::string> session;
-        if (r.str(package, kMaxName) && r.strs(session, kMaxSessionEnv) &&
-            r.n == 0) {
+        std::string link;
+        if (r.str(package, kMaxName) && r.str(link, kMaxLink) &&
+            (link.empty() || valid_link(link)) &&
+            r.strs(session, kMaxSessionEnv) && r.n == 0) {
           // What this broker has is kept: it is the session it was started in.
           std::string took;
           for (const std::string& e : session) {
@@ -364,7 +367,7 @@ class Broker {
           }
           if (!took.empty())
             log::i(kTag, "took {} from the session of pid {}", took, app.pid);
-          send_to(app.fd, Writer().u32(Opened).u32(open(app, package)));
+          send_to(app.fd, Writer().u32(Opened).u32(open(app, package, link)));
         }
         return false;  // answered: the connection has no other use
       }
@@ -958,16 +961,19 @@ class Broker {
     return answer(kStarting);
   }
 
-  // Open: the package's app is shown. `asker` is a connection that has not
-  // registered, and is none of the apps.
-  OpenStatus open(const App& asker, const std::string& package) {
+  // Open: the package's app is shown, or opens `link` where there is one.
+  // `asker` is a connection that has not registered, and is none of the
+  // apps. The link is not logged: it can carry an id or a key.
+  OpenStatus open(const App& asker,
+                  const std::string& package,
+                  const std::string& link) {
     if (!valid_package(package))
       return kOpenUnknown;
     if (const std::uint32_t id = owner_of(std::string(kAppPrefix) + package);
         id != 0) {
-      log::i(kTag, "pid {} asked for {}: it runs, and is asked to show",
-             asker.pid, package);
-      if (!send_to(apps_.at(id).fd, Writer().u32(Show))) {
+      log::i(kTag, "pid {} asked for {}: it runs, and is asked to {}",
+             asker.pid, package, link.empty() ? "show" : "open a link");
+      if (!send_to(apps_.at(id).fd, Writer().u32(Show).str(link))) {
         drop(id);
         return kOpenFailed;
       }
@@ -975,6 +981,7 @@ class Broker {
     }
     if (auto it = starting_.find(package); it != starting_.end()) {
       it->second.show = true;
+      it->second.link = link;
       return kOpenStarting;
     }
     Launch launch;
@@ -990,6 +997,7 @@ class Broker {
     s.pid = pid;
     s.deadline = Clock::now() + std::chrono::milliseconds(kStartTimeoutMs);
     s.show = true;
+    s.link = link;
     starting_.emplace(package, std::move(s));
     return kOpenStarting;
   }
@@ -1108,9 +1116,10 @@ class Broker {
       return;
     const auto waiters = std::move(it->second.waiters);
     const bool show = it->second.show;
+    const std::string link = std::move(it->second.link);
     starting_.erase(it);
     if (show)
-      send_to(app.fd, Writer().u32(Show));
+      send_to(app.fd, Writer().u32(Show).str(link));
     const std::string name = std::string(kAppPrefix) + process;
     for (const auto& [id, request] : waiters) {
       auto a = apps_.find(id);
@@ -1299,6 +1308,27 @@ bool valid_package(std::string_view name) {
   return std::all_of(name.begin(), name.end(), [](char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
            (c >= '0' && c <= '9') || c == '.' || c == '_';
+  });
+}
+
+bool valid_link(std::string_view link) {
+  const std::size_t colon = link.find(':');
+  if (link.size() > kMaxLink || colon == std::string_view::npos || colon == 0 ||
+      colon + 1 == link.size())
+    return false;
+  const auto letter = [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+  };
+  if (!letter(link[0]))
+    return false;
+  for (std::size_t i = 1; i < colon; ++i) {
+    const char c = link[i];
+    if (!letter(c) && !(c >= '0' && c <= '9') && c != '+' && c != '-' &&
+        c != '.')
+      return false;
+  }
+  return std::all_of(link.begin(), link.end(), [](char c) {
+    return static_cast<unsigned char>(c) > 0x20 && c != 0x7f;
   });
 }
 
@@ -1654,20 +1684,25 @@ bool register_app(const std::string& package,
 }
 
 int open_app(int argc, const char* const* argv) {
-  std::string path, package;
+  static const char kUsage[] =
+      "usage: a4l open <package> [--view=LINK] [--socket=PATH]\n";
+  std::string path, package, link;
   for (int i = 0; i < argc; ++i) {
     const std::string_view a = argv[i];
     if (a.rfind("--socket=", 0) == 0) {
       path = a.substr(9);
-    } else if (package.empty() && valid_package(a)) {
+    } else if (a.rfind("--view=", 0) == 0 && link.empty() &&
+               valid_link(a.substr(7))) {
+      link = a.substr(7);
+    } else if (a.rfind("--", 0) != 0 && package.empty() && valid_package(a)) {
       package = a;
     } else {
-      std::fprintf(stderr, "usage: a4l open <package> [--socket=PATH]\n");
+      std::fputs(kUsage, stderr);
       return 1;
     }
   }
   if (package.empty()) {
-    std::fprintf(stderr, "usage: a4l open <package> [--socket=PATH]\n");
+    std::fputs(kUsage, stderr);
     return 1;
   }
   if (path.empty()) {
@@ -1685,7 +1720,7 @@ int open_app(int argc, const char* const* argv) {
       session.emplace_back(kv);
   }
   Writer w;
-  w.u32(Open).u32(kVersion).str(package).u32(
+  w.u32(Open).u32(kVersion).str(package).str(link).u32(
       static_cast<std::uint32_t>(session.size()));
   for (const std::string& e : session)
     w.str(e);

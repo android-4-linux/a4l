@@ -51,6 +51,20 @@ TEST_CASE("broker: package names it keeps", "[broker]") {
   CHECK_FALSE(valid_package("../etc/passwd"));
   CHECK_FALSE(valid_package("a b"));
   CHECK_FALSE(valid_package("com.example\napp 10001"));
+  // A link an app is asked to open.
+  using acl::broker::valid_link;
+  CHECK(valid_link("market://details?id=com.example.app"));
+  CHECK(valid_link("https://example.org/a?b=c#d"));
+  CHECK(valid_link("geo:0,0"));
+  CHECK_FALSE(valid_link(""));
+  CHECK_FALSE(valid_link("details?id=x"));
+  CHECK_FALSE(valid_link(":x"));
+  CHECK_FALSE(valid_link("market:"));
+  CHECK_FALSE(valid_link("9p://x"));
+  CHECK_FALSE(valid_link("ma rket://x"));
+  CHECK_FALSE(valid_link("market://a b"));
+  CHECK_FALSE(valid_link("market://a\nb"));
+  CHECK_FALSE(valid_link("x:" + std::string(acl::broker::kMaxLink, 'a')));
   CHECK_FALSE(valid_package(std::string(256, 'a')));
   CHECK(valid_package(std::string(255, 'a')));
 }

@@ -579,10 +579,14 @@ final class AppServices {
     /**
      * Show, from the broker ({@code a4l open}, the desktop entry an install wrote): an app
      * with no screen open starts the Activity a launcher starts, as when another app asks for
-     * it, and a run in the background opens a window for it. Not on the broker's reader
-     * thread, which the wait for the Application would hold.
+     * it, and a run in the background opens a window for it. With a link
+     * ({@code a4l open --view=}) the Activity of this app that takes it is started with it,
+     * whatever is open, as a browser hands a link to the app that claims it; a link the app
+     * has no Activity for shows the app as none would. Logged by its scheme only: the rest
+     * of a link can carry an id or a key. Not on the broker's reader thread, which the wait
+     * for the Application would hold.
      */
-    static void show() {
+    static void show(String link) {
         final Thread t = new Thread(() -> {
             final Context ctx = awaitApplication() ? HostBootstrap.sAppContext : null;
             final String pkg = appPackage(ctx);
@@ -590,6 +594,17 @@ final class AppServices {
             if (name == null) {
                 android.util.Log.w(TAG, "services: asked to show, and the app has no"
                         + " Activity a launcher starts");
+                return;
+            }
+            final Intent view = ctx == null || link == null || link.isEmpty()
+                    ? null : viewIntent(ctx, pkg, link);
+            if (view != null) {
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    android.util.Log.i(TAG, "services: asked to open a "
+                            + view.getData().getScheme() + " link: "
+                            + view.getComponent().getClassName());
+                    HostBootstrap.startRoutedActivity(view, true, null, null);
+                });
                 return;
             }
             final Intent intent = new Intent(Intent.ACTION_MAIN)
@@ -606,6 +621,29 @@ final class AppServices {
         }, "a4l-show");
         t.setDaemon(true);
         t.start();
+    }
+
+    // The VIEW Intent for a link, to the Activity of this app that claims it; null when
+    // none does.
+    private static Intent viewIntent(Context ctx, String pkg, String link) {
+        try {
+            final Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link))
+                    .addCategory(Intent.CATEGORY_DEFAULT)
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
+                    .setPackage(pkg)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            final android.content.pm.ResolveInfo r =
+                    ctx.getPackageManager().resolveActivity(i, 0);
+            if (r == null || r.activityInfo == null || !pkg.equals(r.activityInfo.packageName)) {
+                android.util.Log.w(TAG, "services: asked to open a " + i.getData().getScheme()
+                        + " link, and the app has no Activity for it");
+                return null;
+            }
+            return i.setComponent(new ComponentName(pkg, r.activityInfo.name));
+        } catch (Throwable t) {
+            android.util.Log.w(TAG, "services: asked to open a link: " + t);
+            return null;
+        }
     }
 
     /** ROOT_START_SERVICE: startService from another process of this app. */

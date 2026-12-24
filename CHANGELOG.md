@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `a4l open <package> --view=<link>` has the app open a link, as a browser hands one to the
+  app that claims it: the Play Store on an app's page with `market://details?id=`. The
+  Activity of the app that takes the link is started with it, in an app that runs or one
+  the broker starts. The broker protocol is version 11.
 - An app's own request for the keyboard is taken: `InputMethodManager.showSoftInput`,
   `hideSoftInputFromWindow` and `restartInput` act on the focused view. No view was ever the
   served one, so each call was dropped, and a page that gives its field the focus after the

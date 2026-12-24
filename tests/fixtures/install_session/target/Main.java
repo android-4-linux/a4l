@@ -5,6 +5,7 @@
 // The app the installer fixture installs: its launcher Activity logs that it was started,
 // with its version, so the test sees a run from the package directory. It also logs the
 // package broadcasts it gets, which for a package another app installs come from the broker.
+// A second Activity takes the app's links and logs the one it was started with.
 package com.acl.target;
 
 import android.app.Activity;
@@ -58,5 +59,23 @@ public class Main extends Activity {
                         + " async=" + (later != null));
             }
         }, f, 2 /* Context.RECEIVER_EXPORTED */);
+    }
+
+    /** The Activity that takes this app's links (a4ltarget:), started by `a4l open --view=`. */
+    public static class Link extends Activity {
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            said(getIntent());
+        }
+
+        @Override protected void onNewIntent(Intent i) {
+            super.onNewIntent(i);
+            said(i);
+        }
+
+        private static void said(Intent i) {
+            Log.i("acl", "INSTALL: target link " + i.getAction() + " " + i.getData()
+                    + " browsable=" + i.hasCategory(Intent.CATEGORY_BROWSABLE));
+        }
     }
 }

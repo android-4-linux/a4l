@@ -102,7 +102,7 @@ CHECKS = [
 
 
 # The broker's wire (src/broker/broker.h), for the stand-in app that tells and is told.
-BROKER_VERSION = 10
+BROKER_VERSION = 11
 REGISTER, REGISTERED, UNINSTALL, UNINSTALLED, INSTALLED, PACKAGE_CHANGED = 1, 2, 16, 17, 21, 22
 ADDED, REPLACED, REMOVED = 0, 1, 2
 
@@ -294,6 +294,8 @@ def main():
             # by class, one not exported, and one with neither a filter nor a word on it.
             return build_axml(utf8=True, package=TARGET, launcher=f"{TARGET}.Main",
                               version_code=version, split=split,
+                              activities=[(f"{TARGET}.Main$Link", None,
+                                           {"exported": True, "view": "a4ltarget"})],
                               services=[(f"{TARGET}.Svc", [f"{TARGET}.BIND"]),
                                         (f"{TARGET}.Named", [], {"exported": True}),
                                         (f"{TARGET}.Hidden", [f"{TARGET}.HIDDEN"],
@@ -743,8 +745,8 @@ def main():
             fh.write(f"package={TARGET}\nversionCode=7\ninstaller={PACKAGE}\n"
                      f"signer={signer_of(os.path.join(keys, 'testkey.x509.pem'))}\n")
 
-        def ask(package, sock):
-            p = subprocess.run([acl, "open", package, "--socket=" + sock],
+        def ask(package, sock, *more):
+            p = subprocess.run([acl, "open", package, "--socket=" + sock, *more],
                                capture_output=True, text=True, timeout=30)
             return p.returncode, p.stdout + p.stderr
 
@@ -777,6 +779,35 @@ def main():
                 sys.stderr.write(f"FAIL: `a4l open {TARGET}` of the app that runs: exit "
                                  f"{code}, missing '{want}'\n{out}\n{text[-4000:]}\n")
                 return 1
+        # With a link, the Activity of the app that takes it is started with it, over the
+        # screen that is open. The broker does not log the link. A link the app has no
+        # Activity for shows the app, as none would; one that is no link is refused by
+        # the command.
+        link = "a4ltarget://page?id=42"
+        code, out = ask(TARGET, sock2, "--view=" + link)
+        for want in (f"asked for {TARGET}: it runs, and is asked to open a link",
+                     f"services: asked to open a a4ltarget link: {TARGET}.Main$Link",
+                     f"INSTALL: target link android.intent.action.VIEW {link} "
+                     "browsable=true"):
+            ok, text = broker_says(want, before.count(want))
+            if code != 0 or not ok:
+                sys.stderr.write(f"FAIL: `a4l open {TARGET} --view=`: exit {code}, missing "
+                                 f"'{want}'\n{out}\n{text[-4000:]}\n")
+                return 1
+        if "page?id=42" in text.replace(f"VIEW {link}", ""):
+            sys.stderr.write(f"FAIL: the link was logged\n{text[-4000:]}\n")
+            return 1
+        code, out = ask(TARGET, sock2, "--view=other://x")
+        want = "asked to open a other link, and the app has no Activity for it"
+        ok, text = broker_says(want, before.count(want))
+        if code != 0 or not ok:
+            sys.stderr.write(f"FAIL: a link the app does not take: exit {code}\n{out}\n"
+                             f"{text[-4000:]}\n")
+            return 1
+        code, out = ask(TARGET, sock2, "--view=no link")
+        if code == 0 or "usage: a4l open" not in out:
+            sys.stderr.write(f"FAIL: `--view=no link` was taken: exit {code}\n{out}\n")
+            return 1
         # Without the user's leave, which with no permission store and no dialog it
         # cannot get: nothing is installed and nothing removed, and each says why.
         log2.seek(0)
