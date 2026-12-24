@@ -86,7 +86,9 @@ where the project is, stated so that nobody spends a report on them:
   any process of the user's can open the file itself. While an app has the SMS role, the
   broker reads each SMS that comes and keeps it in a file of its own beside the store
   (`kept/`, the same modes) until that app has been given it; with no such app it reads
-  none.
+  none. The desktop notification for a kept message names its sender, which so goes to
+  the desktop's notification service and can show on a locked screen; the text does
+  not.
 
 The consequence is the thing to take away: **treat an APK you run under a4l as native code running
 with your own privileges, because that is what it is.** Running an untrusted APK is not yet a

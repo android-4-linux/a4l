@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Each text message the broker keeps for the default SMS app is told to the user with a
+  desktop notification of its own, "Message from (555) 555-0123". It has the sender and
+  not the text. A click on it opens the app with the SMS role at the conversation with
+  that sender; nothing else opens the app, and a4l does not take a notification away
+  (#695).
 - The broker keeps the SMS that come while the default SMS app does not run, and the app
   is given each once when it starts. A message was heard only by an app that ran, and
   where another program takes messages from ModemManager it was lost to the app (#695).

@@ -87,13 +87,15 @@ class FreedesktopBackend final : public INotifyBackend {
     }
     if (c.resident)
       hints.emplace("resident", sdbus::Variant{true});
+    if (!c.desktop_entry.empty())
+      hints.emplace("desktop-entry", sdbus::Variant{c.desktop_entry});
     uint32_t id = 0;
     try {
       proxy_->callMethod("Notify")
           .onInterface(sdbus::InterfaceName{kIface})
           .withArguments(c.app, c.replaces_id, std::string{} /*icon*/,
                          c.summary, c.body, actions, hints,
-                         int32_t{-1} /*default timeout*/)
+                         int32_t{c.persistent ? 0 : -1} /*never, or default*/)
           .storeResultsTo(id);
     } catch (const sdbus::Error& e) {
       log::w(kTag, "Notify failed: {}", e.getMessage());

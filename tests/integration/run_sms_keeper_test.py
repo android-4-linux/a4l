@@ -9,8 +9,11 @@
 #
 # A modem (python-dbusmock's ModemManager) announces messages and holds none for a list:
 #  - a broker with no default SMS app (nothing allowed) reads none and keeps none;
-#  - a broker with one (ACL_ALLOW_DEVICES=sms-app) keeps two whole received messages, each
-#    in a file only the user reads, and not the part of one; it logs no text or sender;
+#  - a broker with one (the permission store has a "yes" for it) keeps two whole received
+#    messages, each in a file only the user reads, and not the part of one; it logs no text
+#    or sender. It raises a desktop notification for each, which names the sender and
+#    the app's desktop entry and holds no text, and closes none; a click on one has the
+#    broker open that app, and nothing else does;
 #  - the fixture, a messaging app, started after the broker has gone, is given the two as
 #    SMS_DELIVER, oldest first, writes them to the SMS store, and the files are gone;
 #  - started again with the same files back, as when the app heard a message the broker
@@ -18,6 +21,8 @@
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, Weston with its kiosk shell, a
 # render node, dbus-daemon and python-dbusmock. Exits 77 (skip) where any of these is missing.
+# The session bus is a private one too, with python-dbusmock as the notification daemon and
+# as the permission store.
 #
 # Usage: run_sms_keeper_test.py <a4l> <android.jar>
 import glob
@@ -35,8 +40,27 @@ from run_modem_test import Mock, locked
 from run_notify_test import start_bus, stop
 from run_video_plane_test import skip
 
-FROM, OTHER = "+15550123", "+15550199"
-PRIVATE = ("not wanted", "kept one", "kept two", "only a part", FROM[1:], OTHER[1:])
+FROM, OTHER = "+15555550123", "+15555550199"
+PACKAGE = "com.acl.smsstore"
+NOTIFY = "org.freedesktop.Notifications"
+STORE = "org.freedesktop.impl.portal.PermissionStore"
+MOCK = "org.freedesktop.DBus.Mock"
+
+
+def mock_service(bus, env, name, path):
+    """python-dbusmock as `name` on the session bus of `env`. Returns (process, object)."""
+    proc = subprocess.Popen([sys.executable, "-m", "dbusmock", name, path, name], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+    end = time.monotonic() + 20
+    while not bus.name_has_owner(name):
+        if proc.poll() is not None or time.monotonic() > end:
+            raise RuntimeError("python-dbusmock did not start")
+        time.sleep(0.05)
+    return proc, bus.get_object(name, path, introspect=False)
+TEXTS = ("not wanted", "kept one", "kept two", "only a part")
+# In no log; a number's last digits, so as it is shown too.
+PRIVATE = TEXTS + (FROM[-7:], OTHER[-7:], "555-0123", "555-0199")
 
 
 class Broker:
@@ -106,7 +130,8 @@ def main() -> int:
 
     fixtures = os.path.join(src_root, "tests/fixtures")
     work = tempfile.mkdtemp(prefix="a4l-sms-keeper-")
-    weston = app = daemon = mock = broker = None
+    weston = app = daemon = mock = broker = session = None
+    mocks = []
     try:
         sys.path.insert(0, fixtures)
         from make_axml import build_axml  # noqa: E402
@@ -118,7 +143,7 @@ def main() -> int:
         run([d8, "--min-api", "24", "--lib", android_jar, "--output", dexdir]
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
         run(["cp", os.path.join(dexdir, "classes.dex"), appdir])
-        package = "com.acl.smsstore"
+        package = PACKAGE
         with open(os.path.join(appdir, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(
                 utf8=True, package=package, launcher=f"{package}.Main",
@@ -173,8 +198,33 @@ def main() -> int:
         if kept():
             return fail("a broker with no default SMS app kept a message", log)
 
-        # With one: each whole received message is kept, the part of one is not.
-        broker = Broker(acl, work, dict(bus_env, ACL_ALLOW_DEVICES="sms-app"))
+        # With one: each whole received message is kept, the part of one is not. The
+        # store says who has the role; the notification daemon takes what the broker tells
+        # the user.
+        os.makedirs(os.path.join(work, "session"))
+        session, session_address = start_bus(os.path.join(work, "session"))
+        if session is None:
+            return skip(session_address)
+        session_env = dict(bus_env, DBUS_SESSION_BUS_ADDRESS=session_address)
+        session_bus = dbus.bus.BusConnection(session_address)
+        proc, notes = mock_service(session_bus, session_env, NOTIFY,
+                                   "/org/freedesktop/Notifications")
+        mocks.append(proc)
+        notes.AddMethod(NOTIFY, "Notify", "susssasa{sv}i", "u",
+                        "self.n = getattr(self, 'n', 0) + 1\n"
+                        "ret = dbus.UInt32(self.n)", dbus_interface=MOCK)
+        notes.AddMethod(NOTIFY, "CloseNotification", "u", "", "", dbus_interface=MOCK)
+        proc, store = mock_service(session_bus, session_env, STORE,
+                                   "/org/freedesktop/impl/portal/PermissionStore")
+        mocks.append(proc)
+        store.AddMethod(
+            STORE, "Lookup", "ss", "a{sas}v",
+            f"ret = (dbus.Dictionary({{'{PACKAGE}': dbus.Array(['yes'], signature='s'),"
+            " 'com.acl.other': dbus.Array(['no'], signature='s')}, signature='sas'),"
+            " dbus.Byte(0, variant_level=1)) if args == ['devices', 'sms-app'] else"
+            " (dbus.Dictionary({}, signature='sas'), dbus.Byte(0, variant_level=1))",
+            dbus_interface=MOCK)
+        broker = Broker(acl, work, session_env)
         if not broker.wait("modem backend: modemmanager"):
             return fail("the broker did not find the modem", broker.stop())
         time.sleep(1)
@@ -183,10 +233,50 @@ def main() -> int:
         mock.sms(4, OTHER, "kept two", "2026-03-04T05:06:08Z")
         seen = broker.wait("an SMS is kept for the default SMS app", n=2)
         time.sleep(0.5)  # a third would be a part that was kept
+        calls = notes.GetCalls(dbus_interface=MOCK)
+        told = [c[2] for c in calls if c[1] == "Notify"]
+        if any(c[1] == "CloseNotification" for c in calls):
+            return fail("the broker closed a notification, which is the user's to do",
+                        broker.stop())
+        if not seen or len(kept()) != 2:
+            return fail(f"the broker kept {len(kept())} messages of 2", broker.stop())
+        # app, replaces, icon, summary, body, actions, hints, timeout.
+        if len(told) != 2:
+            return fail(f"{len(told)} notifications for two kept messages", broker.stop())
+        if any(t in str(told) for t in TEXTS):
+            return fail("a notification holds a message's text", broker.stop())
+        first_note, second = told
+        if (str(first_note[3]), int(first_note[1])) != ("Message from (555) 555-0123", 0):
+            return fail("the first notification is not a new one that names the sender",
+                        broker.stop())
+        if (str(second[3]), int(second[1])) != ("Message from (555) 555-0199", 0):
+            return fail("the second message has no notification of its own that names"
+                        " its sender", broker.stop())
+        if [str(a) for a in second[5]] != ["default", "Open"] or str(second[4]) != "":
+            return fail("the notification's action or body is not as expected",
+                        broker.stop())
+        if int(first_note[7]) != 0 or int(second[7]) != 0:
+            return fail("a notification is one the shell lets run out", broker.stop())
+        if str(second[6].get("desktop-entry", "")) != PACKAGE:
+            return fail("the notification does not name the SMS app's desktop entry",
+                        broker.stop())
+        # Nothing opens the app until the user clicks; then the broker is asked for it.
+        # The fixture is not installed and was never run through this broker, so the
+        # broker's answer to `a4l open` is that it does not know how to start it.
+        answer = f"open: {PACKAGE} is not installed"
+        if broker.count("the SMS notification was clicked") or broker.count(answer):
+            return fail("the app was opened with no click on the notification",
+                        broker.stop())
+        notes.EmitSignal(NOTIFY, "ActionInvoked", "us",
+                         dbus.Array([dbus.UInt32(2), dbus.String("default")], signature="v"),
+                         dbus_interface=MOCK)
+        clicked = broker.wait(f"the SMS notification was clicked: opening {PACKAGE}")
+        asked = clicked and broker.wait(answer, seconds=10)
         log = broker.stop()
         broker = None
-        if not seen or len(kept()) != 2:
-            return fail(f"the broker kept {len(kept())} messages of 2", log)
+        if not clicked or not asked:
+            return fail("a click on the notification did not have the broker open the"
+                        " SMS app", log)
         if any(t in log for t in PRIVATE):
             return fail("the broker logged a message's text or its sender", log)
         if stat.S_IMODE(os.stat(kept_dir).st_mode) != 0o700:
@@ -236,8 +326,9 @@ def main() -> int:
                             f" first; expected: {want}", "\n".join(own) + out)
             if kept():
                 return fail(f"{which}: a message that was given is still kept", out)
-        sys.stdout.write("OK: the broker keeps the SMS that come with a default SMS app and"
-                         " reads none without; the app is given each once when it starts\n")
+        sys.stdout.write("OK: the broker keeps the SMS that come with a default SMS app,"
+                         " tells the user, opens the app on a click, and reads none"
+                         " without one; the app is given each once when it starts\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
@@ -250,6 +341,9 @@ def main() -> int:
                 mock.stop()
             except Exception:  # noqa: BLE001
                 pass
+        for proc in mocks:
+            stop(proc)
+        stop(session)
         stop(daemon)
         for proc in (app, weston):
             if proc is not None and proc.poll() is None:
