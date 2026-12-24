@@ -251,6 +251,17 @@ public class Main extends Activity {
                     reply.writeInt(ctx.checkSelfPermission(CAMERA));
                     reply.writeInt(ctx.checkCallingPermission(CAMERA));
                     reply.writeInt(ctx.checkPermission(CAMERA, Binder.getCallingPid(), uid));
+                    // A call is being answered, with the identity cleared too.
+                    long id = Binder.clearCallingIdentity();
+                    int orThrow;
+                    try {
+                        orThrow = Binder.getCallingUidOrThrow();
+                    } catch (IllegalStateException e) {
+                        orThrow = -2;
+                    } finally {
+                        Binder.restoreCallingIdentity(id);
+                    }
+                    reply.writeInt(orThrow == Process.myUid() ? Binder.getCallingUidOrThrow() : -3);
                     return true;
                 }
                 case PENDING: {
@@ -435,6 +446,13 @@ public class Main extends Activity {
         String seenPkg = r.readString();
         // The store has a yes for the server and nothing for this app.
         int its = r.readInt(), calling = r.readInt(), byUid = r.readInt();
+        int orThrow = r.readInt();
+        boolean threwOutside = false;
+        try {
+            Binder.getCallingUidOrThrow();
+        } catch (IllegalStateException e) {
+            threwOutside = true;
+        }
         if (System.getenv("A4L_BINDER_STORE") != null)
             report("caller", its == 0 && calling == -1 && byUid == -1 ? null
                     : "camera: the server " + its + ", its caller " + calling + ", by uid " + byUid);
@@ -446,6 +464,10 @@ public class Main extends Activity {
             idFail = "both sides have uid " + serverUid;
         else if (seenUid != Process.myUid())
             idFail = "server saw uid " + seenUid + ", mine is " + Process.myUid();
+        else if (orThrow != Process.myUid())
+            idFail = "getCallingUidOrThrow in the call gave " + orThrow;
+        else if (!threwOutside)
+            idFail = "getCallingUidOrThrow did not throw outside a call";
         else if (seenPid != Process.myPid())
             idFail = "server saw pid " + seenPid + ", mine is " + Process.myPid();
         else if (!getPackageName().equals(seenPkg))
