@@ -36,7 +36,7 @@ namespace acl::broker {
 // message follows), then u32 type and the fields of that type, little-endian;
 // a string is u32 length then UTF-8 bytes. This framing is BinderLink's, so
 // the Java side reads it with the link's own natives.
-inline constexpr std::uint32_t kVersion = 10;
+inline constexpr std::uint32_t kVersion = 11;
 inline constexpr std::uint32_t kFrame = 1;
 // The most session variables an Open carries.
 inline constexpr std::size_t kMaxSessionEnv = 16;
@@ -103,9 +103,11 @@ enum Msg : std::uint32_t {
   // had (0: none).
   Uninstalled = 17,
   // any process of the user -> broker, as a connection's first message, in
-  // place of Register: u32 version, string package, u32 count and that many
-  // NAME=value strings of the asker's session (session_env). Shows the app,
-  // for `a4l open` and the desktop entry an install writes: an app whose
+  // place of Register: u32 version, string package, string link, u32 count
+  // and that many NAME=value strings of the asker's session (session_env).
+  // Shows the app, or with a link (valid_link; empty for none) has it open
+  // the link, as a browser hands one to the app that claims it. For
+  // `a4l open` and the desktop entry an install writes: an app whose
   // main process runs is sent Show; one that does not is started as a lookup
   // starts it and sent Show when it registers. A package installed and never
   // run is started as the app that installed it was. A broker started with
@@ -115,9 +117,11 @@ enum Msg : std::uint32_t {
   Open = 18,
   // broker -> asker: u32 OpenStatus.
   Opened = 19,
-  // broker -> app, a package's main process: no fields. An app with no
-  // screen open starts the Activity a launcher would, as when another app
-  // asks for it; a run in the background opens a window for it.
+  // broker -> app, a package's main process: string link. With none, an app
+  // with no screen open starts the Activity a launcher would, as when another
+  // app asks for it; with one, the Activity of the app that takes the link is
+  // started with it, whatever is open. A run in the background opens a window
+  // for it.
   Show = 20,
   // app -> broker: string package, u32 replacing (1: over a version there
   // was, or over the APK the package was run from; 0: a package that was not
@@ -186,6 +190,12 @@ inline constexpr std::uint32_t kLastUid = 19999;
 // Whether `name` can be a package name the broker keeps: letters, digits,
 // '.' and '_', not empty, at most kMaxName bytes.
 bool valid_package(std::string_view name);
+// Whether `link` can be given to an app to open: a scheme (a letter, then
+// letters, digits, '+', '-' and '.'), ':' and more, with no control
+// character or space, at most kMaxLink bytes. The app's own filters decide
+// whether it takes it.
+inline constexpr std::size_t kMaxLink = 4096;
+bool valid_link(std::string_view link);
 // Whether `name` is a process of a package the broker keeps: a valid package,
 // or one with ':' and a name of letters, digits, '.' and '_' after it; at
 // most kMaxName bytes. Sets `package` to the package part.

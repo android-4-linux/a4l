@@ -564,6 +564,7 @@ public final class BinderLink {
         static final BinderLink[] DOWN_MARK = new BinderLink[0];
         static final int DOWN_TRIES = 50, DOWN_WAIT_MS = 20;
         static final int MAX_NAME = 255;
+        static final int MAX_LINK = 4096;  // kMaxLink
         static final String APP_PREFIX = "a4l.app:";  // + package: that app (broker.h)
         static final String PROVIDER_PREFIX = "a4l.provider:";  // + authority (broker.h)
 
@@ -811,8 +812,12 @@ public final class BinderLink {
                     return true;
                 }
                 if (type == SHOW) {
-                    if (b.hasRemaining() || fds.length != 0) return false;
-                    AppServices.show();
+                    int len = b.getInt();
+                    if (len < 0 || len > MAX_LINK || len != b.remaining() || fds.length != 0)
+                        return false;
+                    byte[] l = new byte[len];
+                    b.get(l);
+                    AppServices.show(new String(l, java.nio.charset.StandardCharsets.UTF_8));
                     return true;
                 }
                 if (type == PACKAGE_CHANGED) {

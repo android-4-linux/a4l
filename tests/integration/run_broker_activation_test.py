@@ -29,7 +29,7 @@ import tempfile
 import time
 
 # The broker's wire (src/broker/broker.h).
-BROKER_VERSION = 10
+BROKER_VERSION = 11
 OPEN, OPENED, OPEN_UNKNOWN = 18, 19, 2
 ABSENT = b"com.acl.absent"
 BUS_NAME = "io.github.android_4_linux.a4l.Broker"
@@ -61,7 +61,7 @@ def ask(path, session=()):
     s.settimeout(5)
     try:
         s.connect(path)
-        s.send(wire(OPEN, BROKER_VERSION, ABSENT, len(session), *session))
+        s.send(wire(OPEN, BROKER_VERSION, ABSENT, b"", len(session), *session))
         got = s.recv(64)
     except OSError:
         return None
@@ -156,7 +156,7 @@ def main():
         early = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         early.settimeout(10)
         early.connect(passed)
-        early.send(wire(OPEN, BROKER_VERSION, ABSENT, 0))
+        early.send(wire(OPEN, BROKER_VERSION, ABSENT, b"", 0))
 
         def activate(sock):
             """The broker with `sock` as descriptor 3 and LISTEN_PID its own pid: the

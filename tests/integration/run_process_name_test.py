@@ -53,7 +53,7 @@ from run_video_plane_test import skip
 PACKAGE = "com.acl.proc"
 IDLE_MS = "4000"
 # The broker's wire (src/broker/broker.h).
-BROKER_VERSION = 10
+BROKER_VERSION = 11
 REGISTER, REGISTERED, LOOKUP, LOOKED_UP = 1, 2, 4, 5
 FIND_PACKAGE, PACKAGE_FOUND = 9, 10
 LINK_NEW, STARTING, NOT_FOUND = 0, 4, 2
