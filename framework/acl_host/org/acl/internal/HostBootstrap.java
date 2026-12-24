@@ -1279,6 +1279,10 @@ public final class HostBootstrap {
             // The app's name, as a resource or as text. An app reads the two fields itself:
             // Google Maps does in a background task, which failed with neither there.
             ai.labelRes = manifestLabelRes;
+            // android:enableOnBackInvokedCallback. The framework takes an app's
+            // OnBackInvokedCallback only with it, and logs and drops one otherwise; with it
+            // an Activity registers its own, which finishes it (dispatchBack).
+            ai.setEnableOnBackInvokedCallback(manifestBackCallbacks);
             ai.nonLocalizedLabel = manifestLabel;
             appInfo = ai;
             return ai;
@@ -1295,6 +1299,7 @@ public final class HostBootstrap {
         // android:label of <application>: one of the two at most.
         private int manifestLabelRes;
         private String manifestLabel;
+        private boolean manifestBackCallbacks;
 
         private android.os.Bundle parseManifestMetaData() {
             android.os.Bundle b = new android.os.Bundle();
@@ -1312,6 +1317,8 @@ public final class HostBootstrap {
                             manifestLabelRes = xml.getAttributeResourceValue(NS, "label", 0);
                             if (manifestLabelRes == 0)
                                 manifestLabel = xml.getAttributeValue(NS, "label");
+                            manifestBackCallbacks = xml.getAttributeBooleanValue(NS,
+                                    "enableOnBackInvokedCallback", false);
                         } else if ("uses-sdk".equals(tag)) {
                             final String NS = "http://schemas.android.com/apk/res/android";
                             manifestMinSdk = Math.max(1,
@@ -2223,10 +2230,22 @@ public final class HostBootstrap {
                 return made != null ? made : keepManager(name, cameraManager());
             }
             if ("role".equals(name)) {
-                // No app has a role. Not null: the framework's own SMS code asks it.
+                // The SMS role is the one role (HostPermissions). The framework's own SMS
+                // code asks it too.
                 Object made = madeManager(name);
                 return made != null ? made
-                        : keepManager(name, new android.app.role.RoleManager());
+                        : keepManager(name, new android.app.role.RoleManager(
+                                new android.app.role.RoleManager.Host() {
+                                    @Override public boolean available(String role) {
+                                        return HostPermissions.roleAvailable(role);
+                                    }
+                                    @Override public boolean held(String role) {
+                                        return HostPermissions.roleHeld(role);
+                                    }
+                                    @Override public String holder(String role) {
+                                        return HostPermissions.roleHolder(role);
+                                    }
+                                }));
             }
             if ("account".equals(name)) {
                 // AccountManager over the app's own accounts (AppAccounts). One per process:
@@ -4090,6 +4109,43 @@ public final class HostBootstrap {
         return out;
     }
 
+    // The <meta-data> of an APK's <application>, as ApplicationInfo.metaData has it: those
+    // directly in the element, not a component's. A value that names a resource is read from
+    // the APK's own resources. Empty when the APK cannot be read.
+    static android.os.Bundle applicationMetaDataOf(String apk, String p) {
+        final android.os.Bundle out = new android.os.Bundle();
+        if (apk == null) return out;
+        android.content.res.AssetManager am = null;
+        android.content.res.XmlResourceParser xml = null;
+        try {
+            am = new android.content.res.AssetManager();
+            final int cookie = am.addAssetPath(apk);
+            if (cookie == 0) return out;
+            final Resources sys = Resources.getSystem();
+            final Resources res = new Resources(am, sys.getDisplayMetrics(), sys.getConfiguration());
+            xml = am.openXmlResourceParser(cookie, "AndroidManifest.xml");
+            int app = -1;  // the depth of <application>, while inside it
+            for (int ev = xml.getEventType();
+                 ev != android.content.res.XmlResourceParser.END_DOCUMENT; ev = xml.next()) {
+                if (ev == android.content.res.XmlResourceParser.START_TAG) {
+                    if (app < 0 && "application".equals(xml.getName())) app = xml.getDepth();
+                    else if (app >= 0 && xml.getDepth() == app + 1
+                            && "meta-data".equals(xml.getName()))
+                        AppContext.putMetaData(out, xml, res);
+                } else if (ev == android.content.res.XmlResourceParser.END_TAG
+                        && xml.getDepth() == app && "application".equals(xml.getName())) {
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "meta-data of " + p + ": " + t);
+        } finally {
+            if (xml != null) xml.close();
+            if (am != null) am.close();
+        }
+        return out;
+    }
+
     // The launcher Activity a manifest names for package p, or "".
     private static String launcherIn(android.content.res.XmlResourceParser xml, String p)
             throws org.xmlpull.v1.XmlPullParserException, java.io.IOException {
@@ -4578,7 +4634,8 @@ public final class HostBootstrap {
             if (launcher != null) return launcher;
             if (intent != null && intent.getComponent() != null) return unresolved(intent, null);
             if (isEmailIntent(intent)) return emailResolveInfo();
-            if (HostPermissions.isSettingsPage(intent, pkg)) return settingsResolveInfo();
+            if (HostPermissions.isSettingsPage(intent, pkg)
+                    || HostPermissions.isRoleRequest(intent)) return settingsResolveInfo();
             // A file to open or save: the desktop's file chooser.
             if (HostFiles.pickRequest(intent) != null) return HostFiles.resolveInfo();
             // A web link has a handler too, the host's: an app that asks before it opens one
@@ -4796,6 +4853,12 @@ public final class HostBootstrap {
                 }
                 return launcher.isEmpty() ? null : launcher;
             }
+            // Its <application>'s <meta-data>, read once.
+            private android.os.Bundle metaData;
+            synchronized android.os.Bundle metaData(String name) {
+                if (metaData == null) metaData = applicationMetaDataOf(apkPathOf(p), name);
+                return metaData;
+            }
             // Its exported services and their actions, read once.
             private java.util.Map<String, java.util.Set<String>> services;
             synchronized java.util.Map<String, java.util.Set<String>> services(String name) {
@@ -4868,6 +4931,10 @@ public final class HostBootstrap {
             // Play services checks an app's signature itself, in this file, before it answers
             // the app's calls: with no path it threw, and YouTube asked again for ever.
             ai.sourceDir = ai.publicSourceDir = apkPathOf(other);
+            // Whatever the flags, as for the app's own. Play services reads an app's
+            // com.google.android.gms.games.APP_ID here before it signs a game in to Play
+            // Games; with none it reported the game as misconfigured.
+            ai.metaData = new android.os.Bundle(o.metaData(p));
             return ai;
         }
         private static android.content.pm.PackageInfo otherPackageInfo(String p, Other o,
@@ -5551,6 +5618,22 @@ public final class HostBootstrap {
         }
         @Override public java.util.List queryBroadcastReceivers(android.content.Intent intent, int flags) {
             return queryOwn(intent, flags, false);
+        }
+        // There is one user. The framework's own code asks by user: Telephony's lookup of the
+        // default SMS app does, for its receivers, its service and its Activity.
+        @Override public java.util.List<android.content.pm.ResolveInfo>
+                queryBroadcastReceiversAsUser(android.content.Intent intent, int flags,
+                        int userId) {
+            return queryOwn(intent, flags, false);
+        }
+        @Override public java.util.List<android.content.pm.ResolveInfo> queryIntentServicesAsUser(
+                android.content.Intent intent, int flags, int userId) {
+            return queryIntentServices(intent, flags);
+        }
+        @Override public java.util.List<android.content.pm.ResolveInfo>
+                queryIntentActivitiesAsUser(android.content.Intent intent, int flags,
+                        int userId) {
+            return queryIntentActivities(intent, flags);
         }
         @Override public java.util.List<android.content.pm.ResolveInfo> queryBroadcastReceivers(
                 android.content.Intent intent, android.content.pm.PackageManager.ResolveInfoFlags flags) {
@@ -7129,6 +7212,87 @@ public final class HostBootstrap {
         return sb.toString();
     }
 
+    /**
+     * Runs the back callback on top of the Activity's window: the one of the highest
+     * priority, and of those the one registered last. False when the window has none, which
+     * is an app that did not ask for back callbacks. There is no ViewRootImpl to take them, so
+     * the window's dispatcher keeps what was registered (ProxyOnBackInvokedDispatcher).
+     */
+    @SuppressWarnings("unchecked")
+    private static boolean backCallback(android.app.Activity a) {
+        final android.window.OnBackInvokedCallback top;
+        try {
+            final Object dispatcher = a.getWindow().getOnBackInvokedDispatcher();
+            final java.util.List<android.util.Pair<android.window.OnBackInvokedCallback, Integer>>
+                    callbacks = (java.util.List<android.util.Pair<
+                            android.window.OnBackInvokedCallback, Integer>>)
+                            getField(dispatcher.getClass(), dispatcher, "mCallbacks");
+            android.util.Pair<android.window.OnBackInvokedCallback, Integer> best = null;
+            synchronized (getField(dispatcher.getClass(), dispatcher, "mLock")) {
+                for (android.util.Pair<android.window.OnBackInvokedCallback, Integer> c
+                        : new java.util.ArrayList<>(callbacks)) {
+                    if (best == null || c.second >= best.second) best = c;
+                }
+            }
+            if (best == null) return false;
+            top = best.first;
+        } catch (Throwable t) {
+            return false;  // not a PhoneWindow's dispatcher: the key, then
+        }
+        top.onBackInvoked();
+        return true;
+    }
+
+    // Whether an app's class, not the framework's or androidx's, defines onBackPressed.
+    private static boolean overridesOnBackPressed(Class<?> c) {
+        for (; c != null && c != android.app.Activity.class; c = c.getSuperclass()) {
+            final String n = c.getName();
+            if (n.startsWith("android.") || n.startsWith("androidx.")) continue;
+            try {
+                c.getDeclaredMethod("onBackPressed");
+                return true;
+            } catch (NoSuchMethodException | LinkageError ignored) {
+                // not this one
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Gives Back to the Activity as a key, as Android does before anything else, and says
+     * whether the app took it. A game takes it: GameActivity hands every key to its native
+     * code, and Unity and Cocos do the same, to ask "quit?" or to close a menu. a4l finished
+     * the Activity instead, and a game that was then shown again started a second Activity
+     * its native code could not serve, the main thread waiting in onStart for ever.
+     *
+     * An Activity that does not override the key gets Activity.onKeyDown, which only starts
+     * tracking the key for its onKeyUp: that is the system's own handling, done by the
+     * caller, and the key is dropped here with no up.
+     */
+    private static boolean backKeyTaken(android.app.Activity a) {
+        final android.view.View decor = decorOf(sTask.peek());
+        final android.view.KeyEvent.DispatcherState state =
+                decor == null ? null : decor.getKeyDispatcherState();
+        if (state == null) return false;  // no window yet: nothing of the app's could take it
+        final long now = android.os.SystemClock.uptimeMillis();
+        final android.view.KeyEvent down = new android.view.KeyEvent(now, now,
+                android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK, 0, 0,
+                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                android.view.KeyEvent.FLAG_FROM_SYSTEM | android.view.KeyEvent.FLAG_VIRTUAL_HARD_KEY,
+                android.view.InputDevice.SOURCE_KEYBOARD);
+        final boolean taken = a.dispatchKeyEvent(down);
+        if (state.isTracking(down)) {
+            state.reset();
+            return false;
+        }
+        if (!taken) return false;
+        // Finished by the app in its own handling: the up has no Activity to go to.
+        if (sTask.peek() == null || sTask.peek().activity != a) return true;
+        a.dispatchKeyEvent(android.view.KeyEvent.changeAction(down,
+                android.view.KeyEvent.ACTION_UP));
+        return true;
+    }
+
     // The system's BACK action. A real ViewRootImpl routes the BACK key to the top window's back
     // handling; a4l owns that system side, so it invokes the top activity's onBackPressed() — which
     // consults the OnBackPressedDispatcher (app interception: closing a drawer/sheet, WebView history,
@@ -7143,6 +7307,11 @@ public final class HostBootstrap {
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             try {
                 if (backToKeyWindow()) return;
+                // An app that asked for back callbacks (enableOnBackInvokedCallback) gets
+                // the one on top, as from Android 13: its own, androidx's when one of its
+                // callbacks is on, or the Activity's, which finishes it. It gets no key.
+                if (backCallback(a)) return;
+                if (backKeyTaken(a)) return;
                 // Mirror the platform's decision: if the app has an enabled OnBackPressedCallback (a
                 // drawer/bottom-sheet/WebView-history handler), dispatch to it via onBackPressed();
                 // otherwise the SYSTEM finishes the top activity. On API 33 + androidx, an unhandled
@@ -7156,6 +7325,9 @@ public final class HostBootstrap {
                         appHandles = Boolean.TRUE.equals(
                                 d.getClass().getMethod("hasEnabledCallbacks").invoke(d));
                 } catch (Throwable ignored) {}
+                // An Activity's own onBackPressed is the app's handling as well: "press again
+                // to leave", or a game's menu. It was passed over, and the Activity finished.
+                if (!appHandles) appHandles = overridesOnBackPressed(a.getClass());
                 if (appHandles) a.onBackPressed();  // app intercepts back
                 else a.finish();                    // system default: finish -> pop
             } catch (Throwable t) {
@@ -8470,6 +8642,24 @@ public final class HostBootstrap {
                                 resultFromElsewhere(callerToken, requestCode,
                                         android.app.Activity.RESULT_CANCELED, null);
                         });
+                return null;
+            }
+            if (sAppContext != null && HostPermissions.isRoleRequest(intent)) {
+                // RoleManager.createRequestRoleIntent: Android's screen asks the user and
+                // answers RESULT_OK when the app has the role. The question is the desktop's.
+                final String roleFor = sAppContext.getPackageName();
+                final Thread asking = new Thread(() -> {
+                    final boolean has =
+                            HostPermissions.requestRole(sAppContext, roleFor, intent);
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                        if (requestCode >= 0 && callerToken != null)
+                            resultFromElsewhere(callerToken, requestCode,
+                                    has ? android.app.Activity.RESULT_OK
+                                        : android.app.Activity.RESULT_CANCELED, null);
+                    });
+                }, "a4l-role");
+                asking.setDaemon(true);
+                asking.start();
                 return null;
             }
             if (android.provider.Settings.ACTION_ADD_ACCOUNT.equals(intent.getAction())
@@ -10621,6 +10811,20 @@ public final class HostBootstrap {
                                                 ? (android.content.Intent) ca[2] : null;
                                         boolean handled = finishActivityByToken((android.os.IBinder) ca[0], code, data);
                                         return cm.getReturnType() == boolean.class ? handled : defaultValue(cm.getReturnType());
+                                    }
+                                    // Activity.onBackPressed, where nothing of the app's took
+                                    // Back, asks the system what to do, and Android answers
+                                    // through the callback: finish. Unanswered, an Activity
+                                    // whose own onBackPressed ended in super's stayed open.
+                                    if ("onBackPressed".equals(cm.getName()) && ca != null
+                                            && ca.length == 2 && ca[0] instanceof android.os.IBinder) {
+                                        try {
+                                            ca[1].getClass().getMethod("requestFinish").invoke(ca[1]);
+                                        } catch (Throwable t) {
+                                            finishActivityByToken((android.os.IBinder) ca[0],
+                                                    android.app.Activity.RESULT_CANCELED, null);
+                                        }
+                                        return defaultValue(cm.getReturnType());
                                     }
                                     if (("getCallingActivity".equals(cm.getName())
                                             || "getCallingPackage".equals(cm.getName()))

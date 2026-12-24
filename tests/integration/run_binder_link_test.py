@@ -168,7 +168,12 @@ def main() -> int:
             with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
                 fh.write(build_axml(utf8=True, package=pkg, launcher=PKG + ".Main",
                                     permissions=[PKG + ".ASKED"], services=SERVICES,
-                                    receivers=RECEIVERS, activities=ACTIVITIES))
+                                    receivers=RECEIVERS, activities=ACTIVITIES,
+                                    # The server's own, which the client reads of it, and one
+                                    # of its launcher Activity, which is no part of that.
+                                    application_meta=[("com.acl.binder.ROLE", role),
+                                                      ("com.acl.binder.NUMBER", "12451000")],
+                                    launcher_meta=[("com.acl.binder.LAUNCHER", role)]))
             with open(os.path.join(app, "assets", "role.txt"), "w", encoding="utf-8") as fh:
                 fh.write(role)
             unaligned = os.path.join(work, role + "-u.apk")

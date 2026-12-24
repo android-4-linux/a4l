@@ -932,6 +932,17 @@ public class Main extends Activity {
                     + ", the server's is " + serverUid;
         if (pm.getApplicationInfo(pkg, 0).uid != serverUid)
             return "getApplicationInfo has another uid";
+        // Its <application>'s <meta-data>, as Play services reads a game's Play Games id: the
+        // other app's, not this one's, and not what one of its Activities carries.
+        android.os.Bundle meta =
+                pm.getApplicationInfo(pkg, PackageManager.GET_META_DATA).metaData;
+        if (meta == null) return "the other app has no metaData";
+        if (!"server".equals(meta.getString("com.acl.binder.ROLE")))
+            return "the other app's meta-data ROLE is " + meta.get("com.acl.binder.ROLE");
+        if (meta.getInt("com.acl.binder.NUMBER") != 12451000)
+            return "the other app's meta-data NUMBER is " + meta.get("com.acl.binder.NUMBER");
+        if (meta.containsKey("com.acl.binder.LAUNCHER"))
+            return "an Activity's meta-data is in the application's";
         // Its APK can be read, as Play services does to check who signed an app that calls it.
         String apk = pm.getApplicationInfo(pkg, 0).sourceDir;
         if (apk == null || !apk.equals(pi.applicationInfo.publicSourceDir))

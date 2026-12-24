@@ -69,6 +69,14 @@ where the project is, stated so that nobody spends a report on them:
   app can write the package directory itself without a session. Under `--split` the app
   process has no home directory and cannot do the last; the rest holds there too.
 
+- **One answer makes an app the text message app.** An app that asks for Android's SMS role
+  (`RoleManager.ROLE_SMS`) is asked about once ("be your text message app", `sms-app` in the
+  permission store), and a yes lets it read and send text messages and see the phone's status
+  and number, with no further question: that is what the role is on Android. Only an app
+  whose manifest can take a message is offered it. More than one app can be given it; a4l does
+  not take it from the first when a second is allowed. As with every answer in the store, the
+  check runs in the app's process and is not a boundary.
+
 The consequence is the thing to take away: **treat an APK you run under a4l as native code running
 with your own privileges, because that is what it is.** Running an untrusted APK is not yet a
 supported use, with or without `--split`. `docs/ndk-scope.md` has the full reasoning for the first two points.

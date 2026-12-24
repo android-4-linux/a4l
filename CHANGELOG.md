@@ -7,6 +7,20 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The SMS role (`RoleManager.ROLE_SMS`). A text message app asks for the role with
+  `createRequestRoleIntent`, the user is asked once ("be your text message app"), and the
+  role brings the SMS and phone-state permissions, as on Android. Its holder is given
+  `SMS_DELIVER`. There was no role, so such an app was never asked and never allowed
+  (#691).
+- Back is given to the app as a key before a4l acts on it, as on Android: an Activity that
+  takes the key in `onKeyDown` keeps it and is not finished, which is how a game asks
+  "quit?" or closes its menu. A swipe from the edge destroyed a game's Activity instead.
+  An Activity's own `onBackPressed` is called as well, and one that ends in the
+  framework's is finished. An app with `android:enableOnBackInvokedCallback` gets its
+  back callback and no key, as from Android 13; those callbacks were dropped (#686).
+- Another installed app's `ApplicationInfo.metaData` is what its manifest declares. It was
+  empty, and Play services, which reads a game's Play Games id there, reported every game
+  as misconfigured and refused its sign-in (#690).
 - Touch mode is on at the start, off after a key that moves the focus or types, and on
   again at a touch, and each window is told of the change, as on Android. It was never on:
   every app took itself to be worked with keys.

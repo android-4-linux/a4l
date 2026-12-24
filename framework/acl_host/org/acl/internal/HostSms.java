@@ -12,7 +12,8 @@ import android.telephony.SubscriptionManager;
  * has a receiver for them; a4l does not start an app for one. Where the app's processes run
  * apart, each that has a receiver hears of the message by itself.
  *
- * <p>SMS_DELIVER, for the default SMS app, is not sent: no app has that role here.
+ * <p>An app that has the SMS role (HostPermissions) is given SMS_DELIVER first, as Android's
+ * default SMS app is.
  *
  * <p>What a message says and who sent it are never logged.
  */
@@ -35,8 +36,10 @@ final class HostSms {
     /** The application was made: listen if its manifest has a receiver for SMS here. */
     static void applicationCreated() {
         final android.content.Context c = HostBootstrap.sAppContext;
-        if (c != null && !ManifestReceivers.receiversFor(
-                new Intent(RECEIVED).setPackage(c.getPackageName())).isEmpty()) {
+        if (c != null && (!ManifestReceivers.receiversFor(
+                new Intent(RECEIVED).setPackage(c.getPackageName())).isEmpty()
+                || !ManifestReceivers.receiversFor(new Intent(HostPermissions.SMS_DELIVER)
+                        .setPackage(c.getPackageName())).isEmpty())) {
             listen();
         }
     }
@@ -58,6 +61,14 @@ final class HostSms {
             android.util.Log.w("acl.telephony", "an SMS could not be passed on: "
                     + e.getClass().getName());
             return;
+        }
+        if (HostPermissions.roleHeld(HostPermissions.ROLE_SMS)) {
+            final Intent d = new Intent(HostPermissions.SMS_DELIVER).setPackage(c.getPackageName());
+            d.putExtra("pdus", pdus);
+            d.putExtra("format", android.telephony.SmsMessage.FORMAT_3GPP);
+            SubscriptionManager.putSubscriptionIdExtra(d, HostTelephony.SUB_ID);
+            d.putExtra("phone", 0);
+            ManifestReceivers.deliver(d);
         }
         // Named as the app's own, as SMS_RECEIVED reaches manifest receivers on Android.
         final Intent i = new Intent(RECEIVED).setPackage(c.getPackageName());
