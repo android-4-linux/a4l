@@ -2104,6 +2104,7 @@ public final class HostBootstrap {
                                 iimm.getClassLoader(), new Class<?>[]{iimm},
                                 (p, method, a) -> {
                                     final String mn = method.getName();
+                                    imeDiagCall("imm", mn);
                                     // Shown or hidden, as the app is told: the stub's
                                     // answer is false, which reads as a refusal.
                                     if (mn.startsWith("showSoftInput")) {
@@ -8887,6 +8888,22 @@ public final class HostBootstrap {
     private static final boolean IME_DIAG = "1".equals(System.getenv("ACL_IME_DIAG"));
     private static long sImeDiagAt;
 
+    private static final java.util.HashMap<String, Long> sImeDiagCalls = new java.util.HashMap<>();
+
+    /** ACL_IME_DIAG: a call the app made on the keyboard service or the insets host, by name,
+     *  each name once a second at most. */
+    static void imeDiagCall(String where, String name) {
+        if (!IME_DIAG) return;
+        final String key = where + "." + name;
+        final long now = android.os.SystemClock.uptimeMillis();
+        synchronized (sImeDiagCalls) {
+            final Long last = sImeDiagCalls.get(key);
+            if (last != null && now - last < 1000) return;
+            sImeDiagCalls.put(key, now);
+        }
+        android.util.Log.i("acl.present", "keyboard diag: call " + key);
+    }
+
     private static void imeDiag() {
         final long now = android.os.SystemClock.uptimeMillis();
         if (now - sImeDiagAt < 1000) return;
@@ -9742,6 +9759,9 @@ public final class HostBootstrap {
                 Object host = java.lang.reflect.Proxy.newProxyInstance(
                         hostCls.getClassLoader(), new Class<?>[]{hostCls},
                         (p, m, a) -> {
+                            if (!"getHandler".equals(m.getName())
+                                    && !"hasAnimationCallbacks".equals(m.getName()))
+                                imeDiagCall("insets", m.getName());
                             switch (m.getName()) {
                                 case "getHandler": return new android.os.Handler(android.os.Looper.getMainLooper());
                                 case "hasAnimationCallbacks": return Boolean.FALSE;
