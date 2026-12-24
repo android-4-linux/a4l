@@ -3201,8 +3201,15 @@ public final class HostBootstrap {
         // Room/SQLite (androidx WorkManager's WorkDatabase) back onto the host libsqlite under
         // the XDG data root's databases/ dir.
         @Override public java.io.File getDatabasePath(String name) {
-            // Absolute names (Room sometimes passes a full path) are used as-is.
-            if (name != null && name.startsWith("/")) return new java.io.File(name);
+            // A full path is used as it is, and its directory is made where the one above it
+            // is there, as ContextImpl.getDatabasePath makes it: the Play Store keeps a
+            // database in a directory of its cache that nothing else creates.
+            if (name != null && name.startsWith("/")) {
+                final java.io.File f = new java.io.File(name);
+                final java.io.File dir = f.getParentFile();
+                if (dir != null && !dir.isDirectory()) dir.mkdir();
+                return f;
+            }
             return new java.io.File(ensure(new java.io.File(dataRoot(), "databases")), name);
         }
         @Override public android.database.sqlite.SQLiteDatabase openOrCreateDatabase(
@@ -3217,7 +3224,8 @@ public final class HostBootstrap {
                     getDatabasePath(name).getPath(), f, eh);
         }
         @Override public boolean deleteDatabase(String name) {
-            return getDatabasePath(name).delete();
+            // With its journal and write-ahead files, as ContextImpl does.
+            return android.database.sqlite.SQLiteDatabase.deleteDatabase(getDatabasePath(name));
         }
         // ContextWrapper.databaseList() delegates to mBase, which is null here, so it NPEs. F-Droid's
         // ContentProviderMigrator.needsMigration() calls it during DB pre-population; the NPE is
@@ -10703,6 +10711,23 @@ public final class HostBootstrap {
                         return ctx != null ? StorageBridge.getVolumeList(ctx)
                                 : java.lang.reflect.Array.newInstance(
                                         Class.forName("android.os.storage.StorageVolume"), 0);
+                    }
+                    // The volume a path is on (StorageManager.getUuidForPath) and the room on
+                    // it. An app's directories are not under Environment.getDataDirectory()
+                    // here, so the one internal volume is said to hold every path: its uuid
+                    // is the default one, as for /data on Android. The Play Store asks before
+                    // it copies a download into an install session.
+                    if ("getVolumes".equals(mn)) {
+                        final android.os.storage.VolumeInfo v = new android.os.storage.VolumeInfo(
+                                "private", android.os.storage.VolumeInfo.TYPE_PRIVATE, null, null);
+                        v.state = android.os.storage.VolumeInfo.STATE_MOUNTED;
+                        v.path = "/";
+                        return new android.os.storage.VolumeInfo[] {v};
+                    }
+                    if ("getAllocatableBytes".equals(mn)) {
+                        final android.content.Context ctx = sAppContext;
+                        final java.io.File dir = ctx == null ? null : ctx.getDataDir();
+                        return dir == null ? 0L : dir.getUsableSpace();
                     }
                     return defaultValue(method.getReturnType());
                 });

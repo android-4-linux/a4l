@@ -171,8 +171,39 @@ public class Main extends Activity {
         d.close();
         if (rows < 1) return "the moved database has " + rows + " rows";
         if (!java.util.Arrays.asList(de.databaseList()).contains("mv.db")) return "databaseList";
-        return de.deleteDatabase("mv.db") && !de.getDatabasePath("mv.db").exists()
-                ? null : "deleteDatabase";
+        if (!de.deleteDatabase("mv.db") || de.getDatabasePath("mv.db").exists())
+            return "deleteDatabase";
+
+        // A database named by a full path in a directory that is not there yet: Android makes
+        // that directory (ContextImpl.getDatabasePath), and an app counts on it.
+        final java.io.File apart = new java.io.File(getCacheDir(), "apartdb");
+        final String full = new java.io.File(apart, "a.db").getPath();
+        if (apart.exists()) return "the directory of the test is there already";
+        try {
+            d = openOrCreateDatabase(full, 0, null);
+            d.execSQL("create table if not exists t(x)");
+            d.close();
+        } catch (android.database.sqlite.SQLiteException e) {
+            return "a database by full path in a new directory: " + e.getMessage();
+        }
+        if (!apart.isDirectory()) return "the directory of a full-path database was not made";
+        if (!deleteDatabase(full) || !apart.delete()) return "deleting the full-path database";
+
+        // The volume an app directory is on, and the room there: the default volume, as for
+        // /data on Android.
+        final android.os.storage.StorageManager sm =
+                getSystemService(android.os.storage.StorageManager.class);
+        try {
+            final java.util.UUID uuid = sm.getUuidForPath(getCacheDir());
+            if (!android.os.storage.StorageManager.UUID_DEFAULT.equals(uuid))
+                return "the cache directory is on volume " + uuid;
+            if (!android.os.storage.StorageManager.UUID_DEFAULT.equals(
+                    sm.getUuidForPath(getFilesDir()))) return "the files directory's volume";
+            if (sm.getAllocatableBytes(uuid) <= 0) return "no room on the default volume";
+        } catch (java.io.IOException | RuntimeException e) {
+            return "the volume of an app directory: " + e;
+        }
+        return null;
     }
 
     private static String appContextFailure(Context app) {

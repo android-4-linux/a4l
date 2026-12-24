@@ -11,6 +11,12 @@ Releases are source only. Each is a tag on `main`.
   uid on a thread answering a call from another process, also with the calling identity
   cleared. The method was missing, so the games module of Play services ended its Binder
   thread on the first call from a game, which then got no answer.
+- A database named by a full path gets its directory made, as on Android. The Play Store keeps
+  one in a directory of its cache that nothing else creates, and could not open it.
+- `StorageManager.getUuidForPath` and `getAllocatableBytes` answer for an app's directories:
+  the default volume and the free space there. The first ended on a null array, and a Play
+  Store that asks before it copies a download into an install session then left a broken
+  file in the session, which failed the install.
 
 - An app's jobs run. `JobScheduler.schedule` answered success and dropped the job; now the
   app's `JobService` is bound in its own process when the job is due, and `jobFinished`,
