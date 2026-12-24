@@ -2117,6 +2117,10 @@ public final class HostBootstrap {
                                     // No Android input method to bind: InputMethodManager
                                     // takes the answer apart, and reports a null as a bug.
                                     if (mn.equals("startInputOrWindowGainedFocus")) {
+                                        // Input starts or ends for the served view: a Compose
+                                        // field took or lost the focus inside its one view,
+                                        // which no view focus change tells of.
+                                        PresentDriver.syncImeFocusSoon();
                                         return Class.forName(
                                                 "com.android.internal.inputmethod.InputBindResult")
                                                 .getField("NO_IME").get(null);
@@ -8858,10 +8862,21 @@ public final class HostBootstrap {
      * it reads the flag here. From the present thread too (jvm_vm.cpp).
      */
     public static boolean wantsKeyboard(android.view.View focus) {
-        if (focus == null || !focus.onCheckIsTextEditor()) return false;
-        return !(focus instanceof android.widget.TextView)
-                || ((android.widget.TextView) focus).getShowSoftInputOnFocus();
+        final boolean wants = focus != null && focus.onCheckIsTextEditor()
+                && (!(focus instanceof android.widget.TextView)
+                        || ((android.widget.TextView) focus).getShowSoftInputOnFocus());
+        // Each change of the answer, with the view's class: what a report of a keyboard
+        // that came or stayed away needs. The class only, never what the view holds.
+        final String now = (focus == null ? "no view" : focus.getClass().getName())
+                + (wants ? " takes text" : " takes none");
+        if (!now.equals(sKeyboardSaid)) {
+            sKeyboardSaid = now;
+            android.util.Log.i("acl.present", "keyboard: the focus is on " + now);
+        }
+        return wants;
     }
+
+    private static volatile String sKeyboardSaid;
 
     /** The top view of the window that takes typed text: keyWindow, or the Activity's. */
     static android.view.View textWindow() {
