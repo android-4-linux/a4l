@@ -593,6 +593,18 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The SMS that come while the default SMS app does not run: the broker keeps them and
+    # the app is given each once when it starts (#695). Starts a headless Weston, a private
+    # bus and a mocked ModemManager for itself. Needs host ART and python-dbusmock; SKIPs
+    # otherwise, which includes CI.
+    test(
+      'sms-keeper',
+      py3,
+      args : [files('run_sms_keeper_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # Back is given to the app as a key first: an Activity that takes it is not finished.
     # Starts a headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
     test(

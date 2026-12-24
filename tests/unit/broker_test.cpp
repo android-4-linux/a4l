@@ -2,10 +2,12 @@
 // Provenance: original a4l test code. No GPL-3.0 sources.
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -14,7 +16,9 @@
 #include "broker/broker.h"
 #include "broker/installed.h"
 #include "broker/launch.h"
+#include "broker/sms_keeper.h"
 #include "broker/uid_registry.h"
+#include "svc/modem/modem_backend.h"
 
 using acl::broker::AccountOwners;
 using acl::broker::Launch;
@@ -401,4 +405,52 @@ TEST_CASE("broker: what the package directory has installed", "[broker]") {
   CHECK(installed_packages(d.string(), 16) ==
         std::vector<std::string>{"com.g.h"});
   std::filesystem::remove_all(d);
+}
+
+// The SMS the broker keeps for the default SMS app (#695): a file each, the
+// user's alone, under a name that sorts by when it came.
+TEST_CASE("broker: an SMS is kept in a file of the user's", "[broker]") {
+  using acl::broker::keep_sms;
+  char tmpl[] = "/tmp/a4l-kept-XXXXXX";
+  REQUIRE(::mkdtemp(tmpl) != nullptr);
+  const std::filesystem::path top(tmpl);
+  const std::filesystem::path d = top / "a4l/telephony/kept";
+  const acl::modem::Sms one{"+15550123", "first\nof two lines",
+                            "2026-03-04T05:06:07Z"};
+  REQUIRE(keep_sms(d.string(), one));
+  REQUIRE(keep_sms(d.string(), {"Shop", "second", ""}));
+  struct stat st{};
+  REQUIRE(::stat(d.c_str(), &st) == 0);
+  CHECK((st.st_mode & 0777) == 0700);
+  std::vector<std::filesystem::path> files;
+  for (const auto& e : std::filesystem::directory_iterator(d))
+    files.push_back(e.path());
+  std::sort(files.begin(), files.end());
+  REQUIRE(files.size() == 2);  // and no part-written one beside them
+  for (const auto& f : files) {
+    CHECK(f.extension() == ".sms");
+    REQUIRE(::stat(f.c_str(), &st) == 0);
+    CHECK((st.st_mode & 0777) == 0600);
+  }
+  const auto read = [](const std::filesystem::path& f) {
+    std::ostringstream s;
+    s << std::ifstream(f).rdbuf();
+    return s.str();
+  };
+  // In the order they came; the text is last, so it may have line feeds.
+  CHECK(read(files[0]) ==
+        "+15550123\n2026-03-04T05:06:07Z\nfirst\nof two lines");
+  CHECK(read(files[1]) == "Shop\n\nsecond");
+  // Not kept: no text, a number or a time that would read as two fields, a
+  // text past any message, a directory that is not a path, a full directory.
+  CHECK_FALSE(keep_sms(d.string(), {"+1555", "", "t"}));
+  CHECK_FALSE(keep_sms(d.string(), {"+1555\n0", "x", "t"}));
+  CHECK_FALSE(keep_sms(d.string(), {"+1555", "x", "t\nu"}));
+  CHECK_FALSE(
+      keep_sms(d.string(), {"+1555", std::string(65 * 1024, 'x'), "t"}));
+  CHECK_FALSE(keep_sms("", one));
+  CHECK_FALSE(keep_sms("kept", one));
+  CHECK_FALSE(keep_sms(d.string(), one, 2));
+  CHECK(keep_sms(d.string(), one, 3));
+  std::filesystem::remove_all(top);
 }

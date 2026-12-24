@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The broker keeps the SMS that come while the default SMS app does not run, and the app
+  is given each once when it starts. A message was heard only by an app that ran, and
+  where another program takes messages from ModemManager it was lost to the app (#695).
+  The broker reads a message only while an app has the SMS role, and only while it runs
+  itself: one started on demand that leaves when idle does not listen afterwards.
 - The app with the SMS role has the SIM's ICCID in its subscription, as Android's default
   SMS app has; every other app is given "" as before. The question for the role says so
   (#691).
