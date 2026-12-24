@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app's own request for the keyboard is taken: `InputMethodManager.showSoftInput`,
+  `hideSoftInputFromWindow` and `restartInput` act on the focused view. No view was ever the
+  served one, so each call was dropped, and a page that gives its field the focus after the
+  tap that opened it (the Play Store's search) got no keyboard. An app also gets one
+  `InputMethodManager`, not a new one for each request.
 - `Binder.isDirectlyHandlingTransaction` and `getCallingUidOrThrow` work: true and the caller's
   uid on a thread answering a call from another process, also with the calling identity
   cleared. The method was missing, so the games module of Play services ended its Binder

@@ -552,6 +552,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # An app's own showSoftInput for the focused field reaches a4l, and so does its hide.
+    # Starts a headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'soft-input',
+      py3,
+      args : [files('run_soft_input_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # A ViewGroup with a LayoutTransition finishes a change, in an Activity and
     # in a Dialog: the window starts the transition when it draws. Needs Weston,
     # a render node and the host ART; SKIPs otherwise, which includes CI.
