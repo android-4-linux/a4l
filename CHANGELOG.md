@@ -17,7 +17,6 @@ Releases are source only. Each is a tag on `main`.
   the default volume and the free space there. The first ended on a null array, and a Play
   Store that asks before it copies a download into an install session then left a broken
   file in the session, which failed the install.
-
 - An app's jobs run. `JobScheduler.schedule` answered success and dropped the job; now the
   app's `JobService` is bound in its own process when the job is due, and `jobFinished`,
   `onStopJob`, `cancel`, enqueued work, periodic jobs and the backoff of a job that asks to
