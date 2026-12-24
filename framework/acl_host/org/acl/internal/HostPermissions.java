@@ -138,8 +138,13 @@ public final class HostPermissions {
     public static int check(String permission, String pkg) {
         String device = device(permission);
         if (device == null) return android.content.pm.PackageManager.PERMISSION_GRANTED;
-        return allowed(device, pkg) ? android.content.pm.PackageManager.PERMISSION_GRANTED
-                                    : android.content.pm.PackageManager.PERMISSION_DENIED;
+        if (allowed(device, pkg)) return android.content.pm.PackageManager.PERMISSION_GRANTED;
+        // Through the SMS role, for an app that could have it. Asked last and of such an
+        // app only: an answer is kept for a second, and every other app's check would
+        // cost a second call to the store each time it ran out.
+        return inSmsRole(device) && canBeSmsApp(pkg) && allowed(SMS_APP, pkg)
+                ? android.content.pm.PackageManager.PERMISSION_GRANTED
+                : android.content.pm.PackageManager.PERMISSION_DENIED;
     }
 
     // The app's package and the Android it was made for; null and 0 where there is no app.
@@ -296,6 +301,83 @@ public final class HostPermissions {
         };
         asking.setDaemon(true);
         asking.start();
+    }
+
+    // Android's SMS role (RoleManager.ROLE_SMS): the user's text message app. An app gets it
+    // by asking for the role, not for permissions, and the role brings the permissions: a
+    // messaging app never requests READ_SMS. One answer in the store, for one question.
+    static final String SMS_APP = "sms-app";
+    static final String ROLE_SMS = "android.app.role.SMS";
+    static final String REQUEST_ROLE = "android.app.role.action.REQUEST_ROLE";
+    static final String SMS_DELIVER = "android.provider.Telephony.SMS_DELIVER";
+
+    // What the role brings. Android's brings contacts, storage, the camera and the
+    // microphone as well; those are asked for here when the app asks.
+    private static boolean inSmsRole(String device) {
+        return "sms-read".equals(device) || "sms-send".equals(device)
+                || "phone-state".equals(device);
+    }
+
+    // Whether the app this process runs has a receiver for SMS_DELIVER, read from its
+    // manifest once: 0 unknown, 1 yes, 2 no.
+    private static volatile int sCanBeSmsApp;
+
+    private static boolean canBeSmsApp(String pkg) {
+        if (pkg == null || !pkg.equals(appPackage())) return false;
+        int can = sCanBeSmsApp;
+        if (can == 0) {
+            can = ManifestReceivers.receiversFor(
+                    new android.content.Intent(SMS_DELIVER).setPackage(pkg)).isEmpty() ? 2 : 1;
+            sCanBeSmsApp = can;
+        }
+        return can == 1;
+    }
+
+    /** RoleManager.isRoleAvailable: a4l has the role where it has text messages. */
+    static boolean roleAvailable(String role) {
+        final android.content.Context c = HostBootstrap.sAppContext;
+        return ROLE_SMS.equals(role) && c != null && c.getPackageManager().hasSystemFeature(
+                android.content.pm.PackageManager.FEATURE_TELEPHONY_MESSAGING);
+    }
+
+    /** RoleManager.isRoleHeld, for the app this process runs. */
+    static boolean roleHeld(String role) {
+        final String pkg = appPackage();
+        return roleAvailable(role) && canBeSmsApp(pkg) && allowed(SMS_APP, pkg);
+    }
+
+    /** The app that has the role, as far as this process knows: itself or nobody. */
+    static String roleHolder(String role) {
+        return roleHeld(role) ? appPackage() : null;
+    }
+
+    /** Whether {@code intent} is RoleManager.createRequestRoleIntent's. */
+    static boolean isRoleRequest(android.content.Intent intent) {
+        return intent != null && REQUEST_ROLE.equals(intent.getAction());
+    }
+
+    /**
+     * Whether the app {@code pkg} has the role {@code intent} asks for, the user asked where
+     * the store has no answer. Android offers the SMS role only to an app that can take a
+     * message: one with a receiver for SMS_DELIVER. No other role can be had. Waits for the
+     * user, so not for the main thread.
+     */
+    static boolean requestRole(android.content.Context app, String pkg,
+                               android.content.Intent intent) {
+        final String role = intent.getStringExtra("android.intent.extra.ROLE_NAME");
+        if (!roleAvailable(role) || pkg == null) return false;
+        if (!canBeSmsApp(pkg)) {
+            android.util.Log.w("acl", "the SMS role was asked for by an app with no receiver"
+                    + " for SMS_DELIVER");
+            return false;
+        }
+        if (allowed(SMS_APP, pkg)) return true;
+        try {
+            nDeviceRequest(SMS_APP, pkg, label(app, pkg), false);
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "permission dialog: " + t);  // stays denied
+        }
+        return allowed(SMS_APP, pkg);
     }
 
     /**

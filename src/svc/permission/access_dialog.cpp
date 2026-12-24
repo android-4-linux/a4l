@@ -223,6 +223,10 @@ constexpr Question kQuestions[] = {
      "This includes messages with sign-in codes.", "mail-unread-symbolic"},
     {"sms-send", "send text messages",
      "Messages can cost money and reach other people.", "mail-send-symbolic"},
+    {"sms-app", "be your text message app",
+     "It reads and sends your text messages, and sees the phone's status "
+     "and number.",
+     "mail-unread-symbolic"},
     {"calls-read", "see who calls you", "", "call-start-symbolic"},
     {"calls-make", "make phone calls",
      "Calls can cost money and reach other people.", "call-start-symbolic"},

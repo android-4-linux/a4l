@@ -2230,10 +2230,22 @@ public final class HostBootstrap {
                 return made != null ? made : keepManager(name, cameraManager());
             }
             if ("role".equals(name)) {
-                // No app has a role. Not null: the framework's own SMS code asks it.
+                // The SMS role is the one role (HostPermissions). The framework's own SMS
+                // code asks it too.
                 Object made = madeManager(name);
                 return made != null ? made
-                        : keepManager(name, new android.app.role.RoleManager());
+                        : keepManager(name, new android.app.role.RoleManager(
+                                new android.app.role.RoleManager.Host() {
+                                    @Override public boolean available(String role) {
+                                        return HostPermissions.roleAvailable(role);
+                                    }
+                                    @Override public boolean held(String role) {
+                                        return HostPermissions.roleHeld(role);
+                                    }
+                                    @Override public String holder(String role) {
+                                        return HostPermissions.roleHolder(role);
+                                    }
+                                }));
             }
             if ("account".equals(name)) {
                 // AccountManager over the app's own accounts (AppAccounts). One per process:
@@ -4622,7 +4634,8 @@ public final class HostBootstrap {
             if (launcher != null) return launcher;
             if (intent != null && intent.getComponent() != null) return unresolved(intent, null);
             if (isEmailIntent(intent)) return emailResolveInfo();
-            if (HostPermissions.isSettingsPage(intent, pkg)) return settingsResolveInfo();
+            if (HostPermissions.isSettingsPage(intent, pkg)
+                    || HostPermissions.isRoleRequest(intent)) return settingsResolveInfo();
             // A file to open or save: the desktop's file chooser.
             if (HostFiles.pickRequest(intent) != null) return HostFiles.resolveInfo();
             // A web link has a handler too, the host's: an app that asks before it opens one
@@ -5605,6 +5618,22 @@ public final class HostBootstrap {
         }
         @Override public java.util.List queryBroadcastReceivers(android.content.Intent intent, int flags) {
             return queryOwn(intent, flags, false);
+        }
+        // There is one user. The framework's own code asks by user: Telephony's lookup of the
+        // default SMS app does, for its receivers, its service and its Activity.
+        @Override public java.util.List<android.content.pm.ResolveInfo>
+                queryBroadcastReceiversAsUser(android.content.Intent intent, int flags,
+                        int userId) {
+            return queryOwn(intent, flags, false);
+        }
+        @Override public java.util.List<android.content.pm.ResolveInfo> queryIntentServicesAsUser(
+                android.content.Intent intent, int flags, int userId) {
+            return queryIntentServices(intent, flags);
+        }
+        @Override public java.util.List<android.content.pm.ResolveInfo>
+                queryIntentActivitiesAsUser(android.content.Intent intent, int flags,
+                        int userId) {
+            return queryIntentActivities(intent, flags);
         }
         @Override public java.util.List<android.content.pm.ResolveInfo> queryBroadcastReceivers(
                 android.content.Intent intent, android.content.pm.PackageManager.ResolveInfoFlags flags) {
@@ -8613,6 +8642,24 @@ public final class HostBootstrap {
                                 resultFromElsewhere(callerToken, requestCode,
                                         android.app.Activity.RESULT_CANCELED, null);
                         });
+                return null;
+            }
+            if (sAppContext != null && HostPermissions.isRoleRequest(intent)) {
+                // RoleManager.createRequestRoleIntent: Android's screen asks the user and
+                // answers RESULT_OK when the app has the role. The question is the desktop's.
+                final String roleFor = sAppContext.getPackageName();
+                final Thread asking = new Thread(() -> {
+                    final boolean has =
+                            HostPermissions.requestRole(sAppContext, roleFor, intent);
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                        if (requestCode >= 0 && callerToken != null)
+                            resultFromElsewhere(callerToken, requestCode,
+                                    has ? android.app.Activity.RESULT_OK
+                                        : android.app.Activity.RESULT_CANCELED, null);
+                    });
+                }, "a4l-role");
+                asking.setDaemon(true);
+                asking.start();
                 return null;
             }
             if (android.provider.Settings.ACTION_ADD_ACCOUNT.equals(intent.getAction())

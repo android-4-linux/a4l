@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The SMS role (`RoleManager.ROLE_SMS`). A text message app asks for the role with
+  `createRequestRoleIntent`, the user is asked once ("be your text message app"), and the
+  role brings the SMS and phone-state permissions, as on Android. Its holder is given
+  `SMS_DELIVER`. There was no role, so such an app was never asked and never allowed
+  (#691).
 - Back is given to the app as a key before a4l acts on it, as on Android: an Activity that
   takes the key in `onKeyDown` keeps it and is not finished, which is how a game asks
   "quit?" or closes its menu. A swipe from the edge destroyed a game's Activity instead.

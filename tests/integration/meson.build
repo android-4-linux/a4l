@@ -572,6 +572,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The SMS role: asked for with createRequestRoleIntent, it brings the SMS permissions.
+    # Starts a headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'sms-role',
+      py3,
+      args : [files('run_sms_role_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # Back is given to the app as a key first: an Activity that takes it is not finished.
     # Starts a headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
     test(
