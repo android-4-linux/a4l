@@ -16,6 +16,7 @@
 # Usage: run_dialog_keys_test.py <a4l> <android.jar>
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,9 @@ from run_video_plane_test import skip
 # 1, 2, 3, then Escape (xkb keysyms), at the 200th frame drawn.
 KEYS = "49,50,51,65307"
 TYPED = "123"
+# Then, at the 400th frame, a finger's swipe in from the left edge: the back gesture of a
+# touchscreen with no back key. With the dialog gone it finishes the Activity.
+SWIPE = "5,200,300,200,400"
 
 
 def main() -> int:
@@ -88,6 +92,7 @@ def main() -> int:
         # The idle gate off: a still screen keeps counting frames, so the keys come.
         env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
                    ACL_PRESENT_GPU="1", ACL_IDLE_GATE="0", ACL_TEST_KEYS=KEYS,
+                   ACL_TEST_DRAG=SWIPE, ACL_TEST_DRAG_FINGER="1",
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))
         app = subprocess.Popen([os.path.join(src_root, "tools/run-apk.sh"), apk,
@@ -101,8 +106,9 @@ def main() -> int:
             lines.append(line)
             if "DIALOGKEYS: dialog cancelled" in line and cancelled_at is None:
                 cancelled_at = time.monotonic()
-            # Two seconds after the cancel, for a finish that should not come.
-            if cancelled_at is not None and time.monotonic() - cancelled_at > 2:
+            # On to the swipe, which comes some three seconds after the cancel, and the
+            # finish it brings.
+            if "DIALOGKEYS: activity finishing" in line:
                 break
             if time.monotonic() > deadline:
                 break
@@ -123,10 +129,20 @@ def main() -> int:
             return fail(f'the dialog\'s field never read "{TYPED}": the keys went elsewhere')
         if f'DIALOGKEYS: dialog cancelled, field "{TYPED}"' not in out:
             return fail("Back did not cancel the dialog")
-        if "DIALOGKEYS: activity finishing" in out:
+        swipe = out.find("input: a swipe in from the edge: back")
+        finishing = out.find("DIALOGKEYS: activity finishing")
+        if swipe < 0:
+            return fail("the swipe in from the edge was not taken as Back")
+        if 0 <= finishing < swipe:
             return fail("Back finished the Activity under the dialog")
-        sys.stdout.write(f"OK: the dialog's field took \"{TYPED}\", and Back cancelled the "
-                         "dialog and left the Activity\n")
+        if finishing < 0:
+            return fail("the swipe's Back did not finish the Activity")
+        if "input: synthetic DRAG down" not in out or \
+                re.search(r"input: pointer action=\d \([0-9.]+,200", out[:finishing]):
+            return fail("the app was given the swipe's touch")
+        sys.stdout.write(f"OK: the dialog's field took \"{TYPED}\", Back cancelled the "
+                         "dialog and left the Activity, and a swipe in from the edge "
+                         "finished it\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

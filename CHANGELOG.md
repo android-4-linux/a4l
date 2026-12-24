@@ -176,6 +176,12 @@ Releases are source only. Each is a tag on `main`.
   longer was dropped with the app.
 - What an uninstall that was cut short left set aside in the data and cache homes is
   deleted by the next uninstall.
+- Back on a touchscreen: one finger swiped in from the left or right edge of the window
+  is the back action, as in Android's gesture navigation. Back was the Escape key only,
+  so on a phone a window with no back arrow of its own could not be left. A tap at an
+  edge, a scroll along it and a second finger are the app's as before; a mouse is never
+  taken. `ACL_BACK_GESTURE=0` turns it off. Not yet for an app that draws its window
+  through GL itself.
 - A thread dump (`kill -QUIT`) of an app with native threads comes at once and no longer
   ends the app (#653). ART's dumper signals each thread to read its stack. Its handler ran
   under bionic's thread pointer on a thread in the app's native code, which on arm64 ended
