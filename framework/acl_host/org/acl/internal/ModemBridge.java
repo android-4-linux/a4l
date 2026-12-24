@@ -68,6 +68,20 @@ final class ModemBridge {
         }
     }
 
+    private static native byte[] nSimIdentifier();
+
+    /**
+     * The SIM's ICCID, or "". Asks ModemManager and waits; only for an app that may have it.
+     */
+    static String simIdentifier() {
+        try {
+            final byte[] n = nSimIdentifier();
+            return n == null ? "" : new String(n, StandardCharsets.UTF_8);
+        } catch (UnsatisfiedLinkError e) {
+            return "";  // native not registered: no modem
+        }
+    }
+
     private static native boolean nStartCall(byte[] number, byte[] label);
     private static native boolean nEndCall();
 
@@ -99,6 +113,30 @@ final class ModemBridge {
         } catch (UnsatisfiedLinkError e) {
             // native not registered: no modem
         }
+    }
+
+    private static native byte[][] nStoredSms(int limit);
+
+    /**
+     * The received SMS the modem holds, the first {@code limit}: for each its sender, its text
+     * and when the network took it (ISO 8601). Waits for ModemManager. The caller has made
+     * sure that the app may read SMS.
+     */
+    static String[][] storedSms(int limit) {
+        final byte[][] flat;
+        try {
+            flat = nStoredSms(limit);
+        } catch (UnsatisfiedLinkError e) {
+            return new String[0][];  // native not registered: no modem
+        }
+        if (flat == null) return new String[0][];
+        final String[][] out = new String[flat.length / 3][3];
+        for (int i = 0; i < out.length; i++) {
+            for (int j = 0; j < 3; j++) {
+                out[i][j] = new String(flat[i * 3 + j], StandardCharsets.UTF_8);
+            }
+        }
+        return out;
     }
 
     static final int SMS_SENT = 0, SMS_FAILED = 1, SMS_NO_MODEM = 2;

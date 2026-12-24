@@ -7,6 +7,19 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The app with the SMS role has the SIM's ICCID in its subscription, as Android's default
+  SMS app has; every other app is given "" as before. The question for the role says so
+  (#691).
+- A SIM that is ready is `SIM_STATE_LOADED` to `getSimApplicationState`, there is a
+  carrier config service (`CarrierConfigManager`, Android's defaults), and
+  `SubscriptionManager.getPhoneNumber` gives "" and not null. Google Messages took the
+  SIM as absent without the first two and stopped on the third (#691).
+- Android's SMS store: `content://sms` and `content://mms-sms`, which a text message app
+  lists and, as the default SMS app, writes. Only the app with the SMS role writes;
+  another app with READ_SMS reads. When it starts, that app is given the received
+  messages the modem holds from before, each once, as `SMS_DELIVER`. One SQLite file for
+  the user's apps, `$XDG_DATA_HOME/a4l/telephony/mmssms.db`.
+  There is no MMS. There was no store, so the default SMS app listed nothing (#691).
 - The SMS role (`RoleManager.ROLE_SMS`). A text message app asks for the role with
   `createRequestRoleIntent`, the user is asked once ("be your text message app"), and the
   role brings the SMS and phone-state permissions, as on Android. Its holder is given

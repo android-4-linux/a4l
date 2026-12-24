@@ -43,12 +43,43 @@ public class Main extends Activity {
         @Override public void onCallStateChanged(int state) { say("told call=" + state); }
     }
 
+    // TelephonyManager.getSimApplicationState is no part of the SDK; Google's apps call it.
+    private String applicationState() {
+        try {
+            return String.valueOf(TelephonyManager.class.getMethod("getSimApplicationState")
+                    .invoke(phone));
+        } catch (ReflectiveOperationException e) {
+            return e.getClass().getSimpleName();
+        }
+    }
+
+    // SubscriptionManager.getPhoneNumber: never null where there is a subscription service.
+    private String number() {
+        try {
+            final String n = subs.getPhoneNumber(1);
+            return n == null ? "null" : n.isEmpty() ? "empty" : "given";
+        } catch (RuntimeException e) {
+            return e.getClass().getSimpleName();
+        }
+    }
+
+    // Whether the subscription's carrier config is the one of an identified carrier.
+    private String carrier() {
+        final android.telephony.CarrierConfigManager config =
+                getSystemService(android.telephony.CarrierConfigManager.class);
+        if (config == null) return "none";
+        final android.os.PersistableBundle b = config.getConfigForSubId(1);
+        return b == null ? "null" : android.telephony.CarrierConfigManager
+                .isConfigForIdentifiedCarrier(b) + "/" + b.getInt("maxMessageSize");
+    }
+
     private void read() {
         final List<SubscriptionInfo> list = subs.getActiveSubscriptionInfoList();
         final SignalStrength signal = phone.getSignalStrength();
         final SubscriptionInfo sub = list == null || list.isEmpty() ? null : list.get(0);
         say("read feature=" + getPackageManager().hasSystemFeature("android.hardware.telephony")
                 + " phone=" + phone.getPhoneType() + " sim=" + phone.getSimState()
+                + "/" + applicationState()
                 + " card=" + phone.hasIccCard()
                 + " sim-operator=" + phone.getSimOperator() + "/" + phone.getSimOperatorName()
                 + " network=" + phone.getNetworkOperator() + "/" + phone.getNetworkOperatorName()
@@ -56,6 +87,7 @@ public class Main extends Activity {
                 + " roaming=" + phone.isNetworkRoaming() + " type=" + phone.getDataNetworkType()
                 + " data=" + phone.getDataState() + " enabled=" + phone.isDataEnabled()
                 + " level=" + (signal == null ? "none" : "" + signal.getLevel())
+                + " carrier=" + carrier() + " number=" + number()
                 + " sub=" + (sub == null ? "none" : sub.getSubscriptionId() + "/"
                         + sub.getMccString() + "/" + sub.getMncString() + "/"
                         + sub.getCarrierName()));

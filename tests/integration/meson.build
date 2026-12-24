@@ -582,6 +582,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # Android's SMS store: the modem's received SMS are in content://sms once, the default SMS
+    # app writes it, another app only reads. Starts a headless Weston and a private D-Bus for
+    # itself. Needs host ART and python-dbusmock; SKIPs otherwise, which includes CI.
+    test(
+      'sms-store',
+      py3,
+      args : [files('run_sms_store_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # Back is given to the app as a key first: an Activity that takes it is not finished.
     # Starts a headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
     test(

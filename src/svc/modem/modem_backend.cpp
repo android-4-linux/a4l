@@ -37,7 +37,9 @@ class NullBackend : public IModemBackend {
   ModemState snapshot() const override { return {}; }
   void set_sink(std::function<void(const ModemState&)>) override {}
   std::string ringing_number() override { return {}; }
+  std::string sim_identifier() override { return {}; }
   void set_sms_sink(SmsSink) override {}
+  std::vector<Sms> stored_sms(std::size_t) override { return {}; }
   SmsSent send_sms(const OutgoingSms&) override { return SmsSent::kNoModem; }
   void set_report_sink(std::function<void(const SmsReport&)>) override {}
 };
@@ -200,6 +202,23 @@ class ModemManagerBackend : public IModemBackend {
     }
   }
 
+  std::string sim_identifier() override {
+    std::string path;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      path = sim_path_;
+    }
+    if (path.empty())
+      return {};
+    try {
+      const auto conn = sdbus::createSystemBusConnection();
+      return property<std::string>(*conn, path, kSim, "SimIdentifier")
+          .value_or("");
+    } catch (const sdbus::Error&) {
+      return {};
+    }
+  }
+
   void set_sms_sink(SmsSink sink) override {
     std::lock_guard<std::mutex> lk(mu_);
     sms_sink_ = std::move(sink);
@@ -208,6 +227,56 @@ class ModemManagerBackend : public IModemBackend {
   void set_report_sink(std::function<void(const SmsReport&)> sink) override {
     std::lock_guard<std::mutex> lk(mu_);
     report_sink_ = std::move(sink);
+  }
+
+  std::vector<Sms> stored_sms(std::size_t limit) override {
+    std::string modem;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      modem = modem_path_;
+    }
+    std::vector<Sms> held;
+    if (modem.empty() || limit == 0)
+      return held;
+    try {
+      const sdbus::ServiceName service{kService};
+      const auto conn = sdbus::createSystemBusConnection();
+      std::vector<sdbus::ObjectPath> paths;
+      sdbus::createProxy(*conn, service, sdbus::ObjectPath{modem})
+          ->callMethod("List")
+          .onInterface(sdbus::InterfaceName{kMessaging})
+          .withTimeout(kTimeout)
+          .storeResultsTo(paths);
+      for (const auto& path : paths) {
+        if (held.size() >= limit)
+          break;
+        Props props;
+        try {
+          sdbus::createProxy(*conn, service, path)
+              ->callMethod("GetAll")
+              .onInterface(
+                  sdbus::InterfaceName{"org.freedesktop.DBus.Properties"})
+              .withTimeout(kTimeout)
+              .withArguments(std::string{kSms})
+              .storeResultsTo(props);
+        } catch (const sdbus::Error&) {
+          continue;  // deleted since it was listed
+        }
+        const auto type = get<std::uint32_t>(props, "PduType");
+        if (get<std::uint32_t>(props, "State") != kSmsReceived ||
+            (type != kPduDeliver && type != kPduCdmaDeliver))
+          continue;
+        Sms sms{get<std::string>(props, "Number"),
+                get<std::string>(props, "Text"),
+                get<std::string>(props, "Timestamp")};
+        if (!sms.text.empty())
+          held.push_back(std::move(sms));
+      }
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "the modem's SMS could not be listed ({})", e.getName());
+    }
+    log::i(kTag, "the modem holds {} received SMS", held.size());
+    return held;
   }
 
   SmsSent send_sms(const OutgoingSms& sms) override {
@@ -465,11 +534,18 @@ class ModemManagerBackend : public IModemBackend {
   void set_modem_path(const std::string& path) {
     std::lock_guard<std::mutex> lk(mu_);
     modem_path_ = path;
+    if (path.empty())
+      sim_path_.clear();
   }
 
   // The SIM is an object of its own, which GetManagedObjects does not list.
   // Two properties by name: all of them would bring the IMSI and the ICCID.
   void read_sim(const sdbus::ObjectPath& path, MmModem& m) {
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      sim_path_ =
+          path.empty() || path == "/" ? std::string{} : std::string{path};
+    }
     if (path.empty() || path == "/")
       return;
     m.has_sim = true;
@@ -576,6 +652,7 @@ class ModemManagerBackend : public IModemBackend {
   std::set<std::string> pending_;  // the connection's thread only
   std::string modem_path_;
   std::string ringing_path_;
+  std::string sim_path_;
   // Sent messages whose reports are to come, by their reference. The modem
   // counts references to 255 and starts again.
   struct Awaiting {

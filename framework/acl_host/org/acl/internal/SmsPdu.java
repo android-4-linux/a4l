@@ -158,6 +158,19 @@ final class SmsPdu {
             "(\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d)(?:\\.\\d+)?"
             + "(?:Z|([+-]\\d\\d)(?::?(\\d\\d))?)?");
 
+    /** ModemManager's time stamp as milliseconds since 1970, or -1 where it is not one. */
+    static long millis(String iso) {
+        final Matcher m = TIME.matcher(iso);
+        if (!m.matches()) return -1;
+        final String zone = m.group(2) == null ? "Z"
+                : m.group(2) + ":" + (m.group(3) == null ? "00" : m.group(3));
+        try {
+            return OffsetDateTime.parse(m.group(1) + zone).toInstant().toEpochMilli();
+        } catch (java.time.DateTimeException e) {
+            return -1;
+        }
+    }
+
     // The service center's time stamp: seven swapped-digit bytes, the last the time zone in
     // quarters of an hour. ModemManager may give a zone by its hours alone.
     private static byte[] time(String iso) {

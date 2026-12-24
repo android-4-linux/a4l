@@ -39,7 +39,8 @@ import java.util.concurrent.Executors;
  * <p>SMS are in HostSms and SmsSender, and making a call in HostCalls. An app is told the
  * state of the modem's calls, and who calls if the user lets it know ({@code calls-read}); it
  * cannot take one yet. What identifies the owner (phone number, IMEI, the SIM's IMSI and
- * ICCID) is answered with nothing: svc/modem does not read it.
+ * ICCID) is answered with nothing, and svc/modem does not read it; but for the SIM's ICCID,
+ * which the app with the SMS role is given in its subscription, as on Android.
  */
 final class HostTelephony {
     private HostTelephony() {}
@@ -52,6 +53,8 @@ final class HostTelephony {
         final String iface = "phone".equals(name) ? "com.android.internal.telephony.ITelephony"
                 : "isub".equals(name) ? "com.android.internal.telephony.ISub" 
                 : "isms".equals(name) ? "com.android.internal.telephony.ISms"
+                : "carrier_config".equals(name)
+                        ? "com.android.internal.telephony.ICarrierConfigLoader"
                 : "telecom".equals(name) ? "com.android.internal.telecom.ITelecomService" : null;
         return iface != null && current().present() ? iface : null;
     }
@@ -194,10 +197,27 @@ final class HostTelephony {
                 new CellSignalStrengthTdscdma(), lte, new CellSignalStrengthNr());
     }
 
+    // The SIM's ICCID for the app with the SMS role, and "" for every other, as Android gives
+    // it to an app without the right to the device's identifiers: the role brings that right
+    // there (its app-op read_device_identifiers), and a text message app tells SIMs apart by
+    // it. Google Messages takes a SIM without one as no SIM. Asked of ModemManager once for a
+    // state of the modem, and kept only in the process of the app that may have it.
+    private static ModemBridge.State sIccidOf;
+    private static String sIccid = "";
+
+    private static synchronized String iccid(ModemBridge.State s) {
+        if (!HostPermissions.roleHeld(HostPermissions.ROLE_SMS)) return "";
+        if (!s.equals(sIccidOf) || sIccid.isEmpty()) {
+            sIccidOf = s;
+            sIccid = ModemBridge.simIdentifier();
+        }
+        return sIccid;
+    }
+
     private static SubscriptionInfo subscription(ModemBridge.State s) {
         final String op = s.simOperator();
         final String name = s.simOperatorName();
-        return new SubscriptionInfo(SUB_ID, "" /* ICCID */, 0, name, name,
+        return new SubscriptionInfo(SUB_ID, iccid(s), 0, name, name,
                 SubscriptionManager.NAME_SOURCE_CARRIER_ID, 0, "" /* number */,
                 SubscriptionManager.DATA_ROAMING_DISABLE, null,
                 op.length() < 5 ? "" : op.substring(0, 3), op.length() < 5 ? "" : op.substring(3),
@@ -211,6 +231,8 @@ final class HostTelephony {
             return proxy(iface, (m, a) -> sms(m, a));
         if ("com.android.internal.telecom.ITelecomService".equals(iface.getName()))
             return proxy(iface, (m, a) -> telecom(m, a));
+        if ("com.android.internal.telephony.ICarrierConfigLoader".equals(iface.getName()))
+            return proxy(iface, (m, a) -> carrierConfig(m, a));
         return "com.android.internal.telephony.ISub".equals(iface.getName())
                 ? proxy(iface, (m, a) -> sub(m, a)) : proxy(iface, (m, a) -> phone(m, a));
     }
@@ -245,6 +267,34 @@ final class HostTelephony {
                 default: return "a4l telephony";
             }
         };
+    }
+
+    // ICarrierConfigLoader: Android's defaults for every carrier, as a4l has no file of what a
+    // carrier changes in them. For the subscription of a SIM that has been read they are marked
+    // as applied for an identified carrier, which is what Android says once it has looked the
+    // carrier up, whether or not it found anything to change: an app that waits for that
+    // (Google Messages) takes a subscription without it as not yet usable.
+    private static Object carrierConfig(String method, Object[] a) {
+        switch (method) {
+            case "getConfigForSubId":
+            case "getConfigForSubIdWithFeature": {
+                needPhoneState(0);
+                final ModemBridge.State s = current();
+                final android.os.PersistableBundle config =
+                        new android.os.PersistableBundle(
+                                android.telephony.CarrierConfigManager.getDefaultConfig());
+                if ((Integer) a[0] == SUB_ID && active(s)
+                        && s.sim() == TelephonyManager.SIM_STATE_READY) {
+                    config.putBoolean(android.telephony.CarrierConfigManager
+                            .KEY_CARRIER_CONFIG_APPLIED_BOOL, true);
+                }
+                return config;
+            }
+            case "getDefaultCarrierServicePackageName":
+                return "com.android.carrierconfig";
+            default:
+                return DEFAULT;
+        }
     }
 
     // READ_PHONE_STATE, as Android asks for it: from apps made for Android `from` or later, a
@@ -468,11 +518,19 @@ final class HostTelephony {
             case "isActiveSubId":
             case "isSubscriptionEnabled":
                 return active && (Integer) a[0] == SUB_ID;
-            case "getSimStateForSlotIndex":
+            case "getSimStateForSlotIndex": {
                 // With no subscription TelephonyManager asks of the default slot, not of 0.
-                return (Integer) a[0] == 0
-                        || (Integer) a[0] == SubscriptionManager.DEFAULT_SIM_SLOT_INDEX
-                        ? s.sim() : TelephonyManager.SIM_STATE_UNKNOWN;
+                if ((Integer) a[0] != 0
+                        && (Integer) a[0] != SubscriptionManager.DEFAULT_SIM_SLOT_INDEX) {
+                    return TelephonyManager.SIM_STATE_UNKNOWN;
+                }
+                // Android's own state of a SIM it has read is LOADED, which getSimState gives
+                // as READY and getSimApplicationState as it is. READY here would be NOT_READY
+                // there, and an app that waits for LOADED (Google Messages) finds no SIM.
+                // ModemManager has read the SIM before it says the modem is unlocked.
+                return s.sim() == TelephonyManager.SIM_STATE_READY
+                        ? TelephonyManager.SIM_STATE_LOADED : s.sim();
+            }
             case "getAllSubInfoCount":
             case "getActiveSubInfoCount":
                 return active ? 1 : 0;
@@ -490,6 +548,12 @@ final class HostTelephony {
             case "getOpportunisticSubscriptions":
             case "getSubscriptionsInGroup":
                 return new ArrayList<SubscriptionInfo>();
+            case "getPhoneNumber":
+            case "getPhoneNumberFromFirstAvailableSource":
+                // Never null on Android, and empty where no source has the number: a4l gives
+                // none. Google Messages calls a method on the answer unchecked.
+                needPhoneState(0);
+                return "";
             case "getActiveSubscriptionInfo":
                 needPhoneState(0);
                 return active && (Integer) a[0] == SUB_ID ? subscription(s) : null;

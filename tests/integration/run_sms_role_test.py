@@ -31,7 +31,7 @@ import tempfile
 import time
 
 from run_gl_surfaceview_test import first, start_weston
-from run_modem_test import Mock, locked
+from run_modem_test import ICCID, Mock, locked, register
 from run_notify_test import start_bus, stop
 from run_video_plane_test import skip
 
@@ -115,7 +115,8 @@ def main() -> int:
                                    (True, "sms-app", "true")):
             if modem and mock is None:
                 mock = Mock(dbus, dbus.bus.BusConnection(address), bus_env)
-                locked(mock)  # a modem with a SIM in it
+                locked(mock)  # a modem with a SIM in it,
+                register(mock)  # unlocked and on a network
             env = dict(bus_env, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", ACL_IDLE_GATE="0", ACL_ALLOW_DEVICES=allow,
                        XDG_CACHE_HOME=os.path.join(work, f"cache{modem}{allow}"),
@@ -148,6 +149,14 @@ def main() -> int:
                         + PERMS.format(held) + " default=")
                 if want not in out:
                     return fail(f"{when} the request, expected: {want}")
+            # The SIM's ICCID is the role holder's alone, and nobody logs it.
+            if ICCID in out:
+                return fail("the SIM's ICCID was logged")
+            iccid = "none" if not modem else str(len(ICCID)) if held == "true" else "denied"
+            if f"SMSROLE: after available={str(modem).lower()}" not in out or not any(
+                    "SMSROLE: after " in ln and ln.rstrip().endswith(f" iccid={iccid}")
+                    for ln in lines):
+                return fail(f"the subscription's ICCID; expected iccid={iccid}")
             if "SMSROLE: resolves=true" not in out:
                 return fail("the request for the role resolves to no Activity")
             if f"SMSROLE: result code=7 ok={held}" not in out:

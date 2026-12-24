@@ -224,8 +224,8 @@ constexpr Question kQuestions[] = {
     {"sms-send", "send text messages",
      "Messages can cost money and reach other people.", "mail-send-symbolic"},
     {"sms-app", "be your text message app",
-     "It reads and sends your text messages, and sees the phone's status "
-     "and number.",
+     "It reads and sends your text messages, and sees the phone's status, "
+     "its number and the SIM card's serial number.",
      "mail-unread-symbolic"},
     {"calls-read", "see who calls you", "", "call-start-symbolic"},
     {"calls-make", "make phone calls",
