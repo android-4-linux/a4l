@@ -11850,6 +11850,44 @@ public final class HostBootstrap {
         return present;
     }
 
+    /**
+     * Whether the window is the GL view's: the Activity on top is a game's (NativeActivity,
+     * or the Games SDK's GameActivity, whose splash view over the game goes when it has
+     * loaded), or, from the view up to the window's content, no parent has another child
+     * that is shown, as on a Flutter screen. A browser's window, with its toolbar beside the
+     * page, is not, and its views must be drawn: it stays on the View-tree present, its GL
+     * on the plane under them.
+     */
+    static boolean glViewIsWholeWindow(android.view.View decor) {
+        if (NativeActivityHost.takenSurface(decor) != null) return true;
+        final ActivityRecord top = sTask.peek();
+        for (Class<?> c = top == null ? null : top.activity.getClass(); c != null;
+                c = c.getSuperclass()) {
+            final String n = c.getName();
+            if (n.equals("android.app.NativeActivity")
+                    || n.equals("com.google.androidgamesdk.GameActivity")) {
+                return true;
+            }
+        }
+        final android.view.SurfaceView sv = findSurfaceView(decor);
+        if (sv == null) return false;
+        android.view.View v = sv;
+        while (v.getId() != android.R.id.content
+                && v.getParent() instanceof android.view.ViewGroup) {
+            final android.view.ViewGroup g = (android.view.ViewGroup) v.getParent();
+            for (int i = 0; i < g.getChildCount(); i++) {
+                final android.view.View other = g.getChildAt(i);
+                if (other != v && other.getVisibility() == android.view.View.VISIBLE) {
+                    android.util.Log.i("acl", "the GL view shares its window with "
+                            + other.getClass().getName() + " -> the View-tree present");
+                    return false;
+                }
+            }
+            v = g;
+        }
+        return true;
+    }
+
     static boolean glOnPlane() {
         return "plane".equals(System.getenv("ACL_SURFACEVIEW"));
     }
