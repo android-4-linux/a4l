@@ -11239,6 +11239,10 @@ public final class HostBootstrap {
         if (java.util.List.class.isAssignableFrom(rt)) return new java.util.ArrayList<>();
         if (java.util.Map.class.isAssignableFrom(rt)) return new java.util.HashMap<>();
         if (java.util.Set.class.isAssignableFrom(rt)) return new java.util.HashSet<>();
+        // The list a system service sends over Binder: the framework reads it with no check
+        // (ActivityManager.getRecentTasks, which the Play Store calls when it follows a link).
+        if (rt == android.content.pm.ParceledListSlice.class)
+            return android.content.pm.ParceledListSlice.emptyList();
         // A Binder method that returns another Binder interface (e.g. IActivityTaskManager.
         // getActivityClientController → IActivityClientController) → a nested no-op, so the
         // caller's follow-up call doesn't NPE. IBinder stays null (callers null-check it).

@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A list a system service would send and a4l has no answer for is empty, not null:
+  `ActivityManager.getRecentTasks` ended on a null object, in the Play Store each time it
+  followed a link.
 - A text field that turned the keyboard off for itself
   (`TextView.setShowSoftInputOnFocus(false)`) brings none: the display of Calculator, which
   has its own keys, brought the keyboard up on each touch.

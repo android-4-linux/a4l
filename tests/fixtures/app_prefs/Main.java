@@ -203,6 +203,15 @@ public class Main extends Activity {
         } catch (java.io.IOException | RuntimeException e) {
             return "the volume of an app directory: " + e;
         }
+        // A list a4l has no answer for comes back empty, as a service with nothing to list
+        // answers: the recent tasks, which the Play Store reads when it follows a link.
+        try {
+            final android.app.ActivityManager am =
+                    (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am.getRecentTasks(1, 0) == null) return "no list of recent tasks";
+        } catch (RuntimeException e) {
+            return "the recent tasks: " + e;
+        }
         return null;
     }
 
