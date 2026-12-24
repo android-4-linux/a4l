@@ -341,9 +341,16 @@ public final class PresentDriver {
         if (sSession != 0L) nViewInvalidated();
     }
 
+    private static volatile boolean sImeWanted;
+
     /** Show/hide the compositor's on-screen keyboard for the current window (no-op if none open). */
     public static void setImeVisible(boolean visible) {
         final long s = sSession;
+        if (sImeWanted != visible) {
+            sImeWanted = visible;
+            android.util.Log.i("acl.present", "the app asked to " + (visible ? "show" : "hide")
+                    + " the keyboard");
+        }
         if (s != 0L) nSetImeVisible(s, visible);
     }
 

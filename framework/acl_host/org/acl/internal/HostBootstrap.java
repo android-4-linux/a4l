@@ -2083,6 +2083,11 @@ public final class HostBootstrap {
                 // keyboard. Both the direct showSoftInput(view) path and Compose's WindowInsets
                 // requestImeShow → showSoftInput path funnel through mService.showSoftInput, so this
                 // one hook catches both. Every other IPC still no-ops through the original stub.
+                //
+                // One for the app, as Android keeps one for a display. It holds which view
+                // takes text (serveView); a new one for each caller knew of none.
+                synchronized (IMM_LOCK) {
+                if (sImm != null) return sImm;
                 try {
                     java.lang.reflect.Method m = android.view.inputmethod.InputMethodManager.class
                             .getDeclaredMethod("createStubInstance", int.class, android.os.Looper.class);
@@ -2099,8 +2104,23 @@ public final class HostBootstrap {
                                 iimm.getClassLoader(), new Class<?>[]{iimm},
                                 (p, method, a) -> {
                                     final String mn = method.getName();
-                                    if (mn.startsWith("showSoftInput")) PresentDriver.setImeVisible(true);
-                                    else if (mn.startsWith("hideSoftInput")) PresentDriver.setImeVisible(false);
+                                    // Shown or hidden, as the app is told: the stub's
+                                    // answer is false, which reads as a refusal.
+                                    if (mn.startsWith("showSoftInput")) {
+                                        PresentDriver.setImeVisible(true);
+                                        return true;
+                                    }
+                                    if (mn.startsWith("hideSoftInput")) {
+                                        PresentDriver.setImeVisible(false);
+                                        return true;
+                                    }
+                                    // No Android input method to bind: InputMethodManager
+                                    // takes the answer apart, and reports a null as a bug.
+                                    if (mn.equals("startInputOrWindowGainedFocus")) {
+                                        return Class.forName(
+                                                "com.android.internal.inputmethod.InputBindResult")
+                                                .getField("NO_IME").get(null);
+                                    }
                                     // Delegate to the original stub for the return value / its state.
                                     final Object r;
                                     try {
@@ -2117,9 +2137,11 @@ public final class HostBootstrap {
                                 });
                         svcF.set(imm, wrapped);  // final field; setAccessible bypasses (as elsewhere)
                     } catch (Throwable ignored) {}
+                    sImm = imm;
                     return imm;
                 } catch (Throwable t) {
                     return null;
+                }
                 }
             }
             if ("storage".equals(name)) {
@@ -8824,6 +8846,42 @@ public final class HostBootstrap {
         sFocusedDecor = decor;
         if (old != null) setWindowFocus(old, false);
         setWindowFocus(decor, true);
+        final android.view.View focus = decor.findFocus();
+        serveView(focus != null ? focus : decor);
+    }
+
+    private static final Object IMM_LOCK = new Object();
+    private static Object sImm;  // the app's InputMethodManager; under IMM_LOCK
+
+    // The view that takes text, as InputMethodManager knows it: the focused view of the
+    // focused window. Android's ViewRootImpl tells it on each focus change; a4l's stands in
+    // for one and told it nothing, so no view was ever "served" and InputMethodManager
+    // dropped every showSoftInput, hideSoftInputFromWindow and restartInput before it
+    // reached a4l. An app that asks for the keyboard itself (the Play Store's search page,
+    // which gives its field the focus after the tap that opened it) got none.
+    //
+    // The served view and the next one are set alike, so InputMethodManager.checkFocus finds
+    // nothing to start. Main thread.
+    static void serveView(android.view.View view) {
+        if (view == null) return;
+        try {
+            final Object vri = android.view.View.class.getMethod("getViewRootImpl").invoke(view);
+            if (vri == null) return;
+            Object imm = view.getContext().getSystemService(
+                    android.view.inputmethod.InputMethodManager.class);
+            if (imm == null && sAppContext != null) {
+                imm = sAppContext.getSystemService(
+                        android.view.inputmethod.InputMethodManager.class);
+            }
+            final Object ctl = getField(vri.getClass(), vri, "mImeFocusController");
+            if (imm == null || ctl == null) return;
+            ctl.getClass().getMethod("setServedView", android.view.View.class).invoke(ctl, view);
+            ctl.getClass().getMethod("setNextServedView", android.view.View.class)
+                    .invoke(ctl, view);
+            setField(android.view.inputmethod.InputMethodManager.class, imm, "mCurRootView", vri);
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: serveView: " + t);
+        }
     }
 
     private static void setWindowFocus(android.view.View decor, boolean focused) {
@@ -9609,6 +9667,11 @@ public final class HostBootstrap {
             // (navigation started, request never dispatched). Dispatch VISIBLE to the decor tree.
             try { decor.dispatchWindowVisibilityChanged(android.view.View.VISIBLE); }
             catch (Throwable ignored) {}
+            // The view the focus moves to in this window is the one that takes text.
+            try {
+                decor.getViewTreeObserver().addOnGlobalFocusChangeListener(
+                        (was, now) -> serveView(now));
+            } catch (Throwable ignored) {}
             System.out.println("acl HostBootstrap: decor attached to window");
         } catch (Throwable t) {
             Throwable c = (t instanceof java.lang.reflect.InvocationTargetException
