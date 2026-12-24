@@ -8850,6 +8850,19 @@ public final class HostBootstrap {
         serveView(focus != null ? focus : decor);
     }
 
+    /**
+     * Whether the keyboard is shown for the focused view: a text editor, and not a TextView
+     * that turned the keyboard off for itself ({@code setShowSoftInputOnFocus(false)}), as
+     * the display of a calculator with its own keys does. Android's Editor asks for the
+     * keyboard on a touch only with that flag set; a4l shows it for the focused editor, so
+     * it reads the flag here. From the present thread too (jvm_vm.cpp).
+     */
+    public static boolean wantsKeyboard(android.view.View focus) {
+        if (focus == null || !focus.onCheckIsTextEditor()) return false;
+        return !(focus instanceof android.widget.TextView)
+                || ((android.widget.TextView) focus).getShowSoftInputOnFocus();
+    }
+
     /** The top view of the window that takes typed text: keyWindow, or the Activity's. */
     static android.view.View textWindow() {
         final android.view.View over = keyWindow();

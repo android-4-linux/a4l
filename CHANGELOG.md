@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A text field that turned the keyboard off for itself
+  (`TextView.setShowSoftInputOnFocus(false)`) brings none: the display of Calculator, which
+  has its own keys, brought the keyboard up on each touch.
 - The keyboard follows a focus that moves with no touch, and a request made through the
   window's insets controller (`WindowInsetsController.show(ime())`, as Compose asks): a4l
   looks again at whether the focused view takes text. It looked only after a touch, so the

@@ -358,7 +358,7 @@ public final class PresentDriver {
             try {
                 final View root = HostBootstrap.textWindow();
                 final View focus = root == null ? null : root.findFocus();
-                setImeVisible(focus != null && focus.onCheckIsTextEditor());
+                setImeVisible(HostBootstrap.wantsKeyboard(focus));
             } catch (Throwable t) {
                 android.util.Log.w("acl.present", "keyboard after a focus change: " + t);
             }

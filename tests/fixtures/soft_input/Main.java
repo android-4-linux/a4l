@@ -74,11 +74,22 @@ public class Main extends Activity {
                 log("focus left the field=" + !field.isFocused());
             }
         }, 5000);
+        // A field that turned the keyboard off for itself, as a calculator's display: the
+        // focus on it brings none.
+        final EditText quiet = new EditText(this);
+        quiet.setShowSoftInputOnFocus(false);
+        box.addView(quiet, new LinearLayout.LayoutParams(400, 120));
+        box.postDelayed(new Runnable() {
+            @Override public void run() {
+                quiet.requestFocus();
+                log("quiet field focused=" + quiet.isFocused());
+            }
+        }, 6000);
         box.postDelayed(new Runnable() {
             @Override public void run() {
                 log("done");
                 finish();
             }
-        }, 6000);
+        }, 7000);
     }
 }

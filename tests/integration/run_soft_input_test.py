@@ -132,6 +132,9 @@ def main() -> int:
             return fail("a request through the insets controller brought no keyboard")
         if left < 0 or out.find(" keyboard: hide", left) < 0:
             return fail("the keyboard stayed when the focus left the field")
+        quiet = out.find("SOFTINPUT: quiet field focused=true")
+        if quiet < 0 or out.find(" keyboard: show", quiet) >= 0:
+            return fail("a field with setShowSoftInputOnFocus(false) brought the keyboard")
         sys.stdout.write("OK: showSoftInput for the focused field reached a4l, and "
                          "hideSoftInputFromWindow hid the keyboard\n")
         return 0

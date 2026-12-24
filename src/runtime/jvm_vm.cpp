@@ -2728,13 +2728,28 @@ void present_sync_ime_focus(PresentSession* s) {
       find_focus ? env->CallObjectMethod(root.view, find_focus) : nullptr;
   bool want = false;
   if (focused != nullptr) {
-    jclass fcls = env->GetObjectClass(focused);
-    jmethodID is_editor =
-        fcls ? env->GetMethodID(fcls, "onCheckIsTextEditor", "()Z") : nullptr;
-    if (is_editor != nullptr)
-      want = env->CallBooleanMethod(focused, is_editor) == JNI_TRUE;
-    if (fcls != nullptr)
-      env->DeleteLocalRef(fcls);
+    // HostBootstrap.wantsKeyboard: a text editor that has not turned the
+    // keyboard off for itself (TextView.setShowSoftInputOnFocus(false), as a
+    // calculator's display does). A hostboot.jar without it: any text editor.
+    jmethodID wants =
+        s->hostbootstrap_cls != nullptr
+            ? env->GetStaticMethodID(s->hostbootstrap_cls, "wantsKeyboard",
+                                     "(Landroid/view/View;)Z")
+            : nullptr;
+    if (wants != nullptr) {
+      want = env->CallStaticBooleanMethod(s->hostbootstrap_cls, wants,
+                                          focused) == JNI_TRUE;
+    } else {
+      if (env->ExceptionCheck() == JNI_TRUE)
+        env->ExceptionClear();
+      jclass fcls = env->GetObjectClass(focused);
+      jmethodID is_editor =
+          fcls ? env->GetMethodID(fcls, "onCheckIsTextEditor", "()Z") : nullptr;
+      if (is_editor != nullptr)
+        want = env->CallBooleanMethod(focused, is_editor) == JNI_TRUE;
+      if (fcls != nullptr)
+        env->DeleteLocalRef(fcls);
+    }
     env->DeleteLocalRef(focused);
   }
   if (vcls != nullptr)
