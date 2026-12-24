@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A Dialog shown again after a dismiss has its views attached to a window again. a4l
+  attached a dialog's views the first time only, and the dismiss detaches them: the dialog
+  was drawn and took touches, but a WebView in it took itself for off screen. The agreement
+  page of Candy Crush Saga heard the tap on Accept and never answered.
 - A list a system service would send and a4l has no answer for is empty, not null:
   `ActivityManager.getRecentTasks` ended on a null object, in the Play Store each time it
   followed a link.

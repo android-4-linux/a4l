@@ -8743,10 +8743,13 @@ public final class HostBootstrap {
                 // took every click on its home screen.
                 if (v.getVisibility() != android.view.View.VISIBLE) continue;
                 if (i < roots.size()) neuterViewRoot(roots.get(i));
-                if (!Boolean.TRUE.equals(sOverlayAttached.get(v))) {
-                    if (!v.isAttachedToWindow()) attachDecorToWindow(v);
-                    sOverlayAttached.put(v, Boolean.TRUE);
-                }
+                // Each time it is shown, not once for the view: a Dialog keeps its top view
+                // over dismiss and show, and the dismiss detaches it (ViewRootImpl.doDie). Left
+                // detached the second time, the dialog was drawn and touched, but a WebView in
+                // it took itself for off screen: the agreement page of a game heard the tap on
+                // Accept and never answered.
+                if (!v.isAttachedToWindow()) attachDecorToWindow(v);
+                sOverlayAttached.put(v, Boolean.TRUE);
                 if ((lp.flags & 2 /*FLAG_DIM_BEHIND*/) != 0) {
                     int a = (int) (Math.max(0f, Math.min(1f, lp.dimAmount)) * 255f);
                     canvas.drawColor(a << 24);  // black scrim behind the dialog
