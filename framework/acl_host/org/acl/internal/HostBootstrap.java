@@ -8873,10 +8873,69 @@ public final class HostBootstrap {
             sKeyboardSaid = now;
             android.util.Log.i("acl.present", "keyboard: the focus is on " + now);
         }
+        if (!wants && IME_DIAG) imeDiag();
         return wants;
     }
 
     private static volatile String sKeyboardSaid;
+
+    // ACL_IME_DIAG=1: with no keyboard wanted, say once a second at most what in the windows
+    // could take text and why it has not the focus. Classes and flags only.
+    private static final boolean IME_DIAG = "1".equals(System.getenv("ACL_IME_DIAG"));
+    private static long sImeDiagAt;
+
+    private static void imeDiag() {
+        final long now = android.os.SystemClock.uptimeMillis();
+        if (now - sImeDiagAt < 1000) return;
+        sImeDiagAt = now;
+        try {
+            final StringBuilder sb = new StringBuilder("keyboard diag:");
+            final java.util.List<ShownOverlay> shown = sShownOverlays;
+            for (ShownOverlay s : shown) {
+                sb.append(" over[").append(s.view.getClass().getName())
+                        .append(s.focusable ? " focusable" : " not-focusable").append(']');
+                imeDiagScan(s.view, sb, new int[]{0});
+            }
+            final android.view.View decor = sFocusedDecor;
+            if (decor != null) {
+                sb.append(" activity[touchMode=").append(decor.isInTouchMode())
+                        .append(" windowFocus=").append(decor.hasWindowFocus()).append(']');
+                imeDiagScan(decor, sb, new int[]{0});
+            }
+            android.util.Log.i("acl.present", sb.toString());
+        } catch (Throwable t) {
+            android.util.Log.i("acl.present", "keyboard diag: " + t);
+        }
+    }
+
+    private static void imeDiagScan(android.view.View v, StringBuilder sb, int[] seen) {
+        if (v == null || seen[0]++ > 4000) return;
+        final String cls = v.getClass().getName();
+        boolean editor = false;
+        try { editor = v.onCheckIsTextEditor(); } catch (Throwable ignored) {}
+        if (editor || cls.contains("ComposeView") || v.isFocused()) {
+            String blocks = "";
+            for (android.view.ViewParent p = v.getParent(); p instanceof android.view.ViewGroup;
+                    p = p.getParent()) {
+                if (((android.view.ViewGroup) p).getDescendantFocusability()
+                        == android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS)
+                    blocks = " blockedBy=" + p.getClass().getName();
+            }
+            sb.append(" {").append(cls).append(editor ? " EDITOR" : "")
+                    .append(v.isFocused() ? " focused" : "")
+                    .append(v.hasFocus() ? " hasFocus" : "")
+                    .append(v.isFocusable() ? " focusable" : " not-focusable")
+                    .append(v.isFocusableInTouchMode() ? " touchFocusable" : "")
+                    .append(v.isShown() ? " shown" : " hidden")
+                    .append(v.isAttachedToWindow() ? "" : " detached")
+                    .append(' ').append(v.getWidth()).append('x').append(v.getHeight())
+                    .append(blocks).append('}');
+        }
+        if (v instanceof android.view.ViewGroup) {
+            final android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) imeDiagScan(g.getChildAt(i), sb, seen);
+        }
+    }
 
     /** The top view of the window that takes typed text: keyWindow, or the Activity's. */
     static android.view.View textWindow() {
