@@ -1578,7 +1578,7 @@ int run(int argc, const char* const* argv) {
   if (socket_path == default_socket_path())
     broker.hold(BusName::take());
   // The SMS that come while the default SMS app does not run are kept for it.
-  const SmsKeeper sms(default_sms_keep_dir());
+  const SmsKeeper sms(default_sms_keep_dir(), socket_path);
   if (!broker.loop())
     return 1;
   // Idle. Its own socket goes first, still under the lock, so an app that
@@ -1707,6 +1707,13 @@ int open_app(int argc, const char* const* argv) {
   if (package.empty()) {
     std::fputs(kUsage, stderr);
     return 1;
+  }
+  // A link that must not be on a command line, which every user of the host
+  // can read: the broker's own, for a notification, names a phone number.
+  if (link.empty()) {
+    if (const char* view = std::getenv("ACL_OPEN_VIEW");
+        view != nullptr && valid_link(view))
+      link = view;
   }
   if (path.empty()) {
     const char* want = std::getenv("ACL_BROKER");

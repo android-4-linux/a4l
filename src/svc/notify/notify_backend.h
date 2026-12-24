@@ -40,6 +40,13 @@ struct NotifyContent {
   int image_h = 0;
   // Stays up after an action is invoked (transport controls).
   bool resident = false;
+  // Never expires: it stays, and its actions with it, until the user closes
+  // it. A shell that hides a notification after a time otherwise closes it
+  // then (Plasma), and a click on what its history shows is not sent.
+  bool persistent = false;
+  // The desktop entry the notification is for, without ".desktop"; the shell
+  // shows that app's name and icon. Empty for none.
+  std::string desktop_entry;
 };
 
 // A host-side notification event routed back to the app layer.

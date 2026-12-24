@@ -149,9 +149,10 @@ Access query_store(const std::string& device, const std::string& app) noexcept {
   }
 }
 
-namespace {
-
-bool store_has_yes(const std::string& device) noexcept {
+std::vector<std::string> apps_allowed(const std::string& device) noexcept {
+  std::vector<std::string> apps;
+  if (is_location(device))
+    return apps;
   try {
     auto conn = sdbus::createSessionBusConnection();
     auto store = sdbus::createProxy(
@@ -167,27 +168,23 @@ bool store_has_yes(const std::string& device) noexcept {
         .withTimeout(std::chrono::seconds(2))
         .withArguments(table, id)
         .storeResultsTo(permissions, data);
+    // A map: the apps come sorted.
     for (const auto& [app, list] : permissions) {
       if (decode(list) == Access::kYes)
-        return true;
+        apps.push_back(app);
     }
   } catch (...) {
     // No store, or no entry: nobody has it.
+    apps.clear();
   }
-  return false;
+  return apps;
 }
-
-}  // namespace
 
 #else
 
-namespace {
-
-bool store_has_yes(const std::string&) noexcept {
-  return false;
+std::vector<std::string> apps_allowed(const std::string&) noexcept {
+  return {};
 }
-
-}  // namespace
 
 Access query_store(const std::string&, const std::string&) noexcept {
   return Access::kUnavailable;
@@ -411,7 +408,8 @@ bool any_app_allowed(const std::string& device) noexcept {
   if (is_location(device))
     return false;
   const char* allow = std::getenv("ACL_ALLOW_DEVICES");
-  return (allow != nullptr && listed(allow, device)) || store_has_yes(device);
+  return (allow != nullptr && listed(allow, device)) ||
+         !apps_allowed(device).empty();
 }
 
 bool device_allowed(const std::string& device, const std::string& app) {

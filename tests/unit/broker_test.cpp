@@ -454,3 +454,29 @@ TEST_CASE("broker: an SMS is kept in a file of the user's", "[broker]") {
   CHECK(keep_sms(d.string(), one, 3));
   std::filesystem::remove_all(top);
 }
+
+// What the notification for a kept SMS says: whom it is from.
+TEST_CASE("broker: the SMS notification names the sender", "[broker]") {
+  using acl::broker::sms_notice;
+  using acl::broker::sms_sender;
+  CHECK(sms_sender("+15555550123") == "(555) 555-0123");
+  CHECK(sms_sender("5555550123") == "(555) 555-0123");
+  // Not a North American number: as it came.
+  CHECK(sms_sender("+445555550123") == "+445555550123");
+  CHECK(sms_sender("+1555555012") == "+1555555012");
+  CHECK(sms_sender("+1555555012x") == "+1555555012x");
+  CHECK(sms_sender("12345") == "12345");
+  CHECK(sms_sender("Shop") == "Shop");
+  CHECK(sms_sender("").empty());
+  CHECK(sms_notice("(555) 555-0123") == "Message from (555) 555-0123");
+  CHECK(sms_notice("Shop") == "Message from Shop");
+  CHECK(sms_notice("") == "New text message");
+  // The conversation a click opens: only for a phone number.
+  using acl::broker::sms_link;
+  CHECK(sms_link("+15555550123") == "sms:+15555550123");
+  CHECK(sms_link("12345") == "sms:12345");
+  CHECK(sms_link("Shop").empty());
+  CHECK(sms_link("+1 555").empty());
+  CHECK(sms_link("+").empty());
+  CHECK(sms_link("").empty());
+}

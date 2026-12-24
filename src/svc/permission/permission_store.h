@@ -62,9 +62,12 @@ bool listed(std::string_view list, std::string_view device) noexcept;
 // location's. Waits at most two seconds. kUnavailable without sdbus-c++.
 Access query_store(const std::string& device, const std::string& app) noexcept;
 
-// Whether any app has a "yes" for `device` in the store, or ACL_ALLOW_DEVICES
-// lists it: one Lookup call on the session bus, which waits at most two
-// seconds. Not for location's devices. False without a store.
+// The apps that have a "yes" for `device` in the store, sorted: one Lookup
+// call on the session bus, which waits at most two seconds. Not for
+// location's devices. Empty without a store.
+std::vector<std::string> apps_allowed(const std::string& device) noexcept;
+
+// Whether any app has, or ACL_ALLOW_DEVICES lists the device.
 bool any_app_allowed(const std::string& device) noexcept;
 
 // Whether an app may use a device, with the store's answers kept for a short

@@ -10,20 +10,34 @@
 // listens too, and keeps each message in a file of the user's until the app
 // with the SMS role takes it (HostSms.java).
 //
+// Each kept message is told to the user with a desktop notification of its
+// own (org.freedesktop.Notifications) that names its sender and not its text.
+// Whether the app is opened is the user's to say: a click on a notification
+// opens the app with the SMS role, at the conversation with that sender, and
+// nothing else does. Taking a notification away is the user's too: a4l never
+// closes one.
+//
 // A message is read only while an app has the SMS role. Text and sender are
-// the user's: never logged. Nothing here wakes on a timer: a message is a
-// D-Bus signal.
+// the user's: never logged. Nothing here wakes on a timer: a message, and a
+// click, is a D-Bus signal.
 #ifndef ACL_BROKER_SMS_KEEPER_H
 #define ACL_BROKER_SMS_KEEPER_H
 
 #include <cstddef>
+#include <cstdint>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace acl::modem {
 class IModemBackend;
 struct Sms;
 }  // namespace acl::modem
+
+namespace acl::notify {
+class INotifyBackend;
+}  // namespace acl::notify
 
 namespace acl::broker {
 
@@ -43,16 +57,38 @@ bool keep_sms(const std::string& dir,
               const modem::Sms& sms,
               std::size_t max = kMaxKeptSms);
 
+// A sender as the notification shows it: a North American number, "+1" and
+// ten digits or the ten alone, as "(555) 555-0123"; anything else, a number
+// of another country or a name, as it came.
+std::string sms_sender(const std::string& number);
+
+// The link that opens the conversation with `number` in a text message app,
+// "sms:+15555550123"; empty for a sender that is not a phone number.
+std::string sms_link(const std::string& number);
+
+// The notification's title for a message from `sender` (sms_sender):
+// "Message from <sender>", or "New text message" for one with none.
+std::string sms_notice(const std::string& sender);
+
 // Listens for as long as it lives.
 class SmsKeeper {
  public:
-  explicit SmsKeeper(std::string dir);
+  // `socket` is the broker's own, which the app is opened through.
+  SmsKeeper(std::string dir, std::string socket);
   ~SmsKeeper();
   SmsKeeper(const SmsKeeper&) = delete;
   SmsKeeper& operator=(const SmsKeeper&) = delete;
 
  private:
+  void kept(const std::string& number);
+  void clicked(std::uint32_t id);
+
+  const std::string socket_;
   std::unique_ptr<modem::IModemBackend> backend_;
+  std::unique_ptr<notify::INotifyBackend> notify_;
+  std::mutex mu_;
+  // The notifications that are up, and whom each message is from, as it came.
+  std::map<std::uint32_t, std::string> notices_;
 };
 
 }  // namespace acl::broker
