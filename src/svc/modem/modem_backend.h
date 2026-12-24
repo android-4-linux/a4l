@@ -20,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace acl::modem {
 
@@ -140,6 +141,11 @@ class IModemBackend {
   // Messages that arrive from now on, on the backend's own thread. Those the
   // modem already holds are not given, and none is deleted from it.
   virtual void set_sms_sink(SmsSink sink) = 0;
+  // The received messages the modem holds, whole ones with text, in the order
+  // ModemManager lists them; the first `limit` of them. Asks ModemManager and
+  // waits, on a connection of its own. None is deleted. The caller has made
+  // sure that the app may read SMS.
+  virtual std::vector<Sms> stored_sms(std::size_t limit) = 0;
   // Sends and waits for the network to take the message, which can be minutes.
   // Not tried again after a failure: a message that timed out may have gone.
   // The caller has made sure that the app may send.

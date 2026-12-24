@@ -148,6 +148,30 @@ jboolean JNICALL n_end_call(JNIEnv*, jclass) {
   return end_call() ? JNI_TRUE : JNI_FALSE;
 }
 
+// ModemBridge.nStoredSms(limit): number, text and time of each, in turn.
+jobjectArray JNICALL n_stored_sms(JNIEnv* env, jclass, jint limit) {
+  const std::vector<Sms> held =
+      backend().stored_sms(limit > 0 ? static_cast<std::size_t>(limit) : 0);
+  jclass bytes_class = env->FindClass("[B");
+  if (bytes_class == nullptr)
+    return nullptr;
+  jobjectArray out = env->NewObjectArray(static_cast<jsize>(held.size() * 3),
+                                         bytes_class, nullptr);
+  jsize at = 0;
+  for (const Sms& sms : held) {
+    if (out == nullptr)
+      break;
+    for (const std::string* part : {&sms.number, &sms.text, &sms.time}) {
+      jbyteArray b = bytes(env, *part);
+      if (b == nullptr)
+        return nullptr;
+      env->SetObjectArrayElement(out, at++, b);
+      env->DeleteLocalRef(b);
+    }
+  }
+  return out;
+}
+
 // ModemBridge.nListenSms(): the app has a receiver for SMS.
 void JNICALL n_listen_sms(JNIEnv*, jclass) {
   backend().set_sms_sink({&sms_wanted, &deliver_sms});
@@ -196,6 +220,8 @@ void register_modem_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&n_end_call)},
       {const_cast<char*>("nSendSms"), const_cast<char*>("([B[B[BI)I"),
        reinterpret_cast<void*>(&n_send_sms)},
+      {const_cast<char*>("nStoredSms"), const_cast<char*>("(I)[[B"),
+       reinterpret_cast<void*>(&n_stored_sms)},
   };
   g_changed = env->GetStaticMethodID(cls, "changed", "()V");
   if (g_changed != nullptr)
@@ -209,7 +235,7 @@ void register_modem_natives(JNIEnv* env) {
     log::w(kTag, "ModemBridge is not the one this a4l was built with");
   } else {
     g_bridge = static_cast<jclass>(env->NewGlobalRef(cls));
-    if (env->RegisterNatives(cls, m, 6) != JNI_OK) {
+    if (env->RegisterNatives(cls, m, 7) != JNI_OK) {
       env->ExceptionClear();
       log::w(kTag, "RegisterNatives(ModemBridge) failed");
     }

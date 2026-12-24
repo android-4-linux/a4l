@@ -13,7 +13,8 @@ import android.telephony.SubscriptionManager;
  * apart, each that has a receiver hears of the message by itself.
  *
  * <p>An app that has the SMS role (HostPermissions) is given SMS_DELIVER first, as Android's
- * default SMS app is.
+ * default SMS app is. It is the one to write the message to the SMS store (SmsStore). When it
+ * starts it is also given the messages the modem holds from before, each once.
  *
  * <p>What a message says and who sent it are never logged.
  */
@@ -28,9 +29,35 @@ final class HostSms {
     static synchronized void listen() {
         if (sListening) return;
         sListening = true;
-        final Thread t = new Thread(ModemBridge::listenSms, "acl-sms");
+        final Thread t = new Thread(() -> {
+            ModemBridge.listenSms();
+            giveHeld();
+        }, "acl-sms");
         t.setDaemon(true);
         t.start();
+    }
+
+    // The modem's own memory holds tens of messages; ModemManager's list is not trusted to.
+    private static final int MAX_HELD = 500;
+
+    // The default SMS app is given the messages that came while it did not run: the modem
+    // holds them, and on Android the app would have been started for each. Oldest first, and
+    // each once (SmsStore keeps which). Another app is told only of what comes while it runs.
+    private static void giveHeld() {
+        if (!HostPermissions.roleHeld(HostPermissions.ROLE_SMS) || !allowed()) return;
+        final String[][] held = ModemBridge.storedSms(MAX_HELD);
+        java.util.Arrays.sort(held, (a, b) ->
+                Long.compare(SmsPdu.millis(a[2]), SmsPdu.millis(b[2])));
+        int given = 0;
+        for (String[] m : held) {
+            if (SmsStore.give(m[0], m[1], m[2]) != SmsStore.GIVEN_NOW) continue;
+            deliver(m[0], m[1], m[2], true);
+            given++;
+        }
+        if (held.length > 0) {
+            android.util.Log.i("acl.telephony", given + " of the " + held.length
+                    + " SMS the modem holds given to the default SMS app");
+        }
     }
 
     /** The application was made: listen if its manifest has a receiver for SMS here. */
@@ -51,6 +78,13 @@ final class HostSms {
     }
 
     static void received(String number, String text, String time) {
+        final boolean role = HostPermissions.roleHeld(HostPermissions.ROLE_SMS);
+        // One that was given already, when the app started, is not given again.
+        if (role && SmsStore.give(number, text, time) == SmsStore.GIVEN_BEFORE) return;
+        deliver(number, text, time, role);
+    }
+
+    private static void deliver(String number, String text, String time, boolean role) {
         final android.content.Context c = HostBootstrap.sAppContext;
         if (c == null) return;
         final Object[] pdus;
@@ -62,7 +96,7 @@ final class HostSms {
                     + e.getClass().getName());
             return;
         }
-        if (HostPermissions.roleHeld(HostPermissions.ROLE_SMS)) {
+        if (role) {
             final Intent d = new Intent(HostPermissions.SMS_DELIVER).setPackage(c.getPackageName());
             d.putExtra("pdus", pdus);
             d.putExtra("format", android.telephony.SmsMessage.FORMAT_3GPP);

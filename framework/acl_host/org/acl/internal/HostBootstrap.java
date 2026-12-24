@@ -5802,6 +5802,13 @@ public final class HostBootstrap {
                 if (remote != null) return remote;
             }
             if ("settings".equals(authority)) return settingsProvider();
+            if (SmsStore.serves(authority) && sAppContext != null) {
+                try {
+                    return SmsStore.provider(sAppContext).getIContentProvider();
+                } catch (RuntimeException e) {
+                    android.util.Log.w("acl", "provider " + authority + ": " + e);
+                }
+            }
             if (authority != null && where == null) {
                 final android.content.IContentProvider other = otherAppsProvider(authority);
                 if (other != null) return other;

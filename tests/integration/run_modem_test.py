@@ -281,6 +281,13 @@ self.AddObject(ret, "{SMS}", {{
             MESSAGING, "Added", "ob",
             d.Array([d.ObjectPath(path), d.Boolean(True)], signature="v"), dbus_interface=MOCK)
 
+    def holds(self):
+        """The modem lists the messages it holds."""
+        self.at(MODEM_PATH).AddMethod(
+            MESSAGING, "List", "", "ao",
+            'ret = dbus.Array([dbus.ObjectPath(p) for p in sorted(objects) if "/SMS/" in p],'
+            ' signature="o")', dbus_interface=MOCK)
+
     def sms_whole(self, n, text):
         """The rest of message `n` has come."""
         d = self.dbus
