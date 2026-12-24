@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A SIM that is ready is `SIM_STATE_LOADED` to `getSimApplicationState`, there is a
+  carrier config service (`CarrierConfigManager`, Android's defaults), and
+  `SubscriptionManager.getPhoneNumber` gives "" and not null. Google Messages took the
+  SIM as absent without the first two and stopped on the third (#691).
 - Android's SMS store: `content://sms` and `content://mms-sms`, which a text message app
   lists and, as the default SMS app, writes. Only the app with the SMS role writes;
   another app with READ_SMS reads. When it starts, that app is given the received

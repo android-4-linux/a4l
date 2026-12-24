@@ -31,9 +31,15 @@ PACKAGE = "com.acl.modem"
 
 
 def read(sim, network="//", roaming="false", kind=0, data=0, level=0):
-    return (f"read feature=true phone=1 sim={sim} card=true sim-operator=00101/Home "
+    # getSimState, then getSimApplicationState: a SIM that is ready is LOADED (10) there, and
+    # one that is locked is the same in both.
+    app = 10 if sim == 5 else sim
+    return (f"read feature=true phone=1 sim={sim}/{app} card=true sim-operator=00101/Home "
             f"network={network} roaming={roaming} type={kind} data={data} "
             f"enabled={'true' if data == 2 else 'false'} level={level} "
+            # Android's default carrier config, marked as an identified carrier's once the
+            # SIM has been read.
+            f"carrier={'true' if sim == 5 else 'false'}/307200 number=empty "
             "sub=1/001/01/Home")
 
 
@@ -139,8 +145,9 @@ def main():
             return False
 
         # With no modem the app is told nothing, and reads Android's own defaults.
-        none = ("read feature=false phone=0 sim=0 card=false sim-operator=/ network=// "
-                "roaming=false type=0 data=0 enabled=false level=none sub=none")
+        none = ("read feature=false phone=0 sim=0/0 card=false sim-operator=/ network=// "
+                "roaming=false type=0 data=0 enabled=false level=none carrier=null "
+                "number=IllegalStateException sub=none")
         if not expect("at the start, with no modem", 0, [none, "ready"], 90):
             return 1
         time.sleep(0.5)
@@ -166,7 +173,8 @@ def main():
             ("unplugged", mock.unplug, [
                 "told service=1 roaming=false operator=null/null", "told signal level=0",
                 "told data=0 type=0", "told subscriptions",
-                none.replace("sim=0", "sim=1")]),  # known now to be absent
+                # Known now to be absent. The subscription service the app has is still there.
+                none.replace("sim=0/0", "sim=1/0").replace("IllegalStateException", "empty")]),
         ]
         for step, act, want in steps:
             seen = len(told())

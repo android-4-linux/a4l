@@ -2455,6 +2455,15 @@ public final class HostBootstrap {
                     return null;
                 }
             }
+            if ("carrier_config".equals(name)) {
+                // CarrierConfigManager(Context). Its loader is HostTelephony's while the host
+                // has a modem; with none it answers null, as with no phone process.
+                try {
+                    return new android.telephony.CarrierConfigManager(this);
+                } catch (Throwable t) {
+                    return null;
+                }
+            }
             if ("telephony_subscription_service".equals(name)) {
                 // SubscriptionManager(Context). One subscription while the host's modem has a
                 // SIM (HostTelephony). With no modem there is no subscription service, and it
@@ -2566,6 +2575,8 @@ public final class HostBootstrap {
             if (serviceClass == android.app.WallpaperManager.class) return "wallpaper";
             if (serviceClass == android.telephony.TelephonyManager.class) return "phone";
             if (serviceClass == android.telephony.SmsManager.class) return "sms";
+            if (serviceClass == android.telephony.CarrierConfigManager.class)
+                return "carrier_config";
             if (serviceClass == android.telephony.SubscriptionManager.class)
                 return "telephony_subscription_service";
             if (serviceClass == android.content.RestrictionsManager.class) return "restrictions";
@@ -11763,6 +11774,7 @@ public final class HostBootstrap {
                                 : "appops".equals(name) ? makeAppOpsHandler(iface)
                                 : "phone".equals(name) || "isub".equals(name)
                                         || "isms".equals(name) || "telecom".equals(name)
+                                        || "carrier_config".equals(name)
                                         ? HostTelephony.newService(iface)
                                 : "telephony.registry".equals(name)
                                         ? HostTelephony.newRegistry(iface)
