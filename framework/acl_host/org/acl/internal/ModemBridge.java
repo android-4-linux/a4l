@@ -68,6 +68,20 @@ final class ModemBridge {
         }
     }
 
+    private static native byte[] nSimIdentifier();
+
+    /**
+     * The SIM's ICCID, or "". Asks ModemManager and waits; only for an app that may have it.
+     */
+    static String simIdentifier() {
+        try {
+            final byte[] n = nSimIdentifier();
+            return n == null ? "" : new String(n, StandardCharsets.UTF_8);
+        } catch (UnsatisfiedLinkError e) {
+            return "";  // native not registered: no modem
+        }
+    }
+
     private static native boolean nStartCall(byte[] number, byte[] label);
     private static native boolean nEndCall();
 

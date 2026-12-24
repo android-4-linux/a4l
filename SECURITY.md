@@ -71,8 +71,10 @@ where the project is, stated so that nobody spends a report on them:
 
 - **One answer makes an app the text message app.** An app that asks for Android's SMS role
   (`RoleManager.ROLE_SMS`) is asked about once ("be your text message app", `sms-app` in the
-  permission store), and a yes lets it read and send text messages and see the phone's status
-  and number, with no further question: that is what the role is on Android. Only an app
+  permission store), and a yes lets it read and send text messages and see the phone's status,
+  its number and the SIM card's serial number (ICCID), with no further question: that is
+  what the role is on Android, where it brings the right to the device's identifiers. a4l
+  gives the ICCID and none of the others (IMEI, IMSI). Only an app
   whose manifest can take a message is offered it. More than one app can be given it; a4l does
   not take it from the first when a second is allowed. As with every answer in the store, the
   check runs in the app's process and is not a boundary.

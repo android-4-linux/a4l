@@ -39,7 +39,8 @@ import java.util.concurrent.Executors;
  * <p>SMS are in HostSms and SmsSender, and making a call in HostCalls. An app is told the
  * state of the modem's calls, and who calls if the user lets it know ({@code calls-read}); it
  * cannot take one yet. What identifies the owner (phone number, IMEI, the SIM's IMSI and
- * ICCID) is answered with nothing: svc/modem does not read it.
+ * ICCID) is answered with nothing, and svc/modem does not read it; but for the SIM's ICCID,
+ * which the app with the SMS role is given in its subscription, as on Android.
  */
 final class HostTelephony {
     private HostTelephony() {}
@@ -196,10 +197,27 @@ final class HostTelephony {
                 new CellSignalStrengthTdscdma(), lte, new CellSignalStrengthNr());
     }
 
+    // The SIM's ICCID for the app with the SMS role, and "" for every other, as Android gives
+    // it to an app without the right to the device's identifiers: the role brings that right
+    // there (its app-op read_device_identifiers), and a text message app tells SIMs apart by
+    // it. Google Messages takes a SIM without one as no SIM. Asked of ModemManager once for a
+    // state of the modem, and kept only in the process of the app that may have it.
+    private static ModemBridge.State sIccidOf;
+    private static String sIccid = "";
+
+    private static synchronized String iccid(ModemBridge.State s) {
+        if (!HostPermissions.roleHeld(HostPermissions.ROLE_SMS)) return "";
+        if (!s.equals(sIccidOf) || sIccid.isEmpty()) {
+            sIccidOf = s;
+            sIccid = ModemBridge.simIdentifier();
+        }
+        return sIccid;
+    }
+
     private static SubscriptionInfo subscription(ModemBridge.State s) {
         final String op = s.simOperator();
         final String name = s.simOperatorName();
-        return new SubscriptionInfo(SUB_ID, "" /* ICCID */, 0, name, name,
+        return new SubscriptionInfo(SUB_ID, iccid(s), 0, name, name,
                 SubscriptionManager.NAME_SOURCE_CARRIER_ID, 0, "" /* number */,
                 SubscriptionManager.DATA_ROAMING_DISABLE, null,
                 op.length() < 5 ? "" : op.substring(0, 3), op.length() < 5 ? "" : op.substring(3),

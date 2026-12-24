@@ -138,6 +138,10 @@ class IModemBackend {
   // withheld. Read when asked for and not kept, as it is private: the caller
   // has made sure that the app may have it.
   virtual std::string ringing_number() = 0;
+  // The SIM's ICCID, "" where there is no SIM or it is locked. Read when asked
+  // for and not kept, as it is private: the caller has made sure that the app
+  // may have it.
+  virtual std::string sim_identifier() = 0;
   // Messages that arrive from now on, on the backend's own thread. Those the
   // modem already holds are not given, and none is deleted from it.
   virtual void set_sms_sink(SmsSink sink) = 0;

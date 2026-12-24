@@ -45,6 +45,17 @@ public class Main extends Activity {
                     checkSelfPermission("android.permission." + p)
                             == PackageManager.PERMISSION_GRANTED);
         s.append(" default=").append(holder);
+        // The SIM's ICCID, which the role brings: how long it is, never what it is.
+        String iccid;
+        try {
+            final android.telephony.SubscriptionInfo sub =
+                    getSystemService(android.telephony.SubscriptionManager.class)
+                            .getActiveSubscriptionInfo(1);
+            iccid = sub == null ? "none" : Integer.toString(sub.getIccId().length());
+        } catch (SecurityException e) {
+            iccid = "denied";
+        }
+        s.append(" iccid=").append(iccid);
         return s.toString();
     }
 

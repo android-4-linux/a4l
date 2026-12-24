@@ -135,6 +135,11 @@ jbyteArray JNICALL n_ringing_number(JNIEnv* env, jclass) {
   return bytes(env, backend().ringing_number());
 }
 
+// ModemBridge.nSimIdentifier(): asks ModemManager.
+jbyteArray JNICALL n_sim_identifier(JNIEnv* env, jclass) {
+  return bytes(env, backend().sim_identifier());
+}
+
 // ModemBridge.nStartCall(number, label), nEndCall(): see call_keeper.h.
 jboolean JNICALL n_start_call(JNIEnv* env,
                               jclass,
@@ -222,6 +227,8 @@ void register_modem_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&n_send_sms)},
       {const_cast<char*>("nStoredSms"), const_cast<char*>("(I)[[B"),
        reinterpret_cast<void*>(&n_stored_sms)},
+      {const_cast<char*>("nSimIdentifier"), const_cast<char*>("()[B"),
+       reinterpret_cast<void*>(&n_sim_identifier)},
   };
   g_changed = env->GetStaticMethodID(cls, "changed", "()V");
   if (g_changed != nullptr)
@@ -235,7 +242,7 @@ void register_modem_natives(JNIEnv* env) {
     log::w(kTag, "ModemBridge is not the one this a4l was built with");
   } else {
     g_bridge = static_cast<jclass>(env->NewGlobalRef(cls));
-    if (env->RegisterNatives(cls, m, 7) != JNI_OK) {
+    if (env->RegisterNatives(cls, m, 8) != JNI_OK) {
       env->ExceptionClear();
       log::w(kTag, "RegisterNatives(ModemBridge) failed");
     }
