@@ -3309,6 +3309,25 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
     if (ke != nullptr) {
       // The method looked up on the window's own class: a focusable
       // PopupWindow's root is no DecorView, which s->dispatch_key is from.
+      // Android leaves touch mode at a key that moves the focus or types,
+      // before the key is dispatched. A jar that predates the method has none.
+      if (s->hostbootstrap_cls != nullptr) {
+        static jmethodID key_touch_mode = nullptr;
+        static bool looked = false;
+        if (!looked) {
+          looked = true;
+          key_touch_mode =
+              env->GetStaticMethodID(s->hostbootstrap_cls, "keyTouchMode",
+                                     "(Landroid/view/KeyEvent;)V");
+          if (env->ExceptionCheck() == JNI_TRUE)
+            env->ExceptionClear();
+        }
+        if (key_touch_mode != nullptr) {
+          env->CallStaticVoidMethod(s->hostbootstrap_cls, key_touch_mode, ke);
+          if (env->ExceptionCheck() == JNI_TRUE)
+            env->ExceptionClear();
+        }
+      }
       const KeyWindow root(s, env);
       jclass rc = env->GetObjectClass(root.view);
       jmethodID dispatch = rc != nullptr

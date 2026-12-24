@@ -8980,6 +8980,95 @@ public final class HostBootstrap {
         }
     }
 
+    // Touch mode, one state for the app as on Android: on at the start, as on a phone
+    // (config_defaultInTouchMode), on again at each touch down, and off at a key that moves the
+    // focus or types (ViewRootImpl.checkForLeavingTouchModeAndConsume). It was never on:
+    // every window said it was worked with keys. A Compose screen then gives the focus to
+    // whatever is tapped and draws it as focused, and the Play Store's search field did not
+    // take the focus from the search button, so no keyboard came.
+    private static volatile boolean sInTouchMode = true;
+
+    static void applyTouchMode(android.view.View root) {
+        if (root == null) return;
+        final boolean on = sInTouchMode;
+        try {
+            final Object info = getField(android.view.View.class, root, "mAttachInfo");
+            if (info == null) return;
+            if (Boolean.valueOf(on).equals(getField(info.getClass(), info, "mInTouchMode"))) return;
+            setField(info.getClass(), info, "mInTouchMode", on);
+            final android.view.ViewTreeObserver obs = root.getViewTreeObserver();
+            java.lang.reflect.Method m = android.view.ViewTreeObserver.class.getDeclaredMethod(
+                    "dispatchOnTouchModeChanged", boolean.class);
+            m.setAccessible(true);
+            m.invoke(obs, on);
+            if (!on) return;
+            // ViewRootImpl.enterTouchMode: a focused view that does not keep the focus in touch
+            // mode gives it to an ancestor that takes it after its descendants, or loses it.
+            final android.view.View focused = root.findFocus();
+            if (focused == null || focused.isFocusableInTouchMode()) return;
+            android.view.ViewParent p = focused.getParent();
+            while (p instanceof android.view.ViewGroup) {
+                final android.view.ViewGroup g = (android.view.ViewGroup) p;
+                if (g.getDescendantFocusability() == android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
+                        && g.isFocusableInTouchMode()) {
+                    g.requestFocus();
+                    return;
+                }
+                if (g.isRootNamespace()) break;
+                p = g.getParent();
+            }
+            focused.clearFocus();
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: touch mode: " + t);
+        }
+    }
+
+    /** Called at a touch down (true) and at a key that leaves touch mode (false). */
+    public static void setTouchMode(boolean on) {
+        if (sInTouchMode == on) return;
+        sInTouchMode = on;
+        try {
+            for (ActivityRecord r : sTask) {
+                if (r.activity != null && r.activity.getWindow() != null)
+                    applyTouchMode(r.activity.getWindow().peekDecorView());
+            }
+            for (ShownOverlay s : sShownOverlays) applyTouchMode(s.view);
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: touch mode: " + t);
+        }
+    }
+
+    /** A key about to go to the app: Android leaves touch mode at one that moves the focus
+     *  or types. */
+    public static void keyTouchMode(android.view.KeyEvent ev) {
+        if (!sInTouchMode || ev == null) return;
+        final int action = ev.getAction();
+        if (action != android.view.KeyEvent.ACTION_DOWN
+                && action != android.view.KeyEvent.ACTION_MULTIPLE) return;
+        if ((ev.getFlags() & android.view.KeyEvent.FLAG_KEEP_TOUCH_MODE) != 0) return;
+        boolean leave = false;
+        switch (ev.getKeyCode()) {
+            case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
+            case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
+            case android.view.KeyEvent.KEYCODE_DPAD_UP:
+            case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
+            case android.view.KeyEvent.KEYCODE_DPAD_CENTER:
+            case android.view.KeyEvent.KEYCODE_PAGE_UP:
+            case android.view.KeyEvent.KEYCODE_PAGE_DOWN:
+            case android.view.KeyEvent.KEYCODE_MOVE_HOME:
+            case android.view.KeyEvent.KEYCODE_MOVE_END:
+            case android.view.KeyEvent.KEYCODE_TAB:
+            case android.view.KeyEvent.KEYCODE_SPACE:
+            case android.view.KeyEvent.KEYCODE_ENTER:
+                leave = ev.hasNoModifiers();
+                break;
+            default:
+                break;
+        }
+        if (!leave) leave = ev.getUnicodeChar() > 0;
+        if (leave) setTouchMode(false);
+    }
+
     private static void setWindowFocus(android.view.View decor, boolean focused) {
         try {
             final Object info = getField(android.view.View.class, decor, "mAttachInfo");
@@ -9021,6 +9110,7 @@ public final class HostBootstrap {
         }
         sTouchInOverlay = false;
         sTouchTarget = null;
+        setTouchMode(true);
         final int x = (int) me.getX(), y = (int) me.getY();
         int taker = -1;
         for (int i = shown.size() - 1; i >= 0 && taker < 0; i--) {
@@ -9767,6 +9857,9 @@ public final class HostBootstrap {
             java.lang.reflect.Method dispatch = android.view.View.class.getDeclaredMethod(
                     "dispatchAttachedToWindow", aiCls, int.class);
             dispatch.setAccessible(true);
+            try {
+                setField(aiCls, attachInfo, "mInTouchMode", sInTouchMode);
+            } catch (Throwable ignored) {}
             dispatch.invoke(decor, attachInfo, 0 /* View.VISIBLE */);
             // AwContents (WebView) tracks window visibility via onWindowVisibilityChanged and DEFERS
             // its navigation's network fetch until the window is visible — dispatchAttachedToWindow

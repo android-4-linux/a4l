@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Touch mode is on at the start, off after a key that moves the focus or types, and on
+  again at a touch, and each window is told of the change, as on Android. It was never on:
+  every app took itself to be worked with keys.
 - A Dialog shown again after a dismiss has its views attached to a window again. a4l
   attached a dialog's views the first time only, and the dismiss detaches them: the dialog
   was drawn and took touches, but a WebView in it took itself for off screen. The agreement
