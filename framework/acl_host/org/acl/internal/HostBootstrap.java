@@ -2104,6 +2104,7 @@ public final class HostBootstrap {
                                 iimm.getClassLoader(), new Class<?>[]{iimm},
                                 (p, method, a) -> {
                                     final String mn = method.getName();
+                                    imeDiagCall("imm", mn);
                                     // Shown or hidden, as the app is told: the stub's
                                     // answer is false, which reads as a refusal.
                                     if (mn.startsWith("showSoftInput")) {
@@ -2117,6 +2118,10 @@ public final class HostBootstrap {
                                     // No Android input method to bind: InputMethodManager
                                     // takes the answer apart, and reports a null as a bug.
                                     if (mn.equals("startInputOrWindowGainedFocus")) {
+                                        // Input starts or ends for the served view: a Compose
+                                        // field took or lost the focus inside its one view,
+                                        // which no view focus change tells of.
+                                        PresentDriver.syncImeFocusSoon();
                                         return Class.forName(
                                                 "com.android.internal.inputmethod.InputBindResult")
                                                 .getField("NO_IME").get(null);
@@ -8739,10 +8744,13 @@ public final class HostBootstrap {
                 // took every click on its home screen.
                 if (v.getVisibility() != android.view.View.VISIBLE) continue;
                 if (i < roots.size()) neuterViewRoot(roots.get(i));
-                if (!Boolean.TRUE.equals(sOverlayAttached.get(v))) {
-                    if (!v.isAttachedToWindow()) attachDecorToWindow(v);
-                    sOverlayAttached.put(v, Boolean.TRUE);
-                }
+                // Each time it is shown, not once for the view: a Dialog keeps its top view
+                // over dismiss and show, and the dismiss detaches it (ViewRootImpl.doDie). Left
+                // detached the second time, the dialog was drawn and touched, but a WebView in
+                // it took itself for off screen: the agreement page of a game heard the tap on
+                // Accept and never answered.
+                if (!v.isAttachedToWindow()) attachDecorToWindow(v);
+                sOverlayAttached.put(v, Boolean.TRUE);
                 if ((lp.flags & 2 /*FLAG_DIM_BEHIND*/) != 0) {
                     int a = (int) (Math.max(0f, Math.min(1f, lp.dimAmount)) * 255f);
                     canvas.drawColor(a << 24);  // black scrim behind the dialog
@@ -8850,6 +8858,111 @@ public final class HostBootstrap {
         serveView(focus != null ? focus : decor);
     }
 
+    /**
+     * Whether the keyboard is shown for the focused view: a text editor, and not a TextView
+     * that turned the keyboard off for itself ({@code setShowSoftInputOnFocus(false)}), as
+     * the display of a calculator with its own keys does. Android's Editor asks for the
+     * keyboard on a touch only with that flag set; a4l shows it for the focused editor, so
+     * it reads the flag here. From the present thread too (jvm_vm.cpp).
+     */
+    public static boolean wantsKeyboard(android.view.View focus) {
+        final boolean wants = focus != null && focus.onCheckIsTextEditor()
+                && (!(focus instanceof android.widget.TextView)
+                        || ((android.widget.TextView) focus).getShowSoftInputOnFocus());
+        // Each change of the answer, with the view's class: what a report of a keyboard
+        // that came or stayed away needs. The class only, never what the view holds.
+        final String now = (focus == null ? "no view" : focus.getClass().getName())
+                + (wants ? " takes text" : " takes none");
+        if (!now.equals(sKeyboardSaid)) {
+            sKeyboardSaid = now;
+            android.util.Log.i("acl.present", "keyboard: the focus is on " + now);
+        }
+        if (!wants && IME_DIAG) imeDiag();
+        return wants;
+    }
+
+    private static volatile String sKeyboardSaid;
+
+    // ACL_IME_DIAG=1: with no keyboard wanted, say once a second at most what in the windows
+    // could take text and why it has not the focus. Classes and flags only.
+    private static final boolean IME_DIAG = "1".equals(System.getenv("ACL_IME_DIAG"));
+    private static long sImeDiagAt;
+
+    private static final java.util.HashMap<String, Long> sImeDiagCalls = new java.util.HashMap<>();
+
+    /** ACL_IME_DIAG: a call the app made on the keyboard service or the insets host, by name,
+     *  each name once a second at most. */
+    static void imeDiagCall(String where, String name) {
+        if (!IME_DIAG) return;
+        final String key = where + "." + name;
+        final long now = android.os.SystemClock.uptimeMillis();
+        synchronized (sImeDiagCalls) {
+            final Long last = sImeDiagCalls.get(key);
+            if (last != null && now - last < 1000) return;
+            sImeDiagCalls.put(key, now);
+        }
+        android.util.Log.i("acl.present", "keyboard diag: call " + key);
+    }
+
+    private static void imeDiag() {
+        final long now = android.os.SystemClock.uptimeMillis();
+        if (now - sImeDiagAt < 1000) return;
+        sImeDiagAt = now;
+        try {
+            final StringBuilder sb = new StringBuilder("keyboard diag:");
+            final java.util.List<ShownOverlay> shown = sShownOverlays;
+            for (ShownOverlay s : shown) {
+                sb.append(" over[").append(s.view.getClass().getName())
+                        .append(s.focusable ? " focusable" : " not-focusable").append(']');
+                imeDiagScan(s.view, sb, new int[]{0});
+            }
+            final android.view.View decor = sFocusedDecor;
+            if (decor != null) {
+                sb.append(" activity[touchMode=").append(decor.isInTouchMode())
+                        .append(" windowFocus=").append(decor.hasWindowFocus()).append(']');
+                imeDiagScan(decor, sb, new int[]{0});
+            }
+            android.util.Log.i("acl.present", sb.toString());
+        } catch (Throwable t) {
+            android.util.Log.i("acl.present", "keyboard diag: " + t);
+        }
+    }
+
+    private static void imeDiagScan(android.view.View v, StringBuilder sb, int[] seen) {
+        if (v == null || seen[0]++ > 4000) return;
+        final String cls = v.getClass().getName();
+        boolean editor = false;
+        try { editor = v.onCheckIsTextEditor(); } catch (Throwable ignored) {}
+        if (editor || cls.contains("ComposeView") || v.isFocused()) {
+            String blocks = "";
+            for (android.view.ViewParent p = v.getParent(); p instanceof android.view.ViewGroup;
+                    p = p.getParent()) {
+                if (((android.view.ViewGroup) p).getDescendantFocusability()
+                        == android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS)
+                    blocks = " blockedBy=" + p.getClass().getName();
+            }
+            sb.append(" {").append(cls).append(editor ? " EDITOR" : "")
+                    .append(v.isFocused() ? " focused" : "")
+                    .append(v.hasFocus() ? " hasFocus" : "")
+                    .append(v.isFocusable() ? " focusable" : " not-focusable")
+                    .append(v.isFocusableInTouchMode() ? " touchFocusable" : "")
+                    .append(v.isShown() ? " shown" : " hidden")
+                    .append(v.isAttachedToWindow() ? "" : " detached")
+                    .append(' ').append(v.getWidth()).append('x').append(v.getHeight())
+                    .append(blocks).append('}');
+        }
+        if (v instanceof android.view.ViewGroup) {
+            final android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) imeDiagScan(g.getChildAt(i), sb, seen);
+        }
+    }
+
+    /** The top view of the window that takes typed text: keyWindow, or the Activity's. */
+    static android.view.View textWindow() {
+        final android.view.View over = keyWindow();
+        return over != null ? over : sFocusedDecor;
+    }
+
     private static final Object IMM_LOCK = new Object();
     private static Object sImm;  // the app's InputMethodManager; under IMM_LOCK
 
@@ -8882,6 +8995,95 @@ public final class HostBootstrap {
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: serveView: " + t);
         }
+    }
+
+    // Touch mode, one state for the app as on Android: on at the start, as on a phone
+    // (config_defaultInTouchMode), on again at each touch down, and off at a key that moves the
+    // focus or types (ViewRootImpl.checkForLeavingTouchModeAndConsume). It was never on:
+    // every window said it was worked with keys. A Compose screen then gives the focus to
+    // whatever is tapped and draws it as focused, and the Play Store's search field did not
+    // take the focus from the search button, so no keyboard came.
+    private static volatile boolean sInTouchMode = true;
+
+    static void applyTouchMode(android.view.View root) {
+        if (root == null) return;
+        final boolean on = sInTouchMode;
+        try {
+            final Object info = getField(android.view.View.class, root, "mAttachInfo");
+            if (info == null) return;
+            if (Boolean.valueOf(on).equals(getField(info.getClass(), info, "mInTouchMode"))) return;
+            setField(info.getClass(), info, "mInTouchMode", on);
+            final android.view.ViewTreeObserver obs = root.getViewTreeObserver();
+            java.lang.reflect.Method m = android.view.ViewTreeObserver.class.getDeclaredMethod(
+                    "dispatchOnTouchModeChanged", boolean.class);
+            m.setAccessible(true);
+            m.invoke(obs, on);
+            if (!on) return;
+            // ViewRootImpl.enterTouchMode: a focused view that does not keep the focus in touch
+            // mode gives it to an ancestor that takes it after its descendants, or loses it.
+            final android.view.View focused = root.findFocus();
+            if (focused == null || focused.isFocusableInTouchMode()) return;
+            android.view.ViewParent p = focused.getParent();
+            while (p instanceof android.view.ViewGroup) {
+                final android.view.ViewGroup g = (android.view.ViewGroup) p;
+                if (g.getDescendantFocusability() == android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
+                        && g.isFocusableInTouchMode()) {
+                    g.requestFocus();
+                    return;
+                }
+                if (g.isRootNamespace()) break;
+                p = g.getParent();
+            }
+            focused.clearFocus();
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: touch mode: " + t);
+        }
+    }
+
+    /** Called at a touch down (true) and at a key that leaves touch mode (false). */
+    public static void setTouchMode(boolean on) {
+        if (sInTouchMode == on) return;
+        sInTouchMode = on;
+        try {
+            for (ActivityRecord r : sTask) {
+                if (r.activity != null && r.activity.getWindow() != null)
+                    applyTouchMode(r.activity.getWindow().peekDecorView());
+            }
+            for (ShownOverlay s : sShownOverlays) applyTouchMode(s.view);
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: touch mode: " + t);
+        }
+    }
+
+    /** A key about to go to the app: Android leaves touch mode at one that moves the focus
+     *  or types. */
+    public static void keyTouchMode(android.view.KeyEvent ev) {
+        if (!sInTouchMode || ev == null) return;
+        final int action = ev.getAction();
+        if (action != android.view.KeyEvent.ACTION_DOWN
+                && action != android.view.KeyEvent.ACTION_MULTIPLE) return;
+        if ((ev.getFlags() & android.view.KeyEvent.FLAG_KEEP_TOUCH_MODE) != 0) return;
+        boolean leave = false;
+        switch (ev.getKeyCode()) {
+            case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
+            case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
+            case android.view.KeyEvent.KEYCODE_DPAD_UP:
+            case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
+            case android.view.KeyEvent.KEYCODE_DPAD_CENTER:
+            case android.view.KeyEvent.KEYCODE_PAGE_UP:
+            case android.view.KeyEvent.KEYCODE_PAGE_DOWN:
+            case android.view.KeyEvent.KEYCODE_MOVE_HOME:
+            case android.view.KeyEvent.KEYCODE_MOVE_END:
+            case android.view.KeyEvent.KEYCODE_TAB:
+            case android.view.KeyEvent.KEYCODE_SPACE:
+            case android.view.KeyEvent.KEYCODE_ENTER:
+                leave = ev.hasNoModifiers();
+                break;
+            default:
+                break;
+        }
+        if (!leave) leave = ev.getUnicodeChar() > 0;
+        if (leave) setTouchMode(false);
     }
 
     private static void setWindowFocus(android.view.View decor, boolean focused) {
@@ -8925,6 +9127,7 @@ public final class HostBootstrap {
         }
         sTouchInOverlay = false;
         sTouchTarget = null;
+        setTouchMode(true);
         final int x = (int) me.getX(), y = (int) me.getY();
         int taker = -1;
         for (int i = shown.size() - 1; i >= 0 && taker < 0; i--) {
@@ -9556,6 +9759,9 @@ public final class HostBootstrap {
                 Object host = java.lang.reflect.Proxy.newProxyInstance(
                         hostCls.getClassLoader(), new Class<?>[]{hostCls},
                         (p, m, a) -> {
+                            if (!"getHandler".equals(m.getName())
+                                    && !"hasAnimationCallbacks".equals(m.getName()))
+                                imeDiagCall("insets", m.getName());
                             switch (m.getName()) {
                                 case "getHandler": return new android.os.Handler(android.os.Looper.getMainLooper());
                                 case "hasAnimationCallbacks": return Boolean.FALSE;
@@ -9577,6 +9783,17 @@ public final class HostBootstrap {
                                 }
                                 case "getRootViewTitle": return "acl";
                                 case "getInputMethodManager": return fHostImm;
+                                case "getWindowToken":
+                                    // Asked for only where the app shows or hides the keyboard
+                                    // through this controller (ImeInsetsSourceConsumer), as
+                                    // Compose does for a field that takes the focus by itself:
+                                    // the Play Store's search page. The request goes on to an
+                                    // InputMethodManager that does nothing with it, and showing
+                                    // and hiding as asked made a sheet toggle. So a4l looks
+                                    // again at whether the focused view takes text, as after a
+                                    // touch, once the call that asked has returned.
+                                    PresentDriver.syncImeFocusSoon();
+                                    return null;
                                 default: return defaultValue(m.getReturnType());
                             }
                         });
@@ -9660,6 +9877,9 @@ public final class HostBootstrap {
             java.lang.reflect.Method dispatch = android.view.View.class.getDeclaredMethod(
                     "dispatchAttachedToWindow", aiCls, int.class);
             dispatch.setAccessible(true);
+            try {
+                setField(aiCls, attachInfo, "mInTouchMode", sInTouchMode);
+            } catch (Throwable ignored) {}
             dispatch.invoke(decor, attachInfo, 0 /* View.VISIBLE */);
             // AwContents (WebView) tracks window visibility via onWindowVisibilityChanged and DEFERS
             // its navigation's network fetch until the window is visible — dispatchAttachedToWindow
@@ -9670,7 +9890,11 @@ public final class HostBootstrap {
             // The view the focus moves to in this window is the one that takes text.
             try {
                 decor.getViewTreeObserver().addOnGlobalFocusChangeListener(
-                        (was, now) -> serveView(now));
+                        (was, now) -> {
+                            serveView(now);
+                            // A focus that moved with no touch: to a field, or off one.
+                            PresentDriver.syncImeFocusSoon();
+                        });
             } catch (Throwable ignored) {}
             System.out.println("acl HostBootstrap: decor attached to window");
         } catch (Throwable t) {
@@ -11131,6 +11355,10 @@ public final class HostBootstrap {
         if (java.util.List.class.isAssignableFrom(rt)) return new java.util.ArrayList<>();
         if (java.util.Map.class.isAssignableFrom(rt)) return new java.util.HashMap<>();
         if (java.util.Set.class.isAssignableFrom(rt)) return new java.util.HashSet<>();
+        // The list a system service sends over Binder: the framework reads it with no check
+        // (ActivityManager.getRecentTasks, which the Play Store calls when it follows a link).
+        if (rt == android.content.pm.ParceledListSlice.class)
+            return android.content.pm.ParceledListSlice.emptyList();
         // A Binder method that returns another Binder interface (e.g. IActivityTaskManager.
         // getActivityClientController → IActivityClientController) → a nested no-op, so the
         // caller's follow-up call doesn't NPE. IBinder stays null (callers null-check it).

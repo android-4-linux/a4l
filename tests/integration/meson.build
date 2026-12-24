@@ -552,6 +552,26 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # A Dialog shown again after a dismiss has its views attached again. Starts a headless
+    # Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'dialog-reshow',
+      py3,
+      args : [files('run_dialog_reshow_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
+    # Touch mode: on at the start, off at a key that moves the focus, on at a touch. Starts
+    # a headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'touch-mode',
+      py3,
+      args : [files('run_touch_mode_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # An app's own showSoftInput for the focused field reaches a4l, and so does its hide.
     # Starts a headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
     test(
