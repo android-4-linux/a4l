@@ -57,8 +57,28 @@ public class Main extends Activity {
         box.postDelayed(new Runnable() {
             @Override public void run() {
                 log("hide=" + imm.hideSoftInputFromWindow(field.getWindowToken(), 0));
-                finish();
             }
         }, 3000);
+        // As Compose asks, for a field that took the focus with no touch: through the
+        // window's insets controller. The focus is on the field, so the keyboard comes.
+        box.postDelayed(new Runnable() {
+            @Override public void run() {
+                log("insets show");
+                field.getWindowInsetsController().show(android.view.WindowInsets.Type.ime());
+            }
+        }, 4000);
+        // The focus leaves the field with no touch: the keyboard goes.
+        box.postDelayed(new Runnable() {
+            @Override public void run() {
+                plain.requestFocus();
+                log("focus left the field=" + !field.isFocused());
+            }
+        }, 5000);
+        box.postDelayed(new Runnable() {
+            @Override public void run() {
+                log("done");
+                finish();
+            }
+        }, 6000);
     }
 }

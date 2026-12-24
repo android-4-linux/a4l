@@ -95,7 +95,7 @@ def main() -> int:
         lines = []
         for line in app.stdout:
             lines.append(line)
-            if "SOFTINPUT: hide=" in line or time.monotonic() > deadline:
+            if "SOFTINPUT: done" in line or time.monotonic() > deadline:
                 break
         out = "".join(lines)
         if app.poll() == 77:
@@ -114,8 +114,8 @@ def main() -> int:
             return fail("the field did not take the focus")
         if "SOFTINPUT: show=true" not in out:
             return fail("showSoftInput for the focused field was dropped")
-        show = out.find("the app asked to show the keyboard")
-        hide = out.find("the app asked to hide the keyboard")
+        show = out.find(" keyboard: show")
+        hide = out.find(" keyboard: hide")
         if show < 0:
             return fail("a4l was not asked to show the keyboard")
         if "SOFTINPUT: restarted" not in out or "FATAL EXCEPTION" in out \
@@ -123,6 +123,15 @@ def main() -> int:
             return fail("restartInput failed")
         if "SOFTINPUT: hide=true" not in out or hide < show:
             return fail("hideSoftInputFromWindow did not hide the keyboard")
+        # Asked through the insets controller, as Compose asks: a4l looks at the focused
+        # view, which is the field. Then the focus leaves the field with no touch.
+        asked = out.find("SOFTINPUT: insets show")
+        again = out.find(" keyboard: show", max(asked, 0))
+        left = out.find("SOFTINPUT: focus left the field=true")
+        if asked < 0 or again < 0:
+            return fail("a request through the insets controller brought no keyboard")
+        if left < 0 or out.find(" keyboard: hide", left) < 0:
+            return fail("the keyboard stayed when the focus left the field")
         sys.stdout.write("OK: showSoftInput for the focused field reached a4l, and "
                          "hideSoftInputFromWindow hid the keyboard\n")
         return 0

@@ -8850,6 +8850,12 @@ public final class HostBootstrap {
         serveView(focus != null ? focus : decor);
     }
 
+    /** The top view of the window that takes typed text: keyWindow, or the Activity's. */
+    static android.view.View textWindow() {
+        final android.view.View over = keyWindow();
+        return over != null ? over : sFocusedDecor;
+    }
+
     private static final Object IMM_LOCK = new Object();
     private static Object sImm;  // the app's InputMethodManager; under IMM_LOCK
 
@@ -9577,6 +9583,17 @@ public final class HostBootstrap {
                                 }
                                 case "getRootViewTitle": return "acl";
                                 case "getInputMethodManager": return fHostImm;
+                                case "getWindowToken":
+                                    // Asked for only where the app shows or hides the keyboard
+                                    // through this controller (ImeInsetsSourceConsumer), as
+                                    // Compose does for a field that takes the focus by itself:
+                                    // the Play Store's search page. The request goes on to an
+                                    // InputMethodManager that does nothing with it, and showing
+                                    // and hiding as asked made a sheet toggle. So a4l looks
+                                    // again at whether the focused view takes text, as after a
+                                    // touch, once the call that asked has returned.
+                                    PresentDriver.syncImeFocusSoon();
+                                    return null;
                                 default: return defaultValue(m.getReturnType());
                             }
                         });
@@ -9670,7 +9687,11 @@ public final class HostBootstrap {
             // The view the focus moves to in this window is the one that takes text.
             try {
                 decor.getViewTreeObserver().addOnGlobalFocusChangeListener(
-                        (was, now) -> serveView(now));
+                        (was, now) -> {
+                            serveView(now);
+                            // A focus that moved with no touch: to a field, or off one.
+                            PresentDriver.syncImeFocusSoon();
+                        });
             } catch (Throwable ignored) {}
             System.out.println("acl HostBootstrap: decor attached to window");
         } catch (Throwable t) {

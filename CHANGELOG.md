@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The keyboard follows a focus that moves with no touch, and a request made through the
+  window's insets controller (`WindowInsetsController.show(ime())`, as Compose asks): a4l
+  looks again at whether the focused view takes text. It looked only after a touch, so the
+  Play Store's search page, whose field takes the focus by itself, got no keyboard.
 - `a4l open <package> --view=<link>` has the app open a link, as a browser hands one to the
   app that claims it: the Play Store on an app's page with `market://details?id=`. The
   Activity of the app that takes the link is started with it, in an app that runs or one

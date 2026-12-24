@@ -342,14 +342,35 @@ public final class PresentDriver {
     }
 
     private static volatile boolean sImeWanted;
+    private static boolean sImeSyncPosted;  // main thread
+
+    /**
+     * Looks again, once the main thread is free, at whether the focused view of the window
+     * that takes keys is one that takes text, and shows or hides the keyboard to match: what
+     * a4l does after each touch, for a focus that moved with no touch. Main thread. One look
+     * for any number of requests.
+     */
+    static void syncImeFocusSoon() {
+        if (sImeSyncPosted || sSession == 0L) return;
+        sImeSyncPosted = true;
+        new android.os.Handler(Looper.getMainLooper()).post(() -> {
+            sImeSyncPosted = false;
+            try {
+                final View root = HostBootstrap.textWindow();
+                final View focus = root == null ? null : root.findFocus();
+                setImeVisible(focus != null && focus.onCheckIsTextEditor());
+            } catch (Throwable t) {
+                android.util.Log.w("acl.present", "keyboard after a focus change: " + t);
+            }
+        });
+    }
 
     /** Show/hide the compositor's on-screen keyboard for the current window (no-op if none open). */
     public static void setImeVisible(boolean visible) {
         final long s = sSession;
         if (sImeWanted != visible) {
             sImeWanted = visible;
-            android.util.Log.i("acl.present", "the app asked to " + (visible ? "show" : "hide")
-                    + " the keyboard");
+            android.util.Log.i("acl.present", "keyboard: " + (visible ? "show" : "hide"));
         }
         if (s != 0L) nSetImeVisible(s, visible);
     }
