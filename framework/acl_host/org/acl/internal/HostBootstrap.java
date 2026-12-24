@@ -6778,6 +6778,7 @@ public final class HostBootstrap {
      */
     static void startRoutedActivity(android.content.Intent intent, boolean forOtherApp,
             String from, AppServices.Caller caller) {
+        bringToFront();  // an app in the back is shown again for what it is asked to open
         // Before the launch: an Activity that only starts another finishes during it.
         sForOtherApp = forOtherApp || (sForOtherApp && PresentDriver.presenting());
         sPendingCallerToken = null;
@@ -7120,6 +7121,89 @@ public final class HostBootstrap {
             resumeTop(sTask.peek());
         });
     }
+    /**
+     * Activity.moveTaskToBack: the app steps aside, as a game does on Back at its first
+     * screen. Returns whether it will be done. Any thread.
+     */
+    static boolean moveTaskToBack() {
+        if (!BinderLink.hasBroker()) {
+            android.util.Log.i("acl", "moveTaskToBack: not done; no broker runs to bring the"
+                    + " app back");
+            return false;
+        }
+        new android.os.Handler(android.os.Looper.getMainLooper())
+                .post(() -> stepAside("moveTaskToBack"));
+        return true;
+    }
+
+    /**
+     * Whether the app can step aside and be brought back: it has a window on the screen,
+     * and a broker runs that its launcher entry asks for it. Main thread.
+     */
+    public static boolean canStepAside() {
+        return BinderLink.hasBroker() && PresentDriver.canHide() && sTask.peek() != null;
+    }
+
+    /**
+     * The home action (a swipe up from the bottom edge): the app steps aside, whatever it
+     * would do with a key. An app that takes Back itself, a game at its first screen, could
+     * otherwise not be left. Main thread.
+     */
+    public static void goHome() {
+        if (!canStepAside()) return;
+        new android.os.Handler(android.os.Looper.getMainLooper())
+                .post(() -> stepAside("the home gesture"));
+    }
+
+    // As on Android when an app goes to the back: its Activities are paused and stopped,
+    // the surface it draws to goes, and it runs on; its window is taken off the screen.
+    // The launcher entry brings it back (bringToFront). Main thread.
+    private static void stepAside(String why) {
+        final ActivityRecord top = sTask.peek();
+        if (top == null || PresentDriver.hidden()) return;
+        final boolean gl = PresentDriver.glWindow();
+        pause(top);
+        for (ActivityRecord r : new java.util.ArrayList<ActivityRecord>(sTask)) {
+            if (sByToken.containsKey(r.token)) stop(r);
+        }
+        if (gl) {
+            releaseGlSurface(decorOf(top));
+        } else {
+            releaseVideoSurface();
+            releaseGlPlane();
+        }
+        if (PresentDriver.hideWindow()) {
+            android.util.Log.i("acl", why + ": the window is off the screen; the app runs on");
+            return;
+        }
+        android.util.Log.w("acl", why + ": the window cannot be taken off the screen here;"
+                + " the app stays");
+        shownAgain(gl);
+    }
+
+    /**
+     * The app is asked for again while it is in the back: its window is put back and its
+     * Activities are started and resumed. Returns whether it was in the back. Main thread.
+     */
+    static boolean bringToFront() {
+        if (!PresentDriver.hidden()) return false;
+        final boolean gl = PresentDriver.glWindow();
+        if (!PresentDriver.showWindow())
+            android.util.Log.w("acl", "bringToFront: the window did not come back at once");
+        android.util.Log.i("acl", "bringToFront: the window is back on the screen");
+        shownAgain(gl);
+        return true;
+    }
+
+    // Started and resumed again, and the GL view given its surface back.
+    private static void shownAgain(boolean gl) {
+        syncShown();
+        final ActivityRecord top = sTask.peek();
+        resumeTop(top);
+        if (gl && top != null && sGlSurfaceW > 0)
+            injectGlSurface(decorOf(top), sGlSurfaceW, sGlSurfaceH);
+    }
+
     private static void stop(ActivityRecord r) {
         if (!r.started) return;
         safeLifecycle(r.activity, "onStop");
@@ -10821,6 +10905,8 @@ public final class HostBootstrap {
                                         return requestedOrientation((android.os.IBinder) ca[0],
                                                 r != null ? r.activity : null);
                                     }
+                                    if ("moveActivityTaskToBack".equals(cm.getName()))
+                                        return moveTaskToBack();
                                     if ("finishActivity".equals(cm.getName()) && ca != null && ca.length >= 1
                                             && ca[0] instanceof android.os.IBinder) {
                                         int code = ca.length > 1 && ca[1] instanceof Integer
@@ -11945,12 +12031,17 @@ public final class HostBootstrap {
         }
     }
 
+    // The size of the GL window's surface as the app was last told. Main thread.
+    private static int sGlSurfaceW, sGlSurfaceH;
+
     // Inject a ready Surface into the SurfaceView, bypassing updateSurface() entirely: mark the
     // state fields and invoke the registered SurfaceHolder.Callbacks (a GLSurfaceView registers
     // itself). The GLThread then unblocks and calls eglCreateWindowSurface(holder); a4l's EGLImpl
     // hook backs it with the toplevel wl_surface, so mNativeObject stays 0 (the GL path never
     // dereferences it). Runs on the main thread.
     public static void injectGlSurface(android.view.View decor, int w, int h) {
+        sGlSurfaceW = w;
+        sGlSurfaceH = h;
         try {
             android.view.SurfaceHolder.Callback2 taker = NativeActivityHost.takenSurface(decor);
             if (taker != null) {
@@ -11979,11 +12070,37 @@ public final class HostBootstrap {
         }
     }
 
+    // The GL window is off the screen (moveTaskToBack): the app is told its surface is gone,
+    // as on Android when an Activity stops, and its renderer lets go of it before this
+    // returns. injectGlSurface gives it a surface again. Main thread.
+    static void releaseGlSurface(android.view.View decor) {
+        try {
+            android.view.SurfaceHolder.Callback2 taker = NativeActivityHost.takenSurface(decor);
+            if (taker != null) {
+                NativeActivityHost.surfaceGone(taker);
+                return;
+            }
+            android.view.SurfaceView sv = findSurfaceView(decor);
+            if (sv == null) return;
+            Class<?> c = android.view.SurfaceView.class;
+            android.view.SurfaceHolder holder = sv.getHolder();
+            for (android.view.SurfaceHolder.Callback cb : snapshotCallbacks(c, sv)) {
+                if (cb != null) cb.surfaceDestroyed(holder);
+            }
+            setField(c, sv, "mSurfaceCreated", Boolean.FALSE);
+            android.util.Log.i("acl", "releaseGlSurface: SurfaceView surfaceDestroyed");
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "releaseGlSurface failed: " + t);
+        }
+    }
+
     // The compositor resized a GL app's window (nDispatch -> gl_session_resize). The Surface is
     // the same one at a new size, so the holder's callbacks get surfaceChanged and not a
     // destroy and create: a GLSurfaceView hands it to its renderer as onSurfaceChanged, and
     // Flutter's FlutterSurfaceView to its engine. Main thread.
     public static void resizeGlSurface(android.view.View decor, int w, int h) {
+        sGlSurfaceW = w;
+        sGlSurfaceH = h;
         try {
             android.view.SurfaceHolder.Callback2 taker = NativeActivityHost.takenSurface(decor);
             if (taker != null) {

@@ -45,7 +45,8 @@ public final class NativeActivityHost {
     /** The window's surface exists, at w x h: tell the taker. Main thread. */
     public static void surfaceReady(android.view.View decor,
             android.view.SurfaceHolder.Callback2 cb, int w, int h) {
-        final boolean first = sTaker != cb || sHolder == null;
+        final boolean newTaker = sTaker != cb;
+        final boolean first = newTaker || sHolder == null;
         if (first) {
             sTaker = cb;
             sHolder = new Holder();
@@ -55,7 +56,17 @@ public final class NativeActivityHost {
         cb.surfaceChanged(sHolder, sHolder.format, w, h);
         cb.surfaceRedrawNeeded(sHolder);
         android.util.Log.i("acl", "NativeActivity: the window's surface (" + w + "x" + h + ")");
-        if (first) takeInput(decor, cb);
+        if (newTaker) takeInput(decor, cb);
+    }
+
+    /**
+     * The window is off the screen: the taker's surface is gone. It is given a new one by
+     * the next surfaceReady, and keeps its input queue. Main thread.
+     */
+    public static void surfaceGone(android.view.SurfaceHolder.Callback2 cb) {
+        if (sHolder == null || sTaker != cb) return;
+        cb.surfaceDestroyed(sHolder);
+        sHolder = null;
     }
 
     private static void takeInput(android.view.View decor, Object surfaceTaker) {

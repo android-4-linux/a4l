@@ -1855,6 +1855,55 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     log::i(kTag, "dmabuf present: ivi_surface id={} released", ivi_id_);
   }
 
+  // xdg-shell: the toplevel and its xdg_surface are destroyed, which unmaps
+  // the window, and the buffer is taken off the wl_surface, which a new
+  // xdg_surface needs. show_window makes them again. A commit with no buffer
+  // on the toplevel kept would do by the protocol, but not every compositor
+  // then sends the configure that says the window may be drawn to again.
+  bool hide_window() noexcept override {
+    if (hidden_)
+      return true;
+    if (shell_kind_ != ShellKind::Xdg || xdg_toplevel_.Get() == nullptr ||
+        surface_.Get() == nullptr || closed_)
+      return false;
+    hidden_ = true;
+    configured_ = false;
+    need_frame_ = false;
+    export_.drop();
+    xdg_toplevel_.Reset();
+    xdg_surface_.Reset();
+    surface_.Get()->Attach(nullptr, 0, 0);
+    surface_.Get()->Commit();
+    (void)dispatch();  // flushes
+    log::i(kTag, "the window is taken off the screen; the app runs on");
+    return !closed_;
+  }
+  // A new toplevel on the same surface, as at the start: what it is called,
+  // the first commit with no buffer, and the configure that answers it.
+  bool show_window() noexcept override {
+    if (!hidden_)
+      return !closed_;
+    if (closed_ || surface_.Get() == nullptr)
+      return false;
+    hidden_ = false;
+    if (!create_xdg_role()) {
+      closed_ = true;
+      return false;
+    }
+    fullscreen_asked_ = false;
+    fit_fullscreen();
+    surface_.Get()->Commit();
+    // Not a roundtrip: by now another thread may read the connection (EGL, a
+    // driver's swapchain), and dispatch() is what reads it beside one.
+    for (int i = 0; i < 400 && dispatch() && !configured_; ++i) {
+      pollfd pfd{wl_display_get_fd(display_.Get()), POLLIN, 0};
+      (void)::poll(&pfd, 1, 5);
+    }
+    log::i(kTag, "the window is back on the screen{}",
+           configured_ ? "" : "; the compositor has not said at what size");
+    return configured_;
+  }
+
   bool wait_configured(int timeout_ms) noexcept override {
     for (int i = 0; i < timeout_ms / 10 && !configured_ && !closed_; ++i)
       (void)wl::RoundtripWithTimeout(display_.Get());
@@ -2888,6 +2937,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   std::uint32_t last_flags_ = 0;  // last WP_PRESENTATION_FEEDBACK_KIND_* flags
   std::uint64_t max_frames_ = 0, frame_index_ = 0, frame_callbacks_ = 0;
   bool configured_ = false, need_frame_ = false, closed_ = false;
+  bool hidden_ = false;  // hide_window: unmapped, the app running on
   // The compositor's latest configure_bounds, in its units. 0: none sent.
   std::int32_t bounds_w_ = 0, bounds_h_ = 0;
   bool suspended_ = false;  // xdg_toplevel.suspended: surface occluded

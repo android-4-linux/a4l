@@ -1301,6 +1301,19 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # An app that moves itself to the back (Activity.moveTaskToBack) and is asked for again
+    # with `a4l open`, on the GL present and on the View-tree present: paused, stopped,
+    # its window off the screen, nothing drawn; then restarted, resumed and drawing. Starts
+    # a headless Weston and a broker for itself. Needs host ART; SKIPs otherwise, which
+    # includes CI.
+    test(
+      'move-to-back',
+      py3,
+      args : [files('run_move_to_back_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The same fixture started by the app broker, as an installed app is from its launcher
     # entry: its window must be the GL one too. Starts a headless Weston and a broker for
     # itself. Needs host ART; SKIPs otherwise, which includes CI.
