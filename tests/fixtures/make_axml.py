@@ -49,6 +49,7 @@ ATTR_NAMES = [
     ("process", 0x01010011),
     ("targetActivity", 0x01010202),
     ("isolatedSplits", 0x0101054B),
+    ("enableOnBackInvokedCallback", 0x0101066C),
 ]
 
 
@@ -151,7 +152,8 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                receivers=None, label="Example", providers=None, application=None,
                component_factory=None, launcher_meta=None, uses_libraries=None,
                application_process=None, split=None, isolated_splits=None,
-               target_sdk=33, version_code=42, application_meta=None):
+               target_sdk=33, version_code=42, application_meta=None,
+               back_callbacks=None):
     pool = Pool()
     uri = lambda: pool.sid(ANDROID_URI)          # noqa: E731
     a = lambda name, val: _attribute(pool, uri(), pool.sid(name), val)  # noqa: E731
@@ -189,6 +191,9 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
         app_attrs.append(a("appComponentFactory", ("str", component_factory)))
     if application_process is not None:  # <application android:process="...">
         app_attrs.append(a("process", ("str", application_process)))
+    if back_callbacks is not None:
+        # android:enableOnBackInvokedCallback: the app takes Back through callbacks.
+        app_attrs.append(a("enableOnBackInvokedCallback", ("bool", back_callbacks)))
     body += start_elem(pool, "application", app_attrs)
     # <uses-library android:name="..." android:required="...">: (name, required) pairs.
     for name, required in (uses_libraries or []):

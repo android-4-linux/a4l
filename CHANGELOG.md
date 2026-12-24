@@ -7,6 +7,12 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Back is given to the app as a key before a4l acts on it, as on Android: an Activity that
+  takes the key in `onKeyDown` keeps it and is not finished, which is how a game asks
+  "quit?" or closes its menu. A swipe from the edge destroyed a game's Activity instead.
+  An Activity's own `onBackPressed` is called as well, and one that ends in the
+  framework's is finished. An app with `android:enableOnBackInvokedCallback` gets its
+  back callback and no key, as from Android 13; those callbacks were dropped (#686).
 - Another installed app's `ApplicationInfo.metaData` is what its manifest declares. It was
   empty, and Play services, which reads a game's Play Games id there, reported every game
   as misconfigured and refused its sign-in (#690).

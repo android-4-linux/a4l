@@ -1279,6 +1279,10 @@ public final class HostBootstrap {
             // The app's name, as a resource or as text. An app reads the two fields itself:
             // Google Maps does in a background task, which failed with neither there.
             ai.labelRes = manifestLabelRes;
+            // android:enableOnBackInvokedCallback. The framework takes an app's
+            // OnBackInvokedCallback only with it, and logs and drops one otherwise; with it
+            // an Activity registers its own, which finishes it (dispatchBack).
+            ai.setEnableOnBackInvokedCallback(manifestBackCallbacks);
             ai.nonLocalizedLabel = manifestLabel;
             appInfo = ai;
             return ai;
@@ -1295,6 +1299,7 @@ public final class HostBootstrap {
         // android:label of <application>: one of the two at most.
         private int manifestLabelRes;
         private String manifestLabel;
+        private boolean manifestBackCallbacks;
 
         private android.os.Bundle parseManifestMetaData() {
             android.os.Bundle b = new android.os.Bundle();
@@ -1312,6 +1317,8 @@ public final class HostBootstrap {
                             manifestLabelRes = xml.getAttributeResourceValue(NS, "label", 0);
                             if (manifestLabelRes == 0)
                                 manifestLabel = xml.getAttributeValue(NS, "label");
+                            manifestBackCallbacks = xml.getAttributeBooleanValue(NS,
+                                    "enableOnBackInvokedCallback", false);
                         } else if ("uses-sdk".equals(tag)) {
                             final String NS = "http://schemas.android.com/apk/res/android";
                             manifestMinSdk = Math.max(1,
@@ -7176,6 +7183,87 @@ public final class HostBootstrap {
         return sb.toString();
     }
 
+    /**
+     * Runs the back callback on top of the Activity's window: the one of the highest
+     * priority, and of those the one registered last. False when the window has none, which
+     * is an app that did not ask for back callbacks. There is no ViewRootImpl to take them, so
+     * the window's dispatcher keeps what was registered (ProxyOnBackInvokedDispatcher).
+     */
+    @SuppressWarnings("unchecked")
+    private static boolean backCallback(android.app.Activity a) {
+        final android.window.OnBackInvokedCallback top;
+        try {
+            final Object dispatcher = a.getWindow().getOnBackInvokedDispatcher();
+            final java.util.List<android.util.Pair<android.window.OnBackInvokedCallback, Integer>>
+                    callbacks = (java.util.List<android.util.Pair<
+                            android.window.OnBackInvokedCallback, Integer>>)
+                            getField(dispatcher.getClass(), dispatcher, "mCallbacks");
+            android.util.Pair<android.window.OnBackInvokedCallback, Integer> best = null;
+            synchronized (getField(dispatcher.getClass(), dispatcher, "mLock")) {
+                for (android.util.Pair<android.window.OnBackInvokedCallback, Integer> c
+                        : new java.util.ArrayList<>(callbacks)) {
+                    if (best == null || c.second >= best.second) best = c;
+                }
+            }
+            if (best == null) return false;
+            top = best.first;
+        } catch (Throwable t) {
+            return false;  // not a PhoneWindow's dispatcher: the key, then
+        }
+        top.onBackInvoked();
+        return true;
+    }
+
+    // Whether an app's class, not the framework's or androidx's, defines onBackPressed.
+    private static boolean overridesOnBackPressed(Class<?> c) {
+        for (; c != null && c != android.app.Activity.class; c = c.getSuperclass()) {
+            final String n = c.getName();
+            if (n.startsWith("android.") || n.startsWith("androidx.")) continue;
+            try {
+                c.getDeclaredMethod("onBackPressed");
+                return true;
+            } catch (NoSuchMethodException | LinkageError ignored) {
+                // not this one
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Gives Back to the Activity as a key, as Android does before anything else, and says
+     * whether the app took it. A game takes it: GameActivity hands every key to its native
+     * code, and Unity and Cocos do the same, to ask "quit?" or to close a menu. a4l finished
+     * the Activity instead, and a game that was then shown again started a second Activity
+     * its native code could not serve, the main thread waiting in onStart for ever.
+     *
+     * An Activity that does not override the key gets Activity.onKeyDown, which only starts
+     * tracking the key for its onKeyUp: that is the system's own handling, done by the
+     * caller, and the key is dropped here with no up.
+     */
+    private static boolean backKeyTaken(android.app.Activity a) {
+        final android.view.View decor = decorOf(sTask.peek());
+        final android.view.KeyEvent.DispatcherState state =
+                decor == null ? null : decor.getKeyDispatcherState();
+        if (state == null) return false;  // no window yet: nothing of the app's could take it
+        final long now = android.os.SystemClock.uptimeMillis();
+        final android.view.KeyEvent down = new android.view.KeyEvent(now, now,
+                android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK, 0, 0,
+                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                android.view.KeyEvent.FLAG_FROM_SYSTEM | android.view.KeyEvent.FLAG_VIRTUAL_HARD_KEY,
+                android.view.InputDevice.SOURCE_KEYBOARD);
+        final boolean taken = a.dispatchKeyEvent(down);
+        if (state.isTracking(down)) {
+            state.reset();
+            return false;
+        }
+        if (!taken) return false;
+        // Finished by the app in its own handling: the up has no Activity to go to.
+        if (sTask.peek() == null || sTask.peek().activity != a) return true;
+        a.dispatchKeyEvent(android.view.KeyEvent.changeAction(down,
+                android.view.KeyEvent.ACTION_UP));
+        return true;
+    }
+
     // The system's BACK action. A real ViewRootImpl routes the BACK key to the top window's back
     // handling; a4l owns that system side, so it invokes the top activity's onBackPressed() — which
     // consults the OnBackPressedDispatcher (app interception: closing a drawer/sheet, WebView history,
@@ -7190,6 +7278,11 @@ public final class HostBootstrap {
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             try {
                 if (backToKeyWindow()) return;
+                // An app that asked for back callbacks (enableOnBackInvokedCallback) gets
+                // the one on top, as from Android 13: its own, androidx's when one of its
+                // callbacks is on, or the Activity's, which finishes it. It gets no key.
+                if (backCallback(a)) return;
+                if (backKeyTaken(a)) return;
                 // Mirror the platform's decision: if the app has an enabled OnBackPressedCallback (a
                 // drawer/bottom-sheet/WebView-history handler), dispatch to it via onBackPressed();
                 // otherwise the SYSTEM finishes the top activity. On API 33 + androidx, an unhandled
@@ -7203,6 +7296,9 @@ public final class HostBootstrap {
                         appHandles = Boolean.TRUE.equals(
                                 d.getClass().getMethod("hasEnabledCallbacks").invoke(d));
                 } catch (Throwable ignored) {}
+                // An Activity's own onBackPressed is the app's handling as well: "press again
+                // to leave", or a game's menu. It was passed over, and the Activity finished.
+                if (!appHandles) appHandles = overridesOnBackPressed(a.getClass());
                 if (appHandles) a.onBackPressed();  // app intercepts back
                 else a.finish();                    // system default: finish -> pop
             } catch (Throwable t) {
@@ -10668,6 +10764,20 @@ public final class HostBootstrap {
                                                 ? (android.content.Intent) ca[2] : null;
                                         boolean handled = finishActivityByToken((android.os.IBinder) ca[0], code, data);
                                         return cm.getReturnType() == boolean.class ? handled : defaultValue(cm.getReturnType());
+                                    }
+                                    // Activity.onBackPressed, where nothing of the app's took
+                                    // Back, asks the system what to do, and Android answers
+                                    // through the callback: finish. Unanswered, an Activity
+                                    // whose own onBackPressed ended in super's stayed open.
+                                    if ("onBackPressed".equals(cm.getName()) && ca != null
+                                            && ca.length == 2 && ca[0] instanceof android.os.IBinder) {
+                                        try {
+                                            ca[1].getClass().getMethod("requestFinish").invoke(ca[1]);
+                                        } catch (Throwable t) {
+                                            finishActivityByToken((android.os.IBinder) ca[0],
+                                                    android.app.Activity.RESULT_CANCELED, null);
+                                        }
+                                        return defaultValue(cm.getReturnType());
                                     }
                                     if (("getCallingActivity".equals(cm.getName())
                                             || "getCallingPackage".equals(cm.getName()))
