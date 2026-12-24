@@ -122,3 +122,82 @@ TEST_CASE("a cancelled swipe is no back", "[wm][back]") {
   CHECK_FALSE(out.back);
   CHECK(take(g, finger(Action::Down, 300.0F, 300.0F)).count == 1);
 }
+
+namespace {
+
+constexpr float kHeight = 1440.0F;
+
+BackGesture::Out take_home(BackGesture& g,
+                           const PointerInput& p,
+                           bool home_on = true) {
+  return g.take(p, kWidth, kEdge, kTravel, kHeight, home_on);
+}
+
+}  // namespace
+
+TEST_CASE("a swipe up from the bottom edge is the home action", "[wm][back]") {
+  BackGesture g;
+  CHECK(take_home(g, finger(Action::Down, 360.0F, kHeight - 10.0F)).count == 0);
+  CHECK(take_home(g, finger(Action::Move, 362.0F, kHeight - 40.0F)).count == 0);
+  auto out = take_home(g, finger(Action::Move, 365.0F, kHeight - 150.0F));
+  CHECK(out.count == 0);
+  CHECK_FALSE(out.home);
+  out = take_home(g, finger(Action::Up, 365.0F, kHeight - 300.0F));
+  CHECK(out.count == 0);  // the app saw none of it
+  CHECK(out.home);
+  CHECK_FALSE(out.back);
+  // and the next touch is a new one
+  CHECK(take_home(g, finger(Action::Down, 300.0F, 300.0F)).count == 1);
+}
+
+TEST_CASE("a short swipe up from the bottom edge is nothing", "[wm][back]") {
+  BackGesture g;
+  take_home(g, finger(Action::Down, 360.0F, kHeight - 10.0F));
+  take_home(g, finger(Action::Move, 360.0F, kHeight - 100.0F));
+  // Lifted short of three times the back swipe's length.
+  const auto out = take_home(g, finger(Action::Up, 360.0F, kHeight - 200.0F));
+  CHECK(out.count == 0);
+  CHECK_FALSE(out.home);
+  CHECK_FALSE(out.back);
+}
+
+TEST_CASE("a tap or a drag along the bottom edge is the app's", "[wm][back]") {
+  BackGesture g;
+  CHECK(take_home(g, finger(Action::Down, 360.0F, kHeight - 10.0F)).count == 0);
+  auto out = take_home(g, finger(Action::Up, 360.0F, kHeight - 10.0F));
+  CHECK(out.count == 2);  // its Down and its Up
+  CHECK_FALSE(out.home);
+  // Along the edge: a row of buttons scrolled sideways.
+  CHECK(take_home(g, finger(Action::Down, 360.0F, kHeight - 10.0F)).count == 0);
+  out = take_home(g, finger(Action::Move, 500.0F, kHeight - 12.0F));
+  CHECK(out.count == 2);
+  out = take_home(g, finger(Action::Up, 520.0F, kHeight - 12.0F));
+  CHECK(out.count == 1);
+  CHECK_FALSE(out.home);
+}
+
+TEST_CASE("the bottom edge is the app's where home is off", "[wm][back]") {
+  BackGesture g;
+  // An app that cannot be brought back keeps its whole window.
+  CHECK(take_home(g, finger(Action::Down, 360.0F, kHeight - 10.0F), false)
+            .count == 1);
+  CHECK(take_home(g, finger(Action::Move, 360.0F, kHeight - 400.0F), false)
+            .count == 1);
+  const auto out =
+      take_home(g, finger(Action::Up, 360.0F, kHeight - 400.0F), false);
+  CHECK(out.count == 1);
+  CHECK_FALSE(out.home);
+}
+
+TEST_CASE("a corner at the bottom is home's, not back's", "[wm][back]") {
+  BackGesture g;
+  take_home(g, finger(Action::Down, 10.0F, kHeight - 10.0F));
+  take_home(g, finger(Action::Move, 14.0F, kHeight - 150.0F));
+  const auto out = take_home(g, finger(Action::Up, 14.0F, kHeight - 300.0F));
+  CHECK(out.home);
+  CHECK_FALSE(out.back);
+  // With home off the corner is the back edge as before.
+  take_home(g, finger(Action::Down, 10.0F, kHeight - 10.0F), false);
+  take_home(g, finger(Action::Move, 130.0F, kHeight - 12.0F), false);
+  CHECK(take_home(g, finger(Action::Up, 130.0F, kHeight - 12.0F), false).back);
+}

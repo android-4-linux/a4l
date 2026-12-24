@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Provenance: original a4l code; the back gesture as Android's gesture
-// navigation documents it for users (a swipe in from the left or right edge).
-// No GPL-3.0 sources.
+// Provenance: original a4l code; the back and home gestures as Android's
+// gesture navigation documents them for users (a swipe in from the left or
+// right edge; a swipe up from the bottom edge). No GPL-3.0 sources.
 #ifndef ACL_WM_BACK_GESTURE_H
 #define ACL_WM_BACK_GESTURE_H
 
@@ -26,19 +26,30 @@ namespace acl::wm {
 //    the held Down, then everything else as it comes.
 // A press held still at the edge reaches the app only when it moves or lifts.
 // A mouse (no contacts) is never held.
+//
+// The home action is the same from the bottom edge, where the caller says it
+// is on: one finger that comes down there and moves up. It is longer, three
+// times `travel`, as a list is often dragged from the bottom of a screen; a
+// swipe lifted short of that is nobody's. An app cannot keep the user in: it
+// sees none of the swipe. `home` is set when the finger lifts.
 class BackGesture {
  public:
   struct Out {
     std::array<PointerInput, 2> pass{};  // for the app, in order
     std::size_t count = 0;
     bool back = false;
+    bool home = false;
   };
 
-  // `width`, `edge` and `travel` in the units of the event's coordinates.
+  // `width`, `edge`, `travel` and `height` in the units of the event's
+  // coordinates. `home_on`: whether a touch that comes down at the bottom
+  // edge may be the home swipe; read only for such a touch.
   Out take(const PointerInput& p,
            float width,
            float edge,
-           float travel) noexcept {
+           float travel,
+           float height = 0.0F,
+           bool home_on = false) noexcept {
     using Action = PointerInput::Action;
     Out out;
     const auto pass = [&out](const PointerInput& e) {
@@ -50,11 +61,18 @@ class BackGesture {
     }
     switch (state_) {
       case State::Idle:
+        if (p.action == Action::Down && p.count == 1 && home_on &&
+            height > 0.0F && p.y >= height - edge) {
+          state_ = State::Held;
+          held_ = p;
+          from_ = From::Bottom;
+          return out;
+        }
         if (p.action == Action::Down && p.count == 1 &&
             (p.x < edge || p.x >= width - edge)) {
           state_ = State::Held;
           held_ = p;
-          from_left_ = p.x < edge;
+          from_ = p.x < edge ? From::Left : From::Right;
           return out;
         }
         if (p.action == Action::Down)
@@ -64,7 +82,8 @@ class BackGesture {
       case State::Held: {
         if (p.action == Action::Move) {
           const float in = inward(p);
-          const float along = std::fabs(p.y - held_.y);
+          const float along = from_ == From::Bottom ? std::fabs(p.x - held_.x)
+                                                    : std::fabs(p.y - held_.y);
           if (in >= travel && in > along) {
             state_ = State::Swiping;
             return out;
@@ -81,7 +100,10 @@ class BackGesture {
       }
       case State::Swiping:
         if (p.action == Action::Up) {
-          out.back = inward(p) >= travel;
+          if (from_ == From::Bottom)
+            out.home = inward(p) >= 3.0F * travel;
+          else
+            out.back = inward(p) >= travel;
           state_ = State::Idle;
         } else if (p.action == Action::Cancel) {
           state_ = State::Idle;
@@ -99,13 +121,23 @@ class BackGesture {
  private:
   enum class State { Idle, Held, Swiping, Passing };
 
+  enum class From { Left, Right, Bottom };
+
   [[nodiscard]] float inward(const PointerInput& p) const noexcept {
-    return from_left_ ? p.x - held_.x : held_.x - p.x;
+    switch (from_) {
+      case From::Left:
+        return p.x - held_.x;
+      case From::Right:
+        return held_.x - p.x;
+      case From::Bottom:
+        return held_.y - p.y;
+    }
+    return 0.0F;
   }
 
   State state_ = State::Idle;
   PointerInput held_{};
-  bool from_left_ = false;
+  From from_ = From::Left;
 };
 
 }  // namespace acl::wm

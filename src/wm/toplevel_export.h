@@ -54,16 +54,27 @@ class ToplevelExport {
   void run(Registry& registry, wl_proxy* surface) {
     if (name_ == 0)
       return;
-    if (wl_proxy* raw = registry.template Bind<xf::zxdg_exporter_v2_traits>(
-            name_, std::min(ver_, xf::zxdg_exporter_v2_traits::version)))
-      exporter_.Attach(raw);
+    if (exporter_.IsNull()) {  // not on a second run, for a window shown again
+      if (wl_proxy* raw = registry.template Bind<xf::zxdg_exporter_v2_traits>(
+              name_, std::min(ver_, xf::zxdg_exporter_v2_traits::version)))
+        exporter_.Attach(raw);
+    }
     if (exporter_.IsNull())
       return;
+    drop();
     (void)wl::SetupHandler(
         exported_,
         wl::construct<xf::zxdg_exported_v2_traits,
                       xf::zxdg_exporter_v2_traits::Op::ExportToplevel>(
             *exporter_.Get(), surface));
+  }
+
+  // The toplevel is going: its handle with it. run() exports the next one.
+  void drop() {
+    if (exported_.IsNull())
+      return;
+    exported_.Reset();
+    shown_window().set_handle({});
   }
 
  private:

@@ -614,8 +614,9 @@ final class AppServices {
             // As a launcher does it: an app with a screen open keeps the one it has.
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
                 final boolean open = !HostBootstrap.sTask.isEmpty();
+                final boolean back = HostBootstrap.bringToFront();
                 android.util.Log.i(TAG, "services: asked to show: "
-                        + (open ? "a screen is open" : name));
+                        + (back ? "it was in the back" : open ? "a screen is open" : name));
                 if (!open) HostBootstrap.startRoutedActivity(intent, true, null, null);
             });
         }, "a4l-show");

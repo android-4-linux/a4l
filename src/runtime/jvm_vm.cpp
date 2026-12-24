@@ -3056,6 +3056,31 @@ void present_back(JNIEnv* env) {
     env->ExceptionClear();
 }
 
+// The home action: the app steps aside (HostBootstrap.goHome).
+void present_home(JNIEnv* env) {
+  if (jclass hb = env->FindClass("org/acl/internal/HostBootstrap")) {
+    if (jmethodID m = env->GetStaticMethodID(hb, "goHome", "()V"))
+      env->CallStaticVoidMethod(hb, m);
+    env->DeleteLocalRef(hb);
+  }
+  if (env->ExceptionCheck() == JNI_TRUE)
+    env->ExceptionClear();
+}
+
+// Whether the app can step aside and be brought back: asked when a finger
+// comes down at the bottom edge, and the edge is the app's where it cannot.
+bool present_can_step_aside(JNIEnv* env) {
+  bool can = false;
+  if (jclass hb = env->FindClass("org/acl/internal/HostBootstrap")) {
+    if (jmethodID m = env->GetStaticMethodID(hb, "canStepAside", "()Z"))
+      can = env->CallStaticBooleanMethod(hb, m) == JNI_TRUE;
+    env->DeleteLocalRef(hb);
+  }
+  if (env->ExceptionCheck() == JNI_TRUE)
+    env->ExceptionClear();
+  return can;
+}
+
 void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
   JNIEnv* env = present_env(s);
   if (env == nullptr)
@@ -3063,15 +3088,24 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
   if (const auto* p = std::get_if<wm::PointerInput>(&ev)) {
     // A finger's swipe in from an edge is the back action, on a screen with
     // no back key. The edge is Android's default for the gesture, 24 dp, as a
-    // share of a phone's width; the swipe is half as long again.
+    // share of a phone's width; the swipe is half as long again. One up from
+    // the bottom edge is the home action (BackGesture).
     if (p->count > 0 && s->back_gesture_on && !s->back_replay && s->w > 0) {
       const float edge =
           std::clamp(static_cast<float>(s->w) / 15.0F, 24.0F, 64.0F);
-      const wm::BackGesture::Out out =
-          s->back_gesture.take(*p, static_cast<float>(s->w), edge, edge * 1.5F);
+      const auto height = static_cast<float>(s->h);
+      const bool home_on = p->action == wm::PointerInput::Action::Down &&
+                           p->count == 1 && p->y >= height - edge &&
+                           present_can_step_aside(env);
+      const wm::BackGesture::Out out = s->back_gesture.take(
+          *p, static_cast<float>(s->w), edge, edge * 1.5F, height, home_on);
       if (out.back) {
         log::i(kTag, "input: a swipe in from the edge: back");
         present_back(env);
+      }
+      if (out.home) {
+        log::i(kTag, "input: a swipe up from the bottom edge: home");
+        present_home(env);
       }
       s->back_replay = true;
       for (std::size_t i = 0; i < out.count; ++i)
@@ -4070,6 +4104,39 @@ void JNICALL PresentDriver_nSetFullscreen(JNIEnv* env,
   auto* s = reinterpret_cast<PresentSession*>(sp);
   if (s != nullptr && s->presenter)
     take_first_size(env, s);
+}
+
+// The window off the screen, the session kept (IPresenter::hide_window), for
+// either present. What the render thread has begun is let finish first: a
+// frame committed after the window is unmapped would be a protocol error.
+// The GL present's vsync timer is stopped, so a hidden app wakes for nothing.
+jboolean JNICALL PresentDriver_nHideWindow(JNIEnv*, jclass, jlong sp) {
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  if (s == nullptr || !s->presenter)
+    return JNI_FALSE;
+  for (int i = 0; i < 250 && s->rthread && s->rthread->busy(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  if (!s->presenter->hide_window())
+    return JNI_FALSE;
+  if (s->vsync_fd >= 0) {
+    const itimerspec off{};
+    ::timerfd_settime(s->vsync_fd, 0, &off, nullptr);
+  }
+  return JNI_TRUE;
+}
+
+jboolean JNICALL PresentDriver_nShowWindow(JNIEnv*, jclass, jlong sp) {
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  if (s == nullptr || !s->presenter)
+    return JNI_FALSE;
+  const bool ok = s->presenter->show_window();
+  if (s->vsync_fd >= 0) {
+    itimerspec its{};
+    its.it_value.tv_nsec = 16'666'666;
+    its.it_interval.tv_nsec = 16'666'666;  // 60 Hz, as create_gl_session_core
+    ::timerfd_settime(s->vsync_fd, 0, &its, nullptr);
+  }
+  return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 jboolean JNICALL PresentDriver_nDispatch(JNIEnv* env, jclass, jlong sp) {
@@ -5677,6 +5744,10 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nOpen)},
       {const_cast<char*>("nFd"), const_cast<char*>("(J)I"),
        reinterpret_cast<void*>(PresentDriver_nFd)},
+      {const_cast<char*>("nHideWindow"), const_cast<char*>("(J)Z"),
+       reinterpret_cast<void*>(PresentDriver_nHideWindow)},
+      {const_cast<char*>("nShowWindow"), const_cast<char*>("(J)Z"),
+       reinterpret_cast<void*>(PresentDriver_nShowWindow)},
       {const_cast<char*>("nSetImeVisible"), const_cast<char*>("(JZ)V"),
        reinterpret_cast<void*>(PresentDriver_nSetImeVisible)},
       {const_cast<char*>("nSetOrientation"), const_cast<char*>("(JI)V"),

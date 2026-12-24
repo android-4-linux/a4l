@@ -7,6 +7,15 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A swipe up from the bottom edge is the home action, as on Android: the app steps aside
+  as below, whatever it does with Back, and its launcher entry brings it back. A game
+  that takes Back itself and does nothing with it at its first screen could not be left
+  (#693). On for an app registered with the broker; off with `ACL_BACK_GESTURE=0`.
+- An app that moves itself to the back (`Activity.moveTaskToBack`) steps aside: its
+  Activities are paused and stopped, the surface it draws to goes, its window is taken
+  off the screen, and it runs on. Its launcher entry (`a4l open`) brings it back,
+  restarted and resumed. Only for an app registered with the broker, and on xdg-shell;
+  elsewhere the call is answered false.
 - Each text message the broker keeps for the default SMS app is told to the user with a
   desktop notification of its own, "Message from (555) 555-0123". It has the sender and
   not the text. A click on it opens the app with the SMS role at the conversation with

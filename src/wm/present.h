@@ -373,6 +373,15 @@ class IPresenter {
   virtual bool wait_configured(int /*timeout_ms*/) noexcept {
     return true;
   }  // pump until first configure
+  // Takes the window off the screen and keeps everything else: the
+  // connection, the surface, what renders into it. For an app that asked to
+  // be moved to the back (Activity.moveTaskToBack) and runs on. Nothing may be
+  // drawn to the surface until show_window. False where the shell has no way
+  // to do it; the window then stays.
+  virtual bool hide_window() noexcept { return false; }
+  // Puts the window back and waits for the compositor to say at what size.
+  // False if it did not within a while.
+  virtual bool show_window() noexcept { return false; }
   // Give up an id the compositor holds for every client at once (ivi-shell's
   // surface id), so that another window of this process can take it. The
   // surface itself stays, without a role, so a GL device made on this

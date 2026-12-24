@@ -61,6 +61,8 @@ public final class PresentDriver {
     }
 
     private static native void nSetFullscreen(long s, boolean wanted);
+    private static native boolean nHideWindow(long s);    // off the screen, the session kept
+    private static native boolean nShowWindow(long s);    // back, at the size the shell says
     private static boolean sFullscreen;
 
     /**
@@ -348,6 +350,50 @@ public final class PresentDriver {
         if (sSession != 0L) nViewInvalidated();
     }
 
+    // The window of either present, 0 with none open; whether it is the GL one; whether it
+    // is off the screen (hideWindow); and what starts frames again when it is back. Main
+    // thread.
+    private static long sWindow;
+    private static boolean sWindowGl;
+    private static boolean sHidden;
+    private static Runnable sShown;
+
+    /** Whether the window is off the screen, the app running on. Main thread. */
+    static boolean hidden() {
+        return sHidden;
+    }
+
+    /** Whether a window is on the screen that hideWindow could take off it. Main thread. */
+    static boolean canHide() {
+        return sWindow != 0L && !sHidden;
+    }
+
+    /** Whether the open window is the GL present's. Main thread. */
+    static boolean glWindow() {
+        return sWindow != 0L && sWindowGl;
+    }
+
+    /**
+     * Takes the window off the screen and keeps its session: for an app that asked to be
+     * moved to the back. Nothing draws until showWindow. False with no window, or where
+     * the shell has no way to do it. Main thread.
+     */
+    static boolean hideWindow() {
+        if (sHidden) return true;
+        if (sWindow == 0L || !nHideWindow(sWindow)) return false;
+        sHidden = true;
+        return true;
+    }
+
+    /** Puts the hidden window back; frames start again. Main thread. */
+    static boolean showWindow() {
+        if (!sHidden || sWindow == 0L) return false;
+        sHidden = false;
+        final boolean ok = nShowWindow(sWindow);
+        if (sShown != null) sShown.run();
+        return ok;
+    }
+
     private static volatile boolean sImeWanted;
     private static boolean sImeSyncPosted;  // main thread
 
@@ -394,7 +440,10 @@ public final class PresentDriver {
         }
         sSession = s;  // expose to setImeVisible (InputMethodManager show/hide)
         final Looper looper = Looper.myLooper();
-        if (looper == null) { nClose(s); return; }
+        if (looper == null) { sSession = 0L; nClose(s); return; }
+        sWindow = s;
+        sWindowGl = false;
+        sHidden = false;
         HostBootstrap.giveWindowFocus(decor);
         final MessageQueue mq = looper.getQueue();
         final Choreographer choreo = Choreographer.getInstance();
@@ -497,6 +546,12 @@ public final class PresentDriver {
             };
             handler.postDelayed(taps[0], Math.max(firstTap, 10L));
         }
+        // Back on the screen (showWindow): the whole window is drawn again, and the first
+        // vsync clocked, as no event of the compositor's will now.
+        sShown = () -> {
+            nViewInvalidated();
+            clockVsync(s, handler, vsyncRetry[0]);
+        };
         final java.util.List<FileDescriptor> watched = new java.util.ArrayList<>();
         watched.add(makeFd(nFd(s)));
         mq.addOnFileDescriptorEventListener(watched.get(0), 0x1 /*EVENT_INPUT*/ | 0x4 /*EVENT_ERROR*/,
@@ -551,6 +606,9 @@ public final class PresentDriver {
             loop();
         } finally {
             sSession = 0L;  // stop routing IME show/hide to a session about to be freed
+            sWindow = 0L;
+            sHidden = false;
+            sShown = null;
             handler.removeCallbacks(vsyncRetry[0]);
             for (FileDescriptor fd : watched) mq.removeOnFileDescriptorEventListener(fd);
             nClose(s);
@@ -617,6 +675,10 @@ public final class PresentDriver {
         }
         final Looper looper = Looper.myLooper();
         if (looper == null) { nGlClose(s); return; }
+        sWindow = s;
+        sWindowGl = true;
+        sHidden = false;
+        sShown = null;  // the app draws again when it is given its surface back
         HostBootstrap.giveWindowFocus(decor);
         final MessageQueue mq = looper.getQueue();
         // What the queue watches for this window: taken off it when the window is closed
@@ -675,6 +737,8 @@ public final class PresentDriver {
         try {
             loop();
         } finally {
+            sWindow = 0L;
+            sHidden = false;
             for (FileDescriptor fd : watched) mq.removeOnFileDescriptorEventListener(fd);
             nGlClose(s);
         }
