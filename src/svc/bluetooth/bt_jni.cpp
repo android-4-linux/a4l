@@ -170,7 +170,9 @@ jboolean JNICALL n_is_discovering(JNIEnv*, jclass) {
 }
 // BluetoothAdapter.getBondedDevices() → the paired device addresses.
 jobjectArray JNICALL n_bonded_addresses(JNIEnv* env, jclass) {
-  const IBtBackend* b = backend().get();
+  IBtBackend* b = backend().get();
+  if (b != nullptr)
+    b->refresh();
   const AndroidBtState s = b != nullptr ? b->snapshot() : AndroidBtState{};
   return addresses(
       env, s, [](const BtDevice& d) { return d.bond_state == kBondBonded; });
@@ -178,7 +180,9 @@ jobjectArray JNICALL n_bonded_addresses(JNIEnv* env, jclass) {
 // All known device addresses (paired + discovered) — for ACTION_FOUND diffing
 // (P2).
 jobjectArray JNICALL n_all_devices(JNIEnv* env, jclass) {
-  const IBtBackend* b = backend().get();
+  IBtBackend* b = backend().get();
+  if (b != nullptr)
+    b->refresh();
   const AndroidBtState s = b != nullptr ? b->snapshot() : AndroidBtState{};
   return addresses(env, s, [](const BtDevice&) { return true; });
 }
@@ -195,9 +199,15 @@ jint JNICALL n_device_class(JNIEnv* env, jclass, jstring addr) {
   return d != nullptr ? d->cls : 0;
 }
 jint JNICALL n_device_bond_state(JNIEnv* env, jclass, jstring addr) {
-  const IBtBackend* b = backend().get();
-  const AndroidBtState s = b != nullptr ? b->snapshot() : AndroidBtState{};
+  IBtBackend* b = backend().get();
+  AndroidBtState s = b != nullptr ? b->snapshot() : AndroidBtState{};
   const BtDevice* d = find_device(s, env, addr);
+  // A paired device is heard of; another may have been paired unheard.
+  if (b != nullptr && (d == nullptr || d->bond_state != kBondBonded)) {
+    b->refresh();
+    s = b->snapshot();
+    d = find_device(s, env, addr);
+  }
   return d != nullptr ? d->bond_state : kBondNone;
 }
 jboolean JNICALL n_device_connected(JNIEnv* env, jclass, jstring addr) {

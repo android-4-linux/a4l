@@ -305,7 +305,7 @@ bool name_has_owner(sdbus::IConnection& conn, const char* bus_name) {
 
 // BlueZ backend: snapshot the object tree via ObjectManager.GetManagedObjects
 // into a small cached AndroidBtState (first Adapter1 + all Paired Device1),
-// rebuilt on InterfacesAdded/ Removed and the adapter's PropertiesChanged.
+// rebuilt when the adapter or a device this process hears about changes.
 // Synchronous Android reads answer off the cache; only mutations (Powered /
 // StartDiscovery / StopDiscovery) call BlueZ.
 class BlueZBackend : public IBtBackend {
@@ -314,32 +314,23 @@ class BlueZBackend : public IBtBackend {
       : conn_(std::move(conn)) {
     om_ = sdbus::createProxy(*conn_, sdbus::ServiceName{"org.bluez"},
                              sdbus::ObjectPath{"/"});
-    om_->uponSignal("InterfacesAdded")
-        .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus.ObjectManager"})
-        .call([this](const sdbus::ObjectPath& path, const IfaceMap& ifaces) {
-          rebuild();
-          if (ifaces.count(kDevice) != 0) {
-            report_advert(path);  // a device first heard
-            report_link(path);    // or one that connected to this machine
-          }
-        });
-    om_->uponSignal("InterfacesRemoved")
-        .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus.ObjectManager"})
-        .call([this](const sdbus::ObjectPath&,
-                     const std::vector<std::string>&) { rebuild(); });
-    // Every property change of BlueZ's objects, in one match: the adapter's,
-    // each device's (a scan result, a link coming up or going) and each
-    // characteristic's (a notification).
-    conn_->addMatch(
-        "type='signal',sender='org.bluez',"
-        "interface='org.freedesktop.DBus.Properties',"
-        "member='PropertiesChanged'",
-        [this](sdbus::Message msg) { on_properties_changed(msg); });
-    // Why a link went: sent just before the device's Connected turns false.
-    conn_->addMatch(
-        "type='signal',sender='org.bluez',"
-        "interface='org.bluez.Device1',member='Disconnected'",
-        [this](sdbus::Message msg) { on_disconnected(msg); });
+    // Every process of a4l has a backend, whether or not its app uses
+    // Bluetooth, and while anything on the machine scans BlueZ sends a signal
+    // for each advertisement heard, tens a second. So a process hears of the
+    // adapter and of the devices it has to do with (watch: the paired ones,
+    // and those it connects to), and of every device only while it scans or
+    // serves (widen). A match on the interface name is the bus daemon's to
+    // apply: what does not match does not wake the process.
+    base_slots_.push_back(
+        listen("interface='org.freedesktop.DBus.Properties',"
+               "member='PropertiesChanged',arg0='org.bluez.Adapter1'"));
+    // An adapter plugged in or taken out. The rule cannot say "any adapter";
+    // BlueZ numbers them from 0.
+    for (int i = 0; i < 4; ++i)
+      base_slots_.push_back(
+          listen("interface='org.freedesktop.DBus.ObjectManager',"
+                 "arg0path='/org/bluez/hci" +
+                 std::to_string(i) + "'"));
     rebuild();
     conn_->enterEventLoopAsync();
     stop_token_ = shutdown::add(&BlueZBackend::close_for_exit, this);
@@ -368,20 +359,44 @@ class BlueZBackend : public IBtBackend {
     });
   }
   bool start_discovery() override {
-    return with_adapter([](sdbus::IProxy& a) {
+    const bool first = widen(kDiscovery);
+    const bool ok = with_adapter([](sdbus::IProxy& a) {
       a.callMethod("StartDiscovery")
           .onInterface(sdbus::InterfaceName{"org.bluez.Adapter1"});
     });
+    // A discovery an earlier call started is still on: stop_discovery ends it.
+    if (!ok && first)
+      narrow(kDiscovery);
+    return ok;
   }
   bool stop_discovery() override {
-    return with_adapter([](sdbus::IProxy& a) {
+    const bool ok = with_adapter([](sdbus::IProxy& a) {
       a.callMethod("StopDiscovery")
           .onInterface(sdbus::InterfaceName{"org.bluez.Adapter1"});
     });
+    narrow(kDiscovery);
+    return ok;
+  }
+
+  void refresh() override {
+    // What is not heard of may have changed unseen: read it again. Not over
+    // a change that came meanwhile, which is newer than the answer.
+    for (int i = 0; i < 3; ++i) {
+      std::uint64_t before = 0;
+      {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!wide_slots_.empty())
+          return;  // everything is heard of
+        before = changes_;
+      }
+      if (load(before))
+        return;
+    }
   }
 
   bool connect_device(const std::string& address) override {
     const std::string path = device_path(address);
+    watch(path);
     own_link(path);
     const bool ok = with_device(address, [](sdbus::IProxy& d) {
       d.callMethod("Connect").onInterface(
@@ -410,6 +425,7 @@ class BlueZBackend : public IBtBackend {
   }
 
   bool le_scan_start() override {
+    widen(kScan);
     const bool ok = with_adapter([](sdbus::IProxy& a) {
       // DuplicateData: report each advertisement, not each device once.
       std::map<std::string, sdbus::Variant> filter;
@@ -427,8 +443,10 @@ class BlueZBackend : public IBtBackend {
           throw;
       }
     });
-    if (!ok)
+    if (!ok) {
+      narrow(kScan);
       return false;
+    }
     std::vector<std::string> heard;
     {
       std::lock_guard<std::mutex> lk(mu_);
@@ -449,16 +467,19 @@ class BlueZBackend : public IBtBackend {
         return true;
       le_scanning_ = false;
     }
-    return with_adapter([](sdbus::IProxy& a) {
+    const bool ok = with_adapter([](sdbus::IProxy& a) {
       a.callMethod("StopDiscovery")
           .onInterface(sdbus::InterfaceName{"org.bluez.Adapter1"});
     });
+    narrow(kScan);
+    return ok;
   }
 
   bool gatt_connect(const std::string& address) override {
     const std::string path = device_path(address);
     if (path.empty())
       return false;
+    watch(path);  // before the call: its signals come before its reply
     own_link(path);
     try {
       // BlueZ gives up on a device that does not answer after about 20 s; the
@@ -642,6 +663,7 @@ class BlueZBackend : public IBtBackend {
     const std::string path = device_path(address);
     if (path.empty() || !ensure_agent())
       return false;
+    watch(path);
     try {
       // The user may take a while over the question; BlueZ's own limit on a
       // pairing is shorter than this and ends it first.
@@ -727,6 +749,7 @@ class BlueZBackend : public IBtBackend {
       return false;
     const std::string path =
         "/org/a4l/bluetooth/advertisement" + std::to_string(id);
+    widen(kAdvertise);  // any device may connect
     try {
       auto obj = sdbus::createObject(*conn_, sdbus::ObjectPath{path});
       std::vector<std::string> includes;
@@ -787,8 +810,7 @@ class BlueZBackend : public IBtBackend {
           .uponReplyInvoke([this, id](std::optional<sdbus::Error> e) {
             if (e) {
               log::i(kTag, "advertising not started ({})", e->getName());
-              std::lock_guard<std::mutex> lk(mu_);
-              advertisements_.erase(id);
+              drop_advertisement(id);
             }
             const LeEvents le = le_events();
             if (le.advertising)
@@ -797,8 +819,7 @@ class BlueZBackend : public IBtBackend {
       return true;
     } catch (const sdbus::Error& e) {
       log::w(kTag, "advertising not started ({})", e.getMessage());
-      std::lock_guard<std::mutex> lk(mu_);
-      advertisements_.erase(id);
+      drop_advertisement(id);
       return false;
     }
   }
@@ -819,13 +840,11 @@ class BlueZBackend : public IBtBackend {
           .onInterface(sdbus::InterfaceName{"org.bluez.LEAdvertisingManager1"})
           .withArguments(sdbus::ObjectPath{path})
           .uponReplyInvoke([this, id](std::optional<sdbus::Error>) {
-            std::lock_guard<std::mutex> lk(mu_);
-            advertisements_.erase(id);
+            drop_advertisement(id);
           });
       return true;
     } catch (const sdbus::Error&) {
-      std::lock_guard<std::mutex> lk(mu_);
-      advertisements_.erase(id);
+      drop_advertisement(id);
       return false;
     }
   }
@@ -840,6 +859,7 @@ class BlueZBackend : public IBtBackend {
         "/org/a4l/bluetooth/gatt/app" + std::to_string(service);
     const std::string svc_path = root + "/service";
     auto app = std::make_unique<ServerApp>();
+    widen(kServe);  // any device may connect
     try {
       app->root = sdbus::createObject(*conn_, sdbus::ObjectPath{root});
       app->root->addObjectManager();
@@ -1073,15 +1093,7 @@ class BlueZBackend : public IBtBackend {
   }
   template <class F>
   bool with_device(const std::string& address, F&& fn) {
-    std::string path;
-    {
-      std::lock_guard<std::mutex> lk(mu_);
-      for (const BtDevice& d : state_.devices)
-        if (d.address == address) {
-          path = d.path;
-          break;
-        }
-    }
+    const std::string path = device_path(address);
     if (path.empty())
       return false;
     try {
@@ -1096,6 +1108,13 @@ class BlueZBackend : public IBtBackend {
   }
 
   void rebuild() {
+    load(std::nullopt);
+    notify();
+  }
+
+  // Reads BlueZ's objects into the cache. With `unless_changed`, only if no
+  // change has been taken in since that count; false when one has.
+  bool load(std::optional<std::uint64_t> unless_changed) {
     AndroidBtState st;
     std::string adapter_path;
     std::map<std::string, PropMap> device_props;
@@ -1137,10 +1156,19 @@ class BlueZBackend : public IBtBackend {
       }
     } catch (const sdbus::Error& e) {
       log::w(kTag, "GetManagedObjects failed ({})", e.getMessage());
+      if (unless_changed)
+        return true;  // what is known stands
     }
 
+    std::vector<std::string> paired;
+    for (const BtDevice& d : st.devices)
+      if (d.bond_state == kBondBonded)
+        paired.push_back(d.path);
     {
       std::lock_guard<std::mutex> lk(mu_);
+      if (unless_changed && *unless_changed != changes_)
+        return false;
+      ++changes_;
       state_ = st;
       if (!adapter_path.empty())
         adapter_path_ = adapter_path;
@@ -1149,7 +1177,128 @@ class BlueZBackend : public IBtBackend {
         return device_props_.count(r.first) == 0;
       });
     }
-    notify();
+    for (const std::string& path : paired)
+      watch(path);
+    return true;
+  }
+
+  // ── What is heard of ──
+  // Reasons to hear of every device.
+  static constexpr unsigned kScan = 1, kDiscovery = 2, kAdvertise = 4,
+                            kServe = 8, kMany = 16;
+
+  sdbus::Slot listen(const std::string& rule) {
+    return conn_->addMatch(
+        "type='signal',sender='org.bluez'," + rule,
+        [this](sdbus::Message msg) { on_signal(msg); }, sdbus::return_slot);
+  }
+
+  // Hear of one device from here on: its properties, its characteristics'
+  // values, why its link went, and its removal. Kept while the process runs:
+  // an app has to do with few devices.
+  void watch(const std::string& path) {
+    if (path.empty())
+      return;
+    bool many = false;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      if (watched_.count(path) != 0)
+        return;
+      many = watched_.size() >= kMaxWatched;
+    }
+    if (many) {
+      widen(kMany);
+      return;
+    }
+    // Not under the lock: the bus has one of its own, held while a signal is
+    // handled, and the handlers take this one.
+    std::vector<sdbus::Slot> slots;
+    try {
+      slots.push_back(listen("path_namespace='" + path + "'"));
+      slots.push_back(
+          listen("interface='org.freedesktop.DBus.ObjectManager',"
+                 "arg0path='" +
+                 path + "'"));
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "a device is not listened to ({})", e.getMessage());
+      return;
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    watched_.try_emplace(path, std::move(slots));
+  }
+
+  // Hear of every device while there is a reason to. True if this reason is
+  // a new one.
+  bool widen(unsigned reason) {
+    bool first = false;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      first = (wide_ & reason) == 0;
+      wide_ |= reason;
+      if (!wide_slots_.empty())
+        return first;
+    }
+    std::vector<sdbus::Slot> slots;
+    try {
+      slots.push_back(listen("interface='org.freedesktop.DBus.ObjectManager'"));
+      slots.push_back(
+          listen("interface='org.freedesktop.DBus.Properties',"
+                 "member='PropertiesChanged',arg0='org.bluez.Device1'"));
+      slots.push_back(
+          listen("interface='org.bluez.Device1',member='Disconnected'"));
+    } catch (const sdbus::Error& e) {
+      log::w(kTag, "devices are not listened to ({})", e.getMessage());
+      return first;
+    }
+    refresh();  // what was missed until now
+    std::lock_guard<std::mutex> lk(mu_);
+    if (wide_ != 0 && wide_slots_.empty())
+      wide_slots_.swap(slots);
+    return first;
+  }
+  void narrow(unsigned reason) {
+    std::vector<sdbus::Slot> gone;  // let go of after the lock, as in watch
+    std::lock_guard<std::mutex> lk(mu_);
+    wide_ &= ~reason;
+    if (wide_ == 0)
+      gone.swap(wide_slots_);
+  }
+
+  // Every signal listened to. One that two rules match is handed over twice,
+  // one after the other: the second is dropped.
+  void on_signal(sdbus::Message& msg) {
+    const std::uint64_t cookie = msg.getCookie();
+    if (cookie != 0 && cookie == last_cookie_)
+      return;
+    last_cookie_ = cookie;
+    const char* iface = msg.getInterfaceName();
+    const char* member = msg.getMemberName();
+    if (iface == nullptr || member == nullptr)
+      return;
+    const std::string_view i = iface, m = member;
+    if (i == "org.freedesktop.DBus.Properties" && m == "PropertiesChanged")
+      on_properties_changed(msg);
+    else if (i == kDevice && m == "Disconnected")
+      on_disconnected(msg);
+    else if (i == "org.freedesktop.DBus.ObjectManager")
+      on_objects(msg, m == "InterfacesAdded");
+  }
+
+  void on_objects(sdbus::Message& msg, bool added) {
+    sdbus::ObjectPath path;
+    IfaceMap ifaces;
+    try {
+      msg >> path;
+      if (added)
+        msg >> ifaces;
+    } catch (const sdbus::Error&) {
+      return;
+    }
+    rebuild();
+    if (ifaces.count(kDevice) != 0) {
+      report_advert(path);  // a device first heard
+      report_link(path);    // or one that connected to this machine
+    }
   }
 
   // Device1.Disconnected(reason, message): kept until the link is reported.
@@ -1221,6 +1370,7 @@ class BlueZBackend : public IBtBackend {
     bool scanning = false;
     {
       std::lock_guard<std::mutex> lk(mu_);
+      ++changes_;
       PropMap& props = device_props_[path];
       for (const auto& [k, v] : changed)
         props[k] = v;
@@ -1374,17 +1524,34 @@ class BlueZBackend : public IBtBackend {
   }
 
   void drop_server(long service) {
-    std::unique_ptr<ServerApp> gone;
-    std::lock_guard<std::mutex> lk(mu_);
-    auto it = servers_.find(service);
-    if (it != servers_.end()) {
-      gone = std::move(it->second);
-      servers_.erase(it);
+    bool last = false;
+    {
+      std::unique_ptr<ServerApp> gone;
+      std::lock_guard<std::mutex> lk(mu_);
+      auto it = servers_.find(service);
+      if (it != servers_.end()) {
+        gone = std::move(it->second);
+        servers_.erase(it);
+      }
+      // Requests still open are BlueZ's to time out; they cannot be answered
+      // through objects that are gone.
+      for (auto r = requests_.begin(); r != requests_.end();)
+        r = r->second.service == service ? requests_.erase(r) : std::next(r);
+      last = servers_.empty();
     }
-    // Requests still open are BlueZ's to time out; they cannot be answered
-    // through objects that are gone.
-    for (auto r = requests_.begin(); r != requests_.end();)
-      r = r->second.service == service ? requests_.erase(r) : std::next(r);
+    if (last)
+      narrow(kServe);
+  }
+
+  void drop_advertisement(long id) {
+    bool last = false;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      advertisements_.erase(id);
+      last = advertisements_.empty();
+    }
+    if (last)
+      narrow(kAdvertise);
   }
 
   // The fields of a request's options BlueZ passes with ReadValue and
@@ -1659,6 +1826,14 @@ class BlueZBackend : public IBtBackend {
   }
 
   std::string device_path(const std::string& address) {
+    std::string path = known_path(address);
+    if (path.empty()) {
+      refresh();  // BlueZ may have come to know it unheard
+      path = known_path(address);
+    }
+    return path;
+  }
+  std::string known_path(const std::string& address) {
     std::lock_guard<std::mutex> lk(mu_);
     for (const BtDevice& d : state_.devices)
       if (d.address == address)
@@ -1708,6 +1883,15 @@ class BlueZBackend : public IBtBackend {
   std::set<std::string> opened_;
   std::uint64_t stop_token_ = 0;
   LeEvents le_;
+  // What is heard of (listen, watch, widen). changes_ counts what was taken
+  // in; last_cookie_ is the event thread's alone.
+  static constexpr std::size_t kMaxWatched = 64;
+  std::vector<sdbus::Slot> base_slots_;
+  std::map<std::string, std::vector<sdbus::Slot>> watched_;
+  std::vector<sdbus::Slot> wide_slots_;
+  unsigned wide_ = 0;
+  std::uint64_t changes_ = 0;
+  std::uint64_t last_cookie_ = 0;
   // Pairing: the agent object, and the steps BlueZ is waiting on by id.
   std::mutex agent_mu_;
   std::unique_ptr<sdbus::IObject> agent_;
