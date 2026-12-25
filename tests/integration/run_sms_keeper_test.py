@@ -66,10 +66,11 @@ PRIVATE = TEXTS + (FROM[-7:], OTHER[-7:], "555-0123", "555-0199")
 class Broker:
     """`a4l broker` on a socket of its own, its log read as it comes."""
 
-    def __init__(self, acl, work, env):
+    def __init__(self, acl, work, env, idle):
         self.lines = []
         self.proc = subprocess.Popen(
-            [acl, "broker", "--socket=" + os.path.join(work, "broker.sock")], env=env,
+            [acl, "broker", "--socket=" + os.path.join(work, "broker.sock"),
+             f"--idle-exit={idle}"], env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
@@ -184,15 +185,22 @@ def main() -> int:
             sys.stderr.write(f"FAIL: {why}\n{log[-6000:]}\n")
             return 1
 
-        # No default SMS app: the message is not read.
-        broker = Broker(acl, work, bus_env)
+        # No default SMS app: the message is not read, and the broker leaves when it has
+        # been idle, as it does with nothing to keep.
+        broker = Broker(acl, work, bus_env, 3)
         if not broker.wait("modem backend: modemmanager"):
             return fail("the broker did not find the modem", broker.stop())
         time.sleep(1)  # the sink is set just after that line
         mock.sms(1, FROM, "not wanted", "2026-03-04T05:06:07Z")
         seen = broker.wait("the app may not read it")
+        try:
+            left = broker.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            left = None
         log = broker.stop()
         broker = None
+        if left != 0 or "no app for 3 s: leaving" not in log:
+            return fail("an idle broker with no default SMS app did not leave", log)
         if not seen:
             return fail("a broker with no default SMS app did not leave a message unread", log)
         if kept():
@@ -224,9 +232,15 @@ def main() -> int:
             " dbus.Byte(0, variant_level=1)) if args == ['devices', 'sms-app'] else"
             " (dbus.Dictionary({}, signature='sas'), dbus.Byte(0, variant_level=1))",
             dbus_interface=MOCK)
-        broker = Broker(acl, work, session_env)
+        # It stays past its idle time: a broker that left would hear no message, and
+        # the socket that starts it again is not touched by one.
+        broker = Broker(acl, work, session_env, 1)
         if not broker.wait("modem backend: modemmanager"):
             return fail("the broker did not find the modem", broker.stop())
+        if not broker.wait("no app for 1 s: staying", seconds=6) or \
+                broker.proc.poll() is not None:
+            return fail("an idle broker with a default SMS app and a modem did not stay",
+                        broker.stop())
         time.sleep(1)
         mock.sms(2, FROM, "kept one", "2026-03-04T05:06:09Z")
         mock.sms(3, FROM, "only a part", "2026-03-04T05:07:00Z", state=2)

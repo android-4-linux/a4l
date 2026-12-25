@@ -148,6 +148,7 @@ SmsKeeper::SmsKeeper(std::string dir, std::string socket)
     : socket_(std::move(socket)), backend_(modem::make_modem_backend()) {
   if (dir.empty())
     return;
+  keeping_ = true;
   notify_ = notify::make_notify_backend();
   notify_->set_sink([this](const notify::NotifyEvent& e) {
     if (e.kind == notify::NotifyEvent::Kind::kActionInvoked) {
@@ -171,6 +172,11 @@ SmsKeeper::SmsKeeper(std::string dir, std::string socket)
     kept(sms.number);
   };
   backend_->set_sms_sink(std::move(sink));
+}
+
+bool SmsKeeper::watching() const {
+  return keeping_ && backend_ != nullptr && backend_->snapshot().present &&
+         permission::any_app_allowed("sms-app");
 }
 
 SmsKeeper::~SmsKeeper() {

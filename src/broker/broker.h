@@ -208,9 +208,11 @@ std::string default_uids_path();
 
 // `a4l broker [--socket=PATH] [--uids=PATH] [--launch=DIR] [--packages=DIR]
 // [--idle-exit=SECONDS]`: runs until SIGTERM or SIGINT, or with --idle-exit
-// until no app has been connected for that long (exit 0). Launch records go
-// in DIR, by default "launch" beside the uid file. The account types' owners
-// go in "accounts" beside it.
+// until no app has been connected for that long (exit 0). An idle broker
+// stays while it has SMS to keep (a modem, and an app with the SMS role,
+// asked once each time it goes idle); it then waits with no timer. Launch
+// records go in DIR, by default "launch" beside the uid file. The account
+// types' owners go in "accounts" beside it.
 //
 // One broker serves a socket: it holds a lock on "<socket>.lock" while it
 // runs, and a socket file left by a broker that died is taken over under

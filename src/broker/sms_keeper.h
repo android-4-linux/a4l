@@ -79,11 +79,17 @@ class SmsKeeper {
   SmsKeeper(const SmsKeeper&) = delete;
   SmsKeeper& operator=(const SmsKeeper&) = delete;
 
+  // Whether a message that came now would be kept: there is a modem to hear
+  // it from and an app has the SMS role. A broker that left then
+  // would lose it (broker.h, --idle-exit). Asks the permission store.
+  [[nodiscard]] bool watching() const;
+
  private:
   void kept(const std::string& number);
   void clicked(std::uint32_t id);
 
   const std::string socket_;
+  bool keeping_ = false;  // has a directory to keep in
   std::unique_ptr<modem::IModemBackend> backend_;
   std::unique_ptr<notify::INotifyBackend> notify_;
   std::mutex mu_;

@@ -5,6 +5,15 @@
 # for a minute; the socket stays with systemd, which starts it again for the next one. The
 # apps it starts are in this unit's control group and end with it.
 #
+# It does not leave while it has text messages to keep: a modem is there and an app has the
+# SMS role. A message that comes while no app runs is heard only by a broker that runs, and
+# a message does not touch the socket. So on a phone, start it with the session:
+#
+#   systemctl --user enable --now a4l-broker.service
+#
+# Where there is no modem or no SMS app it leaves after its minute as before, and enabling
+# it costs one start at login.
+#
 # The broker takes the display from the first `a4l open` (broker.h) where the user
 # manager's environment has none.
 [Unit]
@@ -13,3 +22,6 @@ Requires=a4l-broker.socket
 
 [Service]
 ExecStart=@bindir@/a4l broker --idle-exit=60
+
+[Install]
+WantedBy=default.target
