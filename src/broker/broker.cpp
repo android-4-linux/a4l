@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <set>
 #include <utility>
@@ -201,11 +202,17 @@ class Broker {
   // The broker's name on the session bus, served from this loop.
   void hold(std::unique_ptr<BusName> bus) { bus_ = std::move(bus); }
 
+  // Asked when the idle time is up: true keeps the broker, for work of its
+  // own that no connection shows (the SMS it keeps for an app that does not
+  // run). Asked once each time the broker goes idle, not on a timer.
+  void stay_when(std::function<bool()> stay) { stay_ = std::move(stay); }
+
   // True when it left because nothing was connected for the idle time; false
   // when poll failed.
   bool loop() {
     Clock::time_point idle_since = Clock::now();
     bool busy = false;
+    bool staying = false;  // idle, and kept by stay_: no timer runs
     for (;;) {
       // Idle: no connection, no app on its way, nothing being deleted. An
       // app is connected for as long as it runs. A connection that waits in
@@ -219,19 +226,34 @@ class Broker {
           // connected is not woken to find that it is not idle.
           busy = true;
         } else {
-          if (busy)
+          if (busy) {
             idle_since = now;
+            staying = false;
+          }
           busy = false;
-          idle_left = idle_exit_ms_ -
-                      std::chrono::duration_cast<std::chrono::milliseconds>(
-                          now - idle_since)
-                          .count();
-          if (idle_left <= 0) {
-            pollfd waiting{listen_, POLLIN, 0};
-            if (::poll(&waiting, 1, 0) <= 0)
-              return true;
-            idle_since = now;
-            idle_left = idle_exit_ms_;
+          if (!staying) {
+            idle_left = idle_exit_ms_ -
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            now - idle_since)
+                            .count();
+            if (idle_left <= 0) {
+              pollfd waiting{listen_, POLLIN, 0};
+              if (::poll(&waiting, 1, 0) > 0) {
+                idle_since = now;
+                idle_left = idle_exit_ms_;
+              } else if (stay_ && stay_()) {
+                // Waits in poll with no timeout from here: a broker that
+                // stays must not be woken to ask again.
+                log::i(kTag,
+                       "no app for {} s: staying, to keep the SMS that come "
+                       "for the default SMS app",
+                       idle_exit_ms_ / 1000);
+                staying = true;
+                idle_left = -1;
+              } else {
+                return true;
+              }
+            }
           }
         }
       }
@@ -1249,6 +1271,7 @@ class Broker {
   std::string socket_path_;
   std::string packages_dir_;  // empty: none
   long idle_exit_ms_;         // 0: never
+  std::function<bool()> stay_;
   std::unique_ptr<BusName> bus_;
   std::vector<std::uint8_t> buf_;
   std::map<std::string, Start> starting_;
@@ -1579,6 +1602,7 @@ int run(int argc, const char* const* argv) {
     broker.hold(BusName::take());
   // The SMS that come while the default SMS app does not run are kept for it.
   const SmsKeeper sms(default_sms_keep_dir(), socket_path);
+  broker.stay_when([&sms] { return sms.watching(); });
   if (!broker.loop())
     return 1;
   // Idle. Its own socket goes first, still under the lock, so an app that

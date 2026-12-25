@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The broker does not leave when idle while it has text messages to keep: a modem is
+  there and an app has the SMS role. Its systemd user unit can be enabled, which starts
+  it with the session: `systemctl --user enable --now a4l-broker.service`. Started on
+  demand only, it heard no message that came before the first app (#695). It asks once
+  each time it goes idle and then waits with no timer.
 - Bluetooth: the links an app made are dropped when its process ends, at the end of a
   run, on SIGTERM or SIGINT, and when the app exits itself. BlueZ keeps a link after the
   program that asked for it has gone, and a peripheral that takes one central stopped
