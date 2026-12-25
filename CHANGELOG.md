@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The launcher entry an install writes names the `a4l` on `PATH` where that is the program
+  that runs, so an update that moves the program and keeps the link leaves the entry
+  working. It runs `a4l open --notify`, which tells the user in a desktop notification
+  when the app cannot be started; the launch splash was all there was to see (#684).
+  Entries that are there already are written again by the app's next install.
 - The broker does not leave when idle while it has text messages to keep: a modem is
   there and an app has the SMS role. Its systemd user unit can be enabled, which starts
   it with the session: `systemctl --user enable --now a4l-broker.service`. Started on

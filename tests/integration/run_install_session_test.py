@@ -226,6 +226,12 @@ def main():
 
     fixtures = os.path.join(src_root, "tests/fixtures")
     work = tempfile.mkdtemp(prefix="a4l-install-")
+    # The a4l on PATH is a link to the one under test, as an update leaves it: the entry
+    # an install writes names the link.
+    os.mkdir(os.path.join(work, "bin"))
+    a4l_link = os.path.join(work, "bin", "a4l")
+    os.symlink(os.path.realpath(sys.argv[1]), a4l_link)
+    os.environ["PATH"] = os.path.dirname(a4l_link) + ":" + os.environ["PATH"]
     weston = None
     broker = None
     broker_logs = []  # they name what a broker started, each in a session of its own
@@ -496,7 +502,7 @@ def main():
                 entry_text = fh.read()
         except OSError:
             entry_text = ""
-        command = (f'Exec="{os.path.realpath(acl)}" "open" "{TARGET}" '
+        command = (f'Exec="{a4l_link}" "open" "{TARGET}" "--notify" '
                    f'"--socket={broker_sock}"\n')
         # A build with -Ddesktop_entry=disabled writes none.
         if os.environ.get("ACL_TEST_DESKTOP_ENTRY") == "0":

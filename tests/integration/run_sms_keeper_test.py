@@ -232,6 +232,21 @@ def main() -> int:
             " dbus.Byte(0, variant_level=1)) if args == ['devices', 'sms-app'] else"
             " (dbus.Dictionary({}, signature='sas'), dbus.Byte(0, variant_level=1))",
             dbus_interface=MOCK)
+        # `a4l open --notify`, a launcher entry's command, with no broker to ask: the user is
+        # told on the desktop. Without the option only stderr says so.
+        for option, want in (([], 0), (["--notify"], 1)):
+            p = subprocess.run([acl, "open", PACKAGE, "--socket=" + os.path.join(work, "none"),
+                                *option], env=session_env, capture_output=True, text=True,
+                               timeout=30)
+            shown = [c[2] for c in notes.GetCalls(dbus_interface=MOCK) if c[1] == "Notify"]
+            if p.returncode != 1 or "open: no broker runs on" not in p.stderr \
+                    or len(shown) != want:
+                return fail(f"a4l open {option} with no broker: exit {p.returncode},"
+                            f" {len(shown)} notifications", p.stderr)
+        if str(shown[0][3]) != PACKAGE + " did not start" \
+                or "no broker runs on" not in str(shown[0][4]):
+            return fail("the notification does not say what did not start and why")
+        notes.ClearCalls(dbus_interface=MOCK)
         # It stays past its idle time: a broker that left would hear no message, and
         # the socket that starts it again is not touched by one.
         broker = Broker(acl, work, session_env, 1)

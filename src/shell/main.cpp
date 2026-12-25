@@ -121,7 +121,7 @@ void print_usage() {
       "                       $ACL_RUNTIME) takes ART, the framework and the "
       "rest\n"
       "                       from a directory tools/stage-runtime.sh made\n"
-      "  open <package> [--view=<link>] [--socket=<path>]\n"
+      "  open <package> [--view=<link>] [--socket=<path>] [--notify]\n"
       "                       ask the broker to show the package's app: "
       "started if\n"
       "                       it does not run, as the desktop entry of an "
