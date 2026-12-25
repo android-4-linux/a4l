@@ -225,6 +225,11 @@ jobs:
         env:
           ACL_TEST_REQUIRE_CONFINE: "1"   # split-confine fails, not skips, if it cannot sandbox
         run: meson test -C build --print-errorlogs
+      # --print-errorlogs shows a test's last 100 lines, and a unit case that fails early
+      # is above them (#688).
+      - name: Name the unit cases that failed
+        if: failure()
+        run: grep -a -B 8 -A 6 'FAILED:' build/meson-logs/testlog.txt || true
 
       - name: Configure phone profile
         run: meson setup build-phone -Dprofile_automotive=false
@@ -415,6 +420,11 @@ jobs:
         env:
           ACL_TEST_REQUIRE_CONFINE: "1"   # split-confine fails, not skips, if it cannot sandbox
         run: meson test -C build-present --print-errorlogs
+      # --print-errorlogs shows a test's last 100 lines, and a unit case that fails early
+      # is above them (#688).
+      - name: Name the unit cases that failed
+        if: failure()
+        run: grep -a -B 8 -A 6 'FAILED:' build-present/meson-logs/testlog.txt || true
 
       # Every build above is Meson's default type, which does not optimize. A distribution
       # builds a4l optimized: Yocto hands Meson -O2 with buildtype=plain. That build once
@@ -442,6 +452,11 @@ jobs:
         env:
           ACL_TEST_REQUIRE_CONFINE: "1"
         run: meson test -C build-o2 --print-errorlogs
+      # --print-errorlogs shows a test's last 100 lines, and a unit case that fails early
+      # is above them (#688).
+      - name: Name the unit cases that failed
+        if: failure()
+        run: grep -a -B 8 -A 6 'FAILED:' build-o2/meson-logs/testlog.txt || true
 
       # The --split broker reads what a confined app process sends it, so its input is the
       # attack surface ADR-0009 C5 is about. The harness (tests/fuzz/broker_fuzz.cpp) feeds
