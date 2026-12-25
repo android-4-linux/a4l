@@ -8,6 +8,7 @@
 
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "gfx/dmabuf_frame.h"
@@ -24,6 +25,19 @@ int buffer() {
 
 bool open_fd(int fd) {
   return ::fcntl(fd, F_GETFD) != -1;
+}
+
+// How many descriptors of the process are of the buffer `fd` is of. Not how
+// many are open: a thread another case left behind can close its own meanwhile.
+int descriptors_of(int fd) {
+  struct stat want{}, st{};
+  REQUIRE(::fstat(fd, &want) == 0);
+  int n = 0;
+  for (int i = 0; i < 1024; ++i)
+    if (::fstat(i, &st) == 0 && st.st_dev == want.st_dev &&
+        st.st_ino == want.st_ino)
+      ++n;
+  return n;
 }
 
 }  // namespace
@@ -91,16 +105,12 @@ TEST_CASE("DmabufFrame: a copy that cannot be made leaves nothing open",
   src.fd = luma;
   src.plane_count = 2;
   src.planes[1].fd = 1 << 20;  // not a descriptor
-  int before = 0, after = 0;
-  for (int fd = 0; fd < 256; ++fd)
-    before += open_fd(fd) ? 1 : 0;
+  CHECK(descriptors_of(luma) == 1);
   DmabufFrame own;
   own.width = 3;
   CHECK_FALSE(acl::gfx::dup_frame(src, &own));
   CHECK(own.width == 3);  // untouched
-  for (int fd = 0; fd < 256; ++fd)
-    after += open_fd(fd) ? 1 : 0;
-  CHECK(after == before);
+  CHECK(descriptors_of(luma) == 1);
 
   DmabufFrame none;
   CHECK_FALSE(acl::gfx::dup_frame(none, &own));
