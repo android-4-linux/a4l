@@ -33,7 +33,7 @@ from run_app_service_test import first, skip, start_weston
 SKIP = 77
 STEPS = ("found", "scan", "batch", "first", "opportunistic", "lost", "uuids", "rssi", "connect", "discover",
          "read", "write", "descriptor", "refused", "notify", "mtu", "reliable", "bond",
-         "disconnect", "dropped", "unexplained")
+         "disconnect", "dropped", "unexplained", "held")
 ASKED = ("SetDiscoveryFilter DuplicateData=1 Transport=le", "StartDiscovery", "StopDiscovery",
          "Connect", "ReadValue level", "WriteValue 1 2 3 type=request",
          "WriteValue 7 8 type=reliable", "StartNotify",
@@ -170,6 +170,15 @@ def main() -> int:
             failed += [f"{s}: not logged" for s in steps if f"BTGATT: {s} ok" not in out
                        and not any(f.startswith(s + " ") for f in failed)]
             failed += [f"the daemon did not log: {a}" for a in want if "MOCK: " + a not in asked]
+            # The link the app had up when it ended is dropped by a4l: the daemon keeps one
+            # that nobody drops, and the device is not found by the next run. With the
+            # dialog up the run is stopped with the first link up, and with no other.
+            drops = sum(1 for line in asked.splitlines() if line.strip() == "MOCK: Disconnect")
+            if drops != (2 if mode != "dialog" else 1):
+                failed.append(f"the daemon was asked to disconnect {drops} time(s): the link "
+                              "up at the end was not dropped")
+            if "link(s) this process made are dropped" not in out:
+                failed.append("a4l did not say it dropped the links it made")
             # The second read, taken while the first is under way, is refused here, and the
             # first such refusal is warned of, once.
             busy = "readCharacteristic refused: another operation is under way"

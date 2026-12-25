@@ -200,7 +200,22 @@ public class Main extends Activity {
                                 if (status == 133) ok("unexplained");  // GATT_ERROR
                                 else fail("unexplained", "status " + status);
                                 last.close();
-                                finish("end");
+                                // The app ends with a link up that it never drops: a4l
+                                // drops it, as Android does when the process goes.
+                                device.connectGatt(Main.this, false, new BluetoothGattCallback() {
+                                    @Override public void onConnectionStateChange(
+                                            BluetoothGatt held, int status, int state) {
+                                        // The link going as the process ends is a4l's
+                                        // doing, and is not this step's failure.
+                                        if (finished) return;
+                                        if (state == BluetoothProfile.STATE_CONNECTED) {
+                                            ok("held");
+                                            finish("end");
+                                        } else {
+                                            fail("held", "status " + status);
+                                        }
+                                    }
+                                });
                             }
                         });
                     }
