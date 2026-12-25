@@ -43,7 +43,35 @@ public class Main extends Activity {
     // Gives the thread a signal stack of its own, as a crash handler does. The thread's id.
     static native int signalStack();
 
+    static native int signalThread(int tid);
+    static native int nativeTid();
+
+    // An app's signal handler runs on a thread that is in Java when the signal comes: one
+    // that has run native code before, and one that never has.
+    static int signalInJava(boolean ranNative) throws InterruptedException {
+        final java.util.concurrent.atomic.AtomicInteger tid =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicBoolean stop =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        final Thread t = new Thread(() -> {
+            tid.set(ranNative ? nativeTid() : android.system.Os.gettid());
+            while (!stop.get()) Thread.yield();
+        });
+        t.start();
+        while (tid.get() == 0) Thread.sleep(1);
+        Thread.sleep(20);
+        final int wrong = signalThread(tid.get());
+        stop.set(true);
+        t.join();
+        return wrong;
+    }
+
     static void natives() throws InterruptedException {
+        for (boolean ranNative : new boolean[] {true, false}) {
+            final int e = signalInJava(ranNative);
+            Log.i("acl", "NC: signal-" + (ranNative ? "attached" : "unattached")
+                    + (e == 0 ? " ok" : " FAIL step " + e));
+        }
         final int wrong = many(
                 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
                 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 0L << 33,

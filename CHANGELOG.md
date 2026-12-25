@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A signal handler an app's library installs runs as Android code wherever the signal finds
+  the thread. One that came while the thread was in Java, or in a call the library had made
+  into a4l, found the host's thread data in place of its own and ended the app with SIGSEGV
+  on arm64; on x86-64 it read another thread's. Candy Crush Saga, which signals its own
+  threads, died of it within a minute of starting.
 - An app is not woken by Bluetooth it has no use for. Each a4l process was sent every signal
   of the Bluetooth daemon, whether or not its app used Bluetooth: while any program on the
   machine scanned, one for each advertisement heard. A process now hears of the adapter, of

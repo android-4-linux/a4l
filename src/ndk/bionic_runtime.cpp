@@ -3492,6 +3492,266 @@ void shim_backtrace_signal() {
            "not finish while app threads run native code (#653)");
 }
 
+// ── Handlers the app installs ─────────────────────────────────────────────
+// A handler an app's library installs is bionic code, and the signal can come
+// while the thread is in the host: in Java, or in a call the library made into
+// a4l. The thread is on its glibc thread pointer then, and the handler's first
+// use of errno read bionic's thread struct out of glibc's block, which has
+// none: SIGSEGV at 0x300 on arm64 (Candy Crush Saga, which signals its own
+// threads). So bionic's sigaction is a4l's: the kernel gets the function below,
+// which calls the app's handler on the thread's bionic thread pointer.
+struct GuestSigaction {  // bionic's struct sigaction, LP64
+  int flags;
+  void* handler;
+  unsigned long mask;
+  void (*restorer)(void);
+};
+struct GuestHandler {
+  std::atomic<void*> handler{nullptr};
+  std::atomic<int> flags{0};
+};
+GuestHandler g_guest_sig[65];  // indexed by signo (1..64)
+int* (*g_bionic_errno)() = nullptr;
+// For a thread bionic has never seen: the thread pointer of a parked thread
+// that is attached and runs nothing. The handler has an errno and a
+// pthread_self, though not ones of its own thread. bionic keeps gettid()'s
+// answer in the struct, so it is set for the time of the handler; where two
+// such threads are in a handler at once, the second has the first's.
+std::atomic<std::uintptr_t> g_guest_signal_fs{0};
+std::atomic<bool> g_guest_signal_lent{false};
+
+// Of the thread whose thread pointer `bionic_fs` is; null without the offsets.
+pid_t* bionic_tid_at(std::uintptr_t bionic_fs) {
+#if ACL_BIONIC_OFFSETS_AVAILABLE
+  auto* thr = static_cast<char*>(
+      reinterpret_cast<void**>(bionic_fs)[ACL_BIONIC_TLS_SLOT_THREAD_ID_]);
+  return thr != nullptr
+             ? reinterpret_cast<pid_t*>(thr + ACL_BIONIC_OFF_PTHREAD_TID)
+             : nullptr;
+#else
+  (void)bionic_fs;
+  return nullptr;
+#endif
+}
+
+void* guest_signal_donor(void* rt) {
+  std::string why;
+  const std::uintptr_t fs =
+      static_cast<BionicRuntime*>(rt)->attach_current_thread(&why);
+  if (fs == 0)
+    log::w(kTag, "app signal handlers on host threads: {}", why);
+  // 1: there is none, and nobody waits for it.
+  g_guest_signal_fs.store(fs != 0 ? fs : 1, std::memory_order_release);
+  for (;;)
+    pause();  // for the life of the process: it lends its thread struct
+  return nullptr;
+}
+
+void guest_signal_trampoline(int sig, siginfo_t* info, void* uctx) {
+  if (sig < 1 || sig > 64)
+    return;
+  void* const handler =
+      g_guest_sig[sig].handler.load(std::memory_order_acquire);
+  if (handler == nullptr)
+    return;  // taken away as the signal came
+  const std::uintptr_t cur = get_fs();
+  std::uintptr_t target = 0;
+  pid_t* lent_tid = nullptr;
+  pid_t own_tid = 0;
+  if (is_glibc_fs(cur)) {
+    target = bionic_fs_for(cur);
+    if (target == 0) {
+      target = g_guest_signal_fs.load(std::memory_order_acquire);
+      if (target > 1 &&
+          !g_guest_signal_lent.exchange(true, std::memory_order_acq_rel)) {
+        lent_tid = bionic_tid_at(target);
+        if (lent_tid != nullptr) {
+          own_tid = *lent_tid;
+          // Still on glibc's thread pointer, and gettid does not fail.
+          *lent_tid = static_cast<pid_t>(::syscall(SYS_gettid));
+        } else {
+          g_guest_signal_lent.store(false, std::memory_order_release);
+        }
+      }
+    }
+  }
+  const bool swap = target > 1;
+  if (swap)
+    set_fs(target);
+  if ((g_guest_sig[sig].flags.load(std::memory_order_acquire) & SA_SIGINFO) !=
+      0)
+    reinterpret_cast<void (*)(int, siginfo_t*, void*)>(handler)(sig, info,
+                                                                uctx);
+  else
+    reinterpret_cast<void (*)(int)>(handler)(sig);
+  if (swap)
+    set_fs(cur);
+  if (lent_tid != nullptr) {
+    *lent_tid = own_tid;
+    g_guest_signal_lent.store(false, std::memory_order_release);
+  }
+}
+
+// The system call itself. glibc's syscall() puts an error in glibc's errno,
+// and the caller is on bionic's thread pointer.
+long guest_rt_sigaction(int sig, const KSigaction* act, KSigaction* old) {
+#if defined(__x86_64__)
+  long ret = SYS_rt_sigaction;
+  register unsigned long size asm("r10") = sizeof(unsigned long);
+  asm volatile("syscall"
+               : "+a"(ret)
+               : "D"(static_cast<long>(sig)), "S"(act), "d"(old), "r"(size)
+               : "rcx", "r11", "memory");
+  return ret;
+#else
+  register long x0 asm("x0") = sig;
+  register const void* x1 asm("x1") = act;
+  register void* x2 asm("x2") = old;
+  register unsigned long x3 asm("x3") = sizeof(unsigned long);
+  register long x8 asm("x8") = SYS_rt_sigaction;
+  asm volatile("svc #0"
+               : "+r"(x0)
+               : "r"(x1), "r"(x2), "r"(x3), "r"(x8)
+               : "memory");
+  return x0;
+#endif
+}
+
+#if defined(__x86_64__)
+// How a handler returns on x86-64, where the kernel leaves it to the caller.
+extern "C" __attribute__((visibility("hidden"))) void acl_ndk_restore_rt();
+asm(".pushsection .text\n"
+    ".globl acl_ndk_restore_rt\n"
+    ".hidden acl_ndk_restore_rt\n"
+    ".type acl_ndk_restore_rt, @function\n"
+    "acl_ndk_restore_rt:\n"
+    "  mov $15, %rax\n"
+    "  syscall\n"
+    ".size acl_ndk_restore_rt, .-acl_ndk_restore_rt\n"
+    ".popsection\n");
+#endif
+
+// bionic's sigaction() and sigaction64(), which are one function on LP64 and
+// what its signal() and the others go through. Runs as bionic code: no call
+// into glibc that has an errno.
+int guest_sigaction(int sig, const GuestSigaction* act, GuestSigaction* old) {
+#if defined(__x86_64__)
+  constexpr unsigned long kRestorer = 0x04000000;  // SA_RESTORER
+#endif
+  void* const tramp = reinterpret_cast<void*>(&guest_signal_trampoline);
+  const bool ours = sig >= 1 && sig <= 64;
+  const bool wrap =
+      ours && act != nullptr && act->handler != nullptr &&
+      act->handler != reinterpret_cast<void*>(1) &&  // SIG_IGN
+      act->handler != tramp &&
+      // a4l's for ART, given back by an app that kept it as the
+      // handler there was: it is host code and stays as it is.
+      act->handler != reinterpret_cast<void*>(&acl_signal_trampoline);
+  void* was = nullptr;
+  int was_flags = 0;
+  if (ours) {
+    was = g_guest_sig[sig].handler.load(std::memory_order_acquire);
+    was_flags = g_guest_sig[sig].flags.load(std::memory_order_acquire);
+  }
+  KSigaction neu{}, prev{};
+  if (act != nullptr) {
+    neu.handler = act->handler;
+    neu.flags = static_cast<unsigned int>(act->flags);
+    neu.mask = act->mask;
+    neu.restorer = act->restorer;
+#if defined(__x86_64__)
+    if ((neu.flags & kRestorer) == 0) {
+      neu.flags |= kRestorer;
+      neu.restorer = &acl_ndk_restore_rt;
+    }
+#endif
+  }
+  if (wrap) {
+    // Before the kernel has it: a signal can come at once.
+    g_guest_sig[sig].flags.store(act->flags, std::memory_order_release);
+    g_guest_sig[sig].handler.store(act->handler, std::memory_order_release);
+    neu.handler = tramp;
+    neu.flags |= SA_SIGINFO;
+  }
+  const long ret =
+      guest_rt_sigaction(sig, act != nullptr ? &neu : nullptr, &prev);
+  if (ret < 0) {
+    if (wrap) {
+      g_guest_sig[sig].handler.store(was, std::memory_order_release);
+      g_guest_sig[sig].flags.store(was_flags, std::memory_order_release);
+    }
+    if (g_bionic_errno != nullptr)
+      *g_bionic_errno() = static_cast<int>(-ret);
+    return -1;
+  }
+  if (old != nullptr) {
+    old->handler = prev.handler;
+    old->flags = static_cast<int>(prev.flags);
+    old->mask = prev.mask;
+    old->restorer = prev.restorer;
+    if (prev.handler == tramp) {
+      old->handler = was;
+      if ((was_flags & SA_SIGINFO) == 0)
+        old->flags &= ~SA_SIGINFO;
+    }
+#if defined(__x86_64__)
+    if (prev.restorer == &acl_ndk_restore_rt) {
+      old->flags &= ~static_cast<int>(kRestorer);
+      old->restorer = nullptr;
+    }
+#endif
+  }
+  return 0;
+}
+
+// Points the entry of bionic's `at` to `to`, in this process's memory.
+bool redirect_function(void* at, void* to) {
+#if defined(__x86_64__)
+  // movabs $to, %r11; jmp *%r11
+  unsigned char code[13] = {0x49, 0xBB, 0, 0,    0,    0,   0,
+                            0,    0,    0, 0x41, 0xFF, 0xE3};
+  std::memcpy(code + 2, &to, sizeof to);
+#else
+  // ldr x16, [pc, #8]; br x16; the address
+  unsigned char code[16] = {0x50, 0, 0, 0x58, 0, 0x02, 0x1F, 0xD6};
+  std::memcpy(code + 8, &to, sizeof to);
+#endif
+  const auto addr = reinterpret_cast<std::uintptr_t>(at);
+  const std::uintptr_t page = boot_page_down(addr);
+  const std::size_t span = boot_page_up(addr + sizeof code) - page;
+  // Writable and executable at once: another function of the page may be
+  // running on another thread.
+  if (::mprotect(reinterpret_cast<void*>(page), span,
+                 PROT_READ | PROT_WRITE | PROT_EXEC) != 0)
+    return false;
+  std::memcpy(at, code, sizeof code);
+  ::mprotect(reinterpret_cast<void*>(page), span, PROT_READ | PROT_EXEC);
+  __builtin___clear_cache(static_cast<char*>(at),
+                          static_cast<char*>(at) + sizeof code);
+  return true;
+}
+
+// Once, as bionic starts and before any library of the app is loaded.
+void take_guest_sigaction(BionicRuntime& rt, void* libc) {
+  void* const at = libc != nullptr ? rt.symbol(libc, "sigaction") : nullptr;
+  g_bionic_errno = reinterpret_cast<int* (*)()>(
+      libc != nullptr ? rt.symbol(libc, "__errno") : nullptr);
+  if (at == nullptr || g_bionic_errno == nullptr ||
+      !redirect_function(at, reinterpret_cast<void*>(&guest_sigaction))) {
+    log::w(kTag,
+           "bionic's sigaction not taken over: a signal handler of the app may "
+           "crash on a thread that is in Java or in a4l");
+    return;
+  }
+  pthread_t t;
+  if (pthread_create(&t, nullptr, guest_signal_donor, &rt) != 0)
+    return;
+  pthread_detach(t);
+  for (int i = 0;
+       i < 10000 && g_guest_signal_fs.load(std::memory_order_acquire) == 0; ++i)
+    usleep(100);
+}
+
 // Wrap the kernel handlers ART/libsigchain installed for the fault + management
 // signals. Idempotent; runs once (on the first bionic lib load, when ART is
 // fully up). SIG_DFL/SIG_IGN are left alone — they touch no glibc TLS.
@@ -4169,6 +4429,7 @@ BionicRuntime* BionicRuntime::instance(const BionicConfig& cfg,
 #endif
   // bionic's thread list calls (see g_bionic_thread_add): libc's load base from
   // an exported function's address, and the two local symbols from its table.
+  void* libc_handle = nullptr;
   {
     const std::string libc = cfg.sysroot + "/libc.so";
     {
@@ -4177,6 +4438,7 @@ BionicRuntime* BionicRuntime::instance(const BionicConfig& cfg,
     }
     std::string err;
     void* h = rt.load(libc.c_str(), &err);
+    libc_handle = h;
     const auto kill_at = reinterpret_cast<std::uintptr_t>(
         h ? rt.symbol(h, "pthread_kill") : nullptr);
     const std::uintptr_t kill_off = find_sym(libc.c_str(), 0, "pthread_kill");
@@ -4201,6 +4463,7 @@ BionicRuntime* BionicRuntime::instance(const BionicConfig& cfg,
                          reinterpret_cast<std::uintptr_t>(&t_bionic_fs)) -
                      static_cast<std::int64_t>(rt.glibc_fs_);
 #endif
+  take_guest_sigaction(rt, libc_handle);
   // Measure the slot's fixed displacement from the thread pointer: done here,
   // on this thread, under its glibc %fs (ndk_get_fs() is its glibc base, ==
   // rt.glibc_fs_). On both architectures: bionic_fs_at reaches a donor's slot
