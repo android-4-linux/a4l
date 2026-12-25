@@ -413,6 +413,13 @@ public final class BinderLink {
         return out;
     }
 
+    // When a link last went down, SystemClock.uptimeMillis(); 0 for never.
+    private static volatile long sLastDown;
+
+    static long lastLinkDown() {
+        return sLastDown;
+    }
+
     /** How many links to other apps this app has open, the inherited one included. */
     static int linkCount() {
         return links().size();
@@ -1645,6 +1652,7 @@ public final class BinderLink {
         List<RemoteBinder> proxies;
         synchronized (this) {
             if (mDead) return;
+            sLastDown = android.os.SystemClock.uptimeMillis();
             mDead = true;
         }
         nShutdown(mSock);

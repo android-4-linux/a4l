@@ -8484,14 +8484,22 @@ public final class HostBootstrap {
         PresentDriver.bridgeForBackground();
         final long idleMs = backgroundIdleMs();
         Thread watch = new Thread(() -> {
+            // It looks once in an idle time and not more often: every app the broker starts
+            // has this thread for as long as it runs, in the back too, and each woke the
+            // processor every second. When a link went down is known, so an
+            // app that only had links ends in time; after a window or a job it may take up
+            // to twice as long.
             long idleSince = android.os.SystemClock.uptimeMillis();
+            long wait = idleMs;
             for (;;) {
                 try {
-                    Thread.sleep(Math.min(1000L, idleMs));
+                    Thread.sleep(wait);
                 } catch (InterruptedException e) {
                     return;
                 }
                 long now = android.os.SystemClock.uptimeMillis();
+                idleSince = Math.max(idleSince, BinderLink.lastLinkDown());
+                wait = idleMs;
                 // A window open for an Activity keeps it as a link does.
                 // So does a job that waits or runs, or an install session with a file
                 // open: both are work the app was asked to do, and ending drops it.
@@ -8505,6 +8513,8 @@ public final class HostBootstrap {
                     new android.os.Handler(android.os.Looper.getMainLooper())
                             .post(() -> System.exit(0));
                     return;
+                } else {
+                    wait = idleMs - (now - idleSince);
                 }
             }
         }, "a4l-background");
