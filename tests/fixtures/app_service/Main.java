@@ -3423,7 +3423,36 @@ public class Main extends Activity {
         log(line);
         // 1 is JobScheduler.RESULT_SUCCESS.
         expect("job network=true/false specifier=null scheduled=1".equals(line), "job");
-        next();
+        contentJob();
+    }
+
+    // A job that waits for content to change: it runs for a change, told which, and not
+    // before one. It waits for the next each time it runs, as such jobs do.
+    static final android.net.Uri WATCHED = android.net.Uri.parse("content://com.acl.watched/things");
+    void contentJob() {
+        final Handler h = new Handler(android.os.Looper.getMainLooper());
+        expect(ContentJobService.schedule(this) == 1, "content job scheduled");
+        h.postDelayed(() -> {
+            final int early = ContentJobService.runs;
+            getContentResolver().notifyChange(
+                    android.net.Uri.parse("content://com.acl.watched/others"), null);
+            getContentResolver().notifyChange(android.net.Uri.withAppendedPath(WATCHED, "7"), null);
+            getContentResolver().notifyChange(android.net.Uri.withAppendedPath(WATCHED, "8"), null);
+            h.postDelayed(() -> {
+                final int once = ContentJobService.runs;
+                final String what = ContentJobService.what;
+                getSystemService(android.app.job.JobScheduler.class).cancel(2);
+                getContentResolver().notifyChange(WATCHED, null);
+                h.postDelayed(() -> {
+                    String line = "content job early=" + early + " once=" + once + " " + what
+                            + " canceled=" + (ContentJobService.runs - once);
+                    log(line);
+                    expect(line.equals("content job early=0 once=1 7,8 of com.acl.watched"
+                            + " canceled=0"), "content job");
+                    next();
+                }, 1500);
+            }, 2500);
+        }, 1500);
     }
 
     /** The last pixel of `b`. */
@@ -3528,6 +3557,33 @@ public class Main extends Activity {
                 + " notification=true sdk=24/33")
                 .equals(line), "artwork");
         next();
+    }
+
+    public static class ContentJobService extends android.app.job.JobService {
+        static int runs;
+        static String what = "";
+        static int schedule(Context c) {
+            return c.getSystemService(android.app.job.JobScheduler.class).schedule(
+                    new android.app.job.JobInfo.Builder(2,
+                            new ComponentName(c, ContentJobService.class))
+                    .addTriggerContentUri(new android.app.job.JobInfo.TriggerContentUri(WATCHED,
+                            android.app.job.JobInfo.TriggerContentUri
+                                    .FLAG_NOTIFY_FOR_DESCENDANTS))
+                    .setTriggerContentUpdateDelay(500).setTriggerContentMaxDelay(1000).build());
+        }
+        @Override public boolean onStartJob(android.app.job.JobParameters p) {
+            runs++;
+            final StringBuilder b = new StringBuilder();
+            if (p.getTriggeredContentUris() != null) {
+                for (android.net.Uri u : p.getTriggeredContentUris())
+                    b.append(b.length() > 0 ? "," : "").append(u.getLastPathSegment());
+                b.append(" of ").append(String.join(",", p.getTriggeredContentAuthorities()));
+            }
+            what = b.toString();
+            schedule(this);
+            return false;
+        }
+        @Override public boolean onStopJob(android.app.job.JobParameters p) { return false; }
     }
 
     public static class JobLikeService extends Service {

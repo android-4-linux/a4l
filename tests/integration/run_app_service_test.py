@@ -40,6 +40,8 @@ SERVICES = [
     (f"{PACKAGE}.Main$MultiService", []),
     (f"{PACKAGE}.Main$ForegroundService", []),
     (f"{PACKAGE}.Main$JobLikeService", [], {"permission": "android.permission.BIND_JOB_SERVICE"}),
+    (f"{PACKAGE}.Main$ContentJobService", [],
+     {"permission": "android.permission.BIND_JOB_SERVICE"}),
     (f"{PACKAGE}.Main$DisabledService", [f"{PACKAGE}.OFF"], {"enabled": False}),
 ]
 RECEIVERS = [
@@ -137,6 +139,7 @@ CHECKS = [
     "SERVICE: settings screen_brightness in range=true mode=0",
     "SERVICE: settings observers 1 1 0 1",
     "SERVICE: job network=true/false specifier=null scheduled=1",
+    "SERVICE: content job early=0 once=1 7,8 of com.acl.watched canceled=0",
     "SERVICE: artwork shared=3x2/ff336699/false parcel=3x2/ff336699 next=77 views=true"
     " notification=true sdk=24/33",
     "SERVICE: permissions asked twice 5/1/0 6/2/0",

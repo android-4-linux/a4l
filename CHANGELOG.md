@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A job with trigger content URIs waits for the content to change and is told what did. It
+  was run at once, and as such a job schedules itself again to wait for the next change, it
+  ran without end: Google Messages kept a processor core busy in the background.
 - A signal handler an app's library installs runs as Android code wherever the signal finds
   the thread. One that came while the thread was in Java, or in a call the library had made
   into a4l, found the host's thread data in place of its own and ended the app with SIGSEGV
