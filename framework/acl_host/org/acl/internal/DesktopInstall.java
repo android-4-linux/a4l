@@ -102,7 +102,9 @@ public final class DesktopInstall {
             if (entry(data, pkg).exists() && !ours(entry(data, pkg), pkg)) {
                 return entry(data, pkg) + " was not written by a4l";
             }
-            String args = android.system.Os.readlink("/proc/self/exe") + "\nopen\n" + pkg;
+            // --notify: a launcher shows no one what the command says when it fails.
+            String args = stablePath(android.system.Os.readlink("/proc/self/exe"),
+                    System.getenv("PATH")) + "\nopen\n" + pkg + "\n--notify";
             // "1" is the default socket, which a4l open finds by itself.
             if (!"1".equals(broker)) args += "\n--socket=" + broker;
             final String exec = execLine(args);
@@ -112,6 +114,28 @@ public final class DesktopInstall {
         } catch (Throwable t) {
             return t.toString();
         }
+    }
+
+    /**
+     * The path a launcher entry names {@code exe} by: the {@code a4l} of the first directory
+     * in {@code path} where that is this same program, else {@code exe} itself. An update that
+     * puts the program elsewhere and moves the link leaves such an entry working. The first
+     * a4l decides: one that is another program is what the user has, and is not passed over.
+     */
+    static String stablePath(String exe, String path) {
+        if (path == null) return exe;
+        for (String dir : path.split(":")) {
+            if (!dir.startsWith("/")) continue;
+            final File f = new File(dir, "a4l");
+            if (!f.canExecute()) continue;
+            try {
+                return f.getCanonicalPath().equals(new File(exe).getCanonicalPath())
+                        ? f.getPath() : exe;
+            } catch (IOException e) {
+                return exe;
+            }
+        }
+        return exe;
     }
 
     /** {@code pkg} was uninstalled: the entry and icon an install wrote are removed. */

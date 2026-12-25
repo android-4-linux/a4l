@@ -234,10 +234,11 @@ bool session_env_name(std::string_view name);
 // when it is not allowed here or did not come up.
 bool start_broker(const std::string& path);
 
-// `a4l open <package> [--socket=PATH]`: asks the broker on PATH, else the
-// one $ACL_BROKER names, else the default one, to show the package's app.
-// 0 when the broker shows or starts it; 1 with a line on stderr when there
-// is no broker, the package is not known to it, or it cannot be started. On
+// `a4l open <package> [--socket=PATH] [--notify]`: asks the broker on PATH,
+// else the one $ACL_BROKER names, else the default one, to show the package's
+// app. 0 when the broker shows or starts it; 1 with a line on stderr when there
+// is no broker, the package is not known to it, or it cannot be started; with
+// --notify, as a launcher entry has it, in a desktop notification too. On
 // the default socket a broker that does not run is started (start_broker).
 int open_app(int argc, const char* const* argv);
 

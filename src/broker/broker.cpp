@@ -37,6 +37,7 @@
 #include "log/log.h"
 #include "pkg/apk.h"
 #include "pkg/manifest.h"
+#include "svc/notify/notify_backend.h"
 
 // At global scope: declared in the unnamed namespace below it has internal
 // linkage to GCC, which then looks for a variable of that name there.
@@ -1714,10 +1715,32 @@ bool register_app(const std::string& package,
   return true;
 }
 
+namespace {
+
+// Says why an app was not opened: on stderr, and with `tell` in a desktop
+// notification too, for a launcher entry, whose stderr nobody reads and whose
+// splash is all the user would see. Returns open_app's exit code for it.
+int not_opened(bool tell, const std::string& package, const std::string& why) {
+  std::fprintf(stderr, "open: %s\n", why.c_str());
+  if (tell) {
+    notify::NotifyContent c;
+    c.app = "a4l";
+    c.summary = package + " did not start";
+    c.body = why;
+    c.desktop_entry = package;
+    notify::make_notify_backend()->notify(c);
+  }
+  return 1;
+}
+
+}  // namespace
+
 int open_app(int argc, const char* const* argv) {
   static const char kUsage[] =
-      "usage: a4l open <package> [--view=LINK] [--socket=PATH]\n";
+      "usage: a4l open <package> [--view=LINK] [--socket=PATH] "
+      "[--notify]\n";
   std::string path, package, link;
+  bool tell = false;
   for (int i = 0; i < argc; ++i) {
     const std::string_view a = argv[i];
     if (a.rfind("--socket=", 0) == 0) {
@@ -1725,6 +1748,8 @@ int open_app(int argc, const char* const* argv) {
     } else if (a.rfind("--view=", 0) == 0 && link.empty() &&
                valid_link(a.substr(7))) {
       link = a.substr(7);
+    } else if (a == "--notify") {
+      tell = true;
     } else if (a.rfind("--", 0) != 0 && package.empty() && valid_package(a)) {
       package = a;
     } else {
@@ -1771,9 +1796,10 @@ int open_app(int argc, const char* const* argv) {
     if (fd < 0 && start_broker(path))
       fd = connect_to(path);
     if (fd < 0) {
-      std::fprintf(stderr, "open: no broker runs on %s; start `a4l broker`\n",
-                   path.empty() ? "the default socket" : path.c_str());
-      return 1;
+      return not_opened(tell, package,
+                        "no broker runs on " +
+                            (path.empty() ? "the default socket" : path) +
+                            "; start `a4l broker`");
     }
     // The broker answers at once; a broker that does not is not waited on.
     timeval tv{5, 0};
@@ -1792,25 +1818,21 @@ int open_app(int argc, const char* const* argv) {
   std::uint32_t frame = 0, type = 0, status = 0;
   if (got <= 0 || !r.u32(frame) || !r.u32(type) || !r.u32(status) ||
       frame != kFrame || type != Opened) {
-    std::fprintf(stderr,
-                 "open: the broker on %s did not answer (another version of "
-                 "a4l?)\n",
-                 path.c_str());
-    return 1;
+    return not_opened(
+        tell, package,
+        "the broker on " + path + " did not answer (another version of a4l?)");
   }
   switch (status) {
     case kOpenShown:
     case kOpenStarting:
       return 0;
     case kOpenUnknown:
-      std::fprintf(stderr,
-                   "open: %s is not installed, and the broker has no record "
-                   "of how it was run\n",
-                   package.c_str());
-      return 1;
+      return not_opened(tell, package,
+                        package +
+                            " is not installed, and the broker has no record "
+                            "of how it was run");
     default:
-      std::fprintf(stderr, "open: %s could not be started\n", package.c_str());
-      return 1;
+      return not_opened(tell, package, package + " could not be started");
   }
 }
 
