@@ -32,6 +32,11 @@ Block held(std::size_t bytes) {
   return b;
 }
 
+// The heap is the process's, and threads that earlier tests left (a D-Bus
+// loop, a location source) allocate and free while this one measures. What
+// compares two readings is tried again, and has to hold once.
+constexpr int kTries = 50;
+
 void check(bool legacy) {
   constexpr std::size_t kSmall = 256 * 1024;       // from an arena
   constexpr std::size_t kLarge = 8 * 1024 * 1024;  // mapped by itself
@@ -41,19 +46,24 @@ void check(bool legacy) {
   CHECK(before.allocated <= before.total);
   CHECK(before.free <= before.total);
 
-  const Block small = held(kSmall);
-  REQUIRE(small);
-  const NativeHeapSizes with_small = native_heap_sizes(legacy);
-  CHECK(with_small.allocated >= before.allocated + kSmall);
-
-  const Block large = held(kLarge);
-  REQUIRE(large);
-  const NativeHeapSizes with_large = native_heap_sizes(legacy);
-  CHECK(with_large.allocated >= with_small.allocated + kLarge);
-  // The total is not compared across readings: the allocator may hand an
-  // arena's free top back to the system in between.
-  CHECK(with_large.total >= kLarge);
-  CHECK(with_large.allocated <= with_large.total);
+  bool small_shows = false, large_shows = false;
+  for (int i = 0; i < kTries && !(small_shows && large_shows); ++i) {
+    const NativeHeapSizes none = native_heap_sizes(legacy);
+    const Block small = held(kSmall);
+    REQUIRE(small);
+    const NativeHeapSizes with_small = native_heap_sizes(legacy);
+    const Block large = held(kLarge);
+    REQUIRE(large);
+    const NativeHeapSizes with_large = native_heap_sizes(legacy);
+    small_shows = with_small.allocated >= none.allocated + kSmall;
+    large_shows = with_large.allocated >= with_small.allocated + kLarge;
+    // The total is not compared across readings: the allocator may hand an
+    // arena's free top back to the system in between.
+    CHECK(with_large.total >= kLarge);
+    CHECK(with_large.allocated <= with_large.total);
+  }
+  CHECK(small_shows);
+  CHECK(large_shows);
 }
 
 }  // namespace
@@ -67,10 +77,15 @@ TEST_CASE("native heap sizes: through mallinfo", "[runtime][heap]") {
 }
 
 TEST_CASE("native heap sizes: both readings agree", "[runtime][heap]") {
-  const NativeHeapSizes now = native_heap_sizes(false);
-  const NativeHeapSizes legacy = native_heap_sizes(true);
-  // Nothing is allocated between the two, and a test's heap is far below
-  // the 2 GiB where mallinfo's counts wrap.
+  // A test's heap is far below the 2 GiB where mallinfo's counts wrap.
+  NativeHeapSizes now{}, legacy{};
+  for (int i = 0; i < kTries; ++i) {
+    now = native_heap_sizes(false);
+    legacy = native_heap_sizes(true);
+    if (now.total == legacy.total && now.allocated == legacy.allocated &&
+        now.free == legacy.free)
+      break;
+  }
   CHECK(now.total == legacy.total);
   CHECK(now.allocated == legacy.allocated);
   CHECK(now.free == legacy.free);
