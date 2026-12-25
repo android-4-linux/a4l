@@ -17,18 +17,21 @@
 #include <android/sync.h>
 #include <dlfcn.h>
 #include <drm/drm.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <linux/sync_file.h>
 #include <media/NdkMediaCrypto.h>
 #include <media/NdkMediaDrm.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <zlib.h>
@@ -523,6 +526,66 @@ JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_signalStack(JNIEnv* env,
     return -1;
   const stack_t s = {.ss_sp = p + GUARD, .ss_size = SIZE};
   return sigaltstack(&s, NULL) == 0 ? gettid() : -1;
+}
+
+// A handler of the app's own, as a sampler or a collector has one: it keeps
+// errno, says which thread it ran on, and answers.
+static sem_t g_answered;
+static volatile int g_handler_tid;
+static void on_signal(int sig, siginfo_t* info, void* context) {
+  const int kept = errno;
+  (void)context;
+  if (sig == SIGUSR2 && info != NULL && info->si_pid == getpid())
+    g_handler_tid = gettid();
+  sem_post(&g_answered);
+  errno = kept;
+}
+
+// Signals the thread and waits for its handler. 0, or what was wrong.
+JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_signalThread(JNIEnv* env,
+                                                               jclass c,
+                                                               jint tid) {
+  (void)env;
+  (void)c;
+  struct sigaction act = {0}, was = {0};
+  act.sa_sigaction = on_signal;
+  act.sa_flags = SA_SIGINFO | SA_RESTART;
+  sigaddset(&act.sa_mask, SIGUSR1);
+  sem_init(&g_answered, 0, 0);
+  g_handler_tid = 0;
+  if (sigaction(SIGUSR2, &act, NULL) != 0)
+    return 1;
+  // Asked for, the handler is the app's as it was given.
+  if (sigaction(SIGUSR2, NULL, &was) != 0 || was.sa_sigaction != on_signal ||
+      (was.sa_flags & (SA_SIGINFO | SA_RESTART)) != (SA_SIGINFO | SA_RESTART) ||
+      !sigismember(&was.sa_mask, SIGUSR1))
+    return 2;
+  if (syscall(SYS_tgkill, getpid(), tid, SIGUSR2) != 0)
+    return 3;
+  struct timespec until;
+  clock_gettime(CLOCK_REALTIME, &until);
+  until.tv_sec += 5;
+  while (sem_timedwait(&g_answered, &until) != 0)
+    if (errno != EINTR)
+      return 4;
+  if (g_handler_tid != tid)
+    return 5;
+  // signal() gives the handler there was, and the default is the kernel's.
+  if ((void*)signal(SIGUSR2, SIG_DFL) != (void*)on_signal)
+    return 6;
+  if (sigaction(SIGUSR2, NULL, &was) != 0 || was.sa_handler != SIG_DFL)
+    return 7;
+  errno = 0;
+  if (sigaction(SIGKILL, &act, NULL) != -1 || errno != EINVAL)
+    return 8;
+  return 0;
+}
+
+JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_nativeTid(JNIEnv* env,
+                                                            jclass c) {
+  (void)env;
+  (void)c;
+  return gettid();
 }
 
 JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_sharedMemory(JNIEnv* env,

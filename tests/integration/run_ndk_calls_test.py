@@ -35,7 +35,8 @@ from run_app_service_test import first, skip, start_weston
 SKIP = 77
 CASES = ["header", "decode", "scale-crop", "orientation", "file", "bad-input", "refresh-rate",
          "bitmap-ARGB_8888", "bitmap-RGB_565", "bitmap-ALPHA_8",
-         "many-arguments", "missing-type", "signal-stack", "sync", "drm", "java-drm",
+         "many-arguments", "missing-type", "signal-stack", "signal-attached",
+         "signal-unattached", "sync", "drm", "java-drm",
          "shared-memory", "system-library", "late-paths", "native-inflate"]
 
 
