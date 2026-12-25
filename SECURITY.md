@@ -30,13 +30,16 @@ where the project is, stated so that nobody spends a report on them:
   warning, because development builds are unsigned. `--verify=require` runs only an APK that
   verifies. `--signer=<sha256>` runs only an APK signed by that certificate, and
   `a4l verify <app.apk>` prints the digest to pin. Under either of those two options a4l does not
-  run the file you named: it copies the APK into its own cache (`~/.cache/acl/verified/`, mode
+  run the file you named: it copies the APK into its own cache (`~/.cache/a4l/verified/`, mode
   0700), verifies the copy, and runs the copy and the native libraries extracted beside it, so
   the bytes verified are the bytes run even if the original is replaced. In the default mode the
   check is a report on the file as it was read, and the runtime reads that path again. Not
   checked: v1 (JAR) signatures, fs-verity digests, and a key-rotation lineage. Two limits
   remain. A valid signature says who signed the code, not that the code is safe. And the cache
   is protected by file ownership, so a process already running as you can rewrite it.
+  The copy runs without code compiled ahead of time: what an install compiles lies beside the
+  installed APK and is not used, since the signature does not cover it. An installed app runs
+  from the JIT under these two options, and that is intended (#667).
 - **The default has no sandbox, and the sandbox that exists is not finished.** By default an app's
   native code runs as arbitrary code in a4l's single glibc process, with no per-app UID, SELinux
   domain or seccomp filter of the kind on-device Android provides, so it can reach ART, Mesa and
