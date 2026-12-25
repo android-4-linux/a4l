@@ -34,7 +34,8 @@ import java.util.concurrent.TimeUnit;
  * <p>What is kept of Android's rules: a job scheduled with an id that has one replaces it;
  * the minimum latency is waited for (an expedited job starts at once); a periodic job runs
  * late in its first period, not at once, and again each interval; a job that asks to be rescheduled runs again after its backoff; work
- * enqueued for a job is handed out by dequeueWork and the job ends when none is left.
+ * enqueued for a job is handed out by dequeueWork and the job ends when none is left;
+ * a job with trigger content URIs waits for a change to one of them, and is told which.
  * What is not: network, charging, idle and storage constraints count as met; nothing limits
  * how long a job runs; a persisted job is not kept for the next start of the app. A job due
  * after the app has ended does not run (Android would start the app for it).
@@ -57,8 +58,77 @@ final class AppJobs {
         ScheduledFuture<?> future;  // while waiting
         long dueAt;                 // while waiting: when it runs, by SystemClock.uptimeMillis
         Run run;                    // while running
+        Trigger trigger;            // while waiting for a change to content
 
         Job(JobInfo info) { this.info = info; }
+    }
+
+    // What Android does where the job names no delay, and the least it takes (JobStatus).
+    private static final long TRIGGER_UPDATE_MS = 10_000, TRIGGER_UPDATE_MIN_MS = 500;
+    private static final long TRIGGER_MAX_MS = 120_000, TRIGGER_MAX_MIN_MS = 1000;
+    // ContentObserverController.MAX_URIS_REPORTED.
+    private static final int TRIGGER_URIS = 50;
+
+    /**
+     * The wait of a job with trigger content URIs. The job runs once a change has come and
+     * no other has for the update delay, or the max delay after the first. It is not run
+     * without one: such a job schedules itself again to wait for the next change, and one
+     * run at once did so without end (the blocked-numbers job of Google Messages kept a
+     * processor core busy).
+     */
+    private static final class Trigger extends android.database.ContentObserver {
+        final Context ctx;
+        final Job job;
+        final long notBefore;   // the job's minimum latency, by SystemClock.uptimeMillis
+        long firstAt;           // of the first change; 0 for none yet
+        final java.util.LinkedHashSet<android.net.Uri> uris = new java.util.LinkedHashSet<>();
+        final java.util.LinkedHashSet<String> authorities = new java.util.LinkedHashSet<>();
+
+        Trigger(Context ctx, Job job, long notBefore) {
+            super(new android.os.Handler(android.os.Looper.getMainLooper()));
+            this.ctx = ctx;
+            this.job = job;
+            this.notBefore = notBefore;
+        }
+
+        void listen() {
+            for (JobInfo.TriggerContentUri u : job.info.getTriggerContentUris()) {
+                ctx.getContentResolver().registerContentObserver(u.getUri(),
+                        (u.getFlags() & JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS) != 0,
+                        this);
+            }
+            // Canceled or replaced while it registered: nobody is left to do this.
+            final boolean over;
+            synchronized (AppJobs.class) {
+                over = job.trigger != this;
+            }
+            if (over) ignore();
+        }
+
+        void ignore() {
+            ctx.getContentResolver().unregisterContentObserver(this);
+        }
+
+        @Override public void onChange(boolean self, android.net.Uri uri) {
+            synchronized (AppJobs.class) {
+                if (job.trigger != this || job.run != null) return;
+                final long now = android.os.SystemClock.uptimeMillis();
+                if (uri != null) {
+                    if (uris.size() < TRIGGER_URIS) uris.add(uri);
+                    if (uri.getAuthority() != null) authorities.add(uri.getAuthority());
+                }
+                if (firstAt == 0) firstAt = now;
+                final JobInfo info = job.info;
+                final long update = info.getTriggerContentUpdateDelay() < 0 ? TRIGGER_UPDATE_MS
+                        : Math.max(info.getTriggerContentUpdateDelay(), TRIGGER_UPDATE_MIN_MS);
+                final long max = info.getTriggerContentMaxDelay() < 0 ? TRIGGER_MAX_MS
+                        : Math.max(info.getTriggerContentMaxDelay(), TRIGGER_MAX_MIN_MS);
+                job.dueAt = Math.max(Math.min(now + update, firstAt + max), notBefore);
+                if (job.future != null) job.future.cancel(false);
+                job.future = timer().schedule(() -> begin(ctx, job),
+                        Math.max(0, job.dueAt - now), TimeUnit.MILLISECONDS);
+            }
+        }
     }
 
     /** One run of a job: its connection to the JobService and the callback handed to it. */
@@ -66,6 +136,7 @@ final class AppJobs {
         final Context ctx;
         final Job job;
         final int id;
+        final Trigger trigger;  // the change it runs for, or null
         IJobService service;
         JobParameters params;
         boolean bound;
@@ -76,6 +147,7 @@ final class AppJobs {
             this.ctx = ctx;
             this.job = job;
             this.id = job.info.getId();
+            this.trigger = job.trigger;
         }
 
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
@@ -87,7 +159,10 @@ final class AppJobs {
                 params = new JobParameters(this, id, info.getExtras(),
                         info.getTransientExtras(), info.getClipData(), info.getClipGrantFlags(),
                         false /* overrideDeadlineExpired */, info.isExpedited(),
-                        null /* triggeredContentUris */, null /* triggeredContentAuthorities */,
+                        trigger != null && !trigger.uris.isEmpty()
+                                ? trigger.uris.toArray(new android.net.Uri[0]) : null,
+                        trigger != null && !trigger.authorities.isEmpty()
+                                ? trigger.authorities.toArray(new String[0]) : null,
                         network(ctx, info));
             }
             android.util.Log.i(TAG, "start job " + id + " " + info.getService().getClassName());
@@ -194,6 +269,7 @@ final class AppJobs {
             return JobScheduler.RESULT_FAILURE;
         }
         final Run old;
+        final Trigger heard, trigger;
         final long delay;
         synchronized (AppJobs.class) {
             Job job = sJobs.get(info.getId());
@@ -206,6 +282,8 @@ final class AppJobs {
             }
             old = job != null ? job.run : null;
             if (job != null && job.future != null) job.future.cancel(false);
+            heard = job != null ? job.trigger : null;
+            if (job != null) job.trigger = null;
             job = new Job(info);
             if (work != null) {
                 job.hasWork = true;
@@ -213,14 +291,29 @@ final class AppJobs {
             }
             sJobs.put(info.getId(), job);
             delay = firstDelay(info);
-            waitLocked(ctx, job, delay);
+            if (triggered(info)) {
+                trigger = new Trigger(ctx, job,
+                        android.os.SystemClock.uptimeMillis() + delay);
+                job.trigger = trigger;
+                job.dueAt = Long.MAX_VALUE;
+            } else {
+                trigger = null;
+                waitLocked(ctx, job, delay);
+            }
         }
+        if (heard != null) heard.ignore();
+        if (trigger != null) trigger.listen();
         // A job replaced while it runs is stopped, as cancel stops it.
         if (old != null) stop(old);
         android.util.Log.i(TAG, "schedule job " + info.getId() + " "
-                + info.getService().getClassName() + " in " + delay + " ms"
+                + info.getService().getClassName()
+                + (trigger != null ? " when content changes" : " in " + delay + " ms")
                 + (info.isPeriodic() ? ", every " + info.getIntervalMillis() + " ms" : ""));
         return JobScheduler.RESULT_SUCCESS;
+    }
+
+    private static boolean triggered(JobInfo info) {
+        return info.getTriggerContentUris() != null && info.getTriggerContentUris().length > 0;
     }
 
     // A periodic job runs in the last "flex" of each period, the first one too. Where the
@@ -252,7 +345,9 @@ final class AppJobs {
             job.future = null;
             run = new Run(ctx, job);
             job.run = run;
+            job.trigger = null;
         }
+        if (run.trigger != null) run.trigger.ignore();
         boolean bound = false;
         try {
             bound = AppServices.bind(ctx, new Intent().setComponent(job.info.getService()), run,
@@ -285,6 +380,7 @@ final class AppJobs {
                 job.handedOut.clear();
                 if (reschedule && !run.stopping) {
                     job.failures++;
+                    job.trigger = run.trigger;  // told of the same change again
                     waitLocked(run.ctx, job, backoff(info, job.failures));
                 } else if (info.isPeriodic() && !run.stopping) {
                     job.failures = 0;
@@ -343,12 +439,16 @@ final class AppJobs {
     /** JobScheduler.cancel. */
     static void cancel(int id) {
         final Run run;
+        final Trigger heard;
         synchronized (AppJobs.class) {
             final Job job = sJobs.remove(id);
             if (job == null) return;
             if (job.future != null) job.future.cancel(false);
             run = job.run;
+            heard = job.trigger;
+            job.trigger = null;
         }
+        if (heard != null) heard.ignore();
         if (run != null) stop(run);
     }
 
@@ -382,11 +482,13 @@ final class AppJobs {
      * run once (an install that backs off must not be dropped), or a periodic one due soon.
      * A periodic job due later does not: it always waits, and an app that has one would
      * never end. It is lost with the app, as any job due after the app has ended is, and
-     * the app schedules it again at its next start.
+     * the app schedules it again at its next start. Nor does one that waits for content to
+     * change, until it has: that can be never.
      */
     static synchronized boolean any() {
         final long soon = android.os.SystemClock.uptimeMillis() + KEEPS_MS;
         for (Job job : sJobs.values()) {
+            if (job.run == null && job.trigger != null && job.trigger.firstAt == 0) continue;
             if (job.run != null || !job.info.isPeriodic() || job.dueAt <= soon) return true;
         }
         return false;
