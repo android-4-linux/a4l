@@ -1522,6 +1522,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # android.net.LocalSocket: data, names, descriptors and the peer (#683).
+    # Needs host ART; SKIPs otherwise, which includes CI.
+    test(
+      'local-socket',
+      py3,
+      args : [files('run_local_socket_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # Inflater.inflate writes only the bytes it returns, with the chunk inflate behind it.
     # Needs host ART; SKIPs otherwise, which includes CI.
     test(

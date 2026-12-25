@@ -7,6 +7,12 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `android.net.LocalSocket` and `LocalServerSocket` work: data, descriptors, and the peer's
+  credentials. Their native methods were missing, and a thread that used one ended with
+  `UnsatisfiedLinkError` (#683). A name in Android's abstract namespace is a socket file in
+  `$XDG_RUNTIME_DIR/a4l/local`, the user's alone, and not a name every user of the host can
+  connect to; an app's native code that uses abstract addresses itself does not meet it. A
+  peer that is not the app's own process has the uid of nobody.
 - The launcher entry an install writes names the `a4l` on `PATH` where that is the program
   that runs, so an update that moves the program and keeps the link leaves the entry
   working. It runs `a4l open --notify`, which tells the user in a desktop notification
