@@ -3512,6 +3512,9 @@ struct GuestHandler {
 };
 GuestHandler g_guest_sig[65];  // indexed by signo (1..64)
 int* (*g_bionic_errno)() = nullptr;
+// bionic's sigaction goes through guest_sigaction.
+std::atomic<bool> g_guest_sigaction_taken{false};
+std::atomic<bool> g_keep_faults{true};  // unless ACL_NO_CRASHPAD_SHIM_KEEPER
 // For a thread bionic has never seen: the thread pointer of a parked thread
 // that is attached and runs nothing. The handler has an errno and a
 // pthread_self, though not ones of its own thread. bionic keeps gettid()'s
@@ -3647,6 +3650,13 @@ int guest_sigaction(int sig, const GuestSigaction* act, GuestSigaction* old) {
       // a4l's for ART, given back by an app that kept it as the
       // handler there was: it is host code and stays as it is.
       act->handler != reinterpret_cast<void*>(&acl_signal_trampoline);
+  // The faults ART recovers from stay a4l's: an app's handler for one, a crash
+  // reporter's, would end the app at a null check in Java. The app is told it
+  // is installed, and the kernel is not (see reassert_fault_shims, which took
+  // such a handler away again).
+  if (wrap && g_keep_faults.load(std::memory_order_acquire) &&
+      (sig == SIGSEGV || sig == SIGBUS) && g_saved_sig[sig].handler != nullptr)
+    return guest_sigaction(sig, nullptr, old);
   void* was = nullptr;
   int was_flags = 0;
   if (ours) {
@@ -3733,6 +3743,8 @@ bool redirect_function(void* at, void* to) {
 
 // Once, as bionic starts and before any library of the app is loaded.
 void take_guest_sigaction(BionicRuntime& rt, void* libc) {
+  g_keep_faults.store(std::getenv("ACL_NO_CRASHPAD_SHIM_KEEPER") == nullptr,
+                      std::memory_order_release);
   void* const at = libc != nullptr ? rt.symbol(libc, "sigaction") : nullptr;
   g_bionic_errno = reinterpret_cast<int* (*)()>(
       libc != nullptr ? rt.symbol(libc, "__errno") : nullptr);
@@ -3743,6 +3755,7 @@ void take_guest_sigaction(BionicRuntime& rt, void* libc) {
            "crash on a thread that is in Java or in a4l");
     return;
   }
+  g_guest_sigaction_taken.store(true, std::memory_order_release);
   pthread_t t;
   if (pthread_create(&t, nullptr, guest_signal_donor, &rt) != 0)
     return;
@@ -3835,6 +3848,13 @@ void* crashpad_shim_keeper(void*) {
   // handlers (the cadence of the ACL_WV_FAULT_CATCH poker), then every 100 ms
   // for as long as the process runs: a crash reporter installs its handlers
   // again when it opens a new session, long after start.
+  //
+  // Where bionic's sigaction is a4l's, a library's handler does not get that
+  // far (guest_sigaction). What is left is one that makes the system call
+  // itself as it starts: looked for in the first minute, and then no more. The
+  // look every 100 ms woke each app that has native code ten times a second
+  // for as long as it ran, in the background too.
+  const bool taken = g_guest_sigaction_taken.load(std::memory_order_acquire);
   int announced = 0;
   for (std::uint64_t i = 0;; ++i) {
     const int n = reassert_fault_shims();
@@ -3845,7 +3865,9 @@ void* crashpad_shim_keeper(void*) {
              "installed over a4l's",
              n);
     }
-    usleep(i < 6000 ? 10000 : 100000);
+    if (taken && i >= 600)
+      return nullptr;
+    usleep(!taken && i < 6000 ? 10000 : 100000);
   }
   return nullptr;
 }

@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app with native code is no longer woken ten times a second by a4l's own check that its
+  fault handlers are in place. An app's handler for `SIGSEGV` or `SIGBUS` is turned away as
+  it is installed, and the check ends a minute after start.
 - A job with trigger content URIs waits for the content to change and is told what did. It
   was run at once, and as such a job schedules itself again to wait for the next change, it
   ran without end: Google Messages kept a processor core busy in the background.

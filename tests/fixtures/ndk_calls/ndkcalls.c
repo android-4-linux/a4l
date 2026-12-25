@@ -578,6 +578,11 @@ JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_signalThread(JNIEnv* env,
   errno = 0;
   if (sigaction(SIGKILL, &act, NULL) != -1 || errno != EINVAL)
     return 8;
+  // A crash reporter's handler is taken, and a4l's stays in its place.
+  if (sigaction(SIGSEGV, &act, NULL) != 0 ||
+      sigaction(SIGSEGV, NULL, &was) != 0 || was.sa_sigaction == on_signal ||
+      was.sa_handler == SIG_DFL)
+    return 9;
   return 0;
 }
 
