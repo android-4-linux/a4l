@@ -30,6 +30,7 @@
 #include "gfx/ahardware_buffer.h"  // android.hardware.HardwareBuffer -> gfx AHardwareBuffer
 #include "gfx/gfx.h"
 #include "log/log.h"
+#include "runtime/local_socket_jni.h"
 #include "svc/svc.h"
 
 namespace acl::runtime {
@@ -633,6 +634,7 @@ void register_acl_supplemental_natives(JNIEnv* env) {
        reinterpret_cast<void*>(&SharedMemory_nSetProt)},
   };
   bind(env, "android/os/SharedMemory", sm_m, 3);
+  register_local_socket_natives(env);
   // NB: android.media.ImageReader natives are NOT registered here — its
   // <clinit> loadLibrary( "media_jni") is intercepted in jvm_vm's nativeLoad
   // override (which calls register_image_reader_natives before nativeClassInit
