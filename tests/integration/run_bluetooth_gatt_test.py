@@ -177,8 +177,12 @@ def main() -> int:
             if drops != (2 if mode != "dialog" else 1):
                 failed.append(f"the daemon was asked to disconnect {drops} time(s): the link "
                               "up at the end was not dropped")
-            if "link(s) this process made are dropped" not in out:
-                failed.append("a4l did not say it dropped the links it made")
+            # The daemon answers after the link has gone, later than a4l waits as it ends:
+            # that is no failure to drop it, and is not logged as one.
+            said = "asked BlueZ to drop 1 link(s) this process made: 0 confirmed, 0 refused, 1 not"
+            if said not in out:
+                failed.append("a4l did not log what became of the link it made: "
+                              + str([line for line in out.splitlines() if "to drop" in line]))
             # The second read, taken while the first is under way, is refused here, and the
             # first such refusal is warned of, once.
             busy = "readCharacteristic refused: another operation is under way"

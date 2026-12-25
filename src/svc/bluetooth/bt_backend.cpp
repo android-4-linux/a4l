@@ -1477,7 +1477,7 @@ class BlueZBackend : public IBtBackend {
     }
     if (mine.empty())
       return;
-    std::size_t done = 0;
+    std::size_t confirmed = 0, failed = 0;
     for (const std::string& path : mine) {
       try {
         auto d = sdbus::createProxy(*conn_, sdbus::ServiceName{"org.bluez"},
@@ -1485,12 +1485,29 @@ class BlueZBackend : public IBtBackend {
         d->callMethod("Disconnect")
             .onInterface(sdbus::InterfaceName{kDevice})
             .withTimeout(std::chrono::seconds(1));
-        ++done;
+        ++confirmed;
+      } catch (const sdbus::Error& e) {
+        // BlueZ has the call and drops the link, and answers about two
+        // seconds later, when the link has gone: longer than is waited here.
+        if (!is_timeout(e)) {
+          ++failed;
+          log::w(kTag, "a link was not dropped ({})", e.getName());
+        }
       } catch (...) {
+        ++failed;
       }
     }
-    log::i(kTag, "{} of {} link(s) this process made are dropped", done,
-           mine.size());
+    log::i(kTag,
+           "asked BlueZ to drop {} link(s) this process made: {} confirmed, "
+           "{} refused, {} not answered yet",
+           mine.size(), confirmed, failed, mine.size() - confirmed - failed);
+  }
+  static bool is_timeout(const sdbus::Error& e) {
+    const std::string name = e.getName();
+    return name.find("Timeout") != std::string::npos ||
+           name.find("TimedOut") != std::string::npos ||
+           name.find("ETIMEDOUT") != std::string::npos ||
+           name.find("NoReply") != std::string::npos;
   }
   static void close_for_exit(void* self) {
     static_cast<BlueZBackend*>(self)->drop_links();

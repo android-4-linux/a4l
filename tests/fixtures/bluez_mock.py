@@ -363,12 +363,14 @@ class Device(Obj):
 
         GLib.timeout_add(150, ask)
 
-    @dbus.service.method("org.bluez.Device1")
-    def Disconnect(self):
+    # The daemon answers when the link has been gone for a while, about two seconds.
+    @dbus.service.method("org.bluez.Device1", async_callbacks=("done", "failed"))
+    def Disconnect(self, done, failed):
         say("Disconnect")
         self.drops = 1
         self.set("ServicesResolved", dbus.Boolean(False))
         self.set("Connected", dbus.Boolean(False))
+        GLib.timeout_add(2000, lambda: done() and False)
 
 
 def characteristic(path, uuid, flags, value):
