@@ -1060,6 +1060,10 @@ class Broker {
       // Without what was that app's own: its signer pin would refuse this
       // one, and its surface id is taken.
       inherit_launch(&l);
+      std::vector<std::string> session;
+      for (char** e = environ; *e != nullptr; ++e)
+        session.emplace_back(*e);
+      session_sound(session, &l);
     } else {
       // This package's own, from the version the record was made with.
       without_own_env(&l);

@@ -45,9 +45,20 @@ bool launch_env_kept(std::string_view name);
 // the app that installed it, was. What was that app's own is taken out: of
 // the options, all but the ones that name the runtime and how APKs are
 // checked (--runtime, --vm, --framework, --verify), so not its signer pin,
-// its surface id, its class path or its cache; of the variables, its splits,
-// its libraries, its media service and its surface id.
+// its surface id, its class path or its cache; of the variables, all but the
+// ones launch_env_inherited names.
 void inherit_launch(Launch* l);
+
+// Whether a variable of one app's record goes to an app that is started from
+// it: what describes the runtime and the session does. ACL_ALLOW_DEVICES
+// does not: a permission given by hand is that app's alone.
+bool launch_env_inherited(std::string_view name);
+
+// The sound settings of `session` (NAME=value, the broker's environment) in
+// place of the record's, all of them together, where the session names a
+// sound output (ACL_AUDIO). An app installed by one that ran silent is not
+// silent for that.
+void session_sound(const std::vector<std::string>& session, Launch* l);
 
 // The variables part of that alone, for a record of the package's own that is
 // used with another of its APKs: an installed version, with its own splits.

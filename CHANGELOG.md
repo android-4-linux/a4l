@@ -12,6 +12,11 @@ Releases are source only. Each is a tag on `main`.
   it with the session: `systemctl --user enable --now a4l-broker.service`. Started on
   demand only, it heard no message that came before the first app (#695). It asks once
   each time it goes idle and then waits with no timer.
+- A package installed and never run is started with the installer's runtime and session
+  settings and nothing else of its environment. It had all of it: a fullscreen setting, a
+  trace, and `ACL_ALLOW_DEVICES`, by which a permission given to the installer by hand
+  went to every app it installed. Its sound output is the broker's where the broker's
+  environment names one (#687).
 - Bluetooth: the links an app made are dropped when its process ends, at the end of a
   run, on SIGTERM or SIGINT, and when the app exits itself. BlueZ keeps a link after the
   program that asked for it has gone, and a peripheral that takes one central stopped

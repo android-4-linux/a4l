@@ -272,6 +272,38 @@ TEST_CASE("broker: a record another app is started from", "[broker]") {
   CHECK(own.env == l.env);
 }
 
+TEST_CASE("broker: a variable set for one run is not inherited", "[broker]") {
+  acl::broker::Launch l;
+  l.apk = "/apps/shop.apk";
+  l.env = {"ACL_ART_HOME=/art",   "ACL_ALLOW_DEVICES=camera,microphone",
+           "ACL_FULLSCREEN=1",    "ACL_IME_DIAG=1",
+           "ACL_APK_VERIFY=full", "ACL_BACKGROUND_CORE=1",
+           "ACL_APK_SIGNER=ab12", "ACL_NOT_YET_MADE=1",
+           "LANG=en_US.UTF-8",    "ANDROID_DATA=/d"};
+  // Without this one the framework's native methods are not there, and
+  // compiled code is not used.
+  CHECK(acl::broker::launch_env_inherited("ACL_ART_NATIVE"));
+  acl::broker::inherit_launch(&l);
+  CHECK(l.env ==
+        std::vector<std::string>{"ACL_ART_HOME=/art", "ACL_APK_VERIFY=full",
+                                 "LANG=en_US.UTF-8", "ANDROID_DATA=/d"});
+}
+
+TEST_CASE("broker: an inherited launch has the session's sound", "[broker]") {
+  acl::broker::Launch l;
+  l.env = {"ACL_AUDIO=null", "ACL_ALSA_MIXER=old", "ACL_DENSITY_DPI=240"};
+  acl::broker::Launch silent = l;
+  acl::broker::session_sound(
+      {"PATH=/bin", "ACL_AUDIO=alsa", "ACL_ALSA_DEVICE=pulse"}, &l);
+  CHECK(l.env == std::vector<std::string>{"ACL_DENSITY_DPI=240",
+                                          "ACL_AUDIO=alsa",
+                                          "ACL_ALSA_DEVICE=pulse"});
+  // A session that names no output changes nothing.
+  const auto before = silent.env;
+  acl::broker::session_sound({"PATH=/bin", "ACL_ALSA_DEVICE=x"}, &silent);
+  CHECK(silent.env == before);
+}
+
 TEST_CASE("broker: launch records are kept per package", "[broker]") {
   const auto dir = scratch() / "launch";
   const LaunchRecords records(dir.string());

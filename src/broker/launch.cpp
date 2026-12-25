@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -76,6 +77,103 @@ bool launch_env_kept(std::string_view name) {
          std::find(kExact.begin(), kExact.end(), name) != kExact.end();
 }
 
+bool launch_env_inherited(std::string_view name) {
+  // The runtime and its files, how APKs are checked, the session's display
+  // and services, and where data and packages are. Named one by one: a
+  // variable that is new, or that somebody set for one run (a permission by
+  // hand, a trace, a timeout, a window's shape), stays with that run.
+  static constexpr std::array<std::string_view, 67> kInherited = {
+      "ACL_ART_BOOTCLASSPATH",
+      "ACL_ART_BOOT_IMAGE",
+      "ACL_ART_FRAMEWORK",
+      "ACL_ART_FRAMEWORK_RES",
+      "ACL_ART_GLES_LIB",
+      "ACL_ART_GRAPHICS_GPU",
+      "ACL_ART_GRAPHICS_LIB",
+      "ACL_ART_HOME",
+      "ACL_ART_HOST",
+      "ACL_ART_HOST_BOOTSTRAP",
+      "ACL_ART_LIBPATH",
+      "ACL_ART_NATIVE",
+      "ACL_ART_OPTS",
+      "ACL_GRAPHICS_FONT",
+      "ACL_FONT_MONO",
+      "ACL_FONT_SERIF",
+      "ACL_NO_SYSTEM",
+      "ACL_WEBVIEW_VULKAN",
+      "ACL_PROCESSES",
+      "ACL_NET_WIRED_AS_WIFI",
+      "ACL_ART_SPLIT_VMLIB",
+      "ACL_BIONIC_LINKER",
+      "ACL_BIONIC_STUB",
+      "ACL_BIONIC_SYSROOT",
+      "ACL_FRAMEWORK",
+      "ACL_RUNTIME",
+      "ACL_USE_BOOT_IMAGE",
+      "ACL_VM",
+      "ACL_WEBVIEW_APK",
+      "ACL_ZLIB",
+      "ACL_ZLIB_PRELOAD",
+      "ACL_TZ_FILE_PATH",
+      "ACL_TZ_LOCALTIME_PATH",
+      "ACL_APK_VERIFY",
+      "ACL_PACKAGES_DIR",
+      "ACL_INSTALL_AOT",
+      "ACL_INSTALL_DESKTOP",
+      "ACL_DESKTOP_DATA_HOME",
+      "ACL_AUDIO",
+      "ACL_ALSA_DEVICE",
+      "ACL_ALSA_MIXER",
+      "ACL_AUDIO_CAPTURE_NODE",
+      "ACL_BATTERY_BACKEND",
+      "ACL_BT_BACKEND",
+      "ACL_KEYSTORE_BACKEND",
+      "ACL_MODEM_BACKEND",
+      "ACL_NET_BACKEND",
+      "ACL_NSD_BACKEND",
+      "ACL_POWER_BACKEND",
+      "ACL_STORAGE_BACKEND",
+      "ACL_VIDEO_BACKEND",
+      "ACL_VIDEO_DEVICE",
+      "ACL_HWDEC_DEVICE",
+      "ACL_KEYRING_PROMPT",
+      "ACL_GEOCLUE_DESKTOP_ID",
+      "ACL_GPSD",
+      "ACL_DENSITY_DPI",
+      "ACL_DISPLAY_SIZE",
+      "ACL_DRM_DEVICE",
+      "ACL_DRM_RENDER_NODE",
+      "ACL_GL_BACKEND",
+      "ACL_GL_RENDER_NODE",
+      "ACL_PRESENT_EGL",
+      "ACL_PRESENT_GPU",
+      "ACL_PRESENT_LINEAR_ONLY",
+      "ACL_WL_SHELL",
+      "ACL_BROWSER"};
+  if (!launch_env_kept(name))
+    return false;
+  return !starts_with(name, "ACL_") ||
+         std::find(kInherited.begin(), kInherited.end(), name) !=
+             kInherited.end();
+}
+
+void session_sound(const std::vector<std::string>& session, Launch* l) {
+  static constexpr std::array<std::string_view, 4> kSound = {
+      "ACL_AUDIO=", "ACL_ALSA_DEVICE=", "ACL_ALSA_MIXER=",
+      "ACL_AUDIO_CAPTURE_NODE="};
+  const auto is_sound = [](const std::string& e) {
+    return std::any_of(kSound.begin(), kSound.end(),
+                       [&](std::string_view k) { return starts_with(e, k); });
+  };
+  if (std::none_of(session.begin(), session.end(), [](const std::string& e) {
+        return starts_with(e, "ACL_AUDIO=");
+      }))
+    return;
+  std::erase_if(l->env, is_sound);
+  std::copy_if(session.begin(), session.end(), std::back_inserter(l->env),
+               is_sound);
+}
+
 void inherit_launch(Launch* l) {
   static constexpr std::array<std::string_view, 4> kKept = {
       "--runtime", "--vm", "--framework", "--verify"};
@@ -84,6 +182,10 @@ void inherit_launch(Launch* l) {
       return a == k || (a.size() > k.size() && a[k.size()] == '=' &&
                         std::string_view(a).substr(0, k.size()) == k);
     });
+  });
+  std::erase_if(l->env, [](const std::string& e) {
+    return !launch_env_inherited(
+        std::string_view(e).substr(0, std::min(e.find('='), e.size())));
   });
   without_own_env(l);
 }
