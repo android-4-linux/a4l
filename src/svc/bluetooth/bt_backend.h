@@ -200,6 +200,10 @@ class IBtBackend {
 
   virtual const char* name() const noexcept = 0;
   virtual AndroidBtState snapshot() const = 0;
+  // Reads the devices again where a change to one may have gone unheard: a
+  // backend hears only of the devices the process has to do with. Makes a
+  // call to the daemon.
+  virtual void refresh() {}
 
   virtual bool set_powered(bool on) = 0;
   virtual bool start_discovery() = 0;

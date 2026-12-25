@@ -458,6 +458,28 @@ class Description(Obj):
         return ay(b"a4l")
 
 
+def busy(bus, root, agents):
+    """Another program scans: a device in range is heard a hundred times a second, and
+    another comes and goes."""
+    device = Device(bus, root, agents)
+    root.add(device)
+    count = [0]
+
+    def heard():
+        count[0] += 1
+        device.set("RSSI", dbus.Int16(-50 - count[0] % 9))
+        if count[0] % 10 == 0:
+            path = ADAPTER + "/dev_11_22_33_44_55_88"
+            if count[0] % 20 == 0:
+                root.InterfacesAdded(path, {"org.bluez.Device1": {
+                    "Address": "11:22:33:44:55:88", "Paired": dbus.Boolean(False)}})
+            else:
+                root.InterfacesRemoved(path, ["org.bluez.Device1"])
+            say("heard 10")
+        return True
+    GLib.timeout_add(10, heard)
+
+
 def main():
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()
@@ -465,6 +487,8 @@ def main():
     root = Root(bus)
     agents = AgentManager(bus)
     root.objects[ADAPTER] = Adapter(bus, root, agents)
+    if "--busy" in sys.argv[1:]:
+        busy(bus, root, agents)
     say("ready")
     GLib.MainLoop().run()
 

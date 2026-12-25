@@ -7,6 +7,13 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app is not woken by Bluetooth it has no use for. Each a4l process was sent every signal
+  of the Bluetooth daemon, whether or not its app used Bluetooth: while any program on the
+  machine scanned, one for each advertisement heard. A process now hears of the adapter, of
+  paired devices and of those it connects to, and of all devices only while it scans,
+  advertises or serves. A device paired from the desktop meanwhile is found when the app
+  next asks for its paired devices. The check that ends an idle background app no longer
+  wakes it every second (#686).
 - `android.net.LocalSocket` and `LocalServerSocket` work: data, descriptors, and the peer's
   credentials. Their native methods were missing, and a thread that used one ended with
   `UnsatisfiedLinkError` (#683). A name in Android's abstract namespace is a socket file in
