@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Bluetooth: the links an app made are dropped when its process ends, at the end of a
+  run, on SIGTERM or SIGINT, and when the app exits itself. BlueZ keeps a link after the
+  program that asked for it has gone, and a peripheral that takes one central stopped
+  advertising: the app's next run did not find it. A device that was connected before
+  the app asked is left. Not after SIGKILL or a crash.
 - A swipe up from the bottom edge is the home action, as on Android: the app steps aside
   as below, whatever it does with Back, and its launcher entry brings it back. A game
   that takes Back itself and does nothing with it at its first screen could not be left

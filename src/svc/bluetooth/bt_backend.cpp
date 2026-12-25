@@ -10,6 +10,7 @@
 
 #include "acl_config.h"
 #include "log/log.h"
+#include "log/shutdown.h"
 
 #include <chrono>
 #include <cstdint>
@@ -341,8 +342,11 @@ class BlueZBackend : public IBtBackend {
         [this](sdbus::Message msg) { on_disconnected(msg); });
     rebuild();
     conn_->enterEventLoopAsync();
+    stop_token_ = shutdown::add(&BlueZBackend::close_for_exit, this);
   }
   ~BlueZBackend() override {
+    shutdown::remove(stop_token_);
+    drop_links();
     try {
       conn_->leaveEventLoop();
     } catch (...) {
@@ -377,12 +381,18 @@ class BlueZBackend : public IBtBackend {
   }
 
   bool connect_device(const std::string& address) override {
-    return with_device(address, [](sdbus::IProxy& d) {
+    const std::string path = device_path(address);
+    own_link(path);
+    const bool ok = with_device(address, [](sdbus::IProxy& d) {
       d.callMethod("Connect").onInterface(
           sdbus::InterfaceName{"org.bluez.Device1"});
     });
+    if (!ok)
+      disown_link(path);
+    return ok;
   }
   bool disconnect_device(const std::string& address) override {
+    disown_link(device_path(address));
     return with_device(address, [](sdbus::IProxy& d) {
       d.callMethod("Disconnect")
           .onInterface(sdbus::InterfaceName{"org.bluez.Device1"});
@@ -449,6 +459,7 @@ class BlueZBackend : public IBtBackend {
     const std::string path = device_path(address);
     if (path.empty())
       return false;
+    own_link(path);
     try {
       // BlueZ gives up on a device that does not answer after about 20 s; the
       // default D-Bus timeout is close to that, so allow more.
@@ -461,6 +472,7 @@ class BlueZBackend : public IBtBackend {
                 const LeEvents le = le_events();
                 if (e) {
                   log::i(kTag, "LE connect failed ({})", e->getName());
+                  disown_link(path);
                   if (le.connect_failed)
                     le.connect_failed(address);
                   return;
@@ -472,6 +484,7 @@ class BlueZBackend : public IBtBackend {
       return true;
     } catch (const sdbus::Error& e) {
       log::w(kTag, "LE connect not started ({})", e.getMessage());
+      disown_link(path);
       return false;
     }
   }
@@ -480,6 +493,7 @@ class BlueZBackend : public IBtBackend {
     const std::string path = device_path(address);
     if (path.empty())
       return false;
+    disown_link(path);
     try {
       proxy(path)
           .callMethodAsync("Disconnect")
@@ -1213,6 +1227,11 @@ class BlueZBackend : public IBtBackend {
       for (const std::string& k : invalidated)
         props.erase(k);
       scanning = le_scanning_;
+      // A link that went is not this process's to drop any more: the next
+      // one to the device may be another program's.
+      if (auto c = changed.find("Connected");
+          c != changed.end() && !get_bool(changed, "Connected"))
+        opened_.erase(path);
     }
     const bool link = changed.count("Connected") != 0 ||
                       changed.count("ServicesResolved") != 0;
@@ -1268,8 +1287,63 @@ class BlueZBackend : public IBtBackend {
         disconnect_reason_.erase(r);
       }
     }
+    // A link dropped because the process is ending is not told to the app:
+    // on Android its process is gone by then, and no callback runs.
+    if (shutdown::closing())
+      return;
     if (!address.empty() && le.link)
       le.link(address, connected, resolved, reason);
+  }
+
+  // The links this process made are its own to drop. BlueZ keeps a link that
+  // Device1.Connect made after the program that asked has gone, and a
+  // peripheral that takes one central stops advertising while it is held: the
+  // next run of the app found nothing. Android drops an app's links when its
+  // process ends. A device that was connected before the app asked, a headset
+  // the desktop uses, is not this process's and is left.
+  void own_link(const std::string& path) {
+    if (path.empty())
+      return;
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = device_props_.find(path);
+    if (it != device_props_.end() && get_bool(it->second, "Connected"))
+      return;
+    if (opened_.size() < kMaxOpened)
+      opened_.insert(path);
+  }
+  void disown_link(const std::string& path) {
+    std::lock_guard<std::mutex> lk(mu_);
+    opened_.erase(path);
+  }
+  // Disconnects each link this process made, or was still making, and waits
+  // for BlueZ to say so: the process ends right after, and a call not yet
+  // sent would be lost. Bounded: a second for each, and the process's grace
+  // (log/shutdown.h) over all.
+  void drop_links() noexcept {
+    std::set<std::string> mine;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      mine.swap(opened_);
+    }
+    if (mine.empty())
+      return;
+    std::size_t done = 0;
+    for (const std::string& path : mine) {
+      try {
+        auto d = sdbus::createProxy(*conn_, sdbus::ServiceName{"org.bluez"},
+                                    sdbus::ObjectPath{path});
+        d->callMethod("Disconnect")
+            .onInterface(sdbus::InterfaceName{kDevice})
+            .withTimeout(std::chrono::seconds(1));
+        ++done;
+      } catch (...) {
+      }
+    }
+    log::i(kTag, "{} of {} link(s) this process made are dropped", done,
+           mine.size());
+  }
+  static void close_for_exit(void* self) {
+    static_cast<BlueZBackend*>(self)->drop_links();
   }
 
   LeEvents le_events() {
@@ -1629,6 +1703,10 @@ class BlueZBackend : public IBtBackend {
   std::map<std::string, int> disconnect_reason_;
   bool le_scanning_ = false;
   std::set<std::string> notifying_;
+  // Device paths this process connected, or is connecting (own_link).
+  static constexpr std::size_t kMaxOpened = 64;
+  std::set<std::string> opened_;
+  std::uint64_t stop_token_ = 0;
   LeEvents le_;
   // Pairing: the agent object, and the steps BlueZ is waiting on by id.
   std::mutex agent_mu_;
