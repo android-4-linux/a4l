@@ -1120,9 +1120,17 @@ bool CodecDecoder::start(const std::string& mime,
     return false;
 #endif
   };
-  // Where FFmpeg has no hardware to offer and was not asked for by name.
+  // Where FFmpeg has no hardware to offer and was not asked for by name. Says
+  // why neither took the stream: what fails after them has its own reason.
   auto try_others = [&] {
-    return !ffmpeg_asked && (try_dma(nullptr) || try_gst(nullptr));
+    if (ffmpeg_asked)
+      return false;
+    std::string dma_why;
+    std::string gst_why;
+    if (try_dma(&dma_why) || try_gst(&gst_why))
+      return true;
+    log::i(kTag, "{}: dmabuf-codec: {}; GStreamer: {}", mime, dma_why, gst_why);
+    return false;
   };
   if (backend == "dma" || backend == "gst") {
     std::string why;

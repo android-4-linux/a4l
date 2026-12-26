@@ -372,6 +372,14 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 120,
     )
     test(
+      'video-decode-vp9-gst',
+      py3,
+      args : [files('run_video_decode_test.py'), video_decode_probe, 'vp9'],
+      depends : [video_decode_probe],
+      env : ['ACL_VIDEO_BACKEND=gst'],
+      timeout : 120,
+    )
+    test(
       'video-decode-said-gst',
       py3,
       args : [files('run_video_decode_test.py'), video_decode_probe, 'said'],
