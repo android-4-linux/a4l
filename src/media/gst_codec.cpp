@@ -797,6 +797,11 @@ std::unique_ptr<GstCodec> GstCodec::configure(const std::string& mime,
         gst_caps_set_simple(dec_caps, "profile", G_TYPE_STRING, profile,
                             nullptr);
     }
+  } else if (mime == "video/x-vnd.on2.vp8" || mime == "video/x-vnd.on2.vp9") {
+    // GStreamer's decoders for VP8 and VP9 with an alpha channel rank above
+    // the plain ones, and take caps that do not say there is none.
+    gst_caps_set_simple(dec_caps, "codec-alpha", G_TYPE_BOOLEAN, FALSE,
+                        nullptr);
   }
   GstElement* decoder = pick(
       GST_ELEMENT_FACTORY_TYPE_DECODER | GST_ELEMENT_FACTORY_TYPE_MEDIA_VIDEO,

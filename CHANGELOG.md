@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- VP8 and VP9 are decoded where GStreamer does it, in hardware on an RK3399. One of its
+  decoders for video with an alpha channel was taken, which does not decode the usual kind;
+  a YouTube page in Firefox on a PinePhone Pro stayed black until it tried H.264.
 - Sound through ALSA no longer crackles where the device takes it in large blocks, as
   PulseAudio does. The device is given 50 ms of silence before a sound that starts, and keeps
   that much queued; the delay is in the timestamps a player reads.

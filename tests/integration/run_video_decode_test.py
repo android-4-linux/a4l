@@ -24,6 +24,9 @@
 # H.264, for a software decoder: each frame is copied into NV12 or P010, its chroma made
 # 4:2:0 on the way, and every quadrant must read back right through the converter.
 #
+# With "vp9" as the second argument the clips are VP9. GStreamer has decoders for video with
+# an alpha channel that rank above the plain ones; one of those was taken, and decoded none.
+#
 # The file decoder is always FFmpeg's. The packet runs go through the engine
 # ACL_VIDEO_BACKEND names (dma, gst, ffmpeg), or the one a4l picks.
 import os
@@ -38,16 +41,19 @@ SKIP = 77
 
 def main() -> int:
     mode = sys.argv[2] if len(sys.argv) == 3 else ""
-    if len(sys.argv) not in (2, 3) or mode not in ("", "10bit", "said", "chroma"):
+    if len(sys.argv) not in (2, 3) or mode not in ("", "10bit", "said", "chroma", "vp9"):
         sys.stderr.write("usage: run_video_decode_test.py <acl-video-decode-probe> "
-                         "[10bit|said|chroma]\n")
+                         "[10bit|said|chroma|vp9]\n")
         return 2
     ten = mode == "10bit"
     probe = sys.argv[1]
     # The encoder's arguments for a clip of each kind.
     x265 = ["-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hvc1"]
     h264 = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-profile:v", "main"]
+    vp9 = ["-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-deadline", "realtime",
+           "-cpu-used", "8"]
     codec = (x265 + ["-pix_fmt", "yuv420p10le"] if ten else
+             vp9 if mode == "vp9" else
              x265 + ["-pix_fmt", "yuv420p"] if mode == "said" else
              x265 + ["-pix_fmt", "yuv444p12le"] if mode == "chroma" else h264)
     # The four-color clips: a name, how the RGB is made YUV (empty: the encoder's own
@@ -99,6 +105,10 @@ def main() -> int:
         for label, cmd in runs:
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             out += f"--- {label} ---\n" + p.stdout + p.stderr
+            # A decoder that was chosen and cannot be used is not a missing one.
+            if "does not link" in p.stdout + p.stderr:
+                sys.stderr.write(f"FAIL: the wrong decoder was chosen ({label})\n" + out)
+                return 1
             if p.returncode in (SKIP, 2):
                 sys.stdout.write("SKIP: no VAAPI/GL for zero-copy decode\n" + out)
                 return SKIP
