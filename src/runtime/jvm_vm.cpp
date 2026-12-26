@@ -4106,6 +4106,18 @@ void JNICALL PresentDriver_nSetFullscreen(JNIEnv* env,
     take_first_size(env, s);
 }
 
+// Whether a window of the app asks for the screen to stay on (HostBootstrap).
+// Before a session is open (sp 0) it is only kept. Main thread.
+void JNICALL PresentDriver_nSetKeepScreenOn(JNIEnv*,
+                                            jclass,
+                                            jlong sp,
+                                            jboolean wanted) {
+  wm::set_keep_screen_on(wanted == JNI_TRUE);
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  if (s != nullptr && s->presenter)
+    s->presenter->follow_keep_screen_on();
+}
+
 // The window off the screen, the session kept (IPresenter::hide_window), for
 // either present. What the render thread has begun is let finish first: a
 // frame committed after the window is unmapped would be a protocol error.
@@ -5754,6 +5766,8 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nSetOrientation)},
       {const_cast<char*>("nSetFullscreen"), const_cast<char*>("(JZ)V"),
        reinterpret_cast<void*>(PresentDriver_nSetFullscreen)},
+      {const_cast<char*>("nSetKeepScreenOn"), const_cast<char*>("(JZ)V"),
+       reinterpret_cast<void*>(PresentDriver_nSetKeepScreenOn)},
       {const_cast<char*>("nSetClipboard"),
        const_cast<char*>("(JLjava/lang/String;)V"),
        reinterpret_cast<void*>(PresentDriver_nSetClipboard)},

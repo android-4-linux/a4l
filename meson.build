@@ -238,6 +238,7 @@ if have_wcs
   fractional_scale_xml = wl_proto_dir / 'staging' / 'fractional-scale' / 'fractional-scale-v1.xml'
   viewporter_xml = wl_proto_dir / 'stable' / 'viewporter' / 'viewporter.xml'
   xdg_foreign_xml = wl_proto_dir / 'unstable' / 'xdg-foreign' / 'xdg-foreign-unstable-v2.xml'
+  idle_inhibit_xml = wl_proto_dir / 'unstable' / 'idle-inhibit' / 'idle-inhibit-unstable-v1.xml'
   xdg_output_xml = wl_proto_dir / 'unstable' / 'xdg-output' / 'xdg-output-unstable-v1.xml'
   message('wm/ Wayland presenter enabled: wcs at ' + wcs_origin)
 endif

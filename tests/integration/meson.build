@@ -1379,6 +1379,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # An app that asks for the screen to stay on, by window flag and by view, in its window
+    # and in a dialog: the compositor is told, and told again when it stops. Starts a headless
+    # sway for itself. Needs host ART and sway; SKIPs otherwise, which includes CI.
+    test(
+      'keep-screen-on',
+      py3,
+      args : [files('run_keep_screen_on_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # A window an app draws with its own EGL surface, made fullscreen after it has shown
     # frames: the compositor is told the surface's new size. Starts a headless sway for
     # itself. Needs host ART and sway; SKIPs otherwise, which includes CI.

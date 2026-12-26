@@ -3943,6 +3943,109 @@ public final class HostBootstrap {
         final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
         for (long ms : new long[] {300, 1500, 5000}) h.postDelayed(check, ms);
     }
+    // ── The screen stays on while a window on it asks ─────────────────────────────────────────
+    // An app asks with FLAG_KEEP_SCREEN_ON on a window or keepScreenOn on a view of it (a video
+    // player's SurfaceView). On Android ViewRootImpl gathers the views' wishes when it
+    // traverses, and the window manager reads the flag. a4l looks when the main thread has
+    // nothing left to do: what changes a wish runs there, and nothing is woken for it.
+    private static final int FLAG_KEEP_SCREEN_ON =
+            android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+    private static boolean sFollowsKeepScreenOn;
+    private static java.lang.reflect.Field sAttachInfo;    // View.mAttachInfo
+    private static java.lang.reflect.Field sRootAttachInfo;  // ViewRootImpl.mAttachInfo
+    private static java.lang.reflect.Field sRecompute;     // AttachInfo.mRecomputeGlobalAttributes
+    private static java.lang.reflect.Field sKeepsOn;       // AttachInfo.mKeepScreenOn
+    private static java.lang.reflect.Field sSystemUi;      // AttachInfo.mSystemUiVisibility
+    private static java.lang.reflect.Field sUiListeners;   // AttachInfo.mHasSystemUiListeners
+    private static java.lang.reflect.Method sCollect;      // View.dispatchCollectViewAttributes
+
+    /** Starts following it, once, for the life of the process. Main thread. */
+    static void followKeepScreenOn() {
+        if (sFollowsKeepScreenOn) return;
+        sFollowsKeepScreenOn = true;
+        try {
+            final Class<?> ai = Class.forName("android.view.View$AttachInfo");
+            sAttachInfo = android.view.View.class.getDeclaredField("mAttachInfo");
+            sRootAttachInfo = Class.forName("android.view.ViewRootImpl")
+                    .getDeclaredField("mAttachInfo");
+            sRecompute = ai.getDeclaredField("mRecomputeGlobalAttributes");
+            sKeepsOn = ai.getDeclaredField("mKeepScreenOn");
+            sSystemUi = ai.getDeclaredField("mSystemUiVisibility");
+            sUiListeners = ai.getDeclaredField("mHasSystemUiListeners");
+            sCollect = android.view.View.class.getDeclaredMethod(
+                    "dispatchCollectViewAttributes", ai, int.class);
+            for (java.lang.reflect.AccessibleObject o : new java.lang.reflect.AccessibleObject[] {
+                    sAttachInfo, sRootAttachInfo, sRecompute, sKeepsOn, sSystemUi, sUiListeners,
+                    sCollect}) o.setAccessible(true);
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: keep-screen-on is not followed: " + t);
+            return;
+        }
+        android.os.Looper.myQueue().addIdleHandler(() -> {
+            try {
+                PresentDriver.setKeepScreenOn(keepsScreenOn());
+            } catch (Throwable t) {
+                System.err.println("acl HostBootstrap: keep-screen-on is not followed: " + t);
+                return false;
+            }
+            return true;
+        });
+    }
+
+    /** A view under {@code top}, a window's top view, changed what it asks of the window. */
+    static void viewAttributesChanged(android.view.View top) {
+        try {
+            final Object ai = sAttachInfo != null ? sAttachInfo.get(top) : null;
+            if (ai != null) sRecompute.setBoolean(ai, true);
+        } catch (IllegalAccessException ignored) {  // made accessible above
+        }
+    }
+
+    // Whether a window on the screen asks: those of the Activities shown and those over them.
+    private static boolean keepsScreenOn() throws Exception {
+        int left = shownCount();
+        for (ActivityRecord r : sTask) {
+            if (left-- <= 0) break;
+            final android.view.Window w = r.activity != null ? r.activity.getWindow() : null;
+            if (w == null) continue;
+            if ((w.getAttributes().flags & FLAG_KEEP_SCREEN_ON) != 0) return true;
+            if (viewsKeepScreenOn(w.peekDecorView())) return true;
+        }
+        final java.util.List<ShownOverlay> over = sShownOverlays;
+        for (int i = 0; i < over.size(); i++) {
+            final ShownOverlay s = over.get(i);
+            if (s.keepsScreenOn || viewsKeepScreenOn(s.view)) return true;
+        }
+        return false;
+    }
+
+    // Whether a visible view of the window asks. The views are walked only after one changed
+    // (ViewRootImpl.collectViewAttributes); its system UI flags are left as they were.
+    private static boolean viewsKeepScreenOn(android.view.View top) throws Exception {
+        final Object ai = top != null ? sAttachInfo.get(top) : null;
+        if (ai == null) return false;  // not attached
+        boolean changed = sRecompute.getBoolean(ai);
+        // An added window's views tell its ViewRootImpl, which marks an AttachInfo of its own.
+        final Object root = top.getParent();
+        if (sRootAttachInfo.getDeclaringClass().isInstance(root)) {
+            final Object own = sRootAttachInfo.get(root);
+            if (own != null && own != ai && sRecompute.getBoolean(own)) {
+                sRecompute.setBoolean(own, false);
+                changed = true;
+            }
+        }
+        if (changed) {
+            final int ui = sSystemUi.getInt(ai);
+            final boolean listeners = sUiListeners.getBoolean(ai);
+            sRecompute.setBoolean(ai, false);
+            sKeepsOn.setBoolean(ai, false);
+            sCollect.invoke(top, ai, 0);
+            sSystemUi.setInt(ai, ui);
+            sUiListeners.setBoolean(ai, listeners);
+        }
+        return sKeepsOn.getBoolean(ai);
+    }
+
     private static int sOrientationShown = SCREEN_ORIENTATION_UNSPECIFIED;
     // The landscape side the device was last held on: 1 its top to the left, 3 to the right
     // (wl_output.transform 90 and 270).
@@ -9103,12 +9206,14 @@ public final class HostBootstrap {
         final boolean modal;
         final boolean watchOutside;  // FLAG_WATCH_OUTSIDE_TOUCH: told of a touch that lands elsewhere
         final boolean focusable;     // not FLAG_NOT_FOCUSABLE: takes keys and typed text
+        final boolean keepsScreenOn; // FLAG_KEEP_SCREEN_ON
         ShownOverlay(android.view.View v, android.graphics.Rect r, int flags) {
             view = v; rect = r;
             touchable = (flags & 0x10) == 0;
             modal = (flags & 0x20) == 0 && (flags & 0x8) == 0;
             watchOutside = (flags & 0x40000) != 0;
             focusable = (flags & 0x8) == 0;
+            keepsScreenOn = (flags & FLAG_KEEP_SCREEN_ON) != 0;
         }
     }
 

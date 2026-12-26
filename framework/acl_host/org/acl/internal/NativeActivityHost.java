@@ -195,7 +195,13 @@ public final class NativeActivityHost {
         @Override public void setFixedSize(int width, int height) {}
         @Override public void setSizeFromLayout() {}
         @Override public void setFormat(int f) { format = f; }
-        @Override public void setKeepScreenOn(boolean screenOn) {}
+        // As Android's holder of a window's own surface does: the window's flag.
+        @Override public void setKeepScreenOn(boolean screenOn) {
+            final int keep = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+            if (sTaker instanceof android.app.Activity)
+                setWindowFlags((android.app.Activity) sTaker, screenOn ? keep : 0,
+                        screenOn ? 0 : keep);
+        }
         @Override public android.graphics.Canvas lockCanvas() { return null; }
         @Override public android.graphics.Canvas lockCanvas(android.graphics.Rect dirty) {
             return null;
