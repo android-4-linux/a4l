@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Apps get Android's text classification service, with no classifier installed. It was
+  missing, and Google Messages ended when a conversation was opened.
 - An app with native code is no longer woken ten times a second by a4l's own check that its
   fault handlers are in place. An app's handler for `SIGSEGV` or `SIGBUS` is turned away as
   it is installed, and the check ends a minute after start.

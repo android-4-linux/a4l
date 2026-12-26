@@ -1678,6 +1678,7 @@ public final class HostBootstrap {
             if (resId != 0) { appThemeResId = resId; theme = null; }  // re-resolve on next getTheme
         }
         private static Object sUsbManager;
+        private android.view.textclassifier.TextClassificationManager textClassification;
         @Override public Object getSystemService(String name) {
             if ("permission_checker".equals(name)) return permissionChecker(this);
             if ("sensor".equals(name)) {
@@ -1965,6 +1966,19 @@ public final class HostBootstrap {
                     return Class.forName("android.os.NullVibrator").getMethod("getInstance").invoke(null);
                 } catch (Throwable t) {
                     return null;
+                }
+            }
+            if ("textclassification".equals(name)) {
+                // Android has this service on every device. With no classifier installed, as
+                // here, its getTextClassifier() is TextClassifier.NO_OP. Apps do not check it
+                // for null: Google Messages ended when a conversation was opened. One per
+                // context, as on Android: an app may set a classifier of its own in it.
+                synchronized (this) {
+                    if (textClassification == null) {
+                        textClassification =
+                                new android.view.textclassifier.TextClassificationManager(this);
+                    }
+                    return textClassification;
                 }
             }
             if ("vibrator_manager".equals(name)) {
@@ -2554,6 +2568,8 @@ public final class HostBootstrap {
             if ("android.app.usage.NetworkStatsManager".equals(serviceClass.getName())) return "netstats";
             if ("android.os.Vibrator".equals(serviceClass.getName())) return "vibrator";
             if ("android.os.VibratorManager".equals(serviceClass.getName())) return "vibrator_manager";
+            if (serviceClass == android.view.textclassifier.TextClassificationManager.class)
+                return "textclassification";
             if ("android.bluetooth.BluetoothManager".equals(serviceClass.getName())) return "bluetooth";
             if (serviceClass == android.hardware.usb.UsbManager.class) return "usb";
             if (serviceClass == android.os.storage.StorageManager.class) return "storage";
