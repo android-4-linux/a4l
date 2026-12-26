@@ -235,7 +235,7 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
     # "noHistory": bool, "exported": bool, "process": name, "permission": name,
     # "launchMode": 1 for singleTop, 2 for singleTask,
     # and "view": scheme, which gives the Activity an <intent-filter> a browser can start it
-    # through: VIEW, DEFAULT, BROWSABLE and <data android:scheme="...">;
+    # through: VIEW, DEFAULT, BROWSABLE and <data android:scheme="...">, one for each scheme;
     # and "action": (action, [category, ...]), which gives it an <intent-filter> with no data.
     # "alias": class name makes it an <activity-alias> of that Activity.
     for entry in (activities or []):
@@ -268,8 +268,9 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
                 body += start_elem(pool, "category", [
                     a("name", ("str", "android.intent.category." + category))])
                 body += end_elem(pool, "category")
-            body += start_elem(pool, "data", [a("scheme", ("str", extra["view"]))])
-            body += end_elem(pool, "data")
+            for scheme in extra["view"].split():
+                body += start_elem(pool, "data", [a("scheme", ("str", scheme))])
+                body += end_elem(pool, "data")
             body += end_elem(pool, "intent-filter")
         if "action" in extra:
             action, categories = extra["action"]

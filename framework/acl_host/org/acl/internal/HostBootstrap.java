@@ -8134,11 +8134,14 @@ public final class HostBootstrap {
         final String scheme = d != null ? d.getScheme() : null;
         final boolean address = android.content.Intent.ACTION_VIEW.equals(action);
         if (address) {
-            // http and https addresses are web links, and file and content addresses are
-            // files; those keep the handlers they have, whatever the app's filters say.
-            if (scheme == null || "http".equalsIgnoreCase(scheme)
-                    || "https".equalsIgnoreCase(scheme) || "file".equalsIgnoreCase(scheme)
-                    || "content".equalsIgnoreCase(scheme)) {
+            // http and https addresses are web links, for the desktop's browser whatever the
+            // app's filters say, unless the Intent names this app: a browser is sent its links
+            // so (AppServices.viewIntent). File and content addresses are files, and keep the
+            // handlers they have.
+            final boolean web = "http".equalsIgnoreCase(scheme)
+                    || "https".equalsIgnoreCase(scheme);
+            if (scheme == null || (web && intent.getPackage() == null)
+                    || "file".equalsIgnoreCase(scheme) || "content".equalsIgnoreCase(scheme)) {
                 return null;
             }
         } else if (fromBrowser || action == null

@@ -11,8 +11,13 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 #include "audio/alsa_device.h"
 
@@ -54,6 +59,44 @@ TEST_CASE("alsa sink: samples written are handed to the device and counted",
   sink->close();
   sink->close();  // a second close is harmless
   CHECK(sink->frames_written() == 5u * 4800u);
+}
+
+// What the device was given, by alsa-lib's "file" PCM over "null": runs of
+// silence and of sound, in frames.
+TEST_CASE("alsa sink: a cushion of silence goes before a sound that starts",
+          "[audio][alsa]") {
+  char path[] = "/tmp/a4l-alsa-XXXXXX";
+  const int fd = ::mkstemp(path);
+  REQUIRE(fd >= 0);
+  ::close(fd);
+  const std::string device = std::string("file:'") + path + "',raw";
+  const DeviceEnv env(device.c_str());
+  auto sink = acl::audio::make_alsa_sink();
+  REQUIRE(sink->open({48000, 2}));
+  const std::vector<std::int16_t> pcm(4800 * 2, 1000);  // 100 ms
+  const int n = static_cast<int>(pcm.size());
+  // Two that follow each other, then one after the device has run dry.
+  sink->write(pcm.data(), n);
+  sink->write(pcm.data(), n);
+  std::this_thread::sleep_for(milliseconds(600));
+  sink->write(pcm.data(), n);
+  sink->drain();
+  CHECK(sink->frames_written() == 3u * 4800u);  // the app's alone
+  sink->close();
+
+  std::ifstream in(path, std::ios::binary);
+  std::vector<std::pair<bool, int>> runs;
+  std::int16_t frame[2];
+  while (in.read(reinterpret_cast<char*>(frame), sizeof frame)) {
+    const bool sound = frame[0] != 0;
+    if (runs.empty() || runs.back().first != sound)
+      runs.emplace_back(sound, 0);
+    ++runs.back().second;
+  }
+  ::unlink(path);
+  const std::vector<std::pair<bool, int>> want = {
+      {false, 2400}, {true, 9600}, {false, 2400}, {true, 4800}};
+  CHECK(runs == want);
 }
 
 TEST_CASE("alsa sink: a device that cannot be opened fails open()",

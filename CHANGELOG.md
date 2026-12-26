@@ -7,6 +7,12 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Sound through ALSA no longer crackles where the device takes it in large blocks, as
+  PulseAudio does. The device is given 50 ms of silence before a sound that starts, and keeps
+  that much queued; the delay is in the timestamps a player reads.
+- A web link sent to an app by name goes to the app's Activity that takes web links:
+  `a4l open org.mozilla.firefox --view=https://...` opens the page. It opened the app and
+  dropped the link.
 - A desktop notification does not need the notification daemon to be there when the program
   starts. It was looked for once, so a broker started at login, before the shell, told of no
   text message until it was started again. What comes before the daemon is told when it comes.

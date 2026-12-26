@@ -65,17 +65,30 @@ public class Main extends Activity {
     public static class Link extends Activity {
         @Override protected void onCreate(Bundle b) {
             super.onCreate(b);
-            said(getIntent());
+            said(this, getIntent());
         }
 
         @Override protected void onNewIntent(Intent i) {
             super.onNewIntent(i);
-            said(i);
+            said(this, i);
         }
 
-        private static void said(Intent i) {
+        // For a web link also who takes it where this app is named, and where none is.
+        private static void said(Activity a, Intent i) {
+            String web = "";
+            if ("https".equals(i.getScheme())) {
+                final Intent v = new Intent(Intent.ACTION_VIEW, i.getData());
+                web = " own=" + a.getPackageName().equals(taker(a,
+                                new Intent(v).setPackage(a.getPackageName())))
+                        + " unnamed=" + taker(a, v);
+            }
             Log.i("acl", "INSTALL: target link " + i.getAction() + " " + i.getData()
-                    + " browsable=" + i.hasCategory(Intent.CATEGORY_BROWSABLE));
+                    + " browsable=" + i.hasCategory(Intent.CATEGORY_BROWSABLE) + web);
+        }
+
+        private static String taker(Activity a, Intent i) {
+            final android.content.pm.ResolveInfo r = a.getPackageManager().resolveActivity(i, 0);
+            return r == null ? "none" : r.activityInfo.packageName;
         }
     }
 }
