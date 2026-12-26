@@ -155,6 +155,16 @@ SmsKeeper::SmsKeeper(std::string dir, std::string socket)
       clicked(e.id);
       return;
     }
+    if (e.kind == notify::NotifyEvent::Kind::kAvailable) {
+      tell();
+      return;
+    }
+    if (e.kind == notify::NotifyEvent::Kind::kGone) {
+      // The next daemon gives the same ids again, for others' notifications.
+      std::lock_guard<std::mutex> lk(mu_);
+      notices_.clear();
+      return;
+    }
     // The user closed it, or the shell did.
     std::lock_guard<std::mutex> lk(mu_);
     if (notices_.erase(e.id) != 0)
@@ -183,12 +193,47 @@ SmsKeeper::~SmsKeeper() {
   backend_->set_sms_sink({});
   if (notify_)
     notify_->set_sink({});
+  notify_.reset();  // its thread is done before what it reads goes
 }
 
 // A notification of its own for each message. The text is not in it, as it
 // shows on a locked screen too; the sender is, and goes to the notification
 // daemon and nowhere else.
 void SmsKeeper::kept(const std::string& number) {
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (untold_.size() >= kMaxKeptSms)
+      return;
+    untold_.push_back(number);
+  }
+  tell();
+}
+
+// Tells of what is untold, while there is a daemon that takes it. Called for a
+// message that came and for a daemon that came, on a thread each.
+void SmsKeeper::tell() {
+  for (;;) {
+    if (!notify_->available())
+      return;  // told when one comes
+    std::string number;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      if (untold_.empty())
+        return;
+      number = std::move(untold_.front());
+      untold_.pop_front();
+    }
+    if (post(number))
+      continue;
+    // Refused, or the daemon left meanwhile. One that is there and refuses is
+    // not asked over and over.
+    std::lock_guard<std::mutex> lk(mu_);
+    untold_.push_front(std::move(number));
+    return;
+  }
+}
+
+bool SmsKeeper::post(const std::string& number) {
   const std::vector<std::string> apps = permission::apps_allowed("sms-app");
   notify::NotifyContent c;
   c.app = "a4l";
@@ -203,12 +248,13 @@ void SmsKeeper::kept(const std::string& number) {
   // Not under the lock: the answer comes on the thread its signals come on.
   const std::uint32_t id = notify_->notify(c);
   if (id == 0)
-    return;
+    return false;
   std::lock_guard<std::mutex> lk(mu_);
   // No more are remembered than messages are kept; a click on one that is
   // not opens nothing.
   if (notices_.size() < kMaxKeptSms)
     notices_[id] = number;
+  return true;
 }
 
 // The user clicked the notification: the app with the SMS role is opened, as

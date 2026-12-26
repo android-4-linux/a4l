@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A desktop notification does not need the notification daemon to be there when the program
+  starts. It was looked for once, so a broker started at login, before the shell, told of no
+  text message until it was started again. What comes before the daemon is told when it comes.
 - `getSystemService` finds `DevicePolicyManager` and `DownloadManager` by class. They were
   there by name only, and the thread with which Google Messages connects to Play services
   ended.

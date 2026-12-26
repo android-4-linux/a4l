@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -86,6 +87,8 @@ class SmsKeeper {
 
  private:
   void kept(const std::string& number);
+  void tell();
+  bool post(const std::string& number);
   void clicked(std::uint32_t id);
 
   const std::string socket_;
@@ -95,6 +98,9 @@ class SmsKeeper {
   std::mutex mu_;
   // The notifications that are up, and whom each message is from, as it came.
   std::map<std::uint32_t, std::string> notices_;
+  // Whom the messages are from that the user is still to be told of, oldest
+  // first: there was no notification daemon when they came.
+  std::deque<std::string> untold_;
 };
 
 }  // namespace acl::broker

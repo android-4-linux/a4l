@@ -51,7 +51,9 @@ struct NotifyContent {
 
 // A host-side notification event routed back to the app layer.
 struct NotifyEvent {
-  enum class Kind { kActionInvoked, kClosed };
+  // kGone: the notification daemon left, and with it what it showed and the
+  // ids it gave. kAvailable: one came.
+  enum class Kind { kActionInvoked, kClosed, kGone, kAvailable };
   Kind kind;
   uint32_t id = 0;         // the server id returned by notify()
   std::string action_key;  // kActionInvoked (e.g. "default")
@@ -64,18 +66,22 @@ class INotifyBackend {
   virtual ~INotifyBackend() = default;
   virtual const char* name() const noexcept = 0;
 
+  // Whether there is a daemon to post to now. True before kAvailable is
+  // delivered.
+  virtual bool available() const noexcept = 0;
   // Post a notification, or replace content.replaces_id; returns the server
-  // id (0 on failure / Null backend).
+  // id (0 on failure, and while there is no daemon).
   virtual uint32_t notify(const NotifyContent& content) = 0;
   // Dismiss a previously posted notification by server id.
   virtual void close(uint32_t id) = 0;
-  // Register the sink for ActionInvoked/NotificationClosed. At most one;
-  // replaces.
+  // Register the sink for events, which come on the backend's own thread. At
+  // most one; replaces.
   virtual void set_sink(std::function<void(const NotifyEvent&)> on_event) = 0;
 };
 
-// Probe the session bus for org.freedesktop.Notifications and construct the
-// backend; with no daemon (or no sdbus-c++) returns a Null backend
+// The backend for org.freedesktop.Notifications on the session bus. The daemon
+// need not be there yet: a program started with the session runs before the
+// shell has one. With no session bus (or no sdbus-c++) a Null backend
 // (notifications dropped). Never returns null.
 std::unique_ptr<INotifyBackend> make_notify_backend();
 
