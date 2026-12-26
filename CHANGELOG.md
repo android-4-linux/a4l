@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `getSystemService` finds `DevicePolicyManager` and `DownloadManager` by class. They were
+  there by name only, and the thread with which Google Messages connects to Play services
+  ended.
 - Apps get Android's text classification service, with no classifier installed. It was
   missing, and Google Messages ended when a conversation was opened.
 - An app with native code is no longer woken ten times a second by a4l's own check that its

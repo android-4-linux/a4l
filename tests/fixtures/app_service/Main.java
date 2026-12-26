@@ -3007,6 +3007,14 @@ public class Main extends Activity {
         log("subscriptions " + ids);
         expect("0".equals(ids), "subscriptions");
         expect("owner app=false admins=[] keyguard=0".equals(policy), "device policy");
+        // The same by class, which is how Google's client library asks, and the downloads.
+        final android.app.admin.DevicePolicyManager byClass =
+                getSystemService(android.app.admin.DevicePolicyManager.class);
+        final String classes = "policy=" + (byClass == null ? "none"
+                : "profile owner " + byClass.isProfileOwnerApp(getPackageName()))
+                + " downloads=" + (getSystemService(android.app.DownloadManager.class) != null);
+        log("services by class " + classes);
+        expect("policy=profile owner false downloads=true".equals(classes), "services by class");
         expect(android.os.Build.UNKNOWN.equals(serial), "serial");
         expect(deDir.equals(dpDir), "device protected dir");
         expect("LOCKED_BOOT_COMPLETED,BOOT_COMPLETED".equals(BootReceiver.got.toString()),
