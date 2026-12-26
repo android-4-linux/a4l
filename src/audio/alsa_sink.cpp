@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -50,6 +51,13 @@ constexpr std::string_view kTag = "acl.audio";
 // What the device is asked to hold: enough that a late thread does not
 // underrun it, little enough that a player's picture stays with its sound.
 constexpr unsigned kDeviceLatencyUs = 100'000;
+// Silence handed over before a sound that starts, and that the device keeps
+// queued from then on: an app supplies its samples as they are played, so what
+// the device holds at the start is all it ever holds. PulseAudio takes 25 ms at
+// a time; with a track's lead of 30 ms alone, each block that came a little
+// late was a gap. With that lead it fits in kDeviceLatencyUs. latency_ns()
+// counts it.
+constexpr int kCushionMs = 50;
 // How long the thread waits for the device to take more before it looks at
 // whether it has been told to stop.
 constexpr int kWaitMs = 200;
@@ -219,8 +227,17 @@ class AlsaSink final : public Sink {
     }
   }
 
-  // False when the device is gone for good.
+  // Hands `chunk` over, behind a cushion where the device has nothing left to
+  // play. Reckoned by the clock, as not every device tells of an underrun; one
+  // that does gets it in hand_over(). False when the device is gone for good.
   bool play(const std::vector<std::int16_t>& chunk) {
+    using Clock = std::chrono::steady_clock;
+    if (Clock::now() >= dry_at_ && !hand_over(silence_))
+      return false;
+    return hand_over(chunk);
+  }
+
+  bool hand_over(const std::vector<std::int16_t>& chunk) {
     const auto ch = static_cast<std::size_t>(fmt_.channels);
     std::size_t done = 0;
     const std::size_t frames = chunk.size() / ch;
@@ -247,10 +264,20 @@ class AlsaSink final : public Sink {
           log::w(kTag, "sink=alsa: device lost ({})", snd_strerror(rc));
           return false;
         }
+        // It is empty and has room, and what it does not take is not missed.
+        if (n == -EPIPE && &chunk != &silence_) {
+          snd_pcm_writei(pcm_, silence_.data(),
+                         static_cast<snd_pcm_uframes_t>(silence_.size() / ch));
+          dry_at_ = std::chrono::steady_clock::now() +
+                    std::chrono::milliseconds(kCushionMs);
+        }
         continue;
       }
       done += static_cast<std::size_t>(n);
     }
+    dry_at_ = std::max(dry_at_, std::chrono::steady_clock::now()) +
+              std::chrono::microseconds(static_cast<std::int64_t>(frames) *
+                                        1'000'000 / fmt_.sample_rate);
     note_latency();
     return true;
   }
@@ -264,6 +291,8 @@ class AlsaSink final : public Sink {
                               static_cast<std::size_t>(fmt_.sample_rate) / 50) *
         ch;
     std::vector<std::int16_t> chunk;
+    silence_.assign(
+        static_cast<std::size_t>(fmt_.sample_rate) * kCushionMs / 1000 * ch, 0);
     bool lost = false;
     for (;;) {
       chunk.clear();
@@ -307,6 +336,9 @@ class AlsaSink final : public Sink {
   bool stop_ = false;
   bool drain_ = false;
   std::uint64_t frames_ = 0;
+  // When the device has played all it was given. The sink's thread's alone.
+  std::chrono::steady_clock::time_point dry_at_{};
+  std::vector<std::int16_t> silence_;  // the cushion; that thread's too
   // A device that reports more than this is reporting a fault.
   static constexpr std::int64_t kMaxLatencyNs = 2'000'000'000;
   std::atomic<std::int64_t> latency_ns_{-1};  // -1: not yet read
