@@ -133,6 +133,10 @@ void JNICALL n_close(JNIEnv*, jclass, jlong id) {
 // Dispatch a host action/close event to NotifyBridge.onEvent on the JVM. Runs
 // on the D-Bus event-loop thread, so attach it to the VM first.
 void dispatch_event(const NotifyEvent& ev) {
+  // An app is told of its notifications, not of the daemon.
+  if (ev.kind != NotifyEvent::Kind::kActionInvoked &&
+      ev.kind != NotifyEvent::Kind::kClosed)
+    return;
   if (g_vm == nullptr || g_bridge == nullptr || g_on_event == nullptr)
     return;
   JNIEnv* env = svc::thread_env(g_vm);

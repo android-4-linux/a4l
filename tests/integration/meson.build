@@ -218,6 +218,13 @@ endif
 
 # A stand-in systemd-networkd, for net-changes and net-timeout.
 if have_sdbus
+  # The stand-in notification daemon of notify-actions, mpris and sms-keeper.
+  notify_stub = executable(
+    'acl-notify-stub',
+    files('notify_stub_main.cpp'),
+    dependencies : [sdbus_dep],
+    install : false,
+  )
   networkd_stub = executable(
     'acl-networkd-stub',
     files('networkd_stub_main.cpp'),
@@ -600,8 +607,9 @@ if py3.found() and have_gl and have_ffmpeg
     test(
       'sms-keeper',
       py3,
-      args : [files('run_sms_keeper_test.py'), acl_exe, framework_android_jar],
-      depends : [acl_exe],
+      args : [files('run_sms_keeper_test.py'), acl_exe, framework_android_jar]
+             + (have_sdbus ? [notify_stub] : []),
+      depends : [acl_exe] + (have_sdbus ? [notify_stub] : []),
       timeout : 300,
       is_parallel : false,
     )
@@ -925,12 +933,6 @@ if py3.found() and have_gl and have_ffmpeg
     # action comes back. Runs a private session bus with a stand-in daemon on it, and a headless
     # Weston. Needs host ART and sdbus-c++; SKIPs otherwise, which includes CI.
     if have_sdbus
-      notify_stub = executable(
-        'acl-notify-stub',
-        files('notify_stub_main.cpp'),
-        dependencies : [sdbus_dep],
-        install : false,
-      )
       test(
         'notify-actions',
         py3,

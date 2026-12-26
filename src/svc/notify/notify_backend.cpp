@@ -7,6 +7,7 @@
 #include "acl_config.h"
 #include "log/log.h"
 
+#include <atomic>
 #include <cstddef>
 #include <mutex>
 #include <string_view>
@@ -22,10 +23,11 @@ namespace {
 
 constexpr std::string_view kTag = "svc.notify";
 
-// No daemon on the bus → notifications are accepted and dropped.
+// No session bus → notifications are accepted and dropped.
 class NullBackend final : public INotifyBackend {
  public:
   const char* name() const noexcept override { return "null"; }
+  bool available() const noexcept override { return false; }
   uint32_t notify(const NotifyContent&) override { return 0; }
   void close(uint32_t) override {}
   void set_sink(std::function<void(const NotifyEvent&)>) override {}
@@ -46,6 +48,22 @@ bool image_ok(const NotifyContent& c) {
                                static_cast<std::size_t>(c.image_h) * 4;
 }
 
+bool name_has_owner(sdbus::IConnection& conn, const char* bus_name) {
+  try {
+    auto dbus =
+        sdbus::createProxy(conn, sdbus::ServiceName{"org.freedesktop.DBus"},
+                           sdbus::ObjectPath{"/org/freedesktop/DBus"});
+    bool owned = false;
+    dbus->callMethod("NameHasOwner")
+        .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus"})
+        .withArguments(std::string{bus_name})
+        .storeResultsTo(owned);
+    return owned;
+  } catch (const sdbus::Error&) {
+    return false;
+  }
+}
+
 class FreedesktopBackend final : public INotifyBackend {
  public:
   explicit FreedesktopBackend(std::unique_ptr<sdbus::IConnection> conn)
@@ -62,12 +80,37 @@ class FreedesktopBackend final : public INotifyBackend {
         .call([this](const uint32_t id, const uint32_t reason) {
           emit({NotifyEvent::Kind::kClosed, id, std::string{}, reason});
         });
+    // The daemon's name alone, so that no other program's coming and going
+    // wakes this one. Asked whether it is there only after that: it cannot
+    // come unheard in between.
+    owner_ = conn_->addMatch(
+        "type='signal',sender='org.freedesktop.DBus',"
+        "interface='org.freedesktop.DBus',member='NameOwnerChanged',"
+        "arg0='org.freedesktop.Notifications'",
+        [this](sdbus::Message msg) { on_owner(msg); }, sdbus::return_slot);
+    available_ = name_has_owner(*conn_, kService);
+    if (available_)
+      log::i(kTag,
+             "notification backend: freedesktop "
+             "(org.freedesktop.Notifications)");
+    else
+      log::i(kTag,
+             "no org.freedesktop.Notifications on the session bus yet; "
+             "notifications wait for it or are dropped");
     conn_->enterEventLoopAsync();
   }
 
+  // The loop first: its thread calls into the members below.
+  ~FreedesktopBackend() override { conn_->leaveEventLoop(); }
+
   const char* name() const noexcept override { return "freedesktop"; }
 
+  bool available() const noexcept override { return available_; }
+
   uint32_t notify(const NotifyContent& c) override {
+    // Not a call the bus would start a daemon for, or have wait for one.
+    if (!available_)
+      return 0;
     // The spec's action list is flat: key, label, key, label.
     std::vector<std::string> actions;
     actions.reserve(c.actions.size() * 2);
@@ -107,6 +150,8 @@ class FreedesktopBackend final : public INotifyBackend {
   }
 
   void close(uint32_t id) override {
+    if (!available_)
+      return;
     try {
       proxy_->callMethod("CloseNotification")
           .onInterface(sdbus::InterfaceName{kIface})
@@ -122,6 +167,27 @@ class FreedesktopBackend final : public INotifyBackend {
   }
 
  private:
+  void on_owner(sdbus::Message& msg) {
+    std::string name;
+    std::string from;
+    std::string to;
+    try {
+      msg >> name >> from >> to;
+    } catch (const sdbus::Error&) {
+      return;
+    }
+    if (name != kService)
+      return;
+    if (!from.empty()) {
+      available_ = false;
+      emit({NotifyEvent::Kind::kGone, 0, std::string{}, 0});
+    }
+    available_ = !to.empty();
+    log::i(kTag, "the notification daemon {}", to.empty() ? "left" : "came");
+    if (!to.empty())
+      emit({NotifyEvent::Kind::kAvailable, 0, std::string{}, 0});
+  }
+
   void emit(const NotifyEvent& ev) {
     std::function<void(const NotifyEvent&)> cb;
     {
@@ -134,25 +200,11 @@ class FreedesktopBackend final : public INotifyBackend {
 
   std::unique_ptr<sdbus::IConnection> conn_;
   std::unique_ptr<sdbus::IProxy> proxy_;
+  sdbus::Slot owner_;
+  std::atomic<bool> available_{false};
   std::mutex m_;
   std::function<void(const NotifyEvent&)> sink_;
 };
-
-bool name_has_owner(sdbus::IConnection& conn, const char* bus_name) {
-  try {
-    auto dbus =
-        sdbus::createProxy(conn, sdbus::ServiceName{"org.freedesktop.DBus"},
-                           sdbus::ObjectPath{"/org/freedesktop/DBus"});
-    bool owned = false;
-    dbus->callMethod("NameHasOwner")
-        .onInterface(sdbus::InterfaceName{"org.freedesktop.DBus"})
-        .withArguments(std::string{bus_name})
-        .storeResultsTo(owned);
-    return owned;
-  } catch (const sdbus::Error&) {
-    return false;
-  }
-}
 #endif  // ACL_HAVE_SDBUS
 
 }  // namespace
@@ -168,14 +220,12 @@ std::unique_ptr<INotifyBackend> make_notify_backend() {
     log::w(kTag, "no session bus ({}); notifications dropped", e.getMessage());
     return std::make_unique<NullBackend>();
   }
-  if (name_has_owner(*conn, kService)) {
-    log::i(kTag,
-           "notification backend: freedesktop (org.freedesktop.Notifications)");
+  try {
     return std::make_unique<FreedesktopBackend>(std::move(conn));
+  } catch (const sdbus::Error& e) {
+    log::w(kTag, "session bus refused ({}); notifications dropped",
+           e.getMessage());
   }
-  log::i(kTag,
-         "no org.freedesktop.Notifications on the session bus; notifications "
-         "dropped");
 #endif
   return std::make_unique<NullBackend>();
 }

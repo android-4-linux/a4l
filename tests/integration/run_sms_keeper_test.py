@@ -24,7 +24,7 @@
 # The session bus is a private one too, with python-dbusmock as the notification daemon and
 # as the permission store.
 #
-# Usage: run_sms_keeper_test.py <a4l> <android.jar>
+# Usage: run_sms_keeper_test.py <a4l> <android.jar> [<notification daemon stand-in>]
 import glob
 import os
 import shutil
@@ -97,10 +97,11 @@ class Broker:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        sys.stderr.write("usage: run_sms_keeper_test.py <a4l> <android.jar>\n")
+    if len(sys.argv) not in (3, 4):
+        sys.stderr.write("usage: run_sms_keeper_test.py <a4l> <android.jar> [<stub>]\n")
         return 2
     acl, android_jar = sys.argv[1], sys.argv[2]
+    stub = sys.argv[3] if len(sys.argv) == 4 else None
     try:
         import dbus
         import dbusmock  # noqa: F401
@@ -218,6 +219,7 @@ def main() -> int:
         proc, notes = mock_service(session_bus, session_env, NOTIFY,
                                    "/org/freedesktop/Notifications")
         mocks.append(proc)
+        proc_notes = proc
         notes.AddMethod(NOTIFY, "Notify", "susssasa{sv}i", "u",
                         "self.n = getattr(self, 'n', 0) + 1\n"
                         "ret = dbus.UInt32(self.n)", dbus_interface=MOCK)
@@ -314,6 +316,44 @@ def main() -> int:
             return fail("a kept message can be read by others")
         if [n for n in os.listdir(kept_dir) if not n.endswith(".sms")]:
             return fail("a part-written file was left beside the kept messages")
+        # A broker started with the session runs before the desktop has its notification
+        # daemon. What it keeps until then is told when the daemon comes, once, and so is
+        # what comes after the daemon was started again.
+        if stub:
+            stop(proc_notes)
+            late_env = dict(session_env, XDG_DATA_HOME=os.path.join(work, "late"))
+            broker = Broker(acl, work, late_env, 60)
+            if not broker.wait("no org.freedesktop.Notifications"):
+                return fail("the broker did not say that it waits for the daemon",
+                            broker.stop())
+            time.sleep(1)
+            for n, (sender, shown_as) in enumerate((("+15555550177", "(555) 555-0177"),
+                                                    ("+15555550188", "(555) 555-0188"))):
+                had = broker.count("an SMS is kept for the default SMS app")
+                mock.sms(5 + n, sender, "kept late", f"2026-03-04T05:1{n}:00Z")
+                if not broker.wait("an SMS is kept for the default SMS app", n=had + 1):
+                    return fail("a message was not kept with no daemon", broker.stop())
+                time.sleep(0.5)
+                out = os.path.join(work, f"stub{n}.log")
+                with open(out, "w") as fh:
+                    daemon_stub = subprocess.Popen([stub], env=late_env, stdout=fh,
+                                                   start_new_session=True)
+                mocks.append(daemon_stub)
+                want = f"summary=Message from {shown_as} "
+                end = time.monotonic() + 15
+                while want not in open(out).read() and time.monotonic() < end:
+                    time.sleep(0.1)
+                time.sleep(1)  # one told twice would be here by now
+                told = open(out).read()
+                stop(daemon_stub)
+                if told.count(want) != 1:
+                    return fail(f"a message kept with no daemon was told {told.count(want)}"
+                                " times when the daemon came", broker.stop())
+                time.sleep(0.5)
+            log = broker.stop()
+            broker = None
+            if any(t in log for t in ("kept late", "555-0177", "5550177", "5550188")):
+                return fail("the broker logged a message's text or its sender", log)
         aside = os.path.join(work, "aside")
         shutil.copytree(kept_dir, aside)
 
