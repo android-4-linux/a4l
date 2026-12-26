@@ -18,6 +18,9 @@
 //              createAttributionContext and createContext (Play services' Application calls
 //              the first in attachBaseContext), isUiContext, getParams, the bulk URI
 //              permission checks and startActivities
+//   classifier the text classification service is there, by class and by name, one per
+//              context. Its classifier does nothing until the app sets one, and a session
+//              made from it answers.
 //   storage    device-protected storage. "PREFS: storages <1|2>, kept <value>" says whether it
 //              is a place of its own and what its store "kept" holds. With two: files,
 //              preferences and databases are apart, the two move...From calls move, and
@@ -35,6 +38,10 @@ import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.textclassifier.TextClassification;
+import android.view.textclassifier.TextClassificationContext;
+import android.view.textclassifier.TextClassificationManager;
+import android.view.textclassifier.TextClassifier;
 import java.io.File;
 import java.util.List;
 
@@ -109,6 +116,7 @@ public class Main extends Activity {
         }
         report("browserpkg", pkgFailure);
         report("appcontext", appContextFailure(getApplicationContext()));
+        report("classifier", classifierFailure());
         String failure;
         try {
             failure = storageFailure();
@@ -116,6 +124,38 @@ public class Main extends Activity {
             failure = String.valueOf(e);
         }
         report("storage", failure);
+    }
+
+    private String classifierFailure() {
+        final TextClassificationManager m = getSystemService(TextClassificationManager.class);
+        if (m == null) return "no service";
+        if (m != getSystemService(TEXT_CLASSIFICATION_SERVICE)) return "another one by name";
+        final Context app = getApplicationContext();
+        if (app.getSystemService(TextClassificationManager.class) == null)
+            return "no service in the Application";
+        if (m.getTextClassifier() != TextClassifier.NO_OP)
+            return "the default is " + m.getTextClassifier();
+        final TextClassifier s = m.createTextClassificationSession(
+                new TextClassificationContext.Builder(getPackageName(),
+                        TextClassifier.WIDGET_TYPE_TEXTVIEW).build());
+        final TextClassification[] got = new TextClassification[1];
+        final Thread t = new Thread(() -> got[0] = s.classifyText(
+                new TextClassification.Request.Builder("call 555 0100", 5, 13).build()));
+        t.start();
+        try {
+            t.join(5000);
+        } catch (InterruptedException e) {
+            return String.valueOf(e);
+        }
+        s.destroy();
+        if (got[0] == null) return "the session did not answer";
+        final TextClassifier own = new TextClassifier() {};
+        m.setTextClassifier(own);
+        if (getSystemService(TextClassificationManager.class).getTextClassifier() != own)
+            return "the app's own classifier was not kept";
+        m.setTextClassifier(null);
+        return m.getTextClassifier() == TextClassifier.NO_OP ? null
+                : "after the app's own, " + m.getTextClassifier();
     }
 
     // Hidden, and used by Play services.
