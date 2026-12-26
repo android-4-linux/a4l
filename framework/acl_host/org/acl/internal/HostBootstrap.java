@@ -2547,6 +2547,11 @@ public final class HostBootstrap {
             if (serviceClass == android.app.ActivityManager.class) return "activity";
             if (serviceClass == android.app.usage.UsageStatsManager.class) return "usagestats";
             if (serviceClass == android.accounts.AccountManager.class) return "account";
+            // Google's client library asks for it by class, unchecked, before each connection to
+            // Play services.
+            if (serviceClass == android.app.admin.DevicePolicyManager.class)
+                return "device_policy";
+            if (serviceClass == android.app.DownloadManager.class) return "download";
             if (serviceClass == android.app.role.RoleManager.class) return "role";
             if (serviceClass == android.telecom.TelecomManager.class) return "telecom";
             if (serviceClass == android.app.LocaleManager.class) return "locale";
