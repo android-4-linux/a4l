@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A web link sent to an app by name goes to the app's Activity that takes web links:
+  `a4l open org.mozilla.firefox --view=https://...` opens the page. It opened the app and
+  dropped the link.
 - A desktop notification does not need the notification daemon to be there when the program
   starts. It was looked for once, so a broker started at login, before the shell, told of no
   text message until it was started again. What comes before the daemon is told when it comes.

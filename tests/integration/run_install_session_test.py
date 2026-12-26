@@ -301,7 +301,7 @@ def main():
             return build_axml(utf8=True, package=TARGET, launcher=f"{TARGET}.Main",
                               version_code=version, split=split,
                               activities=[(f"{TARGET}.Main$Link", None,
-                                           {"exported": True, "view": "a4ltarget"})],
+                                           {"exported": True, "view": "a4ltarget https"})],
                               services=[(f"{TARGET}.Svc", [f"{TARGET}.BIND"]),
                                         (f"{TARGET}.Named", [], {"exported": True}),
                                         (f"{TARGET}.Hidden", [f"{TARGET}.HIDDEN"],
@@ -803,6 +803,17 @@ def main():
         if "page?id=42" in text.replace(f"VIEW {link}", ""):
             sys.stderr.write(f"FAIL: the link was logged\n{text[-4000:]}\n")
             return 1
+        # A web link too, where the app is named and takes them, as a browser does. The same
+        # link with no app named is for the desktop's browser, whatever the app takes.
+        code, out = ask(TARGET, sock2, "--view=https://example.com/a")
+        for want in (f"services: asked to open a https link: {TARGET}.Main$Link",
+                     "INSTALL: target link android.intent.action.VIEW https://example.com/a "
+                     "browsable=true own=true unnamed=org.acl.browser"):
+            ok, text = broker_says(want, before.count(want))
+            if code != 0 or not ok:
+                sys.stderr.write(f"FAIL: a web link for the app: exit {code}, missing "
+                                 f"'{want}'\n{out}\n{text[-4000:]}\n")
+                return 1
         code, out = ask(TARGET, sock2, "--view=other://x")
         want = "asked to open a other link, and the app has no Activity for it"
         ok, text = broker_says(want, before.count(want))
