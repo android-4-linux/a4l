@@ -160,6 +160,12 @@ int rotation_wanted() noexcept;
 void set_fullscreen_wanted(bool wanted) noexcept;
 bool fullscreen_wanted() noexcept;
 
+// Whether the app asked for the screen to stay on (FLAG_KEEP_SCREEN_ON, a
+// video's View.setKeepScreenOn). A presenter follows it when its window is
+// made and in follow_keep_screen_on.
+void set_keep_screen_on(bool wanted) noexcept;
+bool keep_screen_on() noexcept;
+
 // Says how many pixels wide or high a window may be, 0 for no limit, given the
 // larger of the two it would have. A window over the limit is drawn at a
 // smaller scale, and the compositor brings it to its size (take_scale).
@@ -382,6 +388,8 @@ class IPresenter {
   // Puts the window back and waits for the compositor to say at what size.
   // False if it did not within a while.
   virtual bool show_window() noexcept { return false; }
+  // Takes up what set_keep_screen_on was last given. The app's main thread.
+  virtual void follow_keep_screen_on() noexcept {}
   // Give up an id the compositor holds for every client at once (ivi-shell's
   // surface id), so that another window of this process can take it. The
   // surface itself stays, without a role, so a GL device made on this

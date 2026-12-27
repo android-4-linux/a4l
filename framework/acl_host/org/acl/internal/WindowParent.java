@@ -62,7 +62,10 @@ final class WindowParent implements ViewParent {
 
     @Override public void requestChildFocus(View child, View focused) {}
 
-    @Override public void recomputeViewAttributes(View child) {}
+    // A view's keepScreenOn or system UI flags changed. Read when the main thread is idle.
+    @Override public void recomputeViewAttributes(View child) {
+        HostBootstrap.viewAttributesChanged(child);
+    }
 
     @Override public void clearChildFocus(View child) {}
 

@@ -14,6 +14,7 @@
 // present it under an xdg_toplevel. Built only when wcs + Vulkan are both
 // present (ACL_HAVE_WCS && ACL_HAVE_VULKAN).
 
+#include "wm/idle_inhibit.h"
 #include "wm/ping_thread.h"
 #include "wm/present.h"
 #include "wm/present_clock.h"
@@ -1351,6 +1352,18 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     log::i(kTag, "window {} fullscreen", want ? "asked to be" : "no longer");
   }
 
+  // The screen stays on while the app asks, and the window is there.
+  void follow_keep_screen_on() noexcept override {
+    if (surface_.Get() == nullptr || closed_)
+      return;
+    const bool on = keep_screen_on() && !hidden_;
+    if (!idle_.hold(registry_, surface_.Get()->GetProxy(), on))
+      return;
+    while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
+    }
+    log::i(kTag, "the screen {}", on ? "is kept on" : "may time out again");
+  }
+
   // Say what the window is: the toplevel's own rectangle. Left unsaid, the
   // geometry is the bounding box of the surface and its subsurfaces, and the
   // video plane is one: a video laid out past the window's edge, or still at
@@ -1869,6 +1882,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     hidden_ = true;
     configured_ = false;
     need_frame_ = false;
+    follow_keep_screen_on();
     export_.drop();
     xdg_toplevel_.Reset();
     xdg_surface_.Reset();
@@ -1932,7 +1946,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     }
     registry_.OnGlobal([this](wl::CRegistry&, std::uint32_t name,
                               std::string_view iface, std::uint32_t ver) {
-      if (export_.see(iface, name, ver))
+      if (export_.see(iface, name, ver) || idle_.see(iface, name, ver))
         return;
       if (iface == wl_compositor_traits::interface_name) {
         comp_name_ = name;
@@ -2221,6 +2235,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     xdg_toplevel_.Get()->SetTitle(title_.c_str());
     xdg_toplevel_.Get()->SetAppId(app_id_.c_str());
     export_.run(registry_, surface_.Get()->GetProxy());
+    follow_keep_screen_on();
     return true;
   }
 
@@ -2796,6 +2811,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   wl::WlPtr<wl::XdgSurfaceHandler<Presenter>> xdg_surface_;
   wl::WlPtr<ToplevelH> xdg_toplevel_;
   ToplevelExport export_;  // after the window: goes before it
+  IdleInhibit idle_;       // the same
   static constexpr std::int32_t kMaxToplevelDim = 16384;
   std::int32_t asked_w_ = 0, asked_h_ = 0;  // the compositor's latest
   // The last video format turned away; read from the decode side.

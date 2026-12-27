@@ -79,6 +79,20 @@ public final class PresentDriver {
         }
     }
 
+    private static native void nSetKeepScreenOn(long s, boolean wanted);
+    private static boolean sKeepScreenOn;
+
+    /** Whether a window of the app asks for the screen to stay on. Main thread. */
+    static void setKeepScreenOn(boolean wanted) {
+        if (wanted == sKeepScreenOn) return;
+        sKeepScreenOn = wanted;
+        try {
+            nSetKeepScreenOn(sWindow, wanted);
+        } catch (Throwable t) {
+            System.err.println("acl PresentDriver: keep-screen-on not set: " + t);
+        }
+    }
+
     /** Put UTF-8 {@code text} on the host (Wayland) clipboard, so a Share/copy can be pasted elsewhere. */
     public static void setClipboard(String text) {
         final long s = sSession;
@@ -445,6 +459,7 @@ public final class PresentDriver {
         sWindowGl = false;
         sHidden = false;
         HostBootstrap.giveWindowFocus(decor);
+        HostBootstrap.followKeepScreenOn();
         final MessageQueue mq = looper.getQueue();
         final Choreographer choreo = Choreographer.getInstance();
         nSetVsyncDelivered(s);  // frames are paced by the compositor's wp_presentation from here
@@ -680,6 +695,7 @@ public final class PresentDriver {
         sHidden = false;
         sShown = null;  // the app draws again when it is given its surface back
         HostBootstrap.giveWindowFocus(decor);
+        HostBootstrap.followKeepScreenOn();
         final MessageQueue mq = looper.getQueue();
         // What the queue watches for this window: taken off it when the window is closed
         // and the app runs on (presentFromBackground), their session freed by then.

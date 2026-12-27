@@ -18,6 +18,7 @@ std::atomic<int> g_scale_120{120};
 std::atomic<WindowLimitFn> g_window_limit{nullptr};
 std::atomic<int> g_rotation_wanted{0};
 std::atomic<bool> g_fullscreen_wanted{false};
+std::atomic<bool> g_keep_screen_on{false};
 }  // namespace
 
 void set_display_scale(int scale_120) noexcept {
@@ -42,6 +43,14 @@ void set_fullscreen_wanted(bool wanted) noexcept {
 
 bool fullscreen_wanted() noexcept {
   return g_fullscreen_wanted.load();
+}
+
+void set_keep_screen_on(bool wanted) noexcept {
+  g_keep_screen_on.store(wanted);
+}
+
+bool keep_screen_on() noexcept {
+  return g_keep_screen_on.load();
 }
 
 void set_window_limit(WindowLimitFn fn) noexcept {
