@@ -79,6 +79,11 @@ public final class PresentDriver {
         }
     }
 
+    /** Whether the app has a window and it is not hidden. Main thread. */
+    static boolean onScreen() {
+        return sWindow != 0 && !sHidden;
+    }
+
     private static native void nSetKeepScreenOn(long s, boolean wanted);
     private static boolean sKeepScreenOn;
 

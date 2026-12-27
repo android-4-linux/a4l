@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The screen follows the brightness an app's window asks for (`screenBrightness`), and is at least
+  60 % bright while a camera's preview runs. The level from before is put back after, unless it was
+  changed meanwhile. A brightness above 0 no longer rounds to a backlight's 0, which may be off.
 - `android.hardware.Camera` shows a live picture, from libcamera: on a SurfaceView, a TextureView or
   a SurfaceTexture of the app's own GL, turned by `setDisplayOrientation` and mirrored for a front
   camera, with the bytes to a PreviewCallback as NV21 or YV12. `startPreview` threw before. Taking a

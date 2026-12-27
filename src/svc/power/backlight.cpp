@@ -78,7 +78,10 @@ int android_to_backlight(int value, int max) {
   if (max <= 0)
     return 0;
   value = std::clamp(value, 0, 255);
-  return static_cast<int>((static_cast<long long>(value) * max + 127) / 255);
+  // Android's dimmest is lit; a backlight's 0 may be off.
+  return std::max(
+      value > 0 ? 1 : 0,
+      static_cast<int>((static_cast<long long>(value) * max + 127) / 255));
 }
 
 bool write_backlight(const Backlight& b, int value) {

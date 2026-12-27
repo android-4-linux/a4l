@@ -3982,6 +3982,7 @@ public final class HostBootstrap {
             return;
         }
         android.os.Looper.myQueue().addIdleHandler(() -> {
+            ScreenBrightness.follow(windowBrightness(), PresentDriver.onScreen());
             try {
                 PresentDriver.setKeepScreenOn(keepsScreenOn());
             } catch (Throwable t) {
@@ -3990,6 +3991,19 @@ public final class HostBootstrap {
             }
             return true;
         });
+    }
+
+    // The screenBrightness of the topmost shown Activity's window that has one; below 0, none has.
+    private static float windowBrightness() {
+        int left = shownCount();
+        for (ActivityRecord r : sTask) {
+            if (left-- <= 0) break;
+            final android.view.Window w = r.activity != null ? r.activity.getWindow() : null;
+            if (w != null && w.getAttributes().screenBrightness >= 0) {
+                return w.getAttributes().screenBrightness;
+            }
+        }
+        return -1;
     }
 
     /** A view under {@code top}, a window's top view, changed what it asks of the window. */

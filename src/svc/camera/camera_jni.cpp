@@ -10,6 +10,7 @@
 // table is read-only.
 #pragma GCC diagnostic ignored "-Wwrite-strings"
 
+#include <atomic>
 #include <cstddef>
 #include <deque>
 #include <memory>
@@ -32,6 +33,18 @@ FeedFor g_on_texture;
 JavaVM* g_vm = nullptr;
 jclass g_camera = nullptr;
 jmethodID g_post = nullptr;  // Camera.postEventFromNative
+jclass g_brightness = nullptr;
+jmethodID g_previewing = nullptr;  // ScreenBrightness.previewing
+std::atomic<int> g_previews{0};
+
+// A preview started (1) or stopped (-1): the screen is made bright enough to
+// see it by.
+void count_preview(JNIEnv* env, int change) {
+  const int now = g_previews += change;
+  if (g_previewing != nullptr && (now == 0 || (now == 1 && change > 0)))
+    env->CallStaticVoidMethod(g_brightness, g_previewing,
+                              now > 0 ? JNI_TRUE : JNI_FALSE);
+}
 
 // Camera's CAMERA_MSG_ values.
 constexpr jint kMsgFocus = 0x004;
@@ -223,6 +236,8 @@ void nativeRelease(JNIEnv* env, jobject self) {
   if (o == nullptr)
     return;
   env->SetLongField(self, f, 0);
+  if (o->session->previewing())
+    count_preview(env, -1);
   o->session.reset();  // no callback runs after this
   o->callback.drop_buffers(env);
   env->DeleteGlobalRef(o->callback.weak_this);
@@ -331,13 +346,19 @@ void startPreview(JNIEnv* env, jobject self) {
       o->callback.give(b);
     };
   }
+  const bool was = o->session->previewing();
   if (!o->session->start_preview(std::move(client)))
     throw_runtime(env, "startPreview failed");
+  else if (!was)
+    count_preview(env, 1);
 }
 
 void stopPreview(JNIEnv* env, jobject self) {
-  if (Open* o = opened(env, self))
-    o->session->stop_preview();
+  Open* o = opened(env, self);
+  if (o == nullptr || !o->session->previewing())
+    return;
+  o->session->stop_preview();
+  count_preview(env, -1);
 }
 
 }  // namespace
@@ -360,6 +381,12 @@ void register_camera_natives(JNIEnv* env,
                                   "(Ljava/lang/Object;IIILjava/lang/Object;)V");
   if (g_post == nullptr)
     env->ExceptionClear();
+  if (jclass b = env->FindClass("org/acl/internal/ScreenBrightness")) {
+    g_brightness = static_cast<jclass>(env->NewGlobalRef(b));
+    g_previewing = env->GetStaticMethodID(b, "previewing", "(Z)V");
+    env->DeleteLocalRef(b);
+  }
+  env->ExceptionClear();  // a host jar without it
   const JNINativeMethod methods[] = {
       {"getNumberOfCameras", "()I",
        reinterpret_cast<void*>(getNumberOfCameras)},
