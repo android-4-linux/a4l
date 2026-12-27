@@ -7,6 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 #include "svc/camera/camera.h"
@@ -92,4 +93,45 @@ TEST_CASE("camera: the preview the parameters ask for", "[camera]") {
   c = preview_config(unflatten("preview-fps-range=(0,0)"));
   CHECK(c.min_fps == 15);
   CHECK(c.max_fps == 30);
+}
+
+TEST_CASE("a picture as RGBA, from NV12 and YUYV", "[camera]") {
+  // White, black, then BT.601 limited red over a padded row.
+  const std::uint8_t y[] = {235, 235, 16, 16, 81, 81, 0, 0,
+                            235, 235, 16, 16, 81, 81, 0, 0};
+  const std::uint8_t uv[] = {128, 128, 128, 128, 90, 240, 0, 0};
+  acl::svc::camera::Picture p;
+  p.width = 6;
+  p.height = 2;
+  p.y = y;
+  p.y_stride = 8;
+  p.uv = uv;
+  p.uv_stride = 8;
+  std::vector<std::uint8_t> out;
+  acl::svc::camera::to_rgba(p, 6, false, &out);
+  REQUIRE(out.size() == 6 * 2 * 4);
+  const auto close = [&out](std::size_t px, int r, int g, int b) {
+    return std::abs(out[px * 4] - r) <= 2 &&
+           std::abs(out[px * 4 + 1] - g) <= 2 &&
+           std::abs(out[px * 4 + 2] - b) <= 2 && out[px * 4 + 3] == 255;
+  };
+  CHECK(close(0, 255, 255, 255));
+  CHECK(close(3, 0, 0, 0));
+  CHECK(close(5, 255, 0, 0));
+  CHECK(close(11, 255, 0, 0));
+
+  const std::uint8_t yuyv[] = {81, 90, 81, 240};
+  p = {};
+  p.width = 2;
+  p.height = 1;
+  p.y = yuyv;
+  p.y_stride = 4;
+  acl::svc::camera::to_rgba(p, 6, false, &out);
+  CHECK(close(1, 255, 0, 0));
+
+  // Full range: the luma as it is, whatever the matrix.
+  const std::uint8_t grey[] = {77, 128, 77, 128};
+  p.y = grey;
+  acl::svc::camera::to_rgba(p, 1, true, &out);
+  CHECK(close(0, 77, 77, 77));
 }

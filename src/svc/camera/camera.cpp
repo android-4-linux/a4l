@@ -169,6 +169,20 @@ PreviewConfig preview_config(const std::map<std::string, std::string>& params) {
   return c;
 }
 
+PreviewConfig photo_config(const std::map<std::string, std::string>& params) {
+  PreviewConfig c = preview_config(params);
+  c.still = true;
+  const auto it = params.find("picture-size");
+  unsigned w = 0;
+  unsigned h = 0;
+  if (it != params.end() &&
+      std::sscanf(it->second.c_str(), "%ux%u", &w, &h) == 2 && w > 0 && h > 0) {
+    c.width = w;
+    c.height = h;
+  }
+  return c;
+}
+
 #if ACL_HAVE_LIBCAMERA
 // What a camera opened through libcamera says it can do; nothing without it.
 namespace {
@@ -190,7 +204,8 @@ std::string join(const std::vector<std::string>& v) {
 // What a camera can do, as Camera.Parameters says it: sizes largest first,
 // frame rates in frames per second.
 struct Caps {
-  std::vector<std::pair<unsigned, unsigned>> sizes;
+  std::vector<std::pair<unsigned, unsigned>> sizes;     // of a preview
+  std::vector<std::pair<unsigned, unsigned>> pictures;  // of a photo
   int min_fps = 15;
   int max_fps = 30;
 };
@@ -199,11 +214,16 @@ struct Caps {
 // frames a second over USB 2, too slow to be a preview.
 constexpr unsigned kMaxPreviewW = 1920;
 constexpr unsigned kMaxPreviewH = 1080;
+// A photo is held in memory three times over while it is encoded.
+constexpr unsigned kMaxPicture = 8192;
 
 std::map<std::string, std::string> defaults(const Caps& c) {
   std::vector<std::string> sizes;
   for (const auto& [w, h] : c.sizes)
     sizes.push_back(size_text(w, h));
+  std::vector<std::string> pictures;
+  for (const auto& [w, h] : c.pictures)
+    pictures.push_back(size_text(w, h));
   // 640x480 if there is one, the size every app and every camera knows.
   std::string preview = sizes.empty() ? "640x480" : sizes.back();
   for (const auto& s : sizes)
@@ -234,8 +254,8 @@ std::map<std::string, std::string> defaults(const Caps& c) {
       {"preview-frame-rate-values", join(rates)},
       {"preview-fps-range", range},
       {"preview-fps-range-values", ranges},
-      {"picture-size", sizes.empty() ? preview : sizes.front()},
-      {"picture-size-values", join(sizes)},
+      {"picture-size", pictures.empty() ? preview : pictures.front()},
+      {"picture-size-values", join(pictures)},
       {"picture-format", "jpeg"},
       {"picture-format-values", "jpeg"},
       {"jpeg-quality", "90"},
@@ -294,8 +314,10 @@ struct Session::Impl {
   std::shared_ptr<libcamera::Camera> camera;
 #endif
   std::map<std::string, std::string> params;
-  std::set<std::string> sizes;  // preview-size-values, for setParameters
-  bool mirror = false;          // a front camera's preview
+  std::set<std::string> sizes;     // preview-size-values, for setParameters
+  std::set<std::string> pictures;  // picture-size-values
+  std::unique_ptr<Preview> photo;  // the last takePicture's
+  bool mirror = false;             // a front camera's preview
   Feed feed;
   int turn = 0;
   std::unique_ptr<Preview> preview;
@@ -305,6 +327,7 @@ Session::Session() : d_(std::make_unique<Impl>()) {}
 
 Session::~Session() {
   d_->preview.reset();
+  d_->photo.reset();
 #if ACL_HAVE_LIBCAMERA
   if (d_->camera)
     d_->camera->release();
@@ -329,23 +352,30 @@ std::unique_ptr<Session> Session::open(int index, int* error) {
   s->d_->mirror =
       l.cameras[static_cast<std::size_t>(index)].facing == kFacingFront;
   Caps caps;
-  std::set<std::pair<unsigned, unsigned>> seen;
-  if (auto config =
-          cam->generateConfiguration({libcamera::StreamRole::Viewfinder})) {
-    const libcamera::StreamFormats& formats = config->at(0).formats();
-    for (const libcamera::PixelFormat& pf : formats.pixelformats()) {
-      if (pf != libcamera::formats::YUYV && pf != libcamera::formats::NV12)
-        continue;
-      for (const libcamera::Size& sz : formats.sizes(pf))
-        if (sz.width <= kMaxPreviewW && sz.height <= kMaxPreviewH)
-          seen.insert({sz.width, sz.height});
+  // The sizes of the formats a4l reads, the largest first.
+  const auto sizes_for = [&cam](libcamera::StreamRole role, unsigned max_w,
+                                unsigned max_h) {
+    std::set<std::pair<unsigned, unsigned>> seen;
+    if (auto config = cam->generateConfiguration({role})) {
+      const libcamera::StreamFormats& formats = config->at(0).formats();
+      for (const libcamera::PixelFormat& pf : formats.pixelformats()) {
+        if (pf != libcamera::formats::YUYV && pf != libcamera::formats::NV12)
+          continue;
+        for (const libcamera::Size& sz : formats.sizes(pf))
+          if (sz.width <= max_w && sz.height <= max_h)
+            seen.insert({sz.width, sz.height});
+      }
     }
-  }
-  caps.sizes.assign(seen.begin(), seen.end());
-  std::sort(caps.sizes.begin(), caps.sizes.end(),
-            [](const auto& a, const auto& b) {
-              return a.first * a.second > b.first * b.second;
-            });
+    std::vector<std::pair<unsigned, unsigned>> v(seen.begin(), seen.end());
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
+      return a.first * a.second > b.first * b.second;
+    });
+    return v;
+  };
+  caps.sizes =
+      sizes_for(libcamera::StreamRole::Viewfinder, kMaxPreviewW, kMaxPreviewH);
+  caps.pictures =
+      sizes_for(libcamera::StreamRole::StillCapture, kMaxPicture, kMaxPicture);
   const auto& controls = cam->controls();
   if (auto it = controls.find(&libcamera::controls::FrameDurationLimits);
       it != controls.end()) {
@@ -360,6 +390,8 @@ std::unique_ptr<Session> Session::open(int index, int* error) {
   s->d_->params = defaults(caps);
   for (const auto& [w, h] : caps.sizes)
     s->d_->sizes.insert(size_text(w, h));
+  for (const auto& [w, h] : caps.pictures)
+    s->d_->pictures.insert(size_text(w, h));
   log::i(kTag, "camera {} opened: {} preview size(s), {}-{} fps", index,
          caps.sizes.size(), caps.min_fps, caps.max_fps);
   *error = 0;
@@ -376,6 +408,7 @@ std::string Session::parameters() const {
 bool Session::start_preview(PreviewClient client) {
   if (d_->preview)
     return true;
+  d_->photo.reset();
 #if ACL_HAVE_LIBCAMERA
   d_->preview =
       Preview::start(d_->camera, preview_config(d_->params), std::move(client));
@@ -387,6 +420,18 @@ bool Session::start_preview(PreviewClient client) {
   d_->preview->set_turn(d_->turn, d_->mirror);
   d_->preview->show_on(d_->feed);
   return true;
+}
+
+bool Session::take_picture(PreviewClient client) {
+  d_->preview.reset();
+  d_->photo.reset();
+#if ACL_HAVE_LIBCAMERA
+  d_->photo =
+      Preview::start(d_->camera, photo_config(d_->params), std::move(client));
+#else
+  (void)client;
+#endif
+  return d_->photo != nullptr;
 }
 
 void Session::stop_preview() {
@@ -414,6 +459,11 @@ bool Session::set_parameters(const std::string& flat) {
   if (auto it = next.find("preview-size");
       it != next.end() && !d_->sizes.count(it->second)) {
     log::w(kTag, "setParameters: no preview size {}", it->second);
+    return false;
+  }
+  if (auto it = next.find("picture-size");
+      it != next.end() && !d_->pictures.count(it->second)) {
+    log::w(kTag, "setParameters: no picture size {}", it->second);
     return false;
   }
   if (auto it = next.find("preview-format");

@@ -37,6 +37,14 @@ void to_preview_bytes(const Picture& in,
                       bool yv12,
                       std::vector<std::uint8_t>* out);
 
+// The picture as R, G, B, 255 bytes, width x height of them without padding.
+// `matrix` is 1 (BT.709), 9 (BT.2020) or anything else for BT.601, as
+// gfx::DmabufFrame::yuv_matrix has it.
+void to_rgba(const Picture& in,
+             int matrix,
+             bool full_range,
+             std::vector<std::uint8_t>* out);
+
 }  // namespace acl::svc::camera
 
 #endif  // ACL_SVC_CAMERA_PICTURE_H

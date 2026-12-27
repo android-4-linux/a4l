@@ -126,7 +126,60 @@ public class Main extends Activity {
         return (Boolean) Camera.class.getMethod("previewEnabled").invoke(camera);
     }
 
+    // A photo of another size than the preview's, turned; a preview again, started in the photo's
+    // callback as apps do, and a second photo; and one without a preview, which is refused.
+    private void photo(int turn) {
+        Camera.Parameters p = camera.getParameters();
+        p.setPictureSize(1280, 720);
+        p.setRotation(turn);
+        camera.setParameters(p);
+        camera.startPreview();
+        final long[] asked = {0};
+        final String[] before = {""};
+        handler.postDelayed(() -> guard(() -> {
+            asked[0] = System.nanoTime();
+            camera.takePicture(() -> before[0] += "shutter ",
+                    (raw, c) -> before[0] += raw == null ? "raw " : "raw? ",
+                    (jpeg, c) -> guard(() -> {
+                        android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeByteArray(
+                                jpeg, 0, jpeg.length);
+                        int[] row = new int[b.getWidth()];
+                        b.getPixels(row, 0, row.length, 0, b.getHeight() / 2, row.length, 1);
+                        for (int x = 0; x < row.length; ++x) {
+                            row[x] = (row[x] >> 21 & 4) | (row[x] >> 14 & 2) | (row[x] >> 7 & 1);
+                        }
+                        android.media.ExifInterface exif = new android.media.ExifInterface(
+                                new java.io.ByteArrayInputStream(jpeg));
+                        Log.i(TAG, "CAMERA: photo " + turn + " " + b.getWidth() + "x"
+                                + b.getHeight() + " exif " + exif.getAttributeInt("Orientation", -1)
+                                + " " + exif.getAttributeInt("PixelXDimension", -1) + " after "
+                                + before[0] + "preview " + enabled() + " bars " + bars(row, 8)
+                                + " ms " + (System.nanoTime() - asked[0]) / 1000000);
+                        if (turn != 0) {
+                            photo(0);
+                            return;
+                        }
+                        try {
+                            camera.takePicture(null, null, (j, k) -> {});
+                            Log.i(TAG, "CAMERA: photo without a preview");
+                        } catch (RuntimeException e) {
+                            Log.i(TAG, "CAMERA: photo refused");
+                        }
+                        camera.release();
+                        System.exit(0);
+                    }));
+        }), 700);
+    }
+
     private void go() {
+        if (mode.equals("photo")) {
+            camera.setErrorCallback((error, c) -> {
+                Log.i(TAG, "CAMERA: error " + error);
+                System.exit(3);
+            });
+            photo(90);
+            return;
+        }
         if (mode.equals("turned")) {
             camera.setPreviewCallbackWithBuffer(this::frame);
             for (int i = 0; i < 2; ++i) camera.addCallbackBuffer(new byte[width * height * 3 / 2]);

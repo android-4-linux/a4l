@@ -11,8 +11,12 @@
 #pragma GCC diagnostic ignored "-Wwrite-strings"
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -33,6 +37,8 @@ FeedFor g_on_texture;
 JavaVM* g_vm = nullptr;
 jclass g_camera = nullptr;
 jmethodID g_post = nullptr;  // Camera.postEventFromNative
+jclass g_photo = nullptr;
+jmethodID g_jpeg = nullptr;  // CameraPhoto.jpeg
 jclass g_brightness = nullptr;
 jmethodID g_previewing = nullptr;  // ScreenBrightness.previewing
 std::atomic<int> g_previews{0};
@@ -47,8 +53,12 @@ void count_preview(JNIEnv* env, int change) {
 }
 
 // Camera's CAMERA_MSG_ values.
+constexpr jint kMsgError = 0x001;
+constexpr jint kMsgShutter = 0x002;
 constexpr jint kMsgFocus = 0x004;
 constexpr jint kMsgPreviewFrame = 0x010;
+constexpr jint kMsgRaw = 0x080;
+constexpr jint kMsgJpeg = 0x100;
 
 // The preview's thread, in Java.
 thread_local JNIEnv* t_env = nullptr;
@@ -353,6 +363,97 @@ void startPreview(JNIEnv* env, jobject self) {
     count_preview(env, 1);
 }
 
+int number(const std::map<std::string, std::string>& p,
+           const char* key,
+           int otherwise) {
+  const auto it = p.find(key);
+  return it != p.end() ? std::atoi(it->second.c_str()) : otherwise;
+}
+
+// The photo's picture, or none, on the camera's thread: what of `msgs` the
+// app has a callback for is sent, or an error.
+void photo_taken(jobject weak_this,
+                 int msgs,
+                 int quality,
+                 int degrees,
+                 const Picture* pic,
+                 int matrix,
+                 bool full_range) {
+  JNIEnv* env = t_env;
+  if (env == nullptr)
+    return;
+  const auto post = [&](int msg, int arg, jobject data) {
+    env->CallStaticVoidMethod(g_camera, g_post, weak_this, msg, arg, 0, data);
+  };
+  jobject jpeg = nullptr;
+  if (pic != nullptr) {
+    if ((msgs & kMsgShutter) != 0)
+      post(kMsgShutter, 0, nullptr);
+    // No camera here gives its raw data; Android sends null then.
+    if ((msgs & kMsgRaw) != 0)
+      post(kMsgRaw, 0, nullptr);
+    if ((msgs & kMsgJpeg) == 0)
+      return;
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::duration t) {
+      return std::chrono::duration_cast<std::chrono::milliseconds>(t).count();
+    };
+    const Clock::time_point start = Clock::now();
+    std::vector<std::uint8_t> rgba;
+    to_rgba(*pic, matrix, full_range, &rgba);
+    const Clock::time_point converted = Clock::now();
+    jobject pixels =
+        env->NewDirectByteBuffer(rgba.data(), static_cast<jlong>(rgba.size()));
+    if (pixels != nullptr)
+      jpeg = env->CallStaticObjectMethod(
+          g_photo, g_jpeg, pixels, static_cast<jint>(pic->width),
+          static_cast<jint>(pic->height), quality, degrees);
+    if (env->ExceptionCheck() == JNI_TRUE) {
+      env->ExceptionDescribe();
+      env->ExceptionClear();
+      jpeg = nullptr;
+    }
+    env->DeleteLocalRef(pixels);
+    log::i(kTag, "photo: {}x{}, converted in {} ms, encoded in {} ms",
+           pic->width, pic->height, ms(converted - start),
+           ms(Clock::now() - converted));
+  }
+  if (jpeg != nullptr) {
+    post(kMsgJpeg, 0, jpeg);
+    env->DeleteLocalRef(jpeg);
+  } else {
+    log::w(kTag, "takePicture: {}",
+           pic != nullptr ? "the picture was not encoded"
+                          : "the camera gave no picture");
+    post(kMsgError, 1, nullptr);  // CAMERA_ERROR_UNKNOWN
+  }
+}
+
+void takePicture(JNIEnv* env, jobject self, jint msgs) {
+  Open* o = opened(env, self);
+  if (o == nullptr)
+    return;
+  if (!o->session->previewing() || g_post == nullptr || g_jpeg == nullptr) {
+    throw_runtime(env, "takePicture failed");  // as without a preview
+    return;
+  }
+  const auto params = unflatten(o->session->parameters());
+  int quality = number(params, "jpeg-quality", 90);
+  quality = quality < 1 || quality > 100 ? 90 : quality;
+  const int degrees = number(params, "rotation", 0);
+  PreviewClient client;
+  client.thread_begin = thread_begin;
+  client.thread_end = thread_end;
+  client.still = [weak = o->callback.weak_this, msgs, quality, degrees](
+                     const Picture* pic, int matrix, bool full_range) {
+    photo_taken(weak, msgs, quality, degrees, pic, matrix, full_range);
+  };
+  const bool ok = o->session->take_picture(std::move(client));
+  count_preview(env, -1);  // it is stopped either way
+  if (!ok)
+    throw_runtime(env, "takePicture failed");
+}
+
 void stopPreview(JNIEnv* env, jobject self) {
   Open* o = opened(env, self);
   if (o == nullptr || !o->session->previewing())
@@ -381,6 +482,12 @@ void register_camera_natives(JNIEnv* env,
                                   "(Ljava/lang/Object;IIILjava/lang/Object;)V");
   if (g_post == nullptr)
     env->ExceptionClear();
+  if (jclass p = env->FindClass("org/acl/internal/CameraPhoto")) {
+    g_photo = static_cast<jclass>(env->NewGlobalRef(p));
+    g_jpeg = env->GetStaticMethodID(p, "jpeg", "(Ljava/nio/ByteBuffer;IIII)[B");
+    env->DeleteLocalRef(p);
+  }
+  env->ExceptionClear();  // a host jar without it
   if (jclass b = env->FindClass("org/acl/internal/ScreenBrightness")) {
     g_brightness = static_cast<jclass>(env->NewGlobalRef(b));
     g_previewing = env->GetStaticMethodID(b, "previewing", "(Z)V");
@@ -417,6 +524,7 @@ void register_camera_natives(JNIEnv* env,
        reinterpret_cast<void*>(noopObject)},
       {"previewEnabled", "()Z", reinterpret_cast<void*>(previewEnabled)},
       {"startPreview", "()V", reinterpret_cast<void*>(startPreview)},
+      {"native_takePicture", "(I)V", reinterpret_cast<void*>(takePicture)},
       {"_stopPreview", "()V", reinterpret_cast<void*>(stopPreview)},
       {"native_autoFocus", "()V", reinterpret_cast<void*>(autoFocus)},
       {"enableFocusMoveCallback", "(I)V", reinterpret_cast<void*>(noopInt)},
