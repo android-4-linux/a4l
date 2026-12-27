@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "svc/camera/picture.h"
@@ -67,6 +68,8 @@ class FocusSearch {
   bool found() const { return found_; }
   // Where it was, and how much sharper than the worst position.
   int best() const { return best_; }
+  // Each position tried and its sharpness, in order.
+  const std::vector<std::pair<int, double>>& tried() const { return tried_; }
   double gain() const { return least_ > 0 ? best_sharpness_ / least_ : 0; }
 
  private:
@@ -86,6 +89,7 @@ class FocusSearch {
   int best_ = 0;
   double best_sharpness_ = 0;
   double least_ = 0;
+  std::vector<std::pair<int, double>> tried_;
   // Continuous focus, between searches.
   int idle_ = 0;
   double reference_ = 0;

@@ -269,12 +269,14 @@ std::optional<int> FocusSearch::frame(double sharp) {
     best_ = min_;
     best_sharpness_ = 0;
     least_ = 0;
+    tried_.clear();
     return go(min_);
   }
   if (skip_ > 0) {
     --skip_;
     return std::nullopt;
   }
+  tried_.emplace_back(position_, sharp);
   if (sharp > best_sharpness_) {
     best_sharpness_ = sharp;
     best_ = position_;
@@ -392,10 +394,16 @@ void Focuser::frame(double sharpness) {
   const bool searching = search_.searching();
   if (was) {
     ++searched_;
-    if (!searching)
+    if (!searching) {
+      std::string curve;
+      for (const auto& [at, s] : search_.tried())
+        curve += ' ' + std::to_string(at) + ':' +
+                 std::to_string(static_cast<int>(s * 1e5));
+      log::d(kTag, "focus: tried{}", curve);
       log::i(kTag, "focus: {} at {} after {} frames, {:.1f} times the least",
              search_.found() ? "found" : "none", search_.best(),
              std::exchange(searched_, 0), search_.gain());
+    }
   }
   if (mode_ == FocusMode::Continuous && searching != said_moving_) {
     said_moving_ = searching;
