@@ -1232,6 +1232,30 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # android.hardware.Camera's preview, from libcamera's simulated camera: on a TextureView with
+    # the bytes to a PreviewCallback, turned, in the app's own GL,
+    # and on a SurfaceView. Needs host ART, a libcamera
+    # with the virtual pipeline and a render node; SKIPs otherwise, which includes CI.
+    foreach mode : ['view', 'turned', 'gl', 'surface']
+      test(
+        'camera-preview-' + mode,
+        py3,
+        args : [files('run_camera_preview_test.py'), acl_exe, framework_android_jar, mode],
+        depends : [acl_exe],
+        timeout : 300,
+        is_parallel : false,
+      )
+    endforeach
+    # The brightness an app's window asks for and a camera's preview raises, on a pretend
+    # backlight. Needs what camera-preview needs; SKIPs otherwise.
+    test(
+      'brightness',
+      py3,
+      args : [files('run_brightness_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The same with a 1280x720 clip in the 640x360 TextureView: frames that are converted are
     # converted at the view's size.
     test(

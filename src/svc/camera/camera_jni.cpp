@@ -10,10 +10,14 @@
 // table is read-only.
 #pragma GCC diagnostic ignored "-Wwrite-strings"
 
+#include <atomic>
 #include <cstddef>
+#include <deque>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "log/log.h"
 #include "svc/camera/camera.h"
@@ -22,7 +26,112 @@ namespace acl::svc::camera {
 namespace {
 
 constexpr const char* kTag = "acl.svc.camera.jni";
-std::function<bool()> g_allowed;  // set once, before the app runs
+// Set once, before the app runs.
+std::function<bool()> g_allowed;
+FeedFor g_on_surface;
+FeedFor g_on_texture;
+JavaVM* g_vm = nullptr;
+jclass g_camera = nullptr;
+jmethodID g_post = nullptr;  // Camera.postEventFromNative
+jclass g_brightness = nullptr;
+jmethodID g_previewing = nullptr;  // ScreenBrightness.previewing
+std::atomic<int> g_previews{0};
+
+// A preview started (1) or stopped (-1): the screen is made bright enough to
+// see it by.
+void count_preview(JNIEnv* env, int change) {
+  const int now = g_previews += change;
+  if (g_previewing != nullptr && (now == 0 || (now == 1 && change > 0)))
+    env->CallStaticVoidMethod(g_brightness, g_previewing,
+                              now > 0 ? JNI_TRUE : JNI_FALSE);
+}
+
+// Camera's CAMERA_MSG_ values.
+constexpr jint kMsgFocus = 0x004;
+constexpr jint kMsgPreviewFrame = 0x010;
+
+// The preview's thread, in Java.
+thread_local JNIEnv* t_env = nullptr;
+
+void thread_begin() {
+  JavaVMAttachArgs args{JNI_VERSION_1_6, const_cast<char*>("a4l-camera"),
+                        nullptr};
+  if (g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&t_env),
+                                        &args) != JNI_OK)
+    t_env = nullptr;
+}
+
+void thread_end() {
+  if (t_env != nullptr)
+    g_vm->DetachCurrentThread();
+  t_env = nullptr;
+}
+
+// What the app's PreviewCallback is given, and when: one frame each time it is
+// asked for (Camera asks again after each, unless the callback was a one-shot
+// one), or one for each buffer the app has added.
+struct Callback {
+  jobject weak_this = nullptr;  // the Camera's WeakReference, a global ref
+  std::mutex mu;
+  bool once = false;               // guarded by mu
+  bool with_buffers = false;       // guarded by mu
+  std::deque<jbyteArray> buffers;  // global refs; guarded by mu
+
+  bool wants() {
+    std::lock_guard<std::mutex> lk(mu);
+    return t_env != nullptr && (once || (with_buffers && !buffers.empty()));
+  }
+
+  void give(const std::vector<std::uint8_t>& bytes) {
+    JNIEnv* env = t_env;
+    const auto size = static_cast<jsize>(bytes.size());
+    jbyteArray array = nullptr;
+    {
+      std::lock_guard<std::mutex> lk(mu);
+      if (once) {
+        once = false;
+      } else if (with_buffers && !buffers.empty()) {
+        jbyteArray global = buffers.front();
+        buffers.pop_front();
+        array = static_cast<jbyteArray>(env->NewLocalRef(global));
+        env->DeleteGlobalRef(global);
+      } else {
+        return;  // taken back meanwhile
+      }
+    }
+    if (array == nullptr) {
+      array = env->NewByteArray(size);
+    } else if (env->GetArrayLength(array) < size) {
+      log::w(kTag, "preview: a callback buffer of {} bytes is too small for {}",
+             env->GetArrayLength(array), size);
+      env->DeleteLocalRef(array);
+      return;
+    }
+    if (array != nullptr) {
+      env->SetByteArrayRegion(array, 0, size,
+                              reinterpret_cast<const jbyte*>(bytes.data()));
+      env->CallStaticVoidMethod(g_camera, g_post, weak_this, kMsgPreviewFrame,
+                                0, 0, array);
+      env->DeleteLocalRef(array);
+    }
+    if (env->ExceptionCheck() == JNI_TRUE) {
+      env->ExceptionDescribe();
+      env->ExceptionClear();
+    }
+  }
+
+  void drop_buffers(JNIEnv* env) {
+    for (jbyteArray b : buffers)
+      env->DeleteGlobalRef(b);
+    buffers.clear();
+  }
+};
+
+// What Camera.mNativeContext holds.
+struct Open {
+  std::unique_ptr<Session> session;
+  Callback callback;
+};
 
 jint getNumberOfCameras(JNIEnv*, jclass) {
   return static_cast<jint>(cameras().size());
@@ -67,8 +176,8 @@ void throw_runtime(JNIEnv* env, const char* what) {
     env->ThrowNew(e, what);
 }
 
-// The Camera's own Session, kept in its mNativeContext as Android's native
-// side keeps its context there.
+// The Camera's own Open, kept in its mNativeContext as Android's native side
+// keeps its context there.
 jfieldID context_field(JNIEnv* env, jobject self) {
   static jfieldID f = nullptr;
   if (f == nullptr) {
@@ -79,9 +188,16 @@ jfieldID context_field(JNIEnv* env, jobject self) {
   return f;
 }
 
-Session* session(JNIEnv* env, jobject self) {
+// The camera `self` has open; nullptr, with the exception Android throws, once
+// it has been released.
+Open* opened(JNIEnv* env, jobject self) {
   jfieldID f = context_field(env, self);
-  return f ? reinterpret_cast<Session*>(env->GetLongField(self, f)) : nullptr;
+  auto* o = f != nullptr ? reinterpret_cast<Open*>(env->GetLongField(self, f))
+                         : nullptr;
+  if (o == nullptr)
+    throw_runtime(env,
+                  "Camera is being used after Camera.release() was called");
+  return o;
 }
 
 // Camera.open: the camera is held for this Camera until native_release. 0,
@@ -94,8 +210,7 @@ jint nativeSetup(JNIEnv* env,
                  jstring package,
                  jboolean override_to_portrait,
                  jboolean force_slow_jpeg) {
-  (void)weak_this, (void)package, (void)override_to_portrait,
-      (void)force_slow_jpeg;
+  (void)package, (void)override_to_portrait, (void)force_slow_jpeg;
   jfieldID f = context_field(env, self);
   if (f == nullptr)
     return -19;  // -ENODEV
@@ -106,7 +221,10 @@ jint nativeSetup(JNIEnv* env,
   std::unique_ptr<Session> s = Session::open(id, &error);
   if (!s)
     return error;
-  env->SetLongField(self, f, reinterpret_cast<jlong>(s.release()));
+  auto* o = new Open();
+  o->session = std::move(s);
+  o->callback.weak_this = env->NewGlobalRef(weak_this);
+  env->SetLongField(self, f, reinterpret_cast<jlong>(o));
   return 0;
 }
 
@@ -114,66 +232,161 @@ void nativeRelease(JNIEnv* env, jobject self) {
   jfieldID f = context_field(env, self);
   if (f == nullptr)
     return;
-  delete reinterpret_cast<Session*>(env->GetLongField(self, f));
+  auto* o = reinterpret_cast<Open*>(env->GetLongField(self, f));
+  if (o == nullptr)
+    return;
   env->SetLongField(self, f, 0);
+  if (o->session->previewing())
+    count_preview(env, -1);
+  o->session.reset();  // no callback runs after this
+  o->callback.drop_buffers(env);
+  env->DeleteGlobalRef(o->callback.weak_this);
+  delete o;
 }
 
 jstring nativeGetParameters(JNIEnv* env, jobject self) {
-  Session* s = session(env, self);
-  if (s == nullptr) {
-    throw_runtime(env,
-                  "Camera is being used after Camera.release() was called");
-    return nullptr;
-  }
-  return env->NewStringUTF(s->parameters().c_str());
+  Open* o = opened(env, self);
+  return o != nullptr ? env->NewStringUTF(o->session->parameters().c_str())
+                      : nullptr;
 }
 
 void nativeSetParameters(JNIEnv* env, jobject self, jstring params) {
-  Session* s = session(env, self);
-  if (s == nullptr || params == nullptr) {
-    throw_runtime(env,
-                  "Camera is being used after Camera.release() was called");
+  Open* o = opened(env, self);
+  if (o == nullptr || params == nullptr)
     return;
-  }
   const char* utf = env->GetStringUTFChars(params, nullptr);
-  const bool ok = utf != nullptr && s->set_parameters(utf);
+  const bool ok = utf != nullptr && o->session->set_parameters(utf);
   if (utf != nullptr)
     env->ReleaseStringUTFChars(params, utf);
   if (!ok)
     throw_runtime(env, "setParameters failed");
 }
 
-// What an open camera is asked that needs nothing behind it yet: the lock a
-// MediaRecorder takes, the display's rotation, the shutter sound, the
-// callbacks wanted. Each is taken and kept by Java, or has no effect here.
+// What an open camera is asked that needs nothing behind it: the lock a
+// MediaRecorder takes, the shutter sound, a focus that does not move. Each is
+// taken and kept by Java, or has no effect here.
 void noop(JNIEnv*, jobject) {}
 void noopInt(JNIEnv*, jobject, jint) {}
-void noopBools(JNIEnv*, jobject, jboolean, jboolean) {}
 void noopObject(JNIEnv*, jobject, jobject) {}
-void noopBuffer(JNIEnv*, jobject, jbyteArray, jint) {}
 jboolean shutterSound(JNIEnv*, jobject, jboolean) {
   return JNI_TRUE;
 }
-jboolean previewEnabled(JNIEnv*, jobject) {
-  return JNI_FALSE;
+
+// autoFocus on a camera whose focus is fixed: done at once, as Camera
+// documents.
+void autoFocus(JNIEnv* env, jobject self) {
+  if (Open* o = opened(env, self); o != nullptr && g_post != nullptr)
+    env->CallStaticVoidMethod(g_camera, g_post, o->callback.weak_this,
+                              kMsgFocus, 1, 0, nullptr);
 }
 
-// No frames are delivered yet: Android's answer for a camera that cannot
-// start its preview.
-void startPreview(JNIEnv* env, jobject) {
-  log::w(kTag, "startPreview: a4l does not deliver camera frames yet");
-  throw_runtime(env, "startPreview failed");
+void setDisplayOrientation(JNIEnv* env, jobject self, jint degrees) {
+  if (degrees != 0 && degrees != 90 && degrees != 180 && degrees != 270) {
+    if (jclass e = env->FindClass("java/lang/IllegalArgumentException"))
+      env->ThrowNew(e, "setDisplayOrientation: 0, 90, 180 or 270");
+    return;
+  }
+  if (Open* o = opened(env, self))
+    o->session->set_display_orientation(degrees);
+}
+
+void setPreviewSurface(JNIEnv* env, jobject self, jobject surface) {
+  if (Open* o = opened(env, self))
+    o->session->show_on(surface != nullptr && g_on_surface
+                            ? g_on_surface(env, surface)
+                            : Feed());
+}
+
+void setPreviewTexture(JNIEnv* env, jobject self, jobject texture) {
+  if (Open* o = opened(env, self))
+    o->session->show_on(texture != nullptr && g_on_texture
+                            ? g_on_texture(env, texture)
+                            : Feed());
+}
+
+void setHasPreviewCallback(JNIEnv* env,
+                           jobject self,
+                           jboolean installed,
+                           jboolean manual) {
+  Open* o = opened(env, self);
+  if (o == nullptr)
+    return;
+  Callback& c = o->callback;
+  std::lock_guard<std::mutex> lk(c.mu);
+  c.once = installed == JNI_TRUE && manual != JNI_TRUE;
+  c.with_buffers = installed == JNI_TRUE && manual == JNI_TRUE;
+  if (!c.with_buffers)
+    c.drop_buffers(env);
+}
+
+void addCallbackBuffer(JNIEnv* env, jobject self, jbyteArray buffer, jint msg) {
+  Open* o = opened(env, self);
+  if (o == nullptr || buffer == nullptr || msg != kMsgPreviewFrame)
+    return;
+  auto global = static_cast<jbyteArray>(env->NewGlobalRef(buffer));
+  std::lock_guard<std::mutex> lk(o->callback.mu);
+  o->callback.buffers.push_back(global);
+}
+
+jboolean previewEnabled(JNIEnv* env, jobject self) {
+  Open* o = opened(env, self);
+  return o != nullptr && o->session->previewing() ? JNI_TRUE : JNI_FALSE;
+}
+
+void startPreview(JNIEnv* env, jobject self) {
+  Open* o = opened(env, self);
+  if (o == nullptr)
+    return;
+  PreviewClient client;
+  client.thread_begin = thread_begin;
+  client.thread_end = thread_end;
+  if (g_post != nullptr) {
+    client.wants_bytes = [o] { return o->callback.wants(); };
+    client.bytes = [o](const std::vector<std::uint8_t>& b) {
+      o->callback.give(b);
+    };
+  }
+  const bool was = o->session->previewing();
+  if (!o->session->start_preview(std::move(client)))
+    throw_runtime(env, "startPreview failed");
+  else if (!was)
+    count_preview(env, 1);
+}
+
+void stopPreview(JNIEnv* env, jobject self) {
+  Open* o = opened(env, self);
+  if (o == nullptr || !o->session->previewing())
+    return;
+  o->session->stop_preview();
+  count_preview(env, -1);
 }
 
 }  // namespace
 
-void register_camera_natives(JNIEnv* env, std::function<bool()> allowed) {
+void register_camera_natives(JNIEnv* env,
+                             std::function<bool()> allowed,
+                             FeedFor on_surface,
+                             FeedFor on_texture) {
   g_allowed = std::move(allowed);
+  g_on_surface = std::move(on_surface);
+  g_on_texture = std::move(on_texture);
   jclass cls = env->FindClass("android/hardware/Camera");
   if (cls == nullptr) {
     env->ExceptionClear();
     return;
   }
+  env->GetJavaVM(&g_vm);
+  g_camera = static_cast<jclass>(env->NewGlobalRef(cls));
+  g_post = env->GetStaticMethodID(cls, "postEventFromNative",
+                                  "(Ljava/lang/Object;IIILjava/lang/Object;)V");
+  if (g_post == nullptr)
+    env->ExceptionClear();
+  if (jclass b = env->FindClass("org/acl/internal/ScreenBrightness")) {
+    g_brightness = static_cast<jclass>(env->NewGlobalRef(b));
+    g_previewing = env->GetStaticMethodID(b, "previewing", "(Z)V");
+    env->DeleteLocalRef(b);
+  }
+  env->ExceptionClear();  // a host jar without it
   const JNINativeMethod methods[] = {
       {"getNumberOfCameras", "()I",
        reinterpret_cast<void*>(getNumberOfCameras)},
@@ -189,19 +402,24 @@ void register_camera_natives(JNIEnv* env, std::function<bool()> allowed) {
       {"lock", "()V", reinterpret_cast<void*>(noop)},
       {"unlock", "()V", reinterpret_cast<void*>(noop)},
       {"reconnect", "()V", reinterpret_cast<void*>(noop)},
-      {"setDisplayOrientation", "(I)V", reinterpret_cast<void*>(noopInt)},
+      {"setDisplayOrientation", "(I)V",
+       reinterpret_cast<void*>(setDisplayOrientation)},
       {"_enableShutterSound", "(Z)Z", reinterpret_cast<void*>(shutterSound)},
-      {"setHasPreviewCallback", "(ZZ)V", reinterpret_cast<void*>(noopBools)},
-      {"_addCallbackBuffer", "([BI)V", reinterpret_cast<void*>(noopBuffer)},
+      {"setHasPreviewCallback", "(ZZ)V",
+       reinterpret_cast<void*>(setHasPreviewCallback)},
+      {"_addCallbackBuffer", "([BI)V",
+       reinterpret_cast<void*>(addCallbackBuffer)},
       {"setPreviewTexture", "(Landroid/graphics/SurfaceTexture;)V",
-       reinterpret_cast<void*>(noopObject)},
+       reinterpret_cast<void*>(setPreviewTexture)},
       {"setPreviewSurface", "(Landroid/view/Surface;)V",
-       reinterpret_cast<void*>(noopObject)},
+       reinterpret_cast<void*>(setPreviewSurface)},
       {"setPreviewCallbackSurface", "(Landroid/view/Surface;)V",
        reinterpret_cast<void*>(noopObject)},
       {"previewEnabled", "()Z", reinterpret_cast<void*>(previewEnabled)},
       {"startPreview", "()V", reinterpret_cast<void*>(startPreview)},
-      {"_stopPreview", "()V", reinterpret_cast<void*>(noop)},
+      {"_stopPreview", "()V", reinterpret_cast<void*>(stopPreview)},
+      {"native_autoFocus", "()V", reinterpret_cast<void*>(autoFocus)},
+      {"enableFocusMoveCallback", "(I)V", reinterpret_cast<void*>(noopInt)},
       {"native_cancelAutoFocus", "()V", reinterpret_cast<void*>(noop)},
   };
   int bound = 0;

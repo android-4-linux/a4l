@@ -35,9 +35,12 @@ constexpr std::uint64_t kModInvalid = 0x00ffffffffffffffull;
 constexpr char kVertex[] =
     "attribute vec2 pos;\n"
     "uniform vec4 picture;\n"
+    "uniform vec3 shown_x, shown_y;\n"
     "varying vec2 uv;\n"
     "void main() {\n"
-    "  uv = picture.xy + (pos * 0.5 + 0.5) * picture.zw;\n"
+    "  vec3 at = vec3(pos * 0.5 + 0.5, 1.0);\n"
+    "  uv = picture.xy + vec2(dot(shown_x, at), dot(shown_y, at)) *\n"
+    "       picture.zw;\n"
     "  gl_Position = vec4(pos, 0.0, 1.0);\n"
     "}\n";
 constexpr char kFragment[] =
@@ -88,6 +91,7 @@ struct VideoConverter::State {
   GLuint program = 0, texture = 0;
   GLint pos = -1;
   GLint picture = -1;
+  GLint shown_x = -1, shown_y = -1;
   CreateImageFn create_image = nullptr;
   DestroyImageFn destroy_image = nullptr;
   ImageTargetFn image_target = nullptr;
@@ -209,6 +213,8 @@ struct VideoConverter::State {
     }
     pos = glGetAttribLocation(program, "pos");
     picture = glGetUniformLocation(program, "picture");
+    shown_x = glGetUniformLocation(program, "shown_x");
+    shown_y = glGetUniformLocation(program, "shown_y");
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture);
     glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -344,8 +350,9 @@ bool VideoConverter::convert(const DmabufFrame& in,
   if (!s.window->make_current(error))
     return false;
   // The output's size: the picture's, unless one is asked for.
-  const std::uint32_t ow = width != 0 && height != 0 ? width : in.width;
-  const std::uint32_t oh = width != 0 && height != 0 ? height : in.height;
+  const std::uint32_t ow = width != 0 && height != 0 ? width : in.shown_width();
+  const std::uint32_t oh =
+      width != 0 && height != 0 ? height : in.shown_height();
   bool ok = false;
   AHardwareBuffer* ahb = nullptr;
   EGLImageKHR image = EGL_NO_IMAGE_KHR;
@@ -381,6 +388,10 @@ bool VideoConverter::convert(const DmabufFrame& in,
                 static_cast<GLfloat>(in.crop_y) / bh,
                 static_cast<GLfloat>(in.width) / bw,
                 static_cast<GLfloat>(in.height) / bh);
+    GLfloat shown[6];
+    in.shown_to_picture(shown);
+    glUniform3f(s.shown_x, shown[0], shown[1], shown[2]);
+    glUniform3f(s.shown_y, shown[3], shown[4], shown[5]);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_EXTERNAL_OES, s.texture);
     s.image_target(GL_TEXTURE_EXTERNAL_OES, image);

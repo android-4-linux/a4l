@@ -37,7 +37,8 @@ std::optional<Backlight> find_backlight(
     const std::filesystem::path& root = "/sys/class/backlight");
 
 // A level of a backlight of `max` steps on Android's 0-255 scale, and back.
-// Rounded to the nearest; out-of-range values are clamped.
+// Rounded to the nearest, but a value above 0 is a level above 0;
+// out-of-range values are clamped.
 int backlight_to_android(int level, int max);
 int android_to_backlight(int value, int max);
 

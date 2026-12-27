@@ -45,6 +45,13 @@ void register_media_metadata_retriever_natives(JNIEnv* env);
 // this build.
 std::function<void(const gfx::DmabufFrame&, std::int64_t)> surface_texture_feed(
     jlong st_id);
+
+// What shows frames on `surface`: one from another process, one made from a
+// SurfaceTexture, or a SurfaceView's, on the video plane. For the camera's
+// preview. Empty for a null one, and without a decoder in this build.
+std::function<void(const gfx::DmabufFrame&, std::int64_t)> surface_feed(
+    JNIEnv* env,
+    jobject surface);
 #endif
 
 }  // namespace acl::runtime

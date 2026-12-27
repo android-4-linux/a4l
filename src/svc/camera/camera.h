@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include "svc/camera/preview.h"
+
 namespace acl::svc::camera {
 
 // android.hardware.Camera.CameraInfo's facing values.
@@ -43,7 +45,8 @@ const std::string& source();
 // A camera an app has opened (Camera.open), held for it until it lets go.
 // What it can do comes from libcamera, as android.hardware.Camera.Parameters
 // names it: the frame sizes of the formats a4l turns into NV21 for a preview
-// (YUYV, NV12) and the frame rates the camera allows.
+// (YUYV, NV12) and the frame rates the camera allows. Its calls come from the
+// app's thread, one at a time.
 class Session {
  public:
   // Camera `index` of cameras(). nullptr and *error -ENODEV for no such
@@ -59,6 +62,17 @@ class Session {
   // changed, for a preview size or format the camera does not have.
   bool set_parameters(const std::string& flat);
 
+  // Camera.startPreview, with the size, layout and frame rates of the
+  // parameters. True if it runs already; false when the camera does not
+  // start.
+  bool start_preview(PreviewClient client);
+  void stop_preview();
+  bool previewing() const;
+  // Where the preview is shown and how (Camera.setDisplayOrientation; a front
+  // camera's is mirrored). Kept for the previews started later.
+  void show_on(Feed feed);
+  void set_display_orientation(int degrees);
+
  private:
   Session();
   struct Impl;
@@ -68,6 +82,10 @@ class Session {
 // "key=value;..." to a map and back, as Camera.Parameters flattens them.
 std::map<std::string, std::string> unflatten(const std::string& flat);
 std::string flatten(const std::map<std::string, std::string>& params);
+
+// The preview the parameters ask for: preview-size, preview-format, and
+// preview-fps-range, whose upper end preview-frame-rate may lower.
+PreviewConfig preview_config(const std::map<std::string, std::string>& params);
 
 }  // namespace acl::svc::camera
 

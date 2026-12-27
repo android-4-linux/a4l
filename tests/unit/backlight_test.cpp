@@ -59,6 +59,7 @@ TEST_CASE("a backlight level maps to Android's 0-255 and back",
   CHECK(backlight_to_android(-3, 1000) == 0);
   CHECK(backlight_to_android(10, 0) == 0);  // no steps
   CHECK(android_to_backlight(102, 255) == 102);
+  CHECK(android_to_backlight(1, 51) == 1);  // lit, where rounding gives 0
   CHECK(android_to_backlight(255, 1000) == 1000);
   CHECK(android_to_backlight(128, 10) == 5);
   CHECK(android_to_backlight(300, 1000) == 1000);  // clamped

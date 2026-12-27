@@ -44,7 +44,7 @@ AclStYuvFrame st_yuv_frame(const DmabufFrame& frame);
 // ends where the picture does on the right and at the bottom; a picture that
 // starts inside the buffer on the left or at the top is moved in by a further
 // texel there, so linear filtering does not reach the rows and columns
-// outside it.
+// outside it. A frame to be shown turned or mirrored is so through the matrix.
 void st_transform(const DmabufFrame& frame, float out[16]);
 
 // Bind one plane of a dma-buf (`drm_format`, `modifier`) to the external
