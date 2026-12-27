@@ -8,6 +8,8 @@ project(
   license : 'Apache-2.0',
   meson_version : '>= 1.3.0',
   default_options : [
+    # -O2 -g with the asserts in. Meson's own default is -O0.
+    'buildtype=debugoptimized',
     'cpp_std=c++23',
     'warning_level=2',
     'werror=false',

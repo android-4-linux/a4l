@@ -9,6 +9,9 @@ Releases are source only. Each is a tag on `main`.
 
 - Drawn with OpenGL ES, a TextureView's video and camera frames are imported by the GPU. Each was
   read back and copied before.
+- A build is optimized unless told otherwise (`buildtype=debugoptimized`). It was not, by Meson's
+  default. A build directory made before keeps its setting: `meson configure build
+  --buildtype=debugoptimized`.
 - `Camera.takePicture` gives an app a JPEG of the picture size it set, with the rotation, date and
   size in Exif. A camera that gives no picture is reported to the app's ErrorCallback.
 - The screen follows the brightness an app's window asks for (`screenBrightness`), and is at least
