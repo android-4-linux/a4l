@@ -11,6 +11,12 @@
 
 #include <jni.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <vector>
+
 #include "acl_config.h"
 #if ACL_HAVE_GL
 #include "gfx/buffer_queue.h"
@@ -29,6 +35,42 @@ void register_image_reader_natives(JNIEnv* env);
 void install_surface_windows(JNIEnv* env);
 
 #if ACL_HAVE_GL
+// An image an app reads the bytes of, from an ImageReader of ImageFormat.JPEG
+// (one plane) or YUV_420_888 (Y, U, V).
+struct ImageBytes {
+  struct Plane {
+    std::size_t offset = 0, size = 0;  // in `data`
+    int row_stride = 0, pixel_stride = 0;
+  };
+  unsigned width = 0, height = 0;
+  int format = 0;  // ImageFormat's
+  std::int64_t timestamp = 0;
+  std::vector<std::uint8_t> data;
+  std::vector<Plane> planes;
+};
+
+// Gives such images to the reader `surface` is of. `push` is empty for any
+// other surface; it may be called on any thread, and does nothing once the
+// reader is closed.
+struct ByteReader {
+  int format = 0;
+  std::function<void(std::unique_ptr<ImageBytes>)> push;
+};
+ByteReader image_reader_bytes(JNIEnv* env, jobject surface);
+
+// What a camera asks of a surface it is to fill (SurfaceUtils): a reader's
+// format, size and usage, or a view's, which is ImageFormat.PRIVATE. A view
+// whose size is not known is 1920x1080.
+struct SurfaceShape {
+  int format = 0x22;
+  int width = 1920, height = 1080;
+  std::int64_t usage = 0x100;  // USAGE_GPU_SAMPLED_IMAGE
+};
+SurfaceShape surface_shape(JNIEnv* env, jobject surface);
+
+// Bind SurfaceUtils's natives and CameraDeviceUser.nGiveJpeg.
+void register_camera_surface_natives(JNIEnv* env);
+
 // Resolve an android.view.Surface (created by ImageReader.getSurface) to its
 // BufferQueue, or nullptr if it isn't a live a4l ImageReader surface. The
 // MediaCodec zero-copy output path uses this to queue_imported() decoded frames
