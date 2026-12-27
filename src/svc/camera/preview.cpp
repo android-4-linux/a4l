@@ -464,6 +464,10 @@ std::unique_ptr<Preview> Preview::start(
     const std::array<std::int64_t, 2> limits{us(want.max_fps),
                                              us(want.min_fps)};
     controls.set(lc::controls::FrameDurationLimits, limits);
+    // And with the first request: some pipelines, rkisp1's among them, do not
+    // read what start() is given, and then expose for as long as they like.
+    d->requests.front()->controls().set(lc::controls::FrameDurationLimits,
+                                        limits);
   }
 
   camera->requestCompleted.connect(d.get(), &Impl::completed);

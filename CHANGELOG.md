@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A camera preview keeps to the frame rates its app asked for on a Rockchip ISP. In a dark room a
+  PinePhone Pro's rear camera came down to one frame a second.
 - Drawn with OpenGL ES, a TextureView's video and camera frames are imported by the GPU. Each was
   read back and copied before.
 - `android.hardware.Camera` focuses a camera whose lens libcamera does not move, as a PinePhone
