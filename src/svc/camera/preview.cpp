@@ -286,7 +286,8 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
         r, [self = shared_from_this(), r](void*) { self->give_back(r); });
     const auto ts = static_cast<std::int64_t>(fb.metadata().timestamp);
     const bool bytes = client.wants_bytes && client.wants_bytes();
-    if (bytes || (to && copy)) {
+    const bool focus = client.focus && client.focus->wants_frame();
+    if (bytes || focus || (to && copy)) {
       Mapping& m = mappings[r];
       std::array<const std::uint8_t*, 2> at{};
       if (!m.open(fb, &at)) {
@@ -298,8 +299,11 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
       m.sync(DMA_BUF_SYNC_START);
       if (bytes)
         to_preview_bytes(pic, yv12, &packed);
+      const double sharp = focus ? sharpness(pic) : 0;
       const bool copied = to && copy && copy_frame(pic, &frame);
       m.sync(DMA_BUF_SYNC_END);
+      if (focus)
+        client.focus->frame(sharp);
       if (bytes)
         client.bytes(packed);
       if (copy) {
@@ -460,6 +464,10 @@ std::unique_ptr<Preview> Preview::start(
     const std::array<std::int64_t, 2> limits{us(want.max_fps),
                                              us(want.min_fps)};
     controls.set(lc::controls::FrameDurationLimits, limits);
+    // And with the first request: some pipelines, rkisp1's among them, do not
+    // read what start() is given, and then expose for as long as they like.
+    d->requests.front()->controls().set(lc::controls::FrameDurationLimits,
+                                        limits);
   }
 
   camera->requestCompleted.connect(d.get(), &Impl::completed);

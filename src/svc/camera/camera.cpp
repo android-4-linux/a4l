@@ -16,6 +16,7 @@
 
 #include "acl_config.h"
 #include "log/log.h"
+#include "svc/camera/focus.h"
 
 #if ACL_HAVE_LIBCAMERA
 #include <libcamera/camera.h>
@@ -321,12 +322,30 @@ struct Session::Impl {
   Feed feed;
   int turn = 0;
   std::unique_ptr<Preview> preview;
+  std::shared_ptr<Focuser> focus;  // null where the focus is fixed
+
+  void stop() {
+    if (!preview)
+      return;
+    preview.reset();
+    if (focus)
+      focus->end();
+  }
+  void set_focus_mode() {
+    if (!focus)
+      return;
+    const std::string& m = params["focus-mode"];
+    focus->set_mode(m == "infinity" ? FocusMode::Infinity
+                    : m == "continuous-picture" || m == "continuous-video"
+                        ? FocusMode::Continuous
+                        : FocusMode::Auto);
+  }
 };
 
 Session::Session() : d_(std::make_unique<Impl>()) {}
 
 Session::~Session() {
-  d_->preview.reset();
+  d_->stop();
   d_->photo.reset();
 #if ACL_HAVE_LIBCAMERA
   if (d_->camera)
@@ -388,6 +407,17 @@ std::unique_ptr<Session> Session::open(int index, int* error) {
     caps.min_fps = std::min(caps.min_fps, caps.max_fps);
   }
   s->d_->params = defaults(caps);
+  if (const auto devices =
+          cam->properties().get(libcamera::properties::SystemDevices)) {
+    std::shared_ptr<Lens> lens = Lens::find({devices->begin(), devices->end()});
+    if (lens) {
+      s->d_->focus = std::make_shared<Focuser>(
+          lens->min(), lens->max(), [lens](int at) { return lens->move(at); });
+      s->d_->params["focus-mode"] = "auto";
+      s->d_->params["focus-mode-values"] =
+          "auto,infinity,continuous-picture,continuous-video";
+    }
+  }
   for (const auto& [w, h] : caps.sizes)
     s->d_->sizes.insert(size_text(w, h));
   for (const auto& [w, h] : caps.pictures)
@@ -409,6 +439,7 @@ bool Session::start_preview(PreviewClient client) {
   if (d_->preview)
     return true;
   d_->photo.reset();
+  client.focus = d_->focus;
 #if ACL_HAVE_LIBCAMERA
   d_->preview =
       Preview::start(d_->camera, preview_config(d_->params), std::move(client));
@@ -419,11 +450,13 @@ bool Session::start_preview(PreviewClient client) {
     return false;
   d_->preview->set_turn(d_->turn, d_->mirror);
   d_->preview->show_on(d_->feed);
+  if (d_->focus)
+    d_->focus->begin();
   return true;
 }
 
 bool Session::take_picture(PreviewClient client) {
-  d_->preview.reset();
+  d_->stop();
   d_->photo.reset();
 #if ACL_HAVE_LIBCAMERA
   d_->photo =
@@ -435,7 +468,22 @@ bool Session::take_picture(PreviewClient client) {
 }
 
 void Session::stop_preview() {
-  d_->preview.reset();
+  d_->stop();
+}
+
+void Session::on_focus(std::function<void(bool)> done,
+                       std::function<void(bool)> moving) {
+  if (d_->focus)
+    d_->focus->set_callbacks(std::move(done), std::move(moving));
+}
+
+std::optional<bool> Session::autofocus() {
+  return d_->focus ? d_->focus->autofocus() : true;
+}
+
+void Session::cancel_autofocus() {
+  if (d_->focus)
+    d_->focus->cancel();
 }
 
 bool Session::previewing() const {
@@ -473,6 +521,7 @@ bool Session::set_parameters(const std::string& flat) {
   }
   for (auto& [k, v] : next)
     d_->params[k] = v;
+  d_->set_focus_mode();
   return true;
 }
 

@@ -10,7 +10,7 @@ if have_libcamera
 endif
 camera_lib = static_library(
   'acl_svc_camera',
-  files('camera.cpp', 'camera_jni.cpp', 'picture.cpp', 'preview.cpp'),
+  files('camera.cpp', 'camera_jni.cpp', 'focus.cpp', 'picture.cpp', 'preview.cpp'),
   include_directories : [config_inc, core_inc],
   dependencies : camera_deps,
   link_with : gfx_lib,   # the buffers a frame is copied into
