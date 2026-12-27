@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A recording that an app's native thread starts, as WebRTC does for a call, no longer hangs with
+  ACL_AUDIO=alsa on a PulseAudio host. The microphone is opened on a thread of a4l's own.
 - Apps that place calls with WebRTC get past setup: a GL config asked for without a surface type is
   found, and `android.media.audiofx` says the host has no effects instead of failing to load.
 - `PackageManager.hasSystemFeature` answers for the host's cameras, so an app shows its camera and

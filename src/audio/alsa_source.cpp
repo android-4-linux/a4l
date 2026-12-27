@@ -18,6 +18,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -74,7 +75,27 @@ class AlsaSource final : public Source {
         head_ = size_ = 0;
         running_ = true;
       }
-      const bool silent = !connect();
+      // The device is opened, read and closed on the source's own thread, as
+      // the sink's is: an app's native thread starts a recording with another
+      // thread's identity for glibc (the donor, src/ndk), and PulseAudio's
+      // plugin, which waits for a thread of its own, then never came back.
+      std::promise<bool> opened;
+      std::future<bool> ok = opened.get_future();
+      thread_ = std::thread([this, opened = std::move(opened)]() mutable {
+        // This thread waits in the driver: no signal may cut that short.
+        shutdown::keep_signals_out();
+        ::pthread_setname_np(::pthread_self(), "a4l-alsa-in");
+        const bool open = connect();
+        opened.set_value(open);
+        if (!open)
+          return;
+        run();
+        snd_pcm_close(pcm_);
+        pcm_ = nullptr;
+      });
+      const bool silent = !ok.get();
+      if (silent)
+        thread_.join();
       silent_.store(silent, std::memory_order_release);
       started_ = true;
       if (silent) {
@@ -82,7 +103,6 @@ class AlsaSource final : public Source {
         fallback_->start();
         return;
       }
-      thread_ = std::thread([this] { run(); });
     }
     // Closed by a4l before the process exits, not by the kernel after. Added
     // with the lock let go: a process already closing stops this at once.
@@ -110,8 +130,6 @@ class AlsaSource final : public Source {
     }
     if (thread_.joinable())
       thread_.join();
-    snd_pcm_close(pcm_);
-    pcm_ = nullptr;
     log::i(kTag, "source=alsa stop: {} frames captured", frames_);
   }
 
@@ -148,6 +166,7 @@ class AlsaSource final : public Source {
   void close() override { stop(); }
 
  private:
+  // On the source's thread, as every call to the device is.
   bool connect() {
     frames_ = 0;
     const std::string device = alsa_device_name();
@@ -201,9 +220,6 @@ class AlsaSource final : public Source {
   }
 
   void run() {
-    // This thread waits in the driver: no signal may cut that short.
-    shutdown::keep_signals_out();
-    ::pthread_setname_np(::pthread_self(), "a4l-alsa-in");
     const auto ch = static_cast<std::size_t>(fmt_.channels);
     const std::size_t period = std::max<std::size_t>(
         1, static_cast<std::size_t>(fmt_.sample_rate) / 50);  // 20 ms
