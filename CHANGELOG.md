@@ -9,6 +9,9 @@ Releases are source only. Each is a tag on `main`.
 
 - Drawn with OpenGL ES, a TextureView's video and camera frames are imported by the GPU. Each was
   read back and copied before.
+- `android.hardware.Camera` focuses a camera whose lens libcamera does not move, as a PinePhone
+  Pro's rear one: `autoFocus`, the `auto`, `infinity` and `continuous-*` focus modes, and
+  `AutoFocusMoveCallback`. It goes by the middle of the preview; there are no focus areas.
 - A build is optimized unless told otherwise (`buildtype=debugoptimized`). It was not, by Meson's
   default. A build directory made before keeps its setting: `meson configure build
   --buildtype=debugoptimized`.

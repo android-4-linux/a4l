@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "gfx/dmabuf_frame.h"
+#include "svc/camera/focus.h"
 #include "svc/camera/picture.h"
 
 namespace libcamera {
@@ -37,6 +38,8 @@ struct PreviewClient {
   // call, with its color matrix and range as gfx::DmabufFrame has them. A null
   // picture when the camera gave none.
   std::function<void(const Picture*, int matrix, bool full_range)> still;
+  // Focuses the preview; null for a camera whose focus is fixed.
+  std::shared_ptr<Focuser> focus;
   // The preview's thread is starting, and ending.
   std::function<void()> thread_begin;
   std::function<void()> thread_end;

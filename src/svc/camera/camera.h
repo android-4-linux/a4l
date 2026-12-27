@@ -10,8 +10,10 @@
 #ifndef ACL_SVC_CAMERA_CAMERA_H
 #define ACL_SVC_CAMERA_CAMERA_H
 
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -72,6 +74,12 @@ class Session {
   // does not start.
   bool take_picture(PreviewClient client);
   bool previewing() const;
+  // Camera.autoFocus and cancelAutoFocus, on a preview: see Focuser. A camera
+  // whose focus is fixed is always in focus.
+  void on_focus(std::function<void(bool)> done,
+                std::function<void(bool)> moving);
+  std::optional<bool> autofocus();
+  void cancel_autofocus();
   // Where the preview is shown and how (Camera.setDisplayOrientation; a front
   // camera's is mirrored). Kept for the previews started later.
   void show_on(Feed feed);

@@ -59,6 +59,7 @@ constexpr jint kMsgFocus = 0x004;
 constexpr jint kMsgPreviewFrame = 0x010;
 constexpr jint kMsgRaw = 0x080;
 constexpr jint kMsgJpeg = 0x100;
+constexpr jint kMsgFocusMove = 0x800;
 
 // The preview's thread, in Java.
 thread_local JNIEnv* t_env = nullptr;
@@ -75,6 +76,13 @@ void thread_end() {
   if (t_env != nullptr)
     g_vm->DetachCurrentThread();
   t_env = nullptr;
+}
+
+// CAMERA_MSG_FOCUS or CAMERA_MSG_FOCUS_MOVE, on the preview's thread.
+void post_focus(jobject weak_this, jint msg, bool yes) {
+  if (JNIEnv* env = t_env; env != nullptr && g_post != nullptr)
+    env->CallStaticVoidMethod(g_camera, g_post, weak_this, msg, yes ? 1 : 0, 0,
+                              nullptr);
 }
 
 // What the app's PreviewCallback is given, and when: one frame each time it is
@@ -141,6 +149,7 @@ struct Callback {
 struct Open {
   std::unique_ptr<Session> session;
   Callback callback;
+  std::atomic<bool> focus_moves{false};  // enableFocusMoveCallback
 };
 
 jint getNumberOfCameras(JNIEnv*, jclass) {
@@ -234,6 +243,12 @@ jint nativeSetup(JNIEnv* env,
   auto* o = new Open();
   o->session = std::move(s);
   o->callback.weak_this = env->NewGlobalRef(weak_this);
+  o->session->on_focus(
+      [o](bool yes) { post_focus(o->callback.weak_this, kMsgFocus, yes); },
+      [o](bool yes) {
+        if (o->focus_moves)
+          post_focus(o->callback.weak_this, kMsgFocusMove, yes);
+      });
   env->SetLongField(self, f, reinterpret_cast<jlong>(o));
   return 0;
 }
@@ -273,21 +288,31 @@ void nativeSetParameters(JNIEnv* env, jobject self, jstring params) {
 }
 
 // What an open camera is asked that needs nothing behind it: the lock a
-// MediaRecorder takes, the shutter sound, a focus that does not move. Each is
+// MediaRecorder takes, the shutter sound. Each is
 // taken and kept by Java, or has no effect here.
 void noop(JNIEnv*, jobject) {}
-void noopInt(JNIEnv*, jobject, jint) {}
 void noopObject(JNIEnv*, jobject, jobject) {}
 jboolean shutterSound(JNIEnv*, jobject, jboolean) {
   return JNI_TRUE;
 }
 
-// autoFocus on a camera whose focus is fixed: done at once, as Camera
-// documents.
 void autoFocus(JNIEnv* env, jobject self) {
-  if (Open* o = opened(env, self); o != nullptr && g_post != nullptr)
+  Open* o = opened(env, self);
+  if (o == nullptr || g_post == nullptr)
+    return;
+  if (const auto now = o->session->autofocus())
     env->CallStaticVoidMethod(g_camera, g_post, o->callback.weak_this,
-                              kMsgFocus, 1, 0, nullptr);
+                              kMsgFocus, *now ? 1 : 0, 0, nullptr);
+}
+
+void cancelAutoFocus(JNIEnv* env, jobject self) {
+  if (Open* o = opened(env, self))
+    o->session->cancel_autofocus();
+}
+
+void focusMoveCallback(JNIEnv* env, jobject self, jint on) {
+  if (Open* o = opened(env, self))
+    o->focus_moves = on != 0;
 }
 
 void setDisplayOrientation(JNIEnv* env, jobject self, jint degrees) {
@@ -527,8 +552,10 @@ void register_camera_natives(JNIEnv* env,
       {"native_takePicture", "(I)V", reinterpret_cast<void*>(takePicture)},
       {"_stopPreview", "()V", reinterpret_cast<void*>(stopPreview)},
       {"native_autoFocus", "()V", reinterpret_cast<void*>(autoFocus)},
-      {"enableFocusMoveCallback", "(I)V", reinterpret_cast<void*>(noopInt)},
-      {"native_cancelAutoFocus", "()V", reinterpret_cast<void*>(noop)},
+      {"enableFocusMoveCallback", "(I)V",
+       reinterpret_cast<void*>(focusMoveCallback)},
+      {"native_cancelAutoFocus", "()V",
+       reinterpret_cast<void*>(cancelAutoFocus)},
   };
   int bound = 0;
   for (const JNINativeMethod& m : methods) {
