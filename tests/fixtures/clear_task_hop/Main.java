@@ -7,6 +7,11 @@
 // earlier screens must be cleared, and the home screen kept. Teams' setup screen does this
 // once an account has been set up.
 //
+// With List as the launcher instead: a list starts a call screen, declared singleInstance, with
+// the same flags. That screen has a task of its own on Android, so the list is not cleared and
+// comes back when the call screen finishes; a page the call screen starts with the flags clears
+// the list and not the call screen. Conversations' call screen is started this way.
+//
 // Logs "CLEARHOP:" lines. Home logs "home alive" 1.5 s after it is resumed, then finishes.
 package com.acl.clearhop;
 
@@ -36,6 +41,58 @@ public class Main extends Activity {
     @Override protected void onDestroy() {
         log("main onDestroy");
         super.onDestroy();
+    }
+
+    static final int CLEAR = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK;
+
+    static void later(Runnable r) {
+        new Handler(Looper.getMainLooper()).postDelayed(r, 500);
+    }
+
+    /** Starts the call screen twice: one that finishes, then one that starts a page. */
+    public static class List extends Activity {
+        private int mResumed;
+
+        @Override protected void onResume() {
+            super.onResume();
+            final int n = ++mResumed;
+            log("list onResume " + n);
+            later(() -> startActivity(new Intent(this, Call.class).putExtra("page", n == 2)
+                    .addFlags(CLEAR)));
+        }
+
+        @Override protected void onDestroy() {
+            log("list onDestroy after " + mResumed);
+            super.onDestroy();
+        }
+    }
+
+    public static class Call extends Activity {
+        private boolean mPage;
+
+        @Override protected void onResume() {
+            super.onResume();
+            log("call onResume");
+            if (getIntent().getBooleanExtra("page", false) && !mPage) {
+                mPage = true;
+                later(() -> startActivity(new Intent(this, Page.class).addFlags(CLEAR)));
+            } else {
+                later(this::finish);
+            }
+        }
+
+        @Override protected void onDestroy() {
+            log("call onDestroy");
+            super.onDestroy();
+        }
+    }
+
+    public static class Page extends Activity {
+        @Override protected void onResume() {
+            super.onResume();
+            log("page onResume");
+            later(this::finish);
+        }
     }
 
     public static class Setup extends Activity {

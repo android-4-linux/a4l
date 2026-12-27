@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A `singleInstance` screen started with `FLAG_ACTIVITY_CLEAR_TASK` no longer closes the app's other
+  screens, which are in another task on Android. Conversations' window was black after a call.
 - A closed camera is let go while its last picture is still shown. The picture kept every camera
   device open, and a PinePhone Pro's lens motor powered, until the app ended.
 - A window with several SurfaceViews drawn into with GL shows them all, as a video call needs: one

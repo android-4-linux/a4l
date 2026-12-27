@@ -4142,6 +4142,7 @@ public final class HostBootstrap {
     // manifestThemeFor's manifest pass.
     private static final java.util.Map<String, Integer> sLaunchMode =
             new java.util.HashMap<String, Integer>();
+    private static final int LAUNCH_SINGLE_INSTANCE = 3;
     /** The launchMode the manifest gives this Activity; 0, standard, where it gives none. */
     static synchronized int launchModeOf(String activityClass) {
         manifestThemeFor(activityClass);  // makes sure the manifest has been read
@@ -8452,9 +8453,16 @@ public final class HostBootstrap {
             final int clearTask = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                     | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
             final boolean clear = (flags & clearTask) == clearTask;
+            // A singleInstance Activity is alone in a task of its own on Android: started so it
+            // clears no other Activity, and none started so clears it. sTask has them all, in
+            // the order they come back. A call screen is one (Conversations'): with the list
+            // under it cleared, a hang-up left an empty window.
+            final boolean alone = mode == LAUNCH_SINGLE_INSTANCE;
             final java.util.List<ActivityRecord> gone = new java.util.ArrayList<ActivityRecord>();
             for (ActivityRecord r : sTask) {
-                if (clear || (r == prev && noHistory(r.activity))) gone.add(r);
+                final boolean sameTask = !alone
+                        && launchModeOf(r.activity.getClass().getName()) != LAUNCH_SINGLE_INSTANCE;
+                if ((clear && sameTask) || (r == prev && noHistory(r.activity))) gone.add(r);
             }
             if (prev != null) pause(prev);  // pause the outgoing before the new resumes
             // attachActivityContext (not attachActivity) also sets mApplication, so getApplication()
