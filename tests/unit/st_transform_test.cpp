@@ -49,6 +49,40 @@ TEST_CASE("st_transform: an uncropped frame is the Y flip",
     CHECK(m[i] == Catch::Approx(flip[i]));
 }
 
+// A camera's preview: mirrored, then turned clockwise. The shown picture's
+// top left is (0, 1) in GL's coordinates.
+TEST_CASE("st_transform: a frame shown turned and mirrored",
+          "[gfx][surface_texture]") {
+  struct {
+    std::uint16_t turn;
+    bool mirror;
+    float x, y;    // of the picture, seen at the shown picture's top left
+    float xr, yr;  // and at its top right
+  } const cases[] = {
+      {0, false, 0, 0, 1, 0},   {90, false, 0, 1, 0, 0},
+      {180, false, 1, 1, 0, 1}, {270, false, 1, 0, 1, 1},
+      {0, true, 1, 0, 0, 0},    {90, true, 1, 1, 1, 0},
+      {180, true, 0, 1, 1, 1},  {270, true, 0, 0, 0, 1},
+  };
+  for (const auto& c : cases) {
+    INFO("turn " << c.turn << " mirror " << c.mirror);
+    DmabufFrame f = frame(640, 360, 0, 0);
+    f.turn = c.turn;
+    f.mirror = c.mirror;
+    CHECK(f.shown_width() == (c.turn % 180 != 0 ? 360U : 640U));
+    CHECK(f.shown_height() == (c.turn % 180 != 0 ? 640U : 360U));
+    float m[16];
+    acl::gfx::st_transform(f, m);
+    float s = 0, t = 0;
+    apply(m, 0, 1, &s, &t);
+    CHECK(s == Catch::Approx(c.x));
+    CHECK(t == Catch::Approx(c.y));
+    apply(m, 1, 1, &s, &t);
+    CHECK(s == Catch::Approx(c.xr));
+    CHECK(t == Catch::Approx(c.yr));
+  }
+}
+
 TEST_CASE("st_transform: a crop at the top left", "[gfx][surface_texture]") {
   // 640x360 starting at (16, 12): the image is 656x372, the right and bottom
   // edges are the image's own, the left and top have buffer beyond them.

@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -136,6 +138,37 @@ std::string flatten(const std::map<std::string, std::string>& params) {
   return out;
 }
 
+PreviewConfig preview_config(const std::map<std::string, std::string>& params) {
+  const auto value = [&params](const char* key) {
+    const auto it = params.find(key);
+    return it != params.end() ? it->second : std::string();
+  };
+  PreviewConfig c;
+  unsigned w = 0;
+  unsigned h = 0;
+  if (std::sscanf(value("preview-size").c_str(), "%ux%u", &w, &h) == 2 &&
+      w > 0 && h > 0) {
+    c.width = w;
+    c.height = h;
+  }
+  c.yv12 = value("preview-format") == "yuv420p";
+  int lo = 0;
+  int hi = 0;
+  // In thousandths of a frame a second.
+  if (std::sscanf(value("preview-fps-range").c_str(), "(%d,%d)", &lo, &hi) ==
+          2 &&
+      lo > 0 && hi >= lo) {
+    c.min_fps = lo / 1000.0;
+    c.max_fps = hi / 1000.0;
+  }
+  const int rate = std::atoi(value("preview-frame-rate").c_str());
+  if (rate > 0 && rate < c.max_fps) {
+    c.max_fps = rate;
+    c.min_fps = std::min(c.min_fps, c.max_fps);
+  }
+  return c;
+}
+
 #if ACL_HAVE_LIBCAMERA
 // What a camera opened through libcamera says it can do; nothing without it.
 namespace {
@@ -182,8 +215,16 @@ std::map<std::string, std::string> defaults(const Caps& c) {
       rates.push_back(std::to_string(r));
   if (rates.empty())
     rates.push_back(std::to_string(c.max_fps));
-  const std::string range = "(" + std::to_string(c.min_fps * 1000) + "," +
-                            std::to_string(c.max_fps * 1000) + ")";
+  // Half the frame rate and more, so that a dark picture may take twice the
+  // time but motion is not lost, and a fixed rate.
+  const auto fps_range = [](int lo, int hi) {
+    return "(" + std::to_string(lo * 1000) + "," + std::to_string(hi * 1000) +
+           ")";
+  };
+  const int slow = std::max(c.min_fps, std::max(1, c.max_fps / 2));
+  const std::string range = fps_range(slow, c.max_fps);
+  const std::string ranges =
+      slow < c.max_fps ? range + "," + fps_range(c.max_fps, c.max_fps) : range;
   std::map<std::string, std::string> p = {
       {"preview-size", preview},
       {"preview-size-values", join(sizes)},
@@ -192,7 +233,7 @@ std::map<std::string, std::string> defaults(const Caps& c) {
       {"preview-frame-rate", rates.back()},
       {"preview-frame-rate-values", join(rates)},
       {"preview-fps-range", range},
-      {"preview-fps-range-values", range},
+      {"preview-fps-range-values", ranges},
       {"picture-size", sizes.empty() ? preview : sizes.front()},
       {"picture-size-values", join(sizes)},
       {"picture-format", "jpeg"},
@@ -254,11 +295,16 @@ struct Session::Impl {
 #endif
   std::map<std::string, std::string> params;
   std::set<std::string> sizes;  // preview-size-values, for setParameters
+  bool mirror = false;          // a front camera's preview
+  Feed feed;
+  int turn = 0;
+  std::unique_ptr<Preview> preview;
 };
 
 Session::Session() : d_(std::make_unique<Impl>()) {}
 
 Session::~Session() {
+  d_->preview.reset();
 #if ACL_HAVE_LIBCAMERA
   if (d_->camera)
     d_->camera->release();
@@ -280,6 +326,8 @@ std::unique_ptr<Session> Session::open(int index, int* error) {
   }
   std::unique_ptr<Session> s(new Session());
   s->d_->camera = cam;
+  s->d_->mirror =
+      l.cameras[static_cast<std::size_t>(index)].facing == kFacingFront;
   Caps caps;
   std::set<std::pair<unsigned, unsigned>> seen;
   if (auto config =
@@ -323,6 +371,42 @@ std::unique_ptr<Session> Session::open(int index, int* error) {
 
 std::string Session::parameters() const {
   return flatten(d_->params);
+}
+
+bool Session::start_preview(PreviewClient client) {
+  if (d_->preview)
+    return true;
+#if ACL_HAVE_LIBCAMERA
+  d_->preview =
+      Preview::start(d_->camera, preview_config(d_->params), std::move(client));
+#else
+  (void)client;
+#endif
+  if (!d_->preview)
+    return false;
+  d_->preview->set_turn(d_->turn, d_->mirror);
+  d_->preview->show_on(d_->feed);
+  return true;
+}
+
+void Session::stop_preview() {
+  d_->preview.reset();
+}
+
+bool Session::previewing() const {
+  return d_->preview != nullptr;
+}
+
+void Session::show_on(Feed feed) {
+  d_->feed = std::move(feed);
+  if (d_->preview)
+    d_->preview->show_on(d_->feed);
+}
+
+void Session::set_display_orientation(int degrees) {
+  d_->turn = degrees;
+  if (d_->preview)
+    d_->preview->set_turn(degrees, d_->mirror);
 }
 
 bool Session::set_parameters(const std::string& flat) {

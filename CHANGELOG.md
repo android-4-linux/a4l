@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `android.hardware.Camera` shows a live picture, from libcamera: on a SurfaceView, a TextureView or
+  a SurfaceTexture of the app's own GL, turned by `setDisplayOrientation` and mirrored for a front
+  camera, with the bytes to a PreviewCallback as NV21 or YV12. `startPreview` threw before. Taking a
+  photo is not there yet, and camera2 still lists no camera.
 - a4l builds with libcamera 0.8, which renamed the values of its Location property.
 - A camera's `CameraInfo.orientation` is clockwise, as Android has it. It was libcamera's angle,
   which is counterclockwise: 90 and 270 were exchanged.

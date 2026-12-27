@@ -74,6 +74,35 @@ struct DmabufFrame {
   // an imported AHardwareBuffer, a wl_buffer the compositor has not
   // released) keeps the surface. Empty for a producer that owns its buffers.
   std::shared_ptr<void> hold;
+  // How the picture is to be shown: mirrored left to right, then turned
+  // clockwise by 0, 90, 180 or 270 degrees. A camera's preview is
+  // (Camera.setDisplayOrientation; a front camera's is mirrored); a decoder's
+  // frame is shown as it is. Whatever shows the frame applies it.
+  std::uint16_t turn = 0;
+  bool mirror = false;
+
+  bool turned() const { return turn != 0 || mirror; }
+  // The size it is shown at.
+  std::uint32_t shown_width() const { return turn % 180 != 0 ? height : width; }
+  std::uint32_t shown_height() const {
+    return turn % 180 != 0 ? width : height;
+  }
+  // Where a point of the shown picture is in the picture, both from the top
+  // left and 0 to 1: x = m[0] u + m[1] v + m[2], y = m[3] u + m[4] v + m[5].
+  void shown_to_picture(float m[6]) const {
+    static constexpr float kTurns[4][6] = {{1, 0, 0, 0, 1, 0},
+                                           {0, 1, 0, -1, 0, 1},
+                                           {-1, 0, 1, 0, -1, 1},
+                                           {0, -1, 1, 1, 0, 0}};
+    const float* t = kTurns[turn / 90 % 4];
+    for (int i = 0; i < 6; ++i)
+      m[i] = t[i];
+    if (mirror) {
+      m[0] = -m[0];
+      m[1] = -m[1];
+      m[2] = 1.0F - m[2];
+    }
+  }
 
   std::uint32_t buffer_width() const { return crop_x + width; }
   std::uint32_t buffer_height() const { return crop_y + height; }

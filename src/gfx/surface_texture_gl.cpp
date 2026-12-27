@@ -204,13 +204,21 @@ void st_transform(const DmabufFrame& frame, float out[16]) {
     out[0] = out[5] = out[10] = out[15] = 1.0F;
     return;
   }
-  // s' = (crop_x + left + s (w - left)) / bw
-  // t' = (crop_y + h - t (h - top)) / bh      (t' = 0 is the buffer's top row)
-  out[0] = (w - left) / bw;
-  out[5] = -(h - top) / bh;
+  // (s, t) is the point (s, 1 - t) of the shown picture, from its top left,
+  // and (x, y) of the picture. Then
+  // s' = (crop_x + left + x (w - left)) / bw
+  // t' = (crop_y + top + y (h - top)) / bh    (t' = 0 is the buffer's top row)
+  float m[6];
+  frame.shown_to_picture(m);
+  const float kx = (w - left) / bw;
+  const float ky = (h - top) / bh;
+  out[0] = m[0] * kx;
+  out[4] = -m[1] * kx;
+  out[12] = (static_cast<float>(frame.crop_x) + left) / bw + (m[1] + m[2]) * kx;
+  out[1] = m[3] * ky;
+  out[5] = -m[4] * ky;
+  out[13] = (static_cast<float>(frame.crop_y) + top) / bh + (m[4] + m[5]) * ky;
   out[10] = 1.0F;
-  out[12] = (static_cast<float>(frame.crop_x) + left) / bw;
-  out[13] = (static_cast<float>(frame.crop_y) + h) / bh;
   out[15] = 1.0F;
 }
 

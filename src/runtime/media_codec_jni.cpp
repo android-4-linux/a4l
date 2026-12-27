@@ -474,10 +474,17 @@ void show_on_texture(TextureSink& sink,
   const StSetYuvFrameFn set_yuv = st_set_yuv_frame();
   const StWantsFrameFn wants_frame = st_wants_frame();
   const StWantsYuvFn wants_yuv = st_wants_yuv();
-  const bool as_is = wants_frame != nullptr
-                         ? wants_frame(sink.st, frame.drm_format,
-                                       frame.modifier, frame.plane_count)
-                         : wants_yuv != nullptr && wants_yuv(sink.st);
+  bool as_is = wants_frame != nullptr
+                   ? wants_frame(sink.st, frame.drm_format, frame.modifier,
+                                 frame.plane_count)
+                   : wants_yuv != nullptr && wants_yuv(sink.st);
+  // A camera's frame to be shown turned goes as it is to an app's GL, which
+  // turns it by the matrix it asks for. A TextureView has none: its size is
+  // the one graphics_jni knows.
+  if (int dw = 0, dh = 0; as_is && frame.turned()) {
+    const StDrawSizeFn draw_size = st_draw_size();
+    as_is = draw_size != nullptr && !draw_size(sink.st, &dw, &dh);
+  }
   if (!convert && set_yuv != nullptr && as_is) {
     {
       std::lock_guard<std::mutex> lk(sink.mu);
@@ -518,8 +525,8 @@ void show_on_texture(TextureSink& sink,
   // when it draws it, so converting at that size shows the same and writes,
   // imports and draws fewer pixels (a ninth of a 1080p picture in a 640x360
   // view).
-  std::uint32_t w = frame.width;
-  std::uint32_t h = frame.height;
+  std::uint32_t w = frame.shown_width();
+  std::uint32_t h = frame.shown_height();
   conversion_size(sink.st, &w, &h);
   if (!sink.converter || sink.converter->w != w || sink.converter->h != h)
     sink.converter = st_converter(w, h);
@@ -593,6 +600,24 @@ void show_on_texture(TextureSink& sink,
   return out;
 }
 
+// A frame drawn as it is to be shown, turned and mirrored, by the shared
+// converter for its size. False when it could not be.
+bool draw_shown(const gfx::DmabufFrame& frame, gfx::DmabufFrame* out) {
+  const std::uint32_t w = frame.shown_width();
+  const std::uint32_t h = frame.shown_height();
+  const std::shared_ptr<SharedConverter> c = st_converter(w, h);
+  if (c == nullptr)
+    return false;
+  std::string err;
+  std::lock_guard<std::mutex> lk(c->mu);
+  if (c->converter->convert(frame, out, &err, w, h))
+    return true;
+  static std::atomic<bool> said{false};
+  if (!said.exchange(true))
+    log::w(kTag, "video: a frame was not turned ({}); dropped", err);
+  return false;
+}
+
 // Put a decoded frame on the video plane. A compositor that has turned the
 // decoder's format away (it lists no NV12, or not with the decoder's
 // modifier) gets the picture converted to one it does list; the frames sent
@@ -600,8 +625,8 @@ void show_on_texture(TextureSink& sink,
 void show_on_plane(wm::IPresenter* p, const gfx::DmabufFrame& frame) {
   if (wm::video_plane_taken())
     return;  // an engine's view has the plane: this picture is not shown
-  const int w = static_cast<int>(frame.width);
-  const int h = static_cast<int>(frame.height);
+  const int w = static_cast<int>(frame.shown_width());
+  const int h = static_cast<int>(frame.shown_height());
   // Once turned away, a format stays converted: the presenter remembers only
   // the last format it refused, and that may become the converted one.
   static std::atomic<std::uint32_t> converting{0};
@@ -609,11 +634,13 @@ void show_on_plane(wm::IPresenter* p, const gfx::DmabufFrame& frame) {
     // ACL_VIDEO_CONVERT: convert whatever the compositor takes, to try the
     // converter on one that takes the decoder's format.
     static const bool force = std::getenv("ACL_VIDEO_CONVERT") != nullptr;
-    if (!force && !p->video_refused(frame.drm_format)) {
+    const bool refused = force || p->video_refused(frame.drm_format);
+    if (!refused && !frame.turned()) {
       p->present_video(frame, 0, 0, w, h);
       return;
     }
-    converting.store(frame.drm_format, std::memory_order_relaxed);
+    if (refused)
+      converting.store(frame.drm_format, std::memory_order_relaxed);
   }
   // One converter for the process, kept: frames on screen hold its buffers.
   static std::mutex mu;
@@ -626,8 +653,10 @@ void show_on_plane(wm::IPresenter* p, const gfx::DmabufFrame& frame) {
     converter = gfx::VideoConverter::Create(&err);
     if (converter)
       log::i(kTag,
-             "video: the compositor does not take format 0x{:x}; frames are "
-             "converted to XBGR8888 on the GPU",
+             "video: {} (format 0x{:x}); frames are converted to XBGR8888 on "
+             "the GPU",
+             frame.turned() ? "the picture is shown turned"
+                            : "the compositor does not take it",
              frame.drm_format);
     else
       log::w(kTag, "video: no converter ({}); no picture", err);
@@ -1900,6 +1929,30 @@ std::function<void(const gfx::DmabufFrame&, std::int64_t)> surface_texture_feed(
   };
 }
 
+std::function<void(const gfx::DmabufFrame&, std::int64_t)> surface_feed(
+    JNIEnv* env,
+    jobject surface) {
+  if (surface == nullptr)
+    return {};
+  void* handle =
+      reinterpret_cast<void*>(image_reader_surface_native_object(env, surface));
+  if (std::shared_ptr<void> open = remote_surface_video_open(handle))
+    return [handle, open = std::move(open)](const gfx::DmabufFrame& frame,
+                                            std::int64_t ts_ns) {
+      gfx::DmabufFrame upright;
+      if (!frame.turned())
+        remote_surface_video_send(handle, frame, ts_ns);
+      else if (draw_shown(frame, &upright))
+        remote_surface_video_send(handle, upright, ts_ns);
+    };
+  if (const jlong st = image_reader_texture_from_surface(env, surface))
+    return surface_texture_feed(st);
+  return [](const gfx::DmabufFrame& frame, std::int64_t) {
+    if (wm::IPresenter* p = wm::active_video_presenter())
+      show_on_plane(p, frame);
+  };
+}
+
 void register_media_codec_natives(JNIEnv* env) {
   if (env == nullptr)
     return;
@@ -2049,6 +2102,11 @@ namespace acl::runtime {
 void register_media_codec_natives(JNIEnv*) {}
 std::function<void(const gfx::DmabufFrame&, std::int64_t)> surface_texture_feed(
     jlong) {
+  return {};
+}
+std::function<void(const gfx::DmabufFrame&, std::int64_t)> surface_feed(
+    JNIEnv*,
+    jobject) {
   return {};
 }
 }  // namespace acl::runtime

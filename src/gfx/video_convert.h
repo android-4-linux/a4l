@@ -34,6 +34,7 @@ class VideoConverter {
 
   // Draw `in` into a buffer and fill `*out` with it: the picture's size, or
   // `width` x `height` when both are given (the picture scaled to it),
+  // turned and mirrored as `in` says it is to be shown,
   // DRM_FORMAT_XBGR8888, LINEAR. The buffer has unused rows below the
   // picture. `out->fd` belongs to the converter and
   // `out->hold` keeps the buffer from being drawn into again: whoever keeps
