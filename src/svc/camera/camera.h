@@ -28,8 +28,8 @@ struct CameraDesc {
   // and for an external one (a webcam faces the person at the screen).
   int facing = kFacingFront;
   bool external = false;
-  // How far the image is turned from upright, in degrees clockwise
-  // (properties::Rotation): CameraInfo.orientation.
+  // How far the image is to be turned clockwise to be upright, in degrees:
+  // CameraInfo.orientation, from properties::Rotation.
   int orientation = 0;
 };
 

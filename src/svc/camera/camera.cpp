@@ -22,12 +22,25 @@
 #include <libcamera/formats.h>
 #include <libcamera/property_ids.h>
 #include <libcamera/stream.h>
+#include <libcamera/version.h>
 #endif
 
 namespace acl::svc::camera {
 namespace {
 
 constexpr const char* kTag = "acl.svc.camera";
+
+#if ACL_HAVE_LIBCAMERA
+// 0.8 dropped the "Camera" from these names.
+#if LIBCAMERA_VERSION_MAJOR > 0 || LIBCAMERA_VERSION_MINOR >= 8
+constexpr auto kLocationBack = libcamera::properties::LocationBack;
+constexpr auto kLocationExternal = libcamera::properties::LocationExternal;
+#else
+constexpr auto kLocationBack = libcamera::properties::CameraLocationBack;
+constexpr auto kLocationExternal =
+    libcamera::properties::CameraLocationExternal;
+#endif
+#endif
 
 struct List {
   std::vector<CameraDesc> cameras;
@@ -57,15 +70,14 @@ List find() {
     if (const auto model = p.get(libcamera::properties::Model))
       d.model = *model;
     if (const auto loc = p.get(libcamera::properties::Location)) {
-      d.facing = *loc == libcamera::properties::CameraLocationBack
-                     ? kFacingBack
-                     : kFacingFront;
-      d.external = *loc == libcamera::properties::CameraLocationExternal;
+      d.facing = *loc == kLocationBack ? kFacingBack : kFacingFront;
+      d.external = *loc == kLocationExternal;
     } else {
       d.external = true;
     }
     if (const auto rot = p.get(libcamera::properties::Rotation))
-      d.orientation = ((*rot % 360) + 360) % 360;
+      // Counterclockwise in libcamera, clockwise in CameraInfo.
+      d.orientation = ((-*rot % 360) + 360) % 360;
     out.cameras.push_back(std::move(d));
     out.handles.push_back(cam);
   }

@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- a4l builds with libcamera 0.8, which renamed the values of its Location property.
+- A camera's `CameraInfo.orientation` is clockwise, as Android has it. It was libcamera's angle,
+  which is counterclockwise: 90 and 270 were exchanged.
 - A sound output with nothing to play for 2 s is stopped, and started again by the next sound. A
   paused track left the ALSA or PipeWire stream running, so the sound server could not suspend
   the device.
