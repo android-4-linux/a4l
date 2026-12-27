@@ -7137,11 +7137,13 @@ public final class HostBootstrap {
         releaseHiddenViews();
         boolean surfaced = maybeInjectVideoSurface(top);
         maybeLogVideoPlayer(top);
+        if (surfaced) prepareInTree(top);
         prepareTextureViews(top);
         final java.util.List<android.view.View> under = decorsUnderTop();
         for (int i = under.size() - 1; i >= 0; i--) {
             final android.view.View decor = under.get(i);
             if (!surfaced) surfaced = maybeInjectVideoSurface(decor);
+            if (surfaced) prepareInTree(decor);
             prepareTextureViews(decor);
         }
     }
@@ -7338,6 +7340,7 @@ public final class HostBootstrap {
         } else {
             releaseVideoSurface();
             releaseGlPlane();
+            releaseAllInTree();
         }
         if (PresentDriver.hideWindow()) {
             android.util.Log.i("acl", why + ": the window is off the screen; the app runs on");
@@ -12444,6 +12447,136 @@ public final class HostBootstrap {
             fillPlaneHole(gl);
             releaseGlPlane();
         }
+        for (android.view.SurfaceView sv :
+                new java.util.ArrayList<android.view.SurfaceView>(sInTree.keySet())) {
+            if (wasHidden(sv)) releaseInTree(sv);
+        }
+    }
+
+    // The other GL SurfaceViews of a window: there is one plane, and a video call shows two
+    // pictures. Each of these is drawn among the app's views, where the view is, by a
+    // TextureView in the view's own overlay. The app draws into that one's SurfaceTexture: the
+    // view's Surface holds what a Surface made on it holds. Main thread.
+    private static final class InTree {
+        final android.view.TextureView picture;
+        android.view.Surface surface;  // null until the picture was first drawn
+        int w, h;
+        InTree(android.view.TextureView picture) { this.picture = picture; }
+    }
+    private static final java.util.WeakHashMap<android.view.SurfaceView, InTree> sInTree =
+            new java.util.WeakHashMap<>();
+    private static java.lang.reflect.Method sOverlayView;
+
+    // Gives every GL SurfaceView on screen under `v` but the plane's its place in the tree.
+    private static void prepareInTree(android.view.View v) {
+        if (v instanceof android.view.SurfaceView) {
+            final android.view.SurfaceView sv = (android.view.SurfaceView) v;
+            if (sv.getWidth() <= 0 || sv.getHeight() <= 0 || !isGlSurfaceView(sv)) return;
+            if (sGlPlaneSv != null && sGlPlaneSv.get() == sv) return;
+            if (!canShow(sv)) return;
+            sShownOnce.add(sv);
+            try {
+                showInTree(sv);
+            } catch (Throwable t) {
+                android.util.Log.w("acl", "a second SurfaceView has no surface: " + t);
+            }
+            return;
+        }
+        if (v instanceof android.view.ViewGroup) {
+            final android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) prepareInTree(g.getChildAt(i));
+        }
+    }
+
+    private static void showInTree(android.view.SurfaceView sv) throws Exception {
+        final Class<?> c = android.view.SurfaceView.class;
+        final int w = sv.getWidth(), h = sv.getHeight();
+        InTree in = sInTree.get(sv);
+        if (in == null) {
+            if (sOverlayView == null) {
+                sOverlayView = android.view.ViewOverlay.class.getDeclaredMethod("getOverlayView");
+                sOverlayView.setAccessible(true);
+            }
+            in = new InTree(new android.view.TextureView(sv.getContext()));
+            in.picture.setOpaque(!wantsAlpha(sv));
+            ((android.view.ViewGroup) sOverlayView.invoke(sv.getOverlay())).addView(in.picture);
+            sInTree.put(sv, in);
+        }
+        final boolean resized = in.w != w || in.h != h;
+        if (resized) {
+            in.w = w;
+            in.h = h;
+            in.picture.measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(w,
+                            android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(h,
+                            android.view.View.MeasureSpec.EXACTLY));
+            in.picture.layout(0, 0, w, h);
+        }
+        prepareTextureView(in.picture);
+        final int fmt = getIntField(c, sv, "mRequestedFormat",
+                android.graphics.PixelFormat.RGBX_8888);
+        final android.view.SurfaceHolder holder = sv.getHolder();
+        if (in.surface != null) {
+            if (!resized) return;
+            setSurfaceSize(sv, w, h);
+            for (android.view.SurfaceHolder.Callback cb : snapshotCallbacks(c, sv)) {
+                if (cb != null) cb.surfaceChanged(holder, fmt, w, h);
+            }
+            return;
+        }
+        if (!in.picture.isAvailable()) return;
+        final android.view.Surface held = (android.view.Surface) getField(c, sv, "mSurface");
+        if (held == null) return;
+        in.surface = new android.view.Surface(in.picture.getSurfaceTexture());
+        setField(android.view.Surface.class, held, "mNativeObject",
+                getField(android.view.Surface.class, in.surface, "mNativeObject"));
+        // mHaveFrame stays false, as for a video view (maybeInjectVideoSurface), and
+        // mDrawFinished too: with it the view would clear its place, as over a plane.
+        setField(c, sv, "mDrawFinished", Boolean.FALSE);
+        setField(c, sv, "mVisible", Boolean.TRUE);
+        setField(c, sv, "mRequestedVisible", Boolean.TRUE);
+        setField(c, sv, "mSurfaceCreated", Boolean.TRUE);
+        setSurfaceSize(sv, w, h);
+        setIntField(c, sv, "mFormat", fmt);
+        for (android.view.SurfaceHolder.Callback cb : snapshotCallbacks(c, sv)) {
+            if (cb == null) continue;
+            cb.surfaceCreated(holder);
+            cb.surfaceChanged(holder, fmt, w, h);
+        }
+        android.util.Log.i("acl", "a second SurfaceView, " + sv.getClass().getName() + " " + w
+                + "x" + h + ", is drawn among the views");
+    }
+
+    private static void releaseInTree(android.view.SurfaceView sv) {
+        final InTree in = sInTree.remove(sv);
+        if (in == null) return;
+        try {
+            final Class<?> c = android.view.SurfaceView.class;
+            if (in.surface != null) {
+                final android.view.SurfaceHolder holder = sv.getHolder();
+                for (android.view.SurfaceHolder.Callback cb : snapshotCallbacks(c, sv)) {
+                    if (cb != null) cb.surfaceDestroyed(holder);
+                }
+                setField(c, sv, "mSurfaceCreated", Boolean.FALSE);
+                final Object held = getField(c, sv, "mSurface");
+                if (held != null) {
+                    setField(android.view.Surface.class, held, "mNativeObject", Long.valueOf(0L));
+                }
+            }
+            ((android.view.ViewGroup) sOverlayView.invoke(sv.getOverlay()))
+                    .removeView(in.picture);
+            if (in.surface != null) in.surface.release();
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "releaseInTree failed: " + t);
+        }
+    }
+
+    private static void releaseAllInTree() {
+        for (android.view.SurfaceView sv :
+                new java.util.ArrayList<android.view.SurfaceView>(sInTree.keySet())) {
+            releaseInTree(sv);
+        }
     }
 
     // The SurfaceViews that have been shown.
@@ -12606,7 +12739,12 @@ public final class HostBootstrap {
             }
             return;
         }
-        releaseGlPlane();  // another view's, in an Activity that is still on top
+        // Another view's, in an Activity that is still on top. That one may be drawn among the
+        // views from here on (prepareInTree), where the hole would clear it.
+        final android.view.SurfaceView before = sGlPlaneSv != null ? sGlPlaneSv.get() : null;
+        if (before != null) fillPlaneHole(before);
+        releaseGlPlane();
+        releaseInTree(sv);
         sGlPlaneOnTop = onTop;
         PresentDriver.setGlPlane(loc[0], loc[1], w, h, onTop, wantsAlpha(sv));
         int fmt = getIntField(c, sv, "mRequestedFormat", android.graphics.PixelFormat.RGBX_8888);

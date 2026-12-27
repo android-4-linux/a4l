@@ -764,6 +764,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 240,
       is_parallel : false,
     )
+    # Two SurfaceViews drawn into with GL on one screen, as a video call has: both pictures, one
+    # over the other, read off a headless Weston's screen. Needs what surface-on-top needs;
+    # SKIPs otherwise, which includes CI. is_parallel off: it reads the screen.
+    test(
+      'two-surfaces',
+      py3,
+      args : [files('run_two_surfaces_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 180,
+      is_parallel : false,
+    )
     # A screen drawn by an engine through native EGL, opened from an app's own views (a
     # Flutter screen in an app built of views): the engine gets a pbuffer and a window on
     # the view, makes the window again eight times, and its picture is read off a headless

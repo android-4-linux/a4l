@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A window with several SurfaceViews drawn into with GL shows them all, as a video call needs: one
+  is on the plane and the rest are drawn among the app's views. Only the first had a surface.
+- An app on the View-tree present can set its GL up on EGL14's default display before it has a view,
+  and `eglTerminate` on that display no longer ends the other contexts on it.
+- A camera2 preview into a SurfaceTexture has the size the app set with `setDefaultBufferSize`.
 - A recording that an app's native thread starts, as WebRTC does for a call, no longer hangs with
   ACL_AUDIO=alsa on a PulseAudio host. The microphone is opened on a thread of a4l's own.
 - Apps that place calls with WebRTC get past setup: a GL config asked for without a surface type is

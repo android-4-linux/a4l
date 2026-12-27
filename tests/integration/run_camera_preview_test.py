@@ -187,6 +187,8 @@ def main() -> int:
             if ("CAMERA2: cameras 1 facing 0 level 2 orientation 0 texture true yuv true jpeg true"
                     not in out):
                 return fail("the camera is not described as it is")
+            if "CAMERA2: texture asks for 640x480 of 640x480\n" not in out:
+                return fail("the size the app gave its texture is not found")
             notes = []
             for part in ("first", "again"):
                 m = re.search(rf"CAMERA2: {part} completed (\d+) images (\d+) matched (\d+) "

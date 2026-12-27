@@ -14,6 +14,7 @@
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -135,6 +136,7 @@ EGLDisplay surfaceless_display() {
 // Such a process gets the surfaceless platform; any other keeps Mesa's
 // default, the display a GL app's own EGL10 contexts are on. Decided once,
 // on the first call.
+std::atomic<EGLDisplay> g_default_display{EGL_NO_DISPLAY};
 EGLDisplay default_display() {
   static std::once_flag once;
   static EGLDisplay chosen = EGL_NO_DISPLAY;
@@ -163,6 +165,7 @@ EGLDisplay default_display() {
     }
     chosen = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   });
+  g_default_display.store(chosen);
   return chosen;
 }
 
@@ -205,9 +208,17 @@ jboolean JNICALL EGL14_eglInitialize(JNIEnv* e,
 }
 jboolean JNICALL EGL14_eglTerminate(JNIEnv* e, jclass, jobject dpy) {
   // a4l's device owns its display; the app's terminate does not end it.
-  if (egl_app_owns_display(from_handle(e, g_dpy_get, dpy)))
+  const EGLDisplay d = from_handle(e, g_dpy_get, dpy);
+  if (egl_app_owns_display(d))
     return JNI_TRUE;
-  return eglTerminate(from_handle(e, g_dpy_get, dpy)) == EGL_TRUE;
+  // Android counts the eglInitialize calls and ends the display with the last
+  // eglTerminate. Mesa ends it with the first, and every context in the
+  // process with it: an app that sets a context up and tears it down beside
+  // others (WebRTC's EglBase does) could make none after that. The default
+  // display stays for the life of the process.
+  if (d != EGL_NO_DISPLAY && d == g_default_display.load())
+    return JNI_TRUE;
+  return eglTerminate(d) == EGL_TRUE;
 }
 jstring JNICALL EGL14_eglQueryString(JNIEnv* e,
                                      jclass,

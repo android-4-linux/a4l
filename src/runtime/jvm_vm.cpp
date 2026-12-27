@@ -284,6 +284,8 @@ std::map<void*, StProducer>::node_type g_st_gl_retired;
 // Surface(surfaceTexture)): a GL window made on that Surface feeds the texture
 // by its handle. Under g_st_gl_mtx.
 std::map<jlong, jlong> g_st_handle_by_surface;
+// The SurfaceTexture itself, weakly, for what must not read one that has gone.
+std::map<jlong, jweak> g_st_weak_by_surface;
 // graphics_jni feed seam (dlsym'd once; the graphics lib is dlopen'd, resolved
 // via RTLD_DEFAULT).
 using StSetPixelsFn = void (*)(jlong, const void*, int, int, int);
@@ -9228,6 +9230,10 @@ class ArtVm final : public JniVm {
                  if (handle != 0 && producer != 0) {
                    std::lock_guard<std::mutex> lk(g_st_gl_mtx);
                    g_st_handle_by_surface[producer] = handle;
+                   jweak& weak = g_st_weak_by_surface[producer];
+                   if (weak != nullptr)
+                     e->DeleteWeakGlobalRef(weak);
+                   weak = e->NewWeakGlobalRef(surfaceTexture);
                  }
                  return producer;
 #else
@@ -9539,6 +9545,22 @@ class ArtVm final : public JniVm {
     );
 #if ACL_HAVE_GL
     register_camera_surface_natives(env);
+    image_reader_set_texture_size([](JNIEnv* e, jlong native, int* w,
+                                     int* h) -> bool {
+      jobject texture = nullptr;
+      {
+        std::lock_guard<std::mutex> lk(g_st_gl_mtx);
+        if (const auto it = g_st_weak_by_surface.find(native);
+            it != g_st_weak_by_surface.end())
+          texture = e->NewLocalRef(it->second);
+      }
+      if (texture == nullptr)
+        return false;  // none, or it has gone since
+      const auto size = st_default_size();
+      const bool ok = size != nullptr && size(st_handle_of(e, texture), w, h);
+      e->DeleteLocalRef(texture);
+      return ok;
+    });
 #endif
     // Bind org.acl.internal.AclLocationManager to the svc/location hub (host
     // GeoClue2 over D-Bus when built with sdbus-c++, else a synthetic fixed
@@ -10265,7 +10287,11 @@ class ArtVm final : public JniVm {
       }
       // A GL view under the view tree: its window is made on the fallback
       // device (make_gl_plane_surface).
-      if (g_gl_plane.w.load() > 0 && g_gl_plane.h.load() > 0) {
+      // Or there will be one: an app on the View-tree present sets its context
+      // up before it has a view to draw into (a call's screen does), and its
+      // window has to be on the display that context is on.
+      if (acl_view_tree_present() ||
+          (g_gl_plane.w.load() > 0 && g_gl_plane.h.load() > 0)) {
         if (gfx::GlDevice* gbm = acl_fallback_gbm_device())
           return static_cast<EGLDisplay>(gbm->egl_display());
       }
