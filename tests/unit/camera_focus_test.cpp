@@ -63,6 +63,25 @@ TEST_CASE("camera: the search finds the sharpest position", "[camera]") {
   }
 }
 
+TEST_CASE("camera: a search cut short leaves the lens in focus", "[camera]") {
+  // A photo taken as continuous focus begins: none of the search's frames, or
+  // too few to have seen the lens anywhere.
+  for (const int frames : {0, 1, 2, 3}) {
+    FocusSearch f(0, 1023);
+    Scene s{333};
+    f.start();
+    run(&f, &s, 200);
+    const int focused = s.lens.back();
+    REQUIRE(std::abs(focused - 333) <= 40);
+    f.start();
+    run(&f, &s, frames);
+    s.next(f.abandon());
+    INFO("after " << frames << " frames");
+    CHECK(s.lens.back() == focused);
+    CHECK_FALSE(f.searching());
+  }
+}
+
 TEST_CASE("camera: a scene without contrast has no focus", "[camera]") {
   FocusSearch f(0, 1023);
   f.start();

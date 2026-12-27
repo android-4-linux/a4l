@@ -212,12 +212,15 @@ void FocusSearch::start() {
 }
 
 std::optional<int> FocusSearch::abandon() {
-  const bool seen = state_ != State::Idle && begun_ && best_sharpness_ > 0;
+  const bool begun = state_ != State::Idle && begun_;
   state_ = State::Idle;
   idle_ = 0;
   reference_ = 0;
   changed_ = 0;
-  return seen ? go(best_) : std::nullopt;
+  if (!begun)
+    return std::nullopt;
+  // Before it has seen anything, the lens is only on its way to the start.
+  return go(best_sharpness_ > 0 ? best_ : before_);
 }
 
 bool FocusSearch::wants_frame() {
@@ -266,6 +269,7 @@ std::optional<int> FocusSearch::frame(double sharp) {
     begun_ = true;
     step_ = std::max(1, (max_ - min_) / (kCoarse - 1));
     end_ = max_;
+    before_ = position_;
     best_ = min_;
     best_sharpness_ = 0;
     least_ = 0;
