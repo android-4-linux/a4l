@@ -11,6 +11,8 @@ Releases are source only. Each is a tag on `main`.
   `keepScreenOn` on a view, as video players do. The desktop is asked through Wayland's
   idle-inhibit protocol, and only while the window is on the screen. The request was dropped,
   and the screen went dark during a video.
+- A thread that logs while the process exits no longer aborts it. The log's sink was destroyed
+  first ("pure virtual method called").
 - VP8 and VP9 are decoded where GStreamer does it, in hardware on an RK3399. One of its
   decoders for video with an alpha channel was taken, which does not decode the usual kind;
   a YouTube page in Firefox on a PinePhone Pro stayed black until it tried H.264.

@@ -27,15 +27,17 @@ class StderrSink final : public Sink {
 };
 
 // The active sink is guarded by a mutex (set is rare; read is per-record but
-// cheap). The minimum level is a lock-free atomic on the hot path.
+// cheap). The minimum level is a lock-free atomic on the hot path. Neither the
+// mutex nor the sink is ever destroyed: a thread left running logs while the
+// process exits, and called a sink that was gone.
 std::mutex& sink_mutex() {
-  static std::mutex m;
-  return m;
+  static auto* m = new std::mutex;
+  return *m;
 }
 
 std::shared_ptr<Sink>& sink_slot() {
-  static std::shared_ptr<Sink> s = std::make_shared<StderrSink>();
-  return s;
+  static auto* s = new std::shared_ptr<Sink>(std::make_shared<StderrSink>());
+  return *s;
 }
 
 std::atomic<int>& level_slot() {

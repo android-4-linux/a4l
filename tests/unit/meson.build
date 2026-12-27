@@ -180,6 +180,17 @@ if catch2_dep.found()
   )
   test('shutdown', shutdown_test, env : test_env)
 
+  # A record logged while the process exits. A process of its own: it is the exit that is
+  # tested.
+  log_exit_test = executable(
+    'acl_log_exit_test',
+    files('log_exit_test.cpp'),
+    include_directories : [config_inc, core_inc],
+    link_with : module_libs,
+    dependencies : [fmt_dep] + unit_test_deps,
+  )
+  test('log-exit', log_exit_test, env : test_env)
+
   # Isolated JVM integration test (one HotSpot VM per process). Built only when a
   # JDK (have_jni) and javac are available; otherwise it SKIPs at runtime.
   # Use the javac from the SAME java_home as the detected libjvm — a javac from a

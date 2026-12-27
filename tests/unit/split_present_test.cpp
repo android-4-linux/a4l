@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "acl_config.h"
+#include "fd_count.h"
 
 #if ACL_HAVE_VULKAN && ACL_HAVE_WCS
 
@@ -26,7 +27,6 @@
 #include <chrono>
 #include <cstring>
 #include <deque>
-#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -1548,15 +1548,6 @@ TEST_CASE("split: a child cannot open surfaces without end", "[split]") {
 
 namespace {
 
-int open_fd_count() {
-  int n = 0;
-  for (const auto& e : std::filesystem::directory_iterator("/proc/self/fd")) {
-    (void)e;
-    ++n;
-  }
-  return n;
-}
-
 // One datagram of `bytes`, with `fds` attached, straight onto the socket: what
 // a child that does not use ipc::Channel can send.
 bool send_raw(int sock,
@@ -1584,7 +1575,6 @@ bool send_raw(int sock,
 TEST_CASE("split: descriptors sent with malformed datagrams are not kept",
           "[split]") {
   const int fd = buffer_fd('k');
-  const int before = open_fd_count();
   {
     Rig rig;
     auto p =
@@ -1611,7 +1601,7 @@ TEST_CASE("split: descriptors sent with malformed datagrams are not kept",
     CHECK(stats.rejected == 600);    // the short ones and the frames
     CHECK(stats.frames == 0);
   }
-  CHECK(open_fd_count() == before);
+  CHECK(acl::test::descriptors_of(fd) == 1);
   ::close(fd);
 }
 
@@ -1681,7 +1671,6 @@ TEST_CASE(
   REQUIRE((null_fd >= 0 && event_fd >= 0));
   const std::vector<int> kinds = {big, small, null_fd, event_fd};
 
-  const int before = open_fd_count();
   std::uint64_t sent = 0, accepted = 0, rejected = 0;
   int violations = 0;
   for (int round = 0; round < 60; ++round) {
@@ -1767,7 +1756,9 @@ TEST_CASE(
     violations += rig.world.violations;
   }
   CHECK(violations == 0);
-  CHECK(open_fd_count() == before);
+  // The other two are of files the rest of the process has open as well.
+  CHECK(acl::test::descriptors_of(big) == 1);
+  CHECK(acl::test::descriptors_of(small) == 1);
   // The corpus is not all noise: some frames are good enough to be accepted
   // and most are not.
   CHECK(accepted > 100);
