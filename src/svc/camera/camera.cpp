@@ -309,6 +309,60 @@ std::map<std::string, std::string> defaults(const Caps& c) {
   return p;
 }
 
+// What `cam` can do. It need not be held for this.
+Caps caps_of(libcamera::Camera& cam) {
+  Caps caps;
+  // The sizes of the formats a4l reads, the largest first.
+  const auto sizes_for = [&cam](libcamera::StreamRole role, unsigned max_w,
+                                unsigned max_h) {
+    std::set<std::pair<unsigned, unsigned>> seen;
+    if (auto config = cam.generateConfiguration({role})) {
+      const libcamera::StreamFormats& formats = config->at(0).formats();
+      for (const libcamera::PixelFormat& pf : formats.pixelformats()) {
+        if (pf != libcamera::formats::YUYV && pf != libcamera::formats::NV12)
+          continue;
+        for (const libcamera::Size& sz : formats.sizes(pf))
+          if (sz.width <= max_w && sz.height <= max_h)
+            seen.insert({sz.width, sz.height});
+      }
+    }
+    std::vector<std::pair<unsigned, unsigned>> v(seen.begin(), seen.end());
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
+      return a.first * a.second > b.first * b.second;
+    });
+    return v;
+  };
+  caps.sizes =
+      sizes_for(libcamera::StreamRole::Viewfinder, kMaxPreviewW, kMaxPreviewH);
+  caps.pictures =
+      sizes_for(libcamera::StreamRole::StillCapture, kMaxPicture, kMaxPicture);
+  const auto& controls = cam.controls();
+  if (auto it = controls.find(&libcamera::controls::FrameDurationLimits);
+      it != controls.end()) {
+    const int64_t shortest = it->second.min().get<int64_t>();
+    const int64_t longest = it->second.max().get<int64_t>();
+    if (shortest > 0)
+      caps.max_fps = static_cast<int>(1000000 / shortest);
+    if (longest > 0)
+      caps.min_fps = std::max(1, static_cast<int>(1000000 / longest));
+    caps.min_fps = std::min(caps.min_fps, caps.max_fps);
+  }
+  return caps;
+}
+
+// Its focus motor; null where the focus is fixed, or libcamera's to move.
+std::unique_ptr<Lens> lens_of(const libcamera::Camera& cam) {
+  const auto devices =
+      cam.properties().get(libcamera::properties::SystemDevices);
+  return devices ? Lens::find({devices->begin(), devices->end()}) : nullptr;
+}
+
+void set_focus_modes(std::map<std::string, std::string>* params) {
+  (*params)["focus-mode"] = "auto";
+  (*params)["focus-mode-values"] =
+      "auto,infinity,continuous-picture,continuous-video";
+}
+
 }  // namespace
 #endif  // ACL_HAVE_LIBCAMERA
 
@@ -372,53 +426,12 @@ std::unique_ptr<Session> Session::open(int index, int* error) {
   s->d_->camera = cam;
   s->d_->mirror =
       l.cameras[static_cast<std::size_t>(index)].facing == kFacingFront;
-  Caps caps;
-  // The sizes of the formats a4l reads, the largest first.
-  const auto sizes_for = [&cam](libcamera::StreamRole role, unsigned max_w,
-                                unsigned max_h) {
-    std::set<std::pair<unsigned, unsigned>> seen;
-    if (auto config = cam->generateConfiguration({role})) {
-      const libcamera::StreamFormats& formats = config->at(0).formats();
-      for (const libcamera::PixelFormat& pf : formats.pixelformats()) {
-        if (pf != libcamera::formats::YUYV && pf != libcamera::formats::NV12)
-          continue;
-        for (const libcamera::Size& sz : formats.sizes(pf))
-          if (sz.width <= max_w && sz.height <= max_h)
-            seen.insert({sz.width, sz.height});
-      }
-    }
-    std::vector<std::pair<unsigned, unsigned>> v(seen.begin(), seen.end());
-    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
-      return a.first * a.second > b.first * b.second;
-    });
-    return v;
-  };
-  caps.sizes =
-      sizes_for(libcamera::StreamRole::Viewfinder, kMaxPreviewW, kMaxPreviewH);
-  caps.pictures =
-      sizes_for(libcamera::StreamRole::StillCapture, kMaxPicture, kMaxPicture);
-  const auto& controls = cam->controls();
-  if (auto it = controls.find(&libcamera::controls::FrameDurationLimits);
-      it != controls.end()) {
-    const int64_t shortest = it->second.min().get<int64_t>();
-    const int64_t longest = it->second.max().get<int64_t>();
-    if (shortest > 0)
-      caps.max_fps = static_cast<int>(1000000 / shortest);
-    if (longest > 0)
-      caps.min_fps = std::max(1, static_cast<int>(1000000 / longest));
-    caps.min_fps = std::min(caps.min_fps, caps.max_fps);
-  }
+  const Caps caps = caps_of(*cam);
   s->d_->params = defaults(caps);
-  if (const auto devices =
-          cam->properties().get(libcamera::properties::SystemDevices)) {
-    std::shared_ptr<Lens> lens = Lens::find({devices->begin(), devices->end()});
-    if (lens) {
-      s->d_->focus = std::make_shared<Focuser>(
-          lens->min(), lens->max(), [lens](int at) { return lens->move(at); });
-      s->d_->params["focus-mode"] = "auto";
-      s->d_->params["focus-mode-values"] =
-          "auto,infinity,continuous-picture,continuous-video";
-    }
+  if (std::shared_ptr<Lens> lens = lens_of(*cam)) {
+    s->d_->focus = std::make_shared<Focuser>(
+        lens->min(), lens->max(), [lens](int at) { return lens->move(at); });
+    set_focus_modes(&s->d_->params);
   }
   for (const auto& [w, h] : caps.sizes)
     s->d_->sizes.insert(size_text(w, h));
@@ -430,6 +443,22 @@ std::unique_ptr<Session> Session::open(int index, int* error) {
   return s;
 #else
   return nullptr;
+#endif
+}
+
+std::string describe(int index) {
+#if ACL_HAVE_LIBCAMERA
+  const List& l = list();
+  if (index < 0 || static_cast<std::size_t>(index) >= l.handles.size())
+    return {};
+  libcamera::Camera& cam = *l.handles[static_cast<std::size_t>(index)];
+  auto params = defaults(caps_of(cam));
+  if (lens_of(cam))
+    set_focus_modes(&params);
+  return flatten(params);
+#else
+  (void)index;
+  return {};
 #endif
 }
 

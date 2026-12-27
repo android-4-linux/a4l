@@ -34,6 +34,8 @@ constexpr const char* kTag = "acl.svc.camera.jni";
 std::function<bool()> g_allowed;
 FeedFor g_on_surface;
 FeedFor g_on_texture;
+ReaderFor g_on_reader;
+jmethodID g_on_frame = nullptr;  // CameraDeviceUser.onFrame
 JavaVM* g_vm = nullptr;
 jclass g_camera = nullptr;
 jmethodID g_post = nullptr;  // Camera.postEventFromNative
@@ -150,7 +152,15 @@ struct Open {
   std::unique_ptr<Session> session;
   Callback callback;
   std::atomic<bool> focus_moves{false};  // enableFocusMoveCallback
+  jobject watcher = nullptr;  // the CameraDeviceUser, a global ref, or null
+  ReaderFeed read;            // its YUV_420_888 images
 };
+
+// CameraService.nDescribe.
+jstring describeCamera(JNIEnv* env, jclass, jint id) {
+  const std::string d = describe(id);
+  return d.empty() ? nullptr : env->NewStringUTF(d.c_str());
+}
 
 jint getNumberOfCameras(JNIEnv*, jclass) {
   return static_cast<jint>(cameras().size());
@@ -266,6 +276,8 @@ void nativeRelease(JNIEnv* env, jobject self) {
   o->session.reset();  // no callback runs after this
   o->callback.drop_buffers(env);
   env->DeleteGlobalRef(o->callback.weak_this);
+  if (o->watcher != nullptr)
+    env->DeleteGlobalRef(o->watcher);
   delete o;
 }
 
@@ -381,6 +393,22 @@ void startPreview(JNIEnv* env, jobject self) {
       o->callback.give(b);
     };
   }
+  if (o->watcher != nullptr) {
+    client.frame = [o](std::int64_t ts) {
+      JNIEnv* e = t_env;
+      if (e == nullptr)
+        return false;
+      const bool wanted =
+          e->CallBooleanMethod(o->watcher, g_on_frame, ts) == JNI_TRUE;
+      if (e->ExceptionCheck() == JNI_TRUE) {
+        e->ExceptionDescribe();
+        e->ExceptionClear();
+        return false;
+      }
+      return wanted;
+    };
+    client.picture = o->read;
+  }
   const bool was = o->session->previewing();
   if (!o->session->start_preview(std::move(client)))
     throw_runtime(env, "startPreview failed");
@@ -479,6 +507,27 @@ void takePicture(JNIEnv* env, jobject self, jint msgs) {
     throw_runtime(env, "takePicture failed");
 }
 
+// CameraDeviceUser.nWatch, with the preview stopped: a preview's thread uses
+// what this sets.
+void watchFrames(JNIEnv* env,
+                 jclass,
+                 jobject camera,
+                 jobject to,
+                 jobject reader) {
+  Open* o = opened(env, camera);
+  if (o == nullptr || g_on_frame == nullptr)
+    return;
+  if (o->session->previewing()) {
+    throw_runtime(env, "nWatch while the preview runs");
+    return;
+  }
+  if (o->watcher != nullptr)
+    env->DeleteGlobalRef(o->watcher);
+  o->watcher = env->NewGlobalRef(to);
+  o->read = reader != nullptr && g_on_reader ? g_on_reader(env, reader)
+                                             : ReaderFeed();
+}
+
 void stopPreview(JNIEnv* env, jobject self) {
   Open* o = opened(env, self);
   if (o == nullptr || !o->session->previewing())
@@ -492,10 +541,12 @@ void stopPreview(JNIEnv* env, jobject self) {
 void register_camera_natives(JNIEnv* env,
                              std::function<bool()> allowed,
                              FeedFor on_surface,
-                             FeedFor on_texture) {
+                             FeedFor on_texture,
+                             ReaderFor on_reader) {
   g_allowed = std::move(allowed);
   g_on_surface = std::move(on_surface);
   g_on_texture = std::move(on_texture);
+  g_on_reader = std::move(on_reader);
   jclass cls = env->FindClass("android/hardware/Camera");
   if (cls == nullptr) {
     env->ExceptionClear();
@@ -513,6 +564,25 @@ void register_camera_natives(JNIEnv* env,
     env->DeleteLocalRef(p);
   }
   env->ExceptionClear();  // a host jar without it
+  if (jclass c = env->FindClass("org/acl/internal/CameraService")) {
+    const JNINativeMethod m = {const_cast<char*>("nDescribe"),
+                               const_cast<char*>("(I)Ljava/lang/String;"),
+                               reinterpret_cast<void*>(describeCamera)};
+    env->RegisterNatives(c, &m, 1);
+    env->DeleteLocalRef(c);
+  }
+  env->ExceptionClear();
+  if (jclass c = env->FindClass("org/acl/internal/CameraDeviceUser")) {
+    const JNINativeMethod m = {
+        const_cast<char*>("nWatch"),
+        const_cast<char*>("(Landroid/hardware/Camera;Lorg/acl/internal/"
+                          "CameraDeviceUser;Landroid/view/Surface;)V"),
+        reinterpret_cast<void*>(watchFrames)};
+    env->RegisterNatives(c, &m, 1);
+    g_on_frame = env->GetMethodID(c, "onFrame", "(J)Z");
+    env->DeleteLocalRef(c);
+  }
+  env->ExceptionClear();
   if (jclass b = env->FindClass("org/acl/internal/ScreenBrightness")) {
     g_brightness = static_cast<jclass>(env->NewGlobalRef(b));
     g_previewing = env->GetStaticMethodID(b, "previewing", "(Z)V");

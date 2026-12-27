@@ -93,6 +93,7 @@
 #include "SkTileMode.h"
 #include "SkTypeface.h"
 #include "SkWebpEncoder.h"  // Bitmap.compress -> WEBP
+#include "camera_metadata.h"
 #include "client_utils/android/BitmapRegionDecoder.h"
 #include "codec/SkAndroidCodec.h"
 #include "codec/SkCodec.h"
@@ -12359,6 +12360,7 @@ __attribute__((visibility("default"))) const char* acl_graphics_jni_stamp() {
 // a4l calls this after dlopen. Returns JNI_OK when the minimal graphics floor
 // is bound.
 extern "C" jint register_acl_graphics(JNIEnv* env) {
+  acl_register_camera_metadata(env);
   jclass bmp = env->FindClass("android/graphics/Bitmap");
   if (bmp == nullptr) {
     env->ExceptionClear();

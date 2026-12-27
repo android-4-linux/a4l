@@ -34,6 +34,10 @@ struct PreviewClient {
   // costs a copy, so it is asked first.
   std::function<bool()> wants_bytes;
   std::function<void(const std::vector<std::uint8_t>&)> bytes;
+  // Each frame, at its capture time, before it is shown; and the frame itself
+  // when that returns true, valid during the call.
+  std::function<bool(std::int64_t)> frame;
+  std::function<void(const Picture&, std::int64_t)> picture;
   // For a photo (PreviewConfig::still): the one picture, valid during the
   // call, with its color matrix and range as gfx::DmabufFrame has them. A null
   // picture when the camera gave none.

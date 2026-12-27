@@ -53,7 +53,8 @@ class FocusSearch {
 
   // Searches from the next frame on.
   void start();
-  // Ends a search: the lens is to go to the best position it has seen.
+  // Ends a search: the lens is to go to the best position it has seen, or back
+  // to where it was if it has seen none.
   std::optional<int> abandon();
   // Whether to search again by itself when the scene has changed.
   void set_continuous(bool on) { continuous_ = on; }
@@ -83,9 +84,10 @@ class FocusSearch {
   bool continuous_ = false;
   bool found_ = false;
   int position_;
-  int end_ = 0;   // the last position of this pass
-  int step_ = 0;  // between the positions of this pass
-  int skip_ = 0;  // frames until the lens is seen where it was sent
+  int before_ = 0;  // where the lens was when the search began
+  int end_ = 0;     // the last position of this pass
+  int step_ = 0;    // between the positions of this pass
+  int skip_ = 0;    // frames until the lens is seen where it was sent
   int best_ = 0;
   double best_sharpness_ = 0;
   double least_ = 0;

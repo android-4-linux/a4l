@@ -9,6 +9,7 @@
 
 #include <functional>
 
+#include "svc/camera/picture.h"
 #include "svc/camera/preview.h"
 
 namespace acl::svc::camera {
@@ -22,10 +23,15 @@ namespace acl::svc::camera {
 // `on_surface` and `on_texture` give what shows frames on a Surface and on a
 // SurfaceTexture: the graphics are the runtime's.
 using FeedFor = std::function<Feed(JNIEnv*, jobject)>;
+// `on_reader` gives what takes each picture for a camera2 app's
+// YUV_420_888 ImageReader; empty for any other surface.
+using ReaderFeed = std::function<void(const Picture&, std::int64_t)>;
+using ReaderFor = std::function<ReaderFeed(JNIEnv*, jobject)>;
 void register_camera_natives(JNIEnv* env,
                              std::function<bool()> allowed,
                              FeedFor on_surface,
-                             FeedFor on_texture);
+                             FeedFor on_texture,
+                             ReaderFor on_reader);
 
 }  // namespace acl::svc::camera
 

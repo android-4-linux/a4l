@@ -16,11 +16,14 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -54,8 +57,28 @@ jfieldID g_surface_ctx_fid =
 JavaVM* g_anw_vm =
     nullptr;  // for the ANativeWindow_fromSurface producer resolve (GetEnv)
 
+// The public ImageFormat values of a reader an app reads the bytes of.
+constexpr jint kFormatYuv = 0x23;  // YUV_420_888
+constexpr jint kFormatJpeg = 0x100;
+constexpr jint kFormatBlob = 0x21;  // HAL_PIXEL_FORMAT_BLOB: a JPEG too
+
+// The images a reader has been given as bytes (image_reader_push), in order.
+// Whoever gives them keeps this alive; the reader may be closed meanwhile.
+struct ByteImages {
+  std::mutex mu;
+  std::deque<std::unique_ptr<ImageBytes>> ready;             // guarded by mu
+  std::map<ImageBytes*, std::unique_ptr<ImageBytes>> taken;  // guarded by mu
+  std::size_t most = 1;                                      // maxImages
+  bool closed = false;                                       // guarded by mu
+};
+
 struct ReaderCtx {
+  // Null for a JPEG reader: its images are bytes only.
   std::unique_ptr<gfx::BufferQueue> queue;
+  std::shared_ptr<ByteImages> bytes = std::make_shared<ByteImages>();
+  jint format = 0;
+  jint width = 0, height = 0;
+  jlong usage = 0;
   JavaVM* vm = nullptr;
   jobject weak_self = nullptr;  // global ref to WeakReference<ImageReader>
   bool self_produce = false;    // ACL_IMAGEREADER_TEST_PRODUCER: run a producer
@@ -84,6 +107,41 @@ std::unordered_set<ReaderCtx*> g_readers;
 bool reader_live(ReaderCtx* ctx) {
   std::lock_guard<std::mutex> lk(g_readers_mu);
   return g_readers.count(ctx) != 0;
+}
+
+// The images of bytes the app holds, of every reader: SurfaceImage's natives
+// are given the image alone.
+std::mutex g_bytes_mu;
+std::map<const void*, std::weak_ptr<ByteImages>> g_byte_images;
+
+// The image of bytes `image` stands for, or null for one that is a buffer. It
+// is the app's until it closes the image.
+ImageBytes* bytes_of(jlong native_buffer) {
+  std::lock_guard<std::mutex> lk(g_bytes_mu);
+  auto* p = reinterpret_cast<ImageBytes*>(native_buffer);
+  return g_byte_images.count(p) != 0 ? p : nullptr;
+}
+
+// ImageReader.postEventFromNative: an image is there.
+void post_image(JavaVM* vm, jobject weak_self) {
+  if (vm == nullptr || g_reader_cls == nullptr || g_post_event == nullptr)
+    return;
+  JNIEnv* e = nullptr;
+  bool attached = false;
+  if (vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK) {
+    if (vm->AttachCurrentThread(reinterpret_cast<void**>(&e), nullptr) !=
+        JNI_OK)
+      return;
+    attached = true;
+  }
+  jvalue a;
+  a.l = weak_self;
+  // The A-variant: a variadic call is mangled on an engine's thread.
+  e->CallStaticVoidMethodA(g_reader_cls, g_post_event, &a);
+  if (e->ExceptionCheck())
+    e->ExceptionClear();
+  if (attached)
+    vm->DetachCurrentThread();
 }
 
 // ── ANativeWindow producer ops (backing libandroid's ANativeWindow_* via
@@ -120,7 +178,7 @@ void* anw_from_surface(void* jsurface) {
 // *out describes the mapped buffer and it stays "pending" until post.
 int anw_lock(void* anw, ndk::AnwBuffer* out) {
   auto* ctx = reinterpret_cast<ReaderCtx*>(anw);
-  if (!reader_live(ctx) || out == nullptr)
+  if (!reader_live(ctx) || out == nullptr || !ctx->queue)
     return -EINVAL;
   if (ctx->anw_pending != nullptr)
     return -EBUSY;
@@ -199,44 +257,35 @@ void JNICALL IR_nativeInit(JNIEnv* env,
                            jint hbFormat,
                            jint /*dataSpace*/) {
   std::string err;
-  auto q = gfx::BufferQueue::create(
-      static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h),
-      static_cast<std::uint32_t>(hbFormat), static_cast<std::uint64_t>(usage),
-      maxImgs, &err);
-  if (!q) {
+  const bool jpeg = hbFormat == kFormatJpeg || hbFormat == kFormatBlob;
+  std::unique_ptr<gfx::BufferQueue> q;
+  if (!jpeg)
+    q = gfx::BufferQueue::create(
+        static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h),
+        static_cast<std::uint32_t>(hbFormat), static_cast<std::uint64_t>(usage),
+        maxImgs, &err);
+  if (!q && !jpeg) {
     log::w(kTag, "nativeInit {}x{} failed: {}", w, h, err);
     return;
   }
   auto* ctx = new ReaderCtx();
   ctx->queue = std::move(q);
+  ctx->format = hbFormat;
+  ctx->width = w;
+  ctx->height = h;
+  ctx->usage = usage;
+  ctx->bytes->most = static_cast<std::size_t>(std::max<jint>(1, maxImgs));
   env->GetJavaVM(&ctx->vm);
   ctx->weak_self = env->NewGlobalRef(weakSelf);
   ReaderCtx* c = ctx;
   // A produced frame fires onImageAvailable via the static
   // postEventFromNative(weakSelf). Runs on the producer thread — attach it if
   // needed (it may be a bionic engine/codec thread).
-  ctx->queue->set_on_frame_available([c] {
-    if (c->vm == nullptr || g_reader_cls == nullptr || g_post_event == nullptr)
-      return;
-    JNIEnv* e = nullptr;
-    bool attached = false;
-    if (c->vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) !=
-        JNI_OK) {
-      if (c->vm->AttachCurrentThread(reinterpret_cast<void**>(&e), nullptr) !=
-          JNI_OK)
-        return;
-      attached = true;
-    }
-    jvalue a;
-    a.l = c->weak_self;
-    e->CallStaticVoidMethodA(g_reader_cls, g_post_event,
-                             &a);  // A-variant: variadic is mangled (see above)
-    if (e->ExceptionCheck())
-      e->ExceptionClear();
-    if (attached)
-      c->vm->DetachCurrentThread();
-  });
-  ctx->self_produce = std::getenv("ACL_IMAGEREADER_TEST_PRODUCER") != nullptr;
+  if (ctx->queue)
+    ctx->queue->set_on_frame_available(
+        [c] { post_image(c->vm, c->weak_self); });
+  ctx->self_produce =
+      ctx->queue && std::getenv("ACL_IMAGEREADER_TEST_PRODUCER") != nullptr;
   {
     std::lock_guard<std::mutex> lk(g_readers_mu);
     g_readers.insert(ctx);
@@ -283,6 +332,16 @@ void JNICALL IR_nativeClose(JNIEnv* env, jobject thiz) {
   ctx->stop.store(true, std::memory_order_release);
   if (ctx->producer.joinable())
     ctx->producer.join();  // stop producing before tearing down the queue
+  {
+    // An image the app still holds is let go with the reader, as Android's is.
+    std::lock_guard<std::mutex> lk(ctx->bytes->mu);
+    std::lock_guard<std::mutex> all(g_bytes_mu);
+    ctx->bytes->closed = true;
+    for (const auto& [image, owned] : ctx->bytes->taken)
+      g_byte_images.erase(image);
+    ctx->bytes->taken.clear();
+    ctx->bytes->ready.clear();
+  }
   if (ctx->weak_self != nullptr)
     env->DeleteGlobalRef(ctx->weak_self);
   delete ctx;  // BufferQueue destructor releases the pooled buffers
@@ -294,19 +353,40 @@ void JNICALL IR_nativeClose(JNIEnv* env, jobject thiz) {
 // ACQUIRE_NO_BUFS).
 jint JNICALL IR_nativeImageSetup(JNIEnv* env,
                                  jobject thiz,
-                                 jobject image,
+                                 jobject image_obj,
                                  jboolean /*legacy*/) {
   ReaderCtx* ctx = ctx_of(env, thiz);
   if (ctx == nullptr)
     return 1;
+  {
+    ByteImages& b = *ctx->bytes;
+    std::lock_guard<std::mutex> lk(b.mu);
+    if (!b.ready.empty()) {
+      if (b.taken.size() >= b.most)
+        return 2;  // ACQUIRE_MAX_IMAGES
+      std::unique_ptr<ImageBytes> image = std::move(b.ready.front());
+      b.ready.pop_front();
+      ImageBytes* p = image.get();
+      b.taken[p] = std::move(image);
+      {
+        std::lock_guard<std::mutex> all(g_bytes_mu);
+        g_byte_images[p] = ctx->bytes;
+      }
+      env->SetLongField(image_obj, g_img_buf_fid, reinterpret_cast<jlong>(p));
+      env->SetLongField(image_obj, g_img_ts_fid, p->timestamp);
+      return 0;
+    }
+    if (!ctx->queue)
+      return 1;
+  }
   // Bind the newest ready buffer (the producer thread queues them; see
   // nativeInit). acquire_latest recycles older ready buffers so the drain loop
   // terminates once none are newer. NO_BUFS -> 1.
   ::AHardwareBuffer* b = ctx->queue->acquire_latest();
   if (b == nullptr)
     return 1;
-  env->SetLongField(image, g_img_buf_fid, reinterpret_cast<jlong>(b));
-  env->SetLongField(image, g_img_ts_fid, now_ns());
+  env->SetLongField(image_obj, g_img_buf_fid, reinterpret_cast<jlong>(b));
+  env->SetLongField(image_obj, g_img_ts_fid, now_ns());
   if (ctx->frame <= 3 || ctx->frame % 60 == 0)
     log::i(kTag, "nativeImageSetup ok (frame {})", ctx->frame);
   return 0;
@@ -314,6 +394,18 @@ jint JNICALL IR_nativeImageSetup(JNIEnv* env,
 
 void JNICALL IR_nativeReleaseImage(JNIEnv* env, jobject thiz, jobject image) {
   ReaderCtx* ctx = ctx_of(env, thiz);
+  if (image != nullptr && ctx != nullptr) {
+    if (ImageBytes* p = bytes_of(env->GetLongField(image, g_img_buf_fid))) {
+      std::lock_guard<std::mutex> lk(ctx->bytes->mu);
+      {
+        std::lock_guard<std::mutex> all(g_bytes_mu);
+        g_byte_images.erase(p);
+      }
+      ctx->bytes->taken.erase(p);
+      env->SetLongField(image, g_img_buf_fid, 0);
+      return;
+    }
+  }
   ::AHardwareBuffer* b = img_buf(env, image);
   if (std::getenv("ACL_IR_DIAG") != nullptr)
     log::i(kTag, "nativeReleaseImage b={}", (void*)b);
@@ -365,6 +457,8 @@ void JNICALL IR_nativeUnlockGraphicBuffer(JNIEnv*, jclass, jobject) {}
 // ── ImageReader$SurfaceImage natives
 // ────────────────────────────────────────────────────────────
 jobject JNICALL SI_nativeGetHardwareBuffer(JNIEnv* env, jobject thiz) {
+  if (bytes_of(env->GetLongField(thiz, g_img_buf_fid)) != nullptr)
+    return nullptr;  // not a buffer
   ::AHardwareBuffer* b = img_buf(env, thiz);
   const bool diag = std::getenv("ACL_IR_DIAG") != nullptr;
   if (diag)
@@ -404,6 +498,8 @@ jobject JNICALL SI_nativeGetHardwareBuffer(JNIEnv* env, jobject thiz) {
 // decoder's buffer is the coded picture, which may be larger. A buffer with
 // no picture size of its own is all picture.
 jint JNICALL SI_nativeGetWidth(JNIEnv* env, jobject thiz) {
+  if (const ImageBytes* p = bytes_of(env->GetLongField(thiz, g_img_buf_fid)))
+    return static_cast<jint>(p->width);
   ::AHardwareBuffer* b = img_buf(env, thiz);
   if (b == nullptr)
     return 0;
@@ -414,6 +510,8 @@ jint JNICALL SI_nativeGetWidth(JNIEnv* env, jobject thiz) {
   return static_cast<jint>(d.width);
 }
 jint JNICALL SI_nativeGetHeight(JNIEnv* env, jobject thiz) {
+  if (const ImageBytes* p = bytes_of(env->GetLongField(thiz, g_img_buf_fid)))
+    return static_cast<jint>(p->height);
   ::AHardwareBuffer* b = img_buf(env, thiz);
   if (b == nullptr)
     return 0;
@@ -426,6 +524,8 @@ jint JNICALL SI_nativeGetHeight(JNIEnv* env, jobject thiz) {
 jint JNICALL SI_nativeGetFormat(JNIEnv* env,
                                 jobject thiz,
                                 jint /*readerFormat*/) {
+  if (const ImageBytes* p = bytes_of(env->GetLongField(thiz, g_img_buf_fid)))
+    return p->format;
   ::AHardwareBuffer* b = img_buf(env, thiz);
   if (b == nullptr)
     return 0;
@@ -436,9 +536,42 @@ jint JNICALL SI_nativeGetFormat(JNIEnv* env,
 jint JNICALL SI_nativeGetFenceFd(JNIEnv*, jobject) {
   return -1;
 }  // no fence; buffer is ready
+// The planes of an image of bytes: the JPEG in one, or Y, U and V. Null for a
+// buffer, whose reader is asked for its HardwareBuffer.
 jobjectArray JNICALL
-SI_nativeCreatePlanes(JNIEnv*, jobject, jint, jint, jlong) {
-  return nullptr;
+SI_nativeCreatePlanes(JNIEnv* env, jobject thiz, jint count, jint, jlong) {
+  ImageBytes* p = bytes_of(env->GetLongField(thiz, g_img_buf_fid));
+  if (p == nullptr || count != static_cast<jint>(p->planes.size()))
+    return nullptr;
+  jclass cls =
+      env->FindClass("android/media/ImageReader$SurfaceImage$SurfacePlane");
+  jmethodID make =
+      cls != nullptr
+          ? env->GetMethodID(cls, "<init>",
+                             "(Landroid/media/ImageReader$SurfaceImage;"
+                             "IILjava/nio/ByteBuffer;)V")
+          : nullptr;
+  jobjectArray out =
+      make != nullptr ? env->NewObjectArray(count, cls, nullptr) : nullptr;
+  for (jint i = 0; out != nullptr && i < count; ++i) {
+    const ImageBytes::Plane& plane = p->planes[static_cast<std::size_t>(i)];
+    jobject buffer = env->NewDirectByteBuffer(p->data.data() + plane.offset,
+                                              static_cast<jlong>(plane.size));
+    if (buffer == nullptr)
+      return nullptr;
+    jvalue a[4];
+    a[0].l = thiz;
+    a[1].i = plane.row_stride;
+    a[2].i = plane.pixel_stride;
+    a[3].l = buffer;
+    jobject o = env->NewObjectA(cls, make, a);
+    if (o == nullptr)
+      return nullptr;
+    env->SetObjectArrayElement(out, i, o);
+    env->DeleteLocalRef(o);
+    env->DeleteLocalRef(buffer);
+  }
+  return out;
 }
 
 // ── android.media.PublicFormatUtils (also from media_jni)
@@ -600,6 +733,142 @@ void register_image_reader_natives(JNIEnv* env) {
                  ? "ImageReader + SurfaceImage + PublicFormatUtils natives "
                    "bound (consumer path)"
                  : "ImageReader native bind incomplete");
+}
+
+SurfaceShape surface_shape(JNIEnv* env, jobject surface) {
+  SurfaceShape s;
+  auto* ctx = reinterpret_cast<ReaderCtx*>(
+      image_reader_surface_native_object(env, surface));
+  std::lock_guard<std::mutex> lk(g_readers_mu);
+  if (g_readers.count(ctx) == 0)
+    return s;
+  if (ctx->format != 0) {  // an ImageReader's
+    s.format = ctx->format;
+    s.width = ctx->width;
+    s.height = ctx->height;
+    s.usage = ctx->usage;
+  } else if (ctx->queue) {
+    s.width = static_cast<int>(ctx->queue->width());
+    s.height = static_cast<int>(ctx->queue->height());
+  }
+  return s;
+}
+
+namespace {
+jint JNICALL SU_type(JNIEnv* env, jclass, jobject surface) {
+  const int f = surface_shape(env, surface).format;
+  return f == kFormatJpeg ? kFormatBlob : f;
+}
+jint JNICALL SU_dataspace(JNIEnv* env, jclass, jobject surface) {
+  const int f = surface_shape(env, surface).format;
+  // HAL_DATASPACE_V0_JFIF, which tells a JPEG from another BLOB.
+  return f == kFormatJpeg || f == kFormatBlob ? 0x8c20000 : 0;
+}
+jlong JNICALL SU_usage(JNIEnv* env, jclass, jobject surface) {
+  return surface_shape(env, surface).usage;
+}
+jint JNICALL SU_dimens(JNIEnv* env, jclass, jobject surface, jintArray out) {
+  const SurfaceShape s = surface_shape(env, surface);
+  const jint size[2] = {s.width, s.height};
+  env->SetIntArrayRegion(out, 0, 2, size);
+  return 0;
+}
+jlong JNICALL SU_id(JNIEnv* env, jclass, jobject surface) {
+  return image_reader_surface_native_object(env, surface);
+}
+
+// CameraDeviceUser.nGiveJpeg.
+void JNICALL give_jpeg(JNIEnv* env,
+                       jclass,
+                       jobject surface,
+                       jbyteArray jpeg,
+                       jint w,
+                       jint h,
+                       jlong timestamp) {
+  const ByteReader to = image_reader_bytes(env, surface);
+  if (!to.push || to.format != kFormatJpeg || jpeg == nullptr)
+    return;  // closed meanwhile
+  auto image = std::make_unique<ImageBytes>();
+  const jsize size = env->GetArrayLength(jpeg);
+  image->data.resize(static_cast<std::size_t>(size));
+  env->GetByteArrayRegion(jpeg, 0, size,
+                          reinterpret_cast<jbyte*>(image->data.data()));
+  image->width = static_cast<unsigned>(w);
+  image->height = static_cast<unsigned>(h);
+  image->format = kFormatJpeg;
+  image->timestamp = timestamp;
+  image->planes = {{0, image->data.size(), 0, 0}};
+  to.push(std::move(image));
+}
+}  // namespace
+
+void register_camera_surface_natives(JNIEnv* env) {
+  static const JNINativeMethod utils[] = {
+      {const_cast<char*>("nativeDetectSurfaceType"),
+       const_cast<char*>("(Landroid/view/Surface;)I"),
+       reinterpret_cast<void*>(&SU_type)},
+      {const_cast<char*>("nativeDetectSurfaceDataspace"),
+       const_cast<char*>("(Landroid/view/Surface;)I"),
+       reinterpret_cast<void*>(&SU_dataspace)},
+      {const_cast<char*>("nativeDetectSurfaceUsageFlags"),
+       const_cast<char*>("(Landroid/view/Surface;)J"),
+       reinterpret_cast<void*>(&SU_usage)},
+      {const_cast<char*>("nativeDetectSurfaceDimens"),
+       const_cast<char*>("(Landroid/view/Surface;[I)I"),
+       reinterpret_cast<void*>(&SU_dimens)},
+      {const_cast<char*>("nativeGetSurfaceId"),
+       const_cast<char*>("(Landroid/view/Surface;)J"),
+       reinterpret_cast<void*>(&SU_id)},
+  };
+  static const JNINativeMethod give = {
+      const_cast<char*>("nGiveJpeg"),
+      const_cast<char*>("(Landroid/view/Surface;[BIIJ)V"),
+      reinterpret_cast<void*>(&give_jpeg)};
+  const bool ok =
+      bind(env, "android/hardware/camera2/utils/SurfaceUtils", utils, 5) &&
+      bind(env, "org/acl/internal/CameraDeviceUser", &give, 1);
+  if (!ok)
+    log::w(kTag, "camera2: a native method was not bound");
+}
+
+ByteReader image_reader_bytes(JNIEnv* env, jobject surface) {
+  ByteReader r;
+  if (env == nullptr || surface == nullptr || g_surface_ctx_fid == nullptr)
+    return r;
+  auto* ctx = reinterpret_cast<ReaderCtx*>(
+      env->GetLongField(surface, g_surface_ctx_fid));
+  std::lock_guard<std::mutex> lk(g_readers_mu);
+  if (g_readers.count(ctx) == 0 || ctx->weak_self == nullptr)
+    return r;
+  r.format = ctx->format == kFormatBlob ? kFormatJpeg : ctx->format;
+  if (r.format != kFormatJpeg && r.format != kFormatYuv)
+    return r;
+  // Its own reference to the WeakReference: the reader may be closed first.
+  auto weak = std::shared_ptr<_jobject>(
+      env->NewGlobalRef(ctx->weak_self), [vm = ctx->vm](jobject o) {
+        JNIEnv* e = nullptr;
+        const bool there =
+            vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) == JNI_OK;
+        if (there || vm->AttachCurrentThread(reinterpret_cast<void**>(&e),
+                                             nullptr) == JNI_OK)
+          e->DeleteGlobalRef(o);
+        if (!there)
+          vm->DetachCurrentThread();
+      });
+  r.push = [images = ctx->bytes, vm = ctx->vm,
+            weak](std::unique_ptr<ImageBytes> image) {
+    {
+      std::lock_guard<std::mutex> images_lk(images->mu);
+      if (images->closed)
+        return;
+      // An app that falls behind loses the oldest, not the newest.
+      if (images->ready.size() >= images->most)
+        images->ready.pop_front();
+      images->ready.push_back(std::move(image));
+    }
+    post_image(vm, weak.get());
+  };
+  return r;
 }
 
 gfx::BufferQueue* image_reader_queue_from_surface(JNIEnv* env,
