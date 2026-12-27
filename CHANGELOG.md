@@ -7,6 +7,7 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `docs/pinephone-pro.md` has the CPU settings that make scrolling smoother on a PinePhone Pro.
 - The screen stays on while an app asks for it, with `FLAG_KEEP_SCREEN_ON` on a window or
   `keepScreenOn` on a view, as video players do. The desktop is asked through Wayland's
   idle-inhibit protocol, and only while the window is on the screen. The request was dropped,

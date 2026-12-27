@@ -49,6 +49,8 @@ A test app on a PinePhone Pro, in Plasma Mobile, at 60 frames a second. Its GPU 
 driver, so Skia draws with OpenGL ES. Twenty apps drew their first screen there on 2026-12-18,
 signed out, among them Google Maps, YouTube, Firefox, WhatsApp, Spotify and Teams. What works past
 that screen has not been checked, except for Maps.
+The phone's default CPU settings make scrolling hitch;
+[docs/pinephone-pro.md](docs/pinephone-pro.md) has better ones.
 
 By toolkit:
 
