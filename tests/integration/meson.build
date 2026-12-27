@@ -1267,6 +1267,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The same drawn with OpenGL ES, as on a device without a Vulkan driver.
+    test(
+      'texture-view-video-gles',
+      py3,
+      args : [files('run_texture_view_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      env : ['ACL_PRESENT_GLES=1'],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The same with an HEVC Main 10 clip, converted from the decoder's 10-bit frames.
     test(
       'texture-view-video-hevc10',

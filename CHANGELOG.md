@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Drawn with OpenGL ES, a TextureView's video and camera frames are imported by the GPU. Each was
+  read back and copied before.
 - The screen follows the brightness an app's window asks for (`screenBrightness`), and is at least
   60 % bright while a camera's preview runs. The level from before is put back after, unless it was
   changed meanwhile. A brightness above 0 no longer rounds to a backlight's 0, which may be off.
