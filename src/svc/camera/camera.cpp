@@ -234,7 +234,9 @@ std::map<std::string, std::string> defaults(const Caps& c) {
   for (int r : {5, 10, 15, 20, 24, 25, 30, 60})
     if (r >= c.min_fps && r <= c.max_fps)
       rates.push_back(std::to_string(r));
-  if (rates.empty())
+  // The camera's own most is the default: an app that sets only a range is
+  // not to be held to less by a rate it never asked for.
+  if (rates.empty() || rates.back() != std::to_string(c.max_fps))
     rates.push_back(std::to_string(c.max_fps));
   // Half the frame rate and more, so that a dark picture may take twice the
   // time but motion is not lost, and a fixed rate.
