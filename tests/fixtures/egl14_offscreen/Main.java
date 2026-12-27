@@ -31,14 +31,17 @@ public class Main extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        Log.i(TAG, run());
+        Log.i(TAG, "EGL14: " + run(new int[] {EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT}));
+        // The surface type left out, as WebRTC's EglBase leaves it out: EGL then takes a window
+        // to be asked for.
+        Log.i(TAG, "EGL14 untyped: " + run(new int[0]));
         Log.i(TAG, run10());
         Log.i(TAG, gles1());
         System.exit(0);
     }
 
     static String fail(String step) {
-        return "EGL14: FAILED at " + step + " (error 0x" + Integer.toHexString(EGL14.eglGetError())
+        return "FAILED at " + step + " (error 0x" + Integer.toHexString(EGL14.eglGetError())
                 + ")";
     }
 
@@ -152,15 +155,17 @@ public class Main extends Activity {
         }
     }
 
-    static String run() {
+    static String run(int[] surfaceType) {
         EGLDisplay d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
         if (d == EGL14.EGL_NO_DISPLAY) return fail("eglGetDisplay");
         int[] ver = new int[2];
         if (!EGL14.eglInitialize(d, ver, 0, ver, 1)) return fail("eglInitialize");
-        int[] attrs = {EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+        int[] common = {EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
                 EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
-                EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
-                EGL14.EGL_NONE};
+                EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_NONE};
+        int[] attrs = new int[surfaceType.length + common.length];
+        System.arraycopy(surfaceType, 0, attrs, 0, surfaceType.length);
+        System.arraycopy(common, 0, attrs, surfaceType.length, common.length);
         EGLConfig[] configs = new EGLConfig[1];
         int[] n = new int[1];
         if (!EGL14.eglChooseConfig(d, attrs, 0, configs, 0, 1, n, 0) || n[0] < 1)
@@ -180,6 +185,6 @@ public class Main extends Activity {
         EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
         EGL14.eglDestroySurface(d, s);
         EGL14.eglDestroyContext(d, c);
-        return "EGL14: OK EGL " + ver[0] + "." + ver[1] + ", cleared pixel " + got;
+        return "OK EGL " + ver[0] + "." + ver[1] + ", cleared pixel " + got;
     }
 }

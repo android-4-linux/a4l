@@ -7,6 +7,12 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Apps that place calls with WebRTC get past setup: a GL config asked for without a surface type is
+  found, and `android.media.audiofx` says the host has no effects instead of failing to load.
+- `PackageManager.hasSystemFeature` answers for the host's cameras, so an app shows its camera and
+  video call buttons. libcamera runs only while an app has a camera open: before, asking which
+  cameras there are kept their devices open, and a PinePhone Pro's lens motor powered, until the app
+  ended.
 - A camera preview keeps to the frame rates its app asked for on a Rockchip ISP. In a dark room a
   PinePhone Pro's rear camera came down to one frame a second.
 - Apps find and use the host's cameras through `android.hardware.camera2`: a preview,

@@ -21,6 +21,11 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTimestamp;
 import android.media.AudioTrack;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.AudioEffect;
+import android.media.audiofx.Equalizer;
+import android.media.audiofx.NoiseSuppressor;
+import android.media.audiofx.Visualizer;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.Gravity;
@@ -51,6 +56,7 @@ public class Main extends Activity {
                     trackB();
                     tone();
                     record();
+                    effects();
                     Log.i(TAG, "AT: done");
                     rc = 0;
                 } catch (Throwable e) {
@@ -245,5 +251,30 @@ public class Main extends Activity {
         t.flush();
         t.stop();
         t.release();
+    }
+
+    // The audio effects, of which this host has none. A call app asks for an echo canceller
+    // before each call, and must be told there is none; one made anyway is refused as on a
+    // device that lacks it.
+    private void effects() {
+        String equalizer;
+        try {
+            new Equalizer(0, 0).release();
+            equalizer = "made";
+        } catch (UnsupportedOperationException e) {
+            equalizer = "unsupported";
+        }
+        String visualizer;
+        try {
+            new Visualizer(0).release();
+            visualizer = "made";
+        } catch (UnsupportedOperationException e) {
+            visualizer = "unsupported";
+        }
+        Log.i(TAG, "AT: effects " + AudioEffect.queryEffects().length
+                + " aec " + AcousticEchoCanceler.isAvailable()
+                + " ns " + NoiseSuppressor.isAvailable()
+                + " made " + (AcousticEchoCanceler.create(1) != null)
+                + " equalizer " + equalizer + " visualizer " + visualizer);
     }
 }

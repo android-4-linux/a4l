@@ -245,12 +245,15 @@ jboolean JNICALL EGL14_eglChooseConfig(JNIEnv* e,
   // placeholder surface does): on Android one config serves both. Mesa's
   // surfaceless platform has no window configs. Where nothing matched and a
   // window was asked for, ask again for a pbuffer; the offscreen surface the
-  // app goes on to make is what that gives it.
+  // app goes on to make is what that gives it. A list that names no surface
+  // type asks for a window too, by EGL's default (WebRTC's EglBase).
   if (r == EGL_TRUE && n == 0 && a != nullptr) {
     std::vector<EGLint> retry;
     bool asked_window = false;
+    bool named_type = false;
     for (const EGLint* p = a + ao; *p != EGL_NONE; p += 2) {
       EGLint value = p[1];
+      named_type |= p[0] == EGL_SURFACE_TYPE;
       if (p[0] == EGL_SURFACE_TYPE && (value & EGL_WINDOW_BIT) != 0) {
         value = (value & ~EGL_WINDOW_BIT) | EGL_PBUFFER_BIT;
         asked_window = true;
@@ -259,6 +262,11 @@ jboolean JNICALL EGL14_eglChooseConfig(JNIEnv* e,
       retry.push_back(value);
       if (retry.size() > 128)
         break;  // not an attribute list
+    }
+    if (!named_type) {
+      retry.push_back(EGL_SURFACE_TYPE);
+      retry.push_back(EGL_PBUFFER_BIT);
+      asked_window = true;
     }
     retry.push_back(EGL_NONE);
     if (asked_window)

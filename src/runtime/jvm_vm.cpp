@@ -92,6 +92,7 @@
 #include "ndk/native_bind.h"
 #include "ndk/webview_functor_vk.h"  // WebView AwDrawFn Vulkan functor %fs-bridge wrappers
 #include "pkg/apk.h"  // AAssetManager provider: read+inflate app assets from the APK
+#include "runtime/audio_effect_jni.h"
 #include "runtime/audio_record_jni.h"
 #include "runtime/audio_track_jni.h"  // the framework AudioTrack over audio::Track
 #include "runtime/binder_link_jni.h"
@@ -1249,6 +1250,20 @@ bool supplement_rs_jni(JNIEnv* env, const std::string& path) {
   return true;
 }
 
+// android.media.audiofx's AudioEffect and Visualizer load libaudioeffect_jni
+// from their class initializers, and a4l has no such library: the class fails
+// to initialize, and with it a call app that asks for an echo canceller. The
+// load is taken as done once a4l's natives are registered for `caller`. True
+// when `path` was that library.
+bool supplement_audio_effect_jni(JNIEnv* env,
+                                 const std::string& path,
+                                 jclass caller) {
+  if (path.substr(path.rfind('/') + 1) != "libaudioeffect_jni.so")
+    return false;
+  register_audio_effect_natives(env, caller);
+  return true;
+}
+
 #if ACL_HAVE_GL
 // Runtime.nativeLoad where there is no bionic loader (ACL_BIONIC_LINKER
 // unset, as on arm64): media_jni is supplemented as above and every other
@@ -1265,7 +1280,8 @@ jstring JNICALL supplement_native_load(JNIEnv* env,
   const std::string path = c ? c : "";
   if (c)
     env->ReleaseStringUTFChars(jpath, c);
-  if (supplement_media_jni(env, path) || supplement_rs_jni(env, path))
+  if (supplement_media_jni(env, path) || supplement_rs_jni(env, path) ||
+      supplement_audio_effect_jni(env, path, caller))
     return nullptr;
   return g_art_native_load(env, jpath, loader, caller);
 }
@@ -1402,7 +1418,8 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
   }
   if (path.find("!/") != std::string::npos)
     return err("not a stored, page-aligned bionic library in the archive");
-  if (supplement_media_jni(env, path) || supplement_rs_jni(env, path))
+  if (supplement_media_jni(env, path) || supplement_rs_jni(env, path) ||
+      supplement_audio_effect_jni(env, path, static_cast<jclass>(caller)))
     return nullptr;
   // Not a bionic app lib: a glibc/system lib (a4l's own soundpool, or an ART
   // system lib like conscrypt's libjavacrypto that a boot class loads). ART

@@ -1917,6 +1917,8 @@ public class Main extends Activity {
             final boolean appOps = appOpsAsCameraAsks();
             final int n = android.hardware.Camera.getNumberOfCameras();
             boolean described = n >= 0;
+            boolean back = false;
+            boolean front = false;
             for (int i = 0; i < n; i++) {
                 final android.hardware.Camera.CameraInfo info =
                         new android.hardware.Camera.CameraInfo();
@@ -1927,6 +1929,8 @@ public class Main extends Activity {
                         || info.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT)
                         && info.orientation >= 0 && info.orientation < 360
                         && info.orientation % 90 == 0;
+                back |= info.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_BACK;
+                front |= info.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT;
                 // Opened, it says what it can do, takes a size it has, refuses one it has
                 // not, and is let go.
                 final android.hardware.Camera c = android.hardware.Camera.open(i);
@@ -1959,14 +1963,23 @@ public class Main extends Activity {
             } catch (RuntimeException e) {
                 refused = true;
             }
+            // An app asks for the feature before it shows a camera button.
+            final android.content.pm.PackageManager pm = getPackageManager();
+            final boolean features =
+                    pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
+                                    == (n > 0)
+                    && pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA)
+                                    == back
+                    && pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_FRONT)
+                                    == front;
             line = "described=" + described + " past the last refused=" + refused
-                    + " appops=" + appOps;
+                    + " appops=" + appOps + " features=" + features;
             android.util.Log.i("acl", "SERVICE: cameras listed " + n);
         } catch (Throwable t) {
             line = t.getClass().getSimpleName() + ": " + t.getMessage();
         }
         log("cameras " + line);
-        expect(line.equals("described=true past the last refused=true appops=true"),
+        expect(line.equals("described=true past the last refused=true appops=true features=true"),
                 "cameras");
         next();
     }

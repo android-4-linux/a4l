@@ -5452,6 +5452,9 @@ public final class HostBootstrap {
             android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH,
             android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_DISTINCT,
             android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND,
+            android.content.pm.PackageManager.FEATURE_CAMERA_ANY,
+            android.content.pm.PackageManager.FEATURE_CAMERA,
+            android.content.pm.PackageManager.FEATURE_CAMERA_FRONT,
             android.content.pm.PackageManager.FEATURE_BLUETOOTH,
             android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE,
             android.content.pm.PackageManager.FEATURE_WIFI,
@@ -5889,6 +5892,15 @@ public final class HostBootstrap {
                 case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_DISTINCT:
                 case android.content.pm.PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND:
                     return true;
+                // The host's cameras, as Camera.getCameraInfo describes them: a webcam is a
+                // front one there. FEATURE_CAMERA is the back camera's. An app that finds
+                // none of these leaves its camera button out.
+                case android.content.pm.PackageManager.FEATURE_CAMERA_ANY:
+                    return hasCamera(-1);
+                case android.content.pm.PackageManager.FEATURE_CAMERA:
+                    return hasCamera(android.hardware.Camera.CameraInfo.CAMERA_FACING_BACK);
+                case android.content.pm.PackageManager.FEATURE_CAMERA_FRONT:
+                    return hasCamera(android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT);
                 // The host has a Bluetooth adapter (BlueZ gives its address). BlueZ does
                 // not say whether the controller does LE; one made since 2010 does.
                 case android.content.pm.PackageManager.FEATURE_BLUETOOTH:
@@ -5918,6 +5930,24 @@ public final class HostBootstrap {
             }
         }
         private static volatile boolean sWifiFeature;
+        // Whether the host has a camera that faces `facing`; -1 for any. The cameras are found
+        // once per process, by the first to ask.
+        @SuppressWarnings("deprecation")
+        private static boolean hasCamera(int facing) {
+            try {
+                final int n = android.hardware.Camera.getNumberOfCameras();
+                if (facing < 0) return n > 0;
+                final android.hardware.Camera.CameraInfo info =
+                        new android.hardware.Camera.CameraInfo();
+                for (int i = 0; i < n; i++) {
+                    android.hardware.Camera.getCameraInfo(i, info);
+                    if (info.facing == facing) return true;
+                }
+            } catch (Throwable t) {  // a build with no camera natives
+                android.util.Log.w("acl", "camera feature: " + t);
+            }
+            return false;
+        }
         @Override public boolean hasSystemFeature(String name, int version) {
             return hasSystemFeature(name);
         }

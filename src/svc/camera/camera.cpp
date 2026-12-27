@@ -7,8 +7,10 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -48,25 +50,86 @@ constexpr auto kLocationExternal =
 struct List {
   std::vector<CameraDesc> cameras;
   std::string source;
-#if ACL_HAVE_LIBCAMERA
-  std::vector<std::shared_ptr<libcamera::Camera>> handles;  // as cameras
-#endif
 };
+
+#if ACL_HAVE_LIBCAMERA
+// The process's CameraManager, started for the first to ask and stopped when
+// the last lets go. While it runs it holds the camera devices open, and some
+// draw power for that alone (the lens motor of a PinePhone Pro does): an app
+// that only asks which cameras there are must not keep it.
+struct Shared {
+  std::mutex mutex;
+  std::condition_variable gone;
+  std::weak_ptr<libcamera::CameraManager> current;
+  bool alive = false;  // from its start until it is deleted
+};
+
+Shared& shared() {
+  static Shared& s = *new Shared();
+  return s;
+}
+
+// nullptr and *error where libcamera does not start.
+std::shared_ptr<libcamera::CameraManager> manager(int* error) {
+  Shared& s = shared();
+  std::unique_lock<std::mutex> lock(s.mutex);
+  *error = 0;
+  // libcamera aborts on a second CameraManager: one being let go is waited for.
+  for (;;) {
+    if (auto m = s.current.lock())
+      return m;
+    if (!s.alive)
+      break;
+    s.gone.wait(lock);
+  }
+  auto m = std::make_unique<libcamera::CameraManager>();
+  *error = m->start();
+  if (*error != 0)
+    return nullptr;
+  s.alive = true;
+  std::shared_ptr<libcamera::CameraManager> out(
+      m.release(), [](libcamera::CameraManager* last) {
+        last->stop();
+        delete last;
+        Shared& s = shared();
+        const std::lock_guard<std::mutex> lock(s.mutex);
+        s.alive = false;
+        s.gone.notify_all();
+      });
+  s.current = out;
+  return out;
+}
+
+// The camera with libcamera's id `id`, with its manager held for as long as the
+// camera is: a camera let go after its manager posts to a thread that is gone.
+std::shared_ptr<libcamera::Camera> camera_of(const std::string& id) {
+  int rc = 0;
+  std::shared_ptr<libcamera::CameraManager> m = manager(&rc);
+  if (!m)
+    return nullptr;
+  std::shared_ptr<libcamera::Camera> cam = m->get(id);
+  if (!cam)
+    return nullptr;
+  libcamera::Camera* const raw = cam.get();
+  return {raw, [m = std::move(m),
+                cam = std::move(cam)](libcamera::Camera* /*gone*/) mutable {
+            cam.reset();
+            m.reset();
+          }};
+}
+#endif
 
 List find() {
   List out;
 #if ACL_HAVE_LIBCAMERA
-  // One CameraManager per process, started here, the first time an app asks,
-  // and kept to the end with the cameras it found: never destroyed, since a
-  // camera let go after its manager posts to a thread that is gone.
-  auto* manager = new libcamera::CameraManager();
-  if (const int rc = manager->start(); rc != 0) {
+  int rc = 0;
+  const std::shared_ptr<libcamera::CameraManager> found = manager(&rc);
+  if (!found) {
     out.source = "libcamera did not start (" + std::to_string(rc) + ")";
-    delete manager;
     return out;
   }
-  out.source = "libcamera " + manager->version();
-  for (const auto& cam : manager->cameras()) {
+  out.source = "libcamera " + found->version();
+  for (const auto& cam : found->cameras()) {
     CameraDesc d;
     d.id = cam->id();
     const libcamera::ControlList& p = cam->properties();
@@ -82,7 +145,6 @@ List find() {
       // Counterclockwise in libcamera, clockwise in CameraInfo.
       d.orientation = ((-*rot % 360) + 360) % 360;
     out.cameras.push_back(std::move(d));
-    out.handles.push_back(cam);
   }
 #else
   out.source = "built without libcamera";
@@ -92,7 +154,7 @@ List find() {
 
 const List& list() {
   static std::once_flag once;
-  static List& l = *new List();  // kept to the end, as the manager is
+  static List& l = *new List();
   std::call_once(once, [] {
     l = find();
     log::i(kTag, "{} camera(s) from {}", l.cameras.size(), l.source);
@@ -416,7 +478,9 @@ std::unique_ptr<Session> Session::open(int index, int* error) {
     return nullptr;
 #if ACL_HAVE_LIBCAMERA
   std::shared_ptr<libcamera::Camera> cam =
-      l.handles[static_cast<std::size_t>(index)];
+      camera_of(l.cameras[static_cast<std::size_t>(index)].id);
+  if (!cam)
+    return nullptr;
   if (cam->acquire() != 0) {
     *error = -EBUSY;
     log::w(kTag, "camera {} is in use", index);
@@ -449,13 +513,22 @@ std::unique_ptr<Session> Session::open(int index, int* error) {
 std::string describe(int index) {
 #if ACL_HAVE_LIBCAMERA
   const List& l = list();
-  if (index < 0 || static_cast<std::size_t>(index) >= l.handles.size())
+  if (index < 0 || static_cast<std::size_t>(index) >= l.cameras.size())
     return {};
-  libcamera::Camera& cam = *l.handles[static_cast<std::size_t>(index)];
-  auto params = defaults(caps_of(cam));
-  if (lens_of(cam))
+  // Kept: it does not change, and finding it starts libcamera.
+  static std::mutex& mutex = *new std::mutex();
+  static auto& known = *new std::map<int, std::string>();
+  const std::lock_guard<std::mutex> lock(mutex);
+  if (const auto it = known.find(index); it != known.end())
+    return it->second;
+  const std::shared_ptr<libcamera::Camera> cam =
+      camera_of(l.cameras[static_cast<std::size_t>(index)].id);
+  if (!cam)
+    return {};
+  auto params = defaults(caps_of(*cam));
+  if (lens_of(*cam))
     set_focus_modes(&params);
-  return flatten(params);
+  return known[index] = flatten(params);
 #else
   (void)index;
   return {};
