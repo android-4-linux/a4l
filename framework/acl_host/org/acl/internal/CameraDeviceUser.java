@@ -313,7 +313,7 @@ final class CameraDeviceUser extends ICameraDeviceUser.Stub {
                 return false;
             }
             c.frame = nextFrame++;
-            if (jpegOf(c) != null) {
+            if (jpegOf(c.request) != null) {
                 photo = c;
                 handler.post(() -> takePhoto(c));
                 return false;
@@ -330,8 +330,8 @@ final class CameraDeviceUser extends ICameraDeviceUser.Stub {
         return bytes;
     }
 
-    private Surface jpegOf(Capture c) {
-        for (Surface s : c.request.getTargets()) if (isJpeg(s)) return s;
+    private static Surface jpegOf(CaptureRequest r) {
+        for (Surface s : r.getTargets()) if (isJpeg(s)) return s;
         return null;
     }
 
@@ -417,7 +417,9 @@ final class CameraDeviceUser extends ICameraDeviceUser.Stub {
         }
         try {
             if (!running) start(now);
-            focus(now);
+            // A photo is taken with the focus there is: its template asks for continuous focus,
+            // whatever the preview has, and a search begun now would move the lens under it.
+            if (jpegOf(now) == null) focus(now);
         } catch (RuntimeException | java.io.IOException e) {
             Log.w(TAG, "camera " + index + " does not start", e);
             running = false;
@@ -524,7 +526,7 @@ final class CameraDeviceUser extends ICameraDeviceUser.Stub {
 
     private void takePhoto(Capture c) {
         if (camera == null) return;
-        final Surface to = jpegOf(c);
+        final Surface to = jpegOf(c.request);
         final long[] at = {System.nanoTime()};
         try {
             final Camera.Parameters p = camera.getParameters();
