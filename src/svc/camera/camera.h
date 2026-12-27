@@ -91,6 +91,10 @@ class Session {
   std::unique_ptr<Impl> d_;
 };
 
+// What camera `index` of cameras() can do, as Session::parameters() has it
+// when just opened, without opening it. Empty for no such camera.
+std::string describe(int index);
+
 // "key=value;..." to a map and back, as Camera.Parameters flattens them.
 std::map<std::string, std::string> unflatten(const std::string& flat);
 std::string flatten(const std::map<std::string, std::string>& params);

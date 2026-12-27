@@ -13,6 +13,7 @@
 #   gl      a SurfaceTexture drawn in the app's GL through its matrix, as WebRTC does.
 #   surface 640x480 on a SurfaceView. Its picture is a plane beside the window, not in the frame
 #           read back: the presenter's count of the frames it put there is checked.
+#   camera2 the same camera through android.hardware.camera2: preview, images, a photo.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, a libcamera with the virtual
 # pipeline, bubblewrap (libcamera reads that camera's description from /usr/share only), a render
@@ -75,9 +76,10 @@ def on_screen(path, turned):
 
 
 def main() -> int:
-    if len(sys.argv) != 4 or sys.argv[3] not in ("view", "turned", "gl", "surface", "photo"):
+    if len(sys.argv) != 4 or sys.argv[3] not in ("view", "turned", "gl", "surface", "photo",
+                                                "camera2"):
         sys.stderr.write("usage: run_camera_preview_test.py <a4l> <android.jar> "
-                         "view|turned|gl|surface|photo\n")
+                         "view|turned|gl|surface|photo|camera2\n")
         return 2
     acl, android_jar, mode = sys.argv[1:]
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -119,7 +121,8 @@ def main() -> int:
         cls = os.path.join(work, "cls")
         os.makedirs(cls)
         run([javac, "--release", "8", "-cp", android_jar, "-d", cls,
-             os.path.join(fixtures, "camera_preview/Main.java")])
+             os.path.join(fixtures, "camera2/Main.java" if mode == "camera2"
+                          else "camera_preview/Main.java")])
         run([d8, "--min-api", "24", "--lib", android_jar, "--output", app]
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
         with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
@@ -172,7 +175,7 @@ def main() -> int:
 
         if p.returncode == SKIP:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
-        if "bwrap:" in out and "CAMERA:" not in out:
+        if "bwrap:" in out and "CAMERA" not in out:
             return skip("bubblewrap could not start", out[-2000:])
         if "built without libcamera" in out or " 0 camera(s) from" in out:
             return skip("no libcamera with a simulated camera", out[-2000:])
@@ -180,6 +183,32 @@ def main() -> int:
             return skip("no device to take the simulated camera's buffers from", out[-2000:])
         if "UnsatisfiedLinkError" in out:
             return fail("a native method is missing")
+        if mode == "camera2":
+            if ("CAMERA2: cameras 1 facing 0 level 2 orientation 0 texture true yuv true jpeg true"
+                    not in out):
+                return fail("the camera is not described as it is")
+            notes = []
+            for part in ("first", "again"):
+                m = re.search(rf"CAMERA2: {part} completed (\d+) images (\d+) matched (\d+) "
+                              r"updates (\d+) failed (\d+) 640x480 (\w*)", out)
+                if not m:
+                    return fail(f"no result for the {part} preview")
+                done, images, matched, updates, failed = (int(m[i]) for i in range(1, 6))
+                # 2.5 s at 30 frames a second; half is enough beside other tests.
+                if min(done, updates) < 35 or images < 20 or matched != images or failed:
+                    return fail(f"the {part} preview: {m[0]}")
+                if not in_order(m[6], False):
+                    return fail(f"the images show {m[6]}")
+                notes.append(f"{done} captures, {images} images, {updates} pictures")
+            m = re.search(r"CAMERA2: photo 1 plane 1280x720 exif 6 (\w*)", out)
+            if not m or not in_order(m[1], False):
+                return fail("no photo, or not of the bars")
+            for line in ("ready true", "focused true", "session closed", "closed", "opened again",
+                         "closed again"):
+                if f"CAMERA2: {line}\n" not in out:
+                    return fail(f"not seen: {line}")
+            sys.stdout.write("OK (camera2): " + "; ".join(notes) + "; a photo\n")
+            return 0
         if "CAMERA: open facing 1 preview false" not in out:
             return fail("the front camera was not opened")
         if mode == "photo":

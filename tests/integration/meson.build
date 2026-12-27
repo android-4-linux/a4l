@@ -1236,7 +1236,7 @@ if py3.found() and have_gl and have_ffmpeg
     # the bytes to a PreviewCallback, turned, in the app's own GL,
     # and on a SurfaceView, and takePicture. Needs host ART, a libcamera
     # with the virtual pipeline and a render node; SKIPs otherwise, which includes CI.
-    foreach mode : ['view', 'turned', 'gl', 'surface', 'photo']
+    foreach mode : ['view', 'turned', 'gl', 'surface', 'photo', 'camera2']
       test(
         'camera-preview-' + mode,
         py3,

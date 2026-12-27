@@ -490,6 +490,32 @@ void end_plane_surface() {
   plane_surface_end(0);
 }
 
+// A camera's pictures as the images of the YUV_420_888 reader `surface` is
+// of. Empty for any other surface.
+acl::svc::camera::ReaderFeed camera_reader_feed(JNIEnv* env, jobject surface) {
+  ByteReader to = image_reader_bytes(env, surface);
+  if (!to.push || to.format != 0x23)
+    return {};
+  return [push = std::move(to.push)](const acl::svc::camera::Picture& pic,
+                                     std::int64_t ts) {
+    auto image = std::make_unique<ImageBytes>();
+    const std::size_t w = pic.width, luma = w * pic.height, chroma = luma / 2;
+    image->width = pic.width;
+    image->height = pic.height;
+    image->format = 0x23;
+    image->timestamp = ts;
+    image->data.resize(luma + chroma);
+    std::uint8_t* y = image->data.data();
+    acl::svc::camera::to_nv12(pic, y, w, y + luma, w);
+    const int stride = static_cast<int>(w);
+    // Cb and Cr share their rows, as most devices have them.
+    image->planes = {{0, luma, stride, 1},
+                     {luma, chroma - 1, stride, 2},
+                     {luma + 1, chroma - 1, stride, 2}};
+    push(std::move(image));
+  };
+}
+
 // The producer's end of a socket for the Surface that holds `handle`: the
 // SurfaceView's on the plane, one another process gave this one, or a
 // SurfaceTexture's. -1 for any other.
@@ -9488,11 +9514,15 @@ class ArtVm final : public JniVm {
         surface_feed,
         [](JNIEnv* e, jobject st) {
           return surface_texture_feed(st_id_of(st_handle_of(e, st)));
-        }
+        },
+        [](JNIEnv* e, jobject s) { return camera_reader_feed(e, s); }
 #else
-        {}, {}
+        {}, {}, {}
 #endif
     );
+#if ACL_HAVE_GL
+    register_camera_surface_natives(env);
+#endif
     // Bind org.acl.internal.AclLocationManager to the svc/location hub (host
     // GeoClue2 over D-Bus when built with sdbus-c++, else a synthetic fixed
     // point). The GeoClue2 source is gated inside the module, so registration

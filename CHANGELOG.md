@@ -9,6 +9,9 @@ Releases are source only. Each is a tag on `main`.
 
 - A camera preview keeps to the frame rates its app asked for on a Rockchip ISP. In a dark room a
   PinePhone Pro's rear camera came down to one frame a second.
+- Apps find and use the host's cameras through `android.hardware.camera2`: a preview,
+  `YUV_420_888` images, JPEG photos and focus. The cameras are of the LEGACY hardware level.
+- An `ImageReader` of `JPEG` or `YUV_420_888` can be given images whose bytes the app reads.
 - Drawn with OpenGL ES, a TextureView's video and camera frames are imported by the GPU. Each was
   read back and copied before.
 - `android.hardware.Camera` focuses a camera whose lens libcamera does not move, as a PinePhone

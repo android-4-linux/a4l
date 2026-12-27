@@ -3105,7 +3105,8 @@ public class Main extends Activity {
         }
         log(rolesLine);
         expect("roles available=false held=false sms=null".equals(rolesLine), "roles");
-        // What a4l has none of, asked as an app does: calls, the app's own languages, camera2.
+        // What a4l has none of, asked as an app does: calls, the app's own languages. And camera2,
+        // which has the cameras android.hardware.Camera has, on a PC with a webcam or without.
         String absent;
         try {
             final android.telecom.TelecomManager calls =
@@ -3117,13 +3118,14 @@ public class Main extends Activity {
             absent = "dialer=" + calls.getDefaultDialerPackage() + " call=" + calls.isInCall()
                     + " locales=" + locales.getApplicationLocales().size() + "/"
                     + (locales.getSystemLocales().size() > 0)
-                    + " cameras=" + cameras.getCameraIdList().length
+                    + " cameras=" + (cameras.getCameraIdList().length
+                            == android.hardware.Camera.getNumberOfCameras())
                     + " same=" + (cameras == getSystemService(CAMERA_SERVICE));
         } catch (Throwable t) {
             absent = String.valueOf(t);
         }
         log("absent services " + absent);
-        expect("dialer=null call=false locales=0/true cameras=0 same=true".equals(absent),
+        expect("dialer=null call=false locales=0/true cameras=true same=true".equals(absent),
                 "absent services");
         // A Binder of a vendor interface, as SEService's listener is: both calls are native.
         String stability = "binder stability set";

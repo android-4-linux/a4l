@@ -2986,10 +2986,9 @@ public final class HostBootstrap {
             return new android.app.LocaleManager(this, none);
         }
 
-        // No camera2 cameras: config.disable_cameraservice (acl_system_props.h) has the
-        // framework's own class answer so. A host camera is there through the older
-        // android.hardware.Camera (svc/camera). Its constructor asks for the fold state, and takes an
-        // IllegalStateException for a device that has none; a null it does not.
+        // The framework's own, over CameraService (a4l's "media.camera"). Its constructor asks
+        // for the fold state, and takes an IllegalStateException for a device that has none; a
+        // null it does not.
         private android.hardware.camera2.CameraManager cameraManager() {
             return new android.hardware.camera2.CameraManager(
                     new android.content.ContextWrapper(this) {
@@ -11986,6 +11985,7 @@ public final class HostBootstrap {
                     }
                     if ("getService".equals(mn) || "checkService".equals(mn)) {
                         String name = (String) a[0];
+                        if ("media.camera".equals(name)) return CameraService.get();
                         String ifaceName = svc.get(name);
                         if (ifaceName == null) ifaceName = HostTelephony.service(name);
                         if (ifaceName == null) {

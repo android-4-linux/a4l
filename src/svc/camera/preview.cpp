@@ -287,7 +287,8 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
     const auto ts = static_cast<std::int64_t>(fb.metadata().timestamp);
     const bool bytes = client.wants_bytes && client.wants_bytes();
     const bool focus = client.focus && client.focus->wants_frame();
-    if (bytes || focus || (to && copy)) {
+    const bool whole = client.frame && client.frame(ts) && client.picture;
+    if (bytes || focus || whole || (to && copy)) {
       Mapping& m = mappings[r];
       std::array<const std::uint8_t*, 2> at{};
       if (!m.open(fb, &at)) {
@@ -300,6 +301,8 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
       if (bytes)
         to_preview_bytes(pic, yv12, &packed);
       const double sharp = focus ? sharpness(pic) : 0;
+      if (whole)
+        client.picture(pic, ts);
       const bool copied = to && copy && copy_frame(pic, &frame);
       m.sync(DMA_BUF_SYNC_END);
       if (focus)

@@ -16,6 +16,9 @@ genrule {
     srcs: [
         "Android.bp",
         "asset_fd.cpp",
+        "camera_metadata.cpp",
+        "camera_metadata.h",
+        "camera_metadata_table.c",
         "gpu_dmabuf.cpp",
         "gpu_gl.cpp",
         "gpu_gl.h",
@@ -42,6 +45,8 @@ cc_library_shared {
         "gpu_gl.cpp",  // the same on OpenGL ES, where there is no Vulkan driver
         "webview_functor.cpp",  // WebView AwDrawFn Vulkan functor -> Ganesh-Vulkan present (SkDrawable)
         "image_codec.cpp",  // the NDK's AImageDecoder, over SkAndroidCodec
+        "camera_metadata.cpp",  // camera2: CameraMetadataNative
+        "camera_metadata_table.c",
         "asset_fd.cpp",  // AssetManager.openFd (host/layoutlib stubs it "Implement me")
     ],
     header_libs: [
@@ -93,6 +98,9 @@ cc_library_shared {
         "external/skia/include/android",
         "external/skia/include/codec",
         "external/skia/include/encode",
+        "system/media/camera/include",
+        "system/media/camera/src",
+        "system/media/private/camera/include",
     ],
     cflags: [
         "-Wno-unused-parameter",
