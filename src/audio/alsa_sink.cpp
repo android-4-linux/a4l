@@ -294,11 +294,20 @@ class AlsaSink final : public Sink {
     silence_.assign(
         static_cast<std::size_t>(fmt_.sample_rate) * kCushionMs / 1000 * ch, 0);
     bool lost = false;
+    bool running = false;  // given something to play since it was last stopped
     for (;;) {
       chunk.clear();
       {
         std::unique_lock<std::mutex> lk(mu_);
-        more_.wait(lk, [this] { return stop_ || drain_ || !fifo_.empty(); });
+        const auto due = [this] { return stop_ || drain_ || !fifo_.empty(); };
+        if (!running) {
+          more_.wait(lk, due);
+        } else if (!more_.wait_until(lk, dry_at_ + kRestAfter, due)) {
+          lk.unlock();
+          snd_pcm_drop(pcm_);
+          running = false;
+          continue;
+        }
         if (stop_)
           return;
         const std::size_t n = std::min(period, fifo_.size());
@@ -309,8 +318,12 @@ class AlsaSink final : public Sink {
       }
       // Samples for a device that is gone are dropped, so the FIFO does not
       // grow and the app's writes go on being counted.
-      if (!chunk.empty() && !lost)
+      if (!chunk.empty() && !lost) {
+        if (!running)
+          snd_pcm_prepare(pcm_);  // an error here shows at the write
         lost = !play(chunk);
+        running = !lost;
+      }
       bool drain = false;
       {
         const std::lock_guard<std::mutex> lk(mu_);

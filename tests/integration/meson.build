@@ -2210,6 +2210,16 @@ if py3.found() and have_jni
         timeout : 120,
       )
     endif
+    # A stream with nothing to play is stopped, against a PipeWire of the test's own.
+    if have_pipewire
+      test(
+        'audio-rest',
+        py3,
+        args : [files('run_audio_rest_test.py'), audio_rest_probe_exe],
+        depends : [audio_rest_probe_exe],
+        timeout : 60,
+      )
+    endif
     # The same app with its samples going to an ALSA PCM (alsa-lib's null one): asked for
     # with ACL_AUDIO=alsa, and as the fallback when ACL_AUDIO=pipewire finds no daemon.
     if have_alsa

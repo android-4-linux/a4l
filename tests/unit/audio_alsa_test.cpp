@@ -6,7 +6,11 @@
 // not. ACL_ALSA_DEVICE picks it.
 #include <catch2/catch_test_macros.hpp>
 
+#include <alsa/asoundlib.h>
+#include <dlfcn.h>
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -31,7 +35,24 @@ struct DeviceEnv {
   ~DeviceEnv() { ::unsetenv("ACL_ALSA_DEVICE"); }
 };
 
+std::atomic<int> g_drops{0};
+std::atomic<int> g_prepares{0};
+
 }  // namespace
+
+// In place of alsa-lib's for this program: counted, then passed on.
+extern "C" int snd_pcm_drop(snd_pcm_t* pcm) {
+  ++g_drops;
+  static const auto real =
+      reinterpret_cast<int (*)(snd_pcm_t*)>(::dlsym(RTLD_NEXT, "snd_pcm_drop"));
+  return real(pcm);
+}
+extern "C" int snd_pcm_prepare(snd_pcm_t* pcm) {
+  ++g_prepares;
+  static const auto real = reinterpret_cast<int (*)(snd_pcm_t*)>(
+      ::dlsym(RTLD_NEXT, "snd_pcm_prepare"));
+  return real(pcm);
+}
 
 TEST_CASE("alsa: the device is 'default' unless ACL_ALSA_DEVICE names one",
           "[audio][alsa]") {
@@ -59,6 +80,35 @@ TEST_CASE("alsa sink: samples written are handed to the device and counted",
   sink->close();
   sink->close();  // a second close is harmless
   CHECK(sink->frames_written() == 5u * 4800u);
+}
+
+// A device left running is powered for as long as the app holds a paused track.
+TEST_CASE("alsa sink: a device with nothing to play is stopped, once",
+          "[audio][alsa]") {
+  const DeviceEnv env("null");
+  auto sink = acl::audio::make_alsa_sink();
+  g_drops = 0;
+  REQUIRE(sink->open({48000, 2}));
+  const std::vector<std::int16_t> pcm(4800 * 2, 1000);  // 100 ms
+  const int n = static_cast<int>(pcm.size());
+  std::this_thread::sleep_for(milliseconds(200));
+  CHECK(g_drops == 0);  // opened, nothing played: nothing to stop
+  sink->write(pcm.data(), n);
+  std::this_thread::sleep_for(milliseconds(1000));
+  CHECK(g_drops == 0);  // a short gap keeps it
+  sink->write(pcm.data(), n);
+  std::this_thread::sleep_for(milliseconds(3000));
+  CHECK(g_drops == 1);
+  std::this_thread::sleep_for(milliseconds(2500));
+  CHECK(g_drops == 1);  // and not again while it rests
+  // The next sound starts it again.
+  g_prepares = 0;
+  sink->write(pcm.data(), n);
+  sink->drain();
+  CHECK(g_prepares >= 1);
+  CHECK(sink->frames_pending() == 0u);
+  CHECK(sink->frames_written() == 3u * 4800u);
+  sink->close();
 }
 
 // What the device was given, by alsa-lib's "file" PCM over "null": runs of

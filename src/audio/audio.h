@@ -9,6 +9,7 @@
 // the PipeWire backend (when built and selected) streams to the running daemon
 // so a track actually plays. Selection is by the ACL_AUDIO env var.
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 
@@ -44,6 +45,12 @@ class Sink {
   // it is read each time.
   virtual std::int64_t latency_ns() const { return 0; }
 };
+
+// How long a device with nothing to play is left running: a paused track, or
+// an app that keeps one open between sounds. Then it is stopped, so that the
+// sound server can suspend it and the hardware powers down; the next sound
+// starts it again.
+inline constexpr std::chrono::milliseconds kRestAfter{2000};
 
 // Which device backend ACL_AUDIO selects in this process:
 //   unset, "null" or anything else   none: the counting sink, a silent source
