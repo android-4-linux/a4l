@@ -29,8 +29,8 @@ EOF
 sudo systemd-tmpfiles --create /etc/tmpfiles.d/cpu-responsive.conf
 ```
 
-The second command applies them at once. The file is there for systemd to apply them again at
-each boot; that has not been checked across a restart. To see what is in force:
+The second command applies them at once, and systemd applies the file again at each boot: all
+six values were back after a restart. To see what is in force:
 
 ```sh
 grep . /sys/devices/system/cpu/cpufreq/policy*/conservative/{up_threshold,freq_step,sampling_down_factor}
