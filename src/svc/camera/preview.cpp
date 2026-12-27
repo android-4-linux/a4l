@@ -22,8 +22,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <string>
@@ -44,6 +47,10 @@ constexpr const char* kTag = "acl.svc.camera";
 // Buffers the camera captures into. A surface keeps the frame it shows and
 // may have the next in flight; the camera needs two or three to run in.
 constexpr unsigned kBuffers = 6;
+// A photo's: how long the exposure is given to settle where the camera does
+// not say, and how long the camera is given for a frame.
+constexpr std::chrono::milliseconds kSettle{1000};
+constexpr std::chrono::seconds kStillWait{5};
 
 // Row alignment a GPU takes a linear frame at: an AMD one wants 256 bytes,
 // the ones beside a phone's or board's camera 64. A frame with other rows is
@@ -118,6 +125,7 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
   bool yuyv = false;
   bool yv12 = false;
   bool copy = false;  // to a buffer of `pool` before it is shown
+  bool still = false;
   std::uint8_t matrix = 2;
   bool full_range = false;
   PreviewClient client;
@@ -138,6 +146,10 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
 #endif
   std::vector<std::uint8_t> packed;
   bool said_unmapped = false;
+  bool picture_taken = false;
+  unsigned frames = 0;
+  std::chrono::steady_clock::time_point first_frame;
+  std::atomic<bool> closing{false};  // ~Preview runs
 
   // libcamera's thread: a frame is there. It is handed to the worker, in
   // place of one the worker has not come to.
@@ -179,7 +191,11 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
       gfx::DmabufFrame frame{};
       {
         std::unique_lock<std::mutex> lk(mu);
-        cv.wait(lk, [this] { return !running || next != nullptr; });
+        const auto ready = [this] { return !running || next != nullptr; };
+        if (!still)
+          cv.wait(lk, ready);
+        else if (!cv.wait_for(lk, kStillWait, ready))
+          running = false;  // the camera gives nothing
         if (!running)
           break;
         r = std::exchange(next, nullptr);
@@ -187,10 +203,80 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
         frame.turn = turn;
         frame.mirror = mirror;
       }
+      if (still) {
+        if (!settled(*r)) {
+          give_back(r);
+          continue;
+        }
+        {
+          std::lock_guard<std::mutex> lk(mu);
+          running = false;
+        }
+        // Read before the camera stops: `r` is its last frame.
+        picture_taken = take(r);
+        break;
+      }
       deliver(r, to, std::move(frame));
+    }
+    if (still && !closing) {
+      camera->stop();  // ~Preview does it again, to no effect
+      if (picture_taken) {
+        const Picture pic = picture(
+            {packed.data(), packed.data() + std::size_t{stride} * height});
+        client.still(&pic, matrix, full_range);
+      } else {
+        client.still(nullptr, 0, false);
+      }
     }
     if (client.thread_end)
       client.thread_end();
+  }
+
+  // Whether the exposure has settled by frame `r`: as the camera says it, or
+  // after as long as one that does not say is given.
+  bool settled(const libcamera::Request& r) {
+    const auto now = std::chrono::steady_clock::now();
+    if (frames++ == 0)
+      first_frame = now;
+    if (now - first_frame >= kSettle)
+      return true;
+    // The first frames may carry the state of before.
+    const auto ae = r.metadata().get(libcamera::controls::AeState);
+    return frames > 4 && ae && *ae == libcamera::controls::AeStateConverged;
+  }
+
+  // Copies the photo out of `r`. A camera's memory may not be cached, and is
+  // then read many times faster whole than a byte at a time.
+  bool take(libcamera::Request* r) {
+    std::array<const std::uint8_t*, 2> at{};
+    Mapping& m = mappings[r];
+    if (!m.open(*r->buffers().begin()->second, &at)) {
+      log::w(kTag, "photo: the camera's buffers cannot be read");
+      return false;
+    }
+    const std::size_t luma = std::size_t{stride} * height;
+    const std::size_t chroma =
+        yuyv ? 0 : std::size_t{stride} * ((height + 1) / 2);
+    packed.resize(luma + chroma);
+    m.sync(DMA_BUF_SYNC_START);
+    std::memcpy(packed.data(), at[0], luma);
+    if (chroma != 0)
+      std::memcpy(packed.data() + luma, at[1], chroma);
+    m.sync(DMA_BUF_SYNC_END);
+    return true;
+  }
+
+  Picture picture(const std::array<const std::uint8_t*, 2>& at) const {
+    Picture pic;
+    pic.width = width;
+    pic.height = height;
+    pic.y = at[0];
+    pic.y_stride = stride;
+    if (!yuyv) {
+      pic.uv = at[1];
+      pic.uv_stride = stride;
+    }
+    return pic;
   }
 
   void deliver(libcamera::Request* r, const Feed& to, gfx::DmabufFrame frame) {
@@ -208,15 +294,7 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
           log::w(kTag, "preview: the camera's buffers cannot be read");
         return;
       }
-      Picture pic;
-      pic.width = width;
-      pic.height = height;
-      pic.y = at[0];
-      pic.y_stride = stride;
-      if (!yuyv) {
-        pic.uv = at[1];
-        pic.uv_stride = stride;
-      }
+      const Picture pic = picture(at);
       m.sync(DMA_BUF_SYNC_START);
       if (bytes)
         to_preview_bytes(pic, yv12, &packed);
@@ -295,7 +373,8 @@ std::unique_ptr<Preview> Preview::start(
     const PreviewConfig& want,
     PreviewClient client) {
   namespace lc = libcamera;
-  auto config = camera->generateConfiguration({lc::StreamRole::Viewfinder});
+  auto config = camera->generateConfiguration(
+      {want.still ? lc::StreamRole::StillCapture : lc::StreamRole::Viewfinder});
   if (!config || config->empty())
     return nullptr;
   lc::StreamConfiguration& sc = config->at(0);
@@ -329,6 +408,7 @@ std::unique_ptr<Preview> Preview::start(
   d->stride = sc.stride;
   d->yuyv = !nv12;
   d->yv12 = want.yv12;
+  d->still = want.still;
   // ACL_CAMERA_COPY: copy every frame, to try that path on a camera whose
   // buffers the GPU takes.
   d->copy = d->yuyv || d->stride % kImportStride != 0 ||
@@ -402,6 +482,7 @@ std::unique_ptr<Preview> Preview::start(
 }
 
 Preview::~Preview() {
+  d_->closing = true;
   {
     std::lock_guard<std::mutex> lk(d_->mu);
     d_->running = false;

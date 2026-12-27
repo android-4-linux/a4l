@@ -4,6 +4,9 @@
 
 #include "svc/camera/picture.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include <cstring>
 
 namespace acl::svc::camera {
@@ -84,6 +87,49 @@ void to_preview_bytes(const Picture& in,
     for (std::size_t x = 0; x < w / 2; ++x) {
       cb[x] = s[2 * x];
       cr[x] = s[2 * x + 1];
+    }
+  }
+}
+
+void to_rgba(const Picture& in,
+             int matrix,
+             bool full_range,
+             std::vector<std::uint8_t>* out) {
+  // Kr and Kb of the matrix; the rest follows from them.
+  const double kr = matrix == 1 ? 0.2126 : matrix == 9 ? 0.2627 : 0.299;
+  const double kb = matrix == 1 ? 0.0722 : matrix == 9 ? 0.0593 : 0.114;
+  const double kg = 1 - kr - kb;
+  const double ys = full_range ? 1.0 : 255.0 / 219;
+  const double cs = full_range ? 1.0 : 255.0 / 224;
+  const auto fix = [](double v) {
+    return static_cast<int>(std::lround(v * 65536));
+  };
+  const int y_mul = fix(ys);
+  const int y_sub = full_range ? 0 : 16;
+  const int rv = fix(2 * (1 - kr) * cs);
+  const int gu = fix(2 * (1 - kb) * kb / kg * cs);
+  const int gv = fix(2 * (1 - kr) * kr / kg * cs);
+  const int bu = fix(2 * (1 - kb) * cs);
+  const auto byte = [](int v) {
+    return static_cast<std::uint8_t>(std::clamp((v + 32768) >> 16, 0, 255));
+  };
+  out->resize(std::size_t{in.width} * in.height * 4);
+  std::uint8_t* to = out->data();
+  for (unsigned row = 0; row < in.height; ++row) {
+    const std::uint8_t* y = in.y + row * in.y_stride;
+    const std::uint8_t* uv =
+        in.uv != nullptr ? in.uv + (row / 2) * in.uv_stride : nullptr;
+    for (unsigned x = 0; x < in.width; ++x, to += 4) {
+      const std::size_t pair = x & ~1U;
+      // YUYV: Y0 U Y1 V for each two pixels.
+      const int luma = uv != nullptr ? y[x] : y[std::size_t{x} * 2];
+      const int u = (uv != nullptr ? uv[pair] : y[pair * 2 + 1]) - 128;
+      const int v = (uv != nullptr ? uv[pair + 1] : y[pair * 2 + 3]) - 128;
+      const int l = (luma - y_sub) * y_mul;
+      to[0] = byte(l + rv * v);
+      to[1] = byte(l - gu * u - gv * v);
+      to[2] = byte(l + bu * u);
+      to[3] = 255;
     }
   }
 }

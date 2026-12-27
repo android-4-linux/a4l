@@ -67,6 +67,10 @@ class Session {
   // start.
   bool start_preview(PreviewClient client);
   void stop_preview();
+  // Camera.takePicture: stops the preview, as Android's does, and has
+  // `client`.still given one picture of picture-size. False when the camera
+  // does not start.
+  bool take_picture(PreviewClient client);
   bool previewing() const;
   // Where the preview is shown and how (Camera.setDisplayOrientation; a front
   // camera's is mirrored). Kept for the previews started later.
@@ -86,6 +90,8 @@ std::string flatten(const std::map<std::string, std::string>& params);
 // The preview the parameters ask for: preview-size, preview-format, and
 // preview-fps-range, whose upper end preview-frame-rate may lower.
 PreviewConfig preview_config(const std::map<std::string, std::string>& params);
+// The same for a photo: picture-size, and preview-fps-range's frame rates.
+PreviewConfig photo_config(const std::map<std::string, std::string>& params);
 
 }  // namespace acl::svc::camera
 

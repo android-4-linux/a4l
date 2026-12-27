@@ -75,8 +75,9 @@ def on_screen(path, turned):
 
 
 def main() -> int:
-    if len(sys.argv) != 4 or sys.argv[3] not in ("view", "turned", "gl", "surface"):
-        sys.stderr.write("usage: run_camera_preview_test.py <a4l> <android.jar> view|turned|gl|surface\n")
+    if len(sys.argv) != 4 or sys.argv[3] not in ("view", "turned", "gl", "surface", "photo"):
+        sys.stderr.write("usage: run_camera_preview_test.py <a4l> <android.jar> "
+                         "view|turned|gl|surface|photo\n")
         return 2
     acl, android_jar, mode = sys.argv[1:]
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -181,6 +182,22 @@ def main() -> int:
             return fail("a native method is missing")
         if "CAMERA: open facing 1 preview false" not in out:
             return fail("the front camera was not opened")
+        if mode == "photo":
+            for turn, orientation in ((90, 6), (0, 1)):
+                m = re.search(rf"CAMERA: photo {turn} (\S+) exif (\S+ \S+) after (.*)preview "
+                              r"(\w+) bars (\w*) ms (\d+)", out)
+                if not m:
+                    return fail(f"no photo turned by {turn}")
+                got = m.groups()[:4]
+                if got != ("1280x720", f"{orientation} 1280", "shutter raw ", "false"):
+                    return fail(f"the photo turned by {turn} is {got}")
+                if not in_order(m[5], False):
+                    return fail(f"the photo shows {m[5]}")
+                notes_ms = m[6]
+            if "CAMERA: photo refused" not in out:
+                return fail("takePicture without a preview was not refused")
+            sys.stdout.write(f"OK (photo): two JPEGs of 1280x720, the second in {notes_ms} ms\n")
+            return 0
         notes = []
         for part in ("first", "again"):
             m = re.search(rf"CAMERA: {mode} {part} frames (\d+) wrong (\d+) updates (\d+) "

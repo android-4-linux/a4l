@@ -1234,9 +1234,9 @@ if py3.found() and have_gl and have_ffmpeg
     )
     # android.hardware.Camera's preview, from libcamera's simulated camera: on a TextureView with
     # the bytes to a PreviewCallback, turned, in the app's own GL,
-    # and on a SurfaceView. Needs host ART, a libcamera
+    # and on a SurfaceView, and takePicture. Needs host ART, a libcamera
     # with the virtual pipeline and a render node; SKIPs otherwise, which includes CI.
-    foreach mode : ['view', 'turned', 'gl', 'surface']
+    foreach mode : ['view', 'turned', 'gl', 'surface', 'photo']
       test(
         'camera-preview-' + mode,
         py3,

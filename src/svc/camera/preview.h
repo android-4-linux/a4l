@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "gfx/dmabuf_frame.h"
+#include "svc/camera/picture.h"
 
 namespace libcamera {
 class Camera;
@@ -32,6 +33,10 @@ struct PreviewClient {
   // costs a copy, so it is asked first.
   std::function<bool()> wants_bytes;
   std::function<void(const std::vector<std::uint8_t>&)> bytes;
+  // For a photo (PreviewConfig::still): the one picture, valid during the
+  // call, with its color matrix and range as gfx::DmabufFrame has them. A null
+  // picture when the camera gave none.
+  std::function<void(const Picture*, int matrix, bool full_range)> still;
   // The preview's thread is starting, and ending.
   std::function<void()> thread_begin;
   std::function<void()> thread_end;
@@ -42,6 +47,9 @@ struct PreviewConfig {
   bool yv12 = false;  // the bytes' layout; NV21 otherwise
   // Frames a second, the fewest and the most.
   double min_fps = 15, max_fps = 30;
+  // One picture for PreviewClient::still, once the exposure has settled, and
+  // the camera stops.
+  bool still = false;
 };
 
 class Preview {
