@@ -18,6 +18,9 @@
 # says which way its frames went. The fixture plays each loop on a new codec, as a player does
 # when it seeks; the converted runs must make one converter and share it.
 #
+# ACL_PRESENT_GLES=1 draws with OpenGL ES, which imports the converted frame the same way; it
+# does not draw the decoder's own, so that run converts too.
+#
 # ACL_TEST_VIDEO_REMOTE=1 decodes in another process: the Surface goes through one process that
 # only passes it on to the one with the codec, over Binder, and the frames come back.
 #
@@ -345,6 +348,8 @@ def main() -> int:
                             out[-2000:])
             if "UnsatisfiedLinkError" in out:
                 return fail("a native method is missing")
+            if os.environ.get("ACL_PRESENT_GLES") == "1" and "drawing with OpenGL ES" not in out:
+                return skip("no OpenGL ES on a render node", out[-2000:])
             m = re.search(r"TEXTURE: fed (\d+) rendered (\d+) updated (\d+) timestamp (\w+)", out)
             if not m:
                 return fail("the fixture did not finish")

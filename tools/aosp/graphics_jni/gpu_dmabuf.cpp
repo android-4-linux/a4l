@@ -2336,11 +2336,16 @@ sk_sp<SkImage> acl_gpu_import_frame(GrDirectContext* ctx,
                                     uint32_t drm_format,
                                     uint64_t modifier,
                                     std::shared_ptr<void> keep) {
-  if (ctx == nullptr || ctx != g.gr.get() || g.device == VK_NULL_HANDLE ||
-      fd < 0 || width == 0 || height == 0)
+  if (ctx == nullptr || ctx != g.gr.get() || fd < 0 || width == 0 ||
+      height == 0)
     return nullptr;
   // Byte order R, G, B, X in memory either way; the fourth byte is unused.
   if (drm_format != DRM_FORMAT_XBGR8888 && drm_format != DRM_FORMAT_ABGR8888)
+    return nullptr;
+  if (g_gl)
+    return acl_gl::import_frame(ctx, fd, width, height, stride, offset,
+                                drm_format, modifier, std::move(keep));
+  if (g.device == VK_NULL_HANDLE)
     return nullptr;
   struct stat st{};
   if (::fstat(fd, &st) != 0)
@@ -2445,7 +2450,9 @@ sk_sp<SkImage> acl_gpu_import_yuv(GrDirectContext* ctx,
 // acl_gpu_import_frame or acl_gpu_import_yuv made, which the caller is about
 // to let go of. The transition goes with the next submit. Present thread.
 void acl_gpu_release_frame(GrDirectContext* ctx, const sk_sp<SkImage>& img) {
-  if (ctx == nullptr || ctx != g.gr.get() || !img || !img->isTextureBacked())
+  // OpenGL ES has no queue family to hand a texture back to.
+  if (g_gl || ctx == nullptr || ctx != g.gr.get() || !img ||
+      !img->isTextureBacked())
     return;
   const GrBackendTexture bt = img->getBackendTexture(false);
   if (!bt.isValid())

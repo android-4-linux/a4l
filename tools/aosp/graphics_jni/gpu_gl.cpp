@@ -13,12 +13,18 @@
 #include <dlfcn.h>
 #include <drm_fourcc.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
+#include <list>
+#include <mutex>
+#include <utility>
 
 #include "GrBackendSurface.h"
 #include "SkCanvas.h"
@@ -328,7 +334,169 @@ bool wrap(Slot& s, int w, int h, GrDirectContext* gr) {
   return s.surface != nullptr;
 }
 
+// A frame's buffer as a texture. The inode names the buffer: its descriptor
+// is another one each time.
+struct Import {
+  dev_t dev = 0;
+  ino_t ino = 0;
+  uint32_t width = 0, height = 0, stride = 0, offset = 0, format = 0;
+  uint64_t modifier = 0;
+  EGLImageKHR image = EGL_NO_IMAGE_KHR;
+  unsigned texture = 0;
+  int in_use = 0;  // Skia images made of it
+  std::chrono::steady_clock::time_point last;
+};
+
+// As many as gpu_dmabuf.cpp keeps of Vulkan imports, and for as long.
+constexpr std::size_t kMaxImports = 48;
+constexpr std::chrono::seconds kImportIdle{1};
+std::mutex g_imports_mu;  // Skia may let go of an image on any thread
+std::list<Import> g_imports;
+
+void destroy_import(const Import& i) {
+  if (i.texture != 0)
+    api.delete_textures(1, &i.texture);
+  if (i.image != EGL_NO_IMAGE_KHR)
+    api.destroy_image(g_dpy, i.image);
+}
+
+// Lets go of the imports nothing uses that were idle, and of the oldest
+// unused ones while there are too many. Under g_imports_mu.
+void prune_imports(std::chrono::steady_clock::time_point now) {
+  for (auto it = g_imports.begin(); it != g_imports.end();) {
+    if (it->in_use == 0 && now - it->last >= kImportIdle) {
+      destroy_import(*it);
+      it = g_imports.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  while (g_imports.size() > kMaxImports) {
+    auto oldest = g_imports.end();
+    for (auto it = g_imports.begin(); it != g_imports.end(); ++it) {
+      if (it->in_use == 0 &&
+          (oldest == g_imports.end() || it->last < oldest->last))
+        oldest = it;
+    }
+    if (oldest == g_imports.end())
+      break;  // every one is in use
+    destroy_import(*oldest);
+    g_imports.erase(oldest);
+  }
+}
+
+// Points `i`'s texture at its image, for the frame now in the buffer.
+bool attach(const Import& i) {
+  for (int n = 0; n < 8 && api.get_error() != kGlNoError; ++n) {
+  }
+  api.bind_texture(kGlTexture2d, i.texture);
+  api.image_target_texture(kGlTexture2d, i.image);
+  api.bind_texture(kGlTexture2d, 0);
+  return api.get_error() == kGlNoError;
+}
+
 }  // namespace
+
+sk_sp<SkImage> import_frame(GrDirectContext* gr,
+                            int fd,
+                            uint32_t width,
+                            uint32_t height,
+                            uint32_t stride,
+                            uint32_t offset,
+                            uint32_t drm_format,
+                            uint64_t modifier,
+                            std::shared_ptr<void> keep) {
+  struct stat st{};
+  if (gr == nullptr || ::fstat(fd, &st) != 0)
+    return nullptr;
+  // Without the modifier attributes the driver would guess the layout.
+  if (!g_modifiers && modifier != DRM_FORMAT_MOD_LINEAR)
+    return nullptr;
+  const auto now = std::chrono::steady_clock::now();
+  std::unique_lock<std::mutex> lk(g_imports_mu);
+  prune_imports(now);
+  auto it =
+      std::find_if(g_imports.begin(), g_imports.end(), [&](const Import& i) {
+        return i.ino == st.st_ino && i.dev == st.st_dev && i.width == width &&
+               i.height == height && i.stride == stride && i.offset == offset &&
+               i.format == drm_format && i.modifier == modifier;
+      });
+  if (it == g_imports.end()) {
+    Import i;
+    i.dev = st.st_dev;
+    i.ino = st.st_ino;
+    i.width = width;
+    i.height = height;
+    i.stride = stride;
+    i.offset = offset;
+    i.format = drm_format;
+    i.modifier = modifier;
+    EGLint attribs[] = {EGL_WIDTH,
+                        static_cast<EGLint>(width),
+                        EGL_HEIGHT,
+                        static_cast<EGLint>(height),
+                        EGL_LINUX_DRM_FOURCC_EXT,
+                        static_cast<EGLint>(drm_format),
+                        EGL_DMA_BUF_PLANE0_FD_EXT,
+                        fd,
+                        EGL_DMA_BUF_PLANE0_OFFSET_EXT,
+                        static_cast<EGLint>(offset),
+                        EGL_DMA_BUF_PLANE0_PITCH_EXT,
+                        static_cast<EGLint>(stride),
+                        EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,
+                        static_cast<EGLint>(modifier & 0xffffffffu),
+                        EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,
+                        static_cast<EGLint>(modifier >> 32),
+                        EGL_NONE};
+    if (!g_modifiers)
+      attribs[12] = EGL_NONE;
+    i.image = api.create_image(g_dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT,
+                               nullptr, attribs);
+    if (i.image == EGL_NO_IMAGE_KHR)
+      return nullptr;
+    api.gen_textures(1, &i.texture);
+    g_imports.push_back(i);
+    it = std::prev(g_imports.end());
+  }
+  it->last = now;
+  const bool attached = attach(*it);
+  gr->resetContext(kTextureBinding_GrGLBackendState);
+  if (!attached) {
+    // The driver samples such a buffer through an external texture only.
+    if (it->in_use == 0) {
+      destroy_import(*it);
+      g_imports.erase(it);
+    }
+    return nullptr;
+  }
+  ++it->in_use;
+  struct Held {
+    Import* import;  // stays while it is in use: the list does not move it
+    std::shared_ptr<void> keep;
+  };
+  auto* held = new Held{&*it, std::move(keep)};
+  GrGLTextureInfo ti;
+  ti.fTarget = kGlTexture2d;
+  ti.fID = it->texture;
+  ti.fFormat = kGlRgba8;
+  const GrBackendTexture bt(static_cast<int>(width), static_cast<int>(height),
+                            GrMipmapped::kNo, ti);
+  // A null image has called the release proc, which takes the lock.
+  lk.unlock();
+  return SkImage::MakeFromTexture(
+      gr, bt, kTopLeft_GrSurfaceOrigin, kRGB_888x_SkColorType,
+      kOpaque_SkAlphaType, nullptr,
+      [](SkImage::ReleaseContext p) {
+        auto* h = static_cast<Held*>(p);
+        {
+          std::lock_guard<std::mutex> release(g_imports_mu);
+          --h->import->in_use;
+          h->import->last = std::chrono::steady_clock::now();
+        }
+        delete h;
+      },
+      held);
+}
 
 bool open_device() {
   if (g_ctx != EGL_NO_CONTEXT)

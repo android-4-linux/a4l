@@ -10,11 +10,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "GrContextOptions.h"
 #include "GrDirectContext.h"
+#include "SkImage.h"
 #include "SkSurface.h"
 
 // One dma-buf frame, as a4l's present code declares it.
@@ -52,6 +54,20 @@ bool target(int index,
 bool copy_into(int index, SkSurface* frame, GrDirectContext* gr);
 // Lets go of every slot: the window changed size.
 void drop_targets(GrDirectContext* gr);
+
+// One RGBX frame of a SurfaceTexture as a texture image over its own memory,
+// without a copy. The import of a buffer is kept for the frames it brings
+// next. Null when the driver does not take the buffer; `keep` goes when Skia
+// has finished with the image. Present thread, the context current.
+sk_sp<SkImage> import_frame(GrDirectContext* gr,
+                            int fd,
+                            uint32_t width,
+                            uint32_t height,
+                            uint32_t stride,
+                            uint32_t offset,
+                            uint32_t drm_format,
+                            uint64_t modifier,
+                            std::shared_ptr<void> keep);
 
 }  // namespace acl_gl
 
