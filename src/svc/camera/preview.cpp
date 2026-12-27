@@ -110,8 +110,9 @@ class Mapping {
 
 }  // namespace
 
-// Kept by the Preview and by every frame still held somewhere: the buffers
-// outlive the preview until the last of them is let go.
+// The Preview's. A frame held somewhere keeps its buffer's memory and not this,
+// which has the camera, and with it libcamera's manager and all its devices: a
+// view keeps the last frame it was given for as long as it is there.
 struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
   std::shared_ptr<libcamera::Camera> camera;
   std::unique_ptr<libcamera::FrameBufferAllocator> allocator;
@@ -281,9 +282,16 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
 
   void deliver(libcamera::Request* r, const Feed& to, gfx::DmabufFrame frame) {
     const libcamera::FrameBuffer& fb = *r->buffers().begin()->second;
-    // The buffer is the camera's again once this and every copy is gone.
+    // The buffer is the camera's again once this and every copy is gone, if the
+    // preview still runs then. Its memory is there until then, by its fds.
+    std::vector<libcamera::SharedFD> fds;
+    for (const auto& p : fb.planes())
+      fds.push_back(p.fd);
     frame.hold = std::shared_ptr<void>(
-        r, [self = shared_from_this(), r](void*) { self->give_back(r); });
+        r, [preview = weak_from_this(), r, fds = std::move(fds)](void*) {
+          if (const auto self = preview.lock())
+            self->give_back(r);
+        });
     const auto ts = static_cast<std::int64_t>(fb.metadata().timestamp);
     const bool bytes = client.wants_bytes && client.wants_bytes();
     const bool focus = client.focus && client.focus->wants_frame();

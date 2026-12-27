@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A closed camera is let go while its last picture is still shown. The picture kept every camera
+  device open, and a PinePhone Pro's lens motor powered, until the app ended.
 - A window with several SurfaceViews drawn into with GL shows them all, as a video call needs: one
   is on the plane and the rest are drawn among the app's views. Only the first had a surface.
 - An app on the View-tree present can set its GL up on EGL14's default display before it has a view,

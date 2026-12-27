@@ -1257,6 +1257,15 @@ if py3.found() and have_gl and have_ffmpeg
         is_parallel : false,
       )
     endforeach
+    # A closed camera whose last picture is still held lets libcamera go. Needs a libcamera with
+    # the virtual pipeline and bubblewrap; SKIPs otherwise, which includes CI.
+    test(
+      'camera-hold',
+      py3,
+      args : [files('run_camera_hold_test.py'), acl_camera_probe],
+      depends : [acl_camera_probe],
+      timeout : 90,
+    )
     # The brightness an app's window asks for and a camera's preview raises, on a pretend
     # backlight. Needs what camera-preview needs; SKIPs otherwise.
     test(

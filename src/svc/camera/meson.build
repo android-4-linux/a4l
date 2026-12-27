@@ -18,7 +18,7 @@ camera_lib = static_library(
 module_libs += camera_lib
 
 # Dev tool: list the cameras a4l sees, as an app would be told of them (no JVM).
-executable(
+acl_camera_probe = executable(
   'acl-camera-probe',
   files('camera_probe_main.cpp'),
   include_directories : [config_inc, core_inc],
