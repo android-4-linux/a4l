@@ -25,6 +25,9 @@ ACL_AUDIO=pipewire a4l run app.apk --present            # the default device
 ACL_AUDIO=pipewire ACL_ALSA_DEVICE=plughw:1,0 a4l run app.apk --present
 ```
 
+An output with nothing to play for 2 s is stopped, with either backend, and the next sound starts
+it again. The device stays open meanwhile.
+
 `aplay -L` lists the names. A `hw:` device takes only the rates and channel counts the
 hardware has; `default` and `plughw:` convert.
 

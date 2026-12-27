@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <deque>
@@ -49,7 +50,10 @@ class PipeWireSink final : public Sink {
       return e;
     }();
 
+    last_sound_ = Clock::now();
     pw_thread_loop_lock(loop_);
+    rest_ = pw_loop_add_event(pw_thread_loop_get_loop(loop_),
+                              &PipeWireSink::on_rest, this);
     stream_ = pw_stream_new_simple(
         pw_thread_loop_get_loop(loop_), "acl-audiotrack",
         pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY,
@@ -112,9 +116,19 @@ class PipeWireSink final : public Sink {
   int write(const std::int16_t* pcm, int n_samples) override {
     if (n_samples <= 0 || stream_ == nullptr)
       return 0;
+    bool resting = false;
     {
       std::lock_guard<std::mutex> lk(mu_);
       fifo_.insert(fifo_.end(), pcm, pcm + n_samples);
+      resting = resting_;
+      resting_ = false;
+    }
+    // on_rest() has the loop's lock from its look at the FIFO to its stop, so
+    // this start comes after a stop that did not see these samples.
+    if (resting) {
+      pw_thread_loop_lock(loop_);
+      pw_stream_set_active(stream_, true);
+      pw_thread_loop_unlock(loop_);
     }
     frames_ +=
         static_cast<std::uint64_t>(n_samples) /
@@ -150,6 +164,10 @@ class PipeWireSink final : public Sink {
       pw_stream_destroy(stream_);
       stream_ = nullptr;
     }
+    if (rest_ != nullptr) {
+      pw_loop_destroy_source(pw_thread_loop_get_loop(loop_), rest_);
+      rest_ = nullptr;
+    }
     if (loop_ != nullptr) {
       pw_thread_loop_destroy(loop_);
       loop_ = nullptr;
@@ -172,8 +190,28 @@ class PipeWireSink final : public Sink {
   }
 
  private:
+  using Clock = std::chrono::steady_clock;
+
   static void on_process(void* data) {
     static_cast<PipeWireSink*>(data)->process();
+  }
+
+  // Asked for by process(), which may not stop the stream itself: it runs on
+  // the realtime thread. This runs on the loop's, with its lock held.
+  static void on_rest(void* data, std::uint64_t /*count*/) {
+    auto* self = static_cast<PipeWireSink*>(data);
+    {
+      const std::lock_guard<std::mutex> lk(self->mu_);
+      if (self->resting_ || !self->due_to_rest())
+        return;
+      self->resting_ = true;
+    }
+    pw_stream_set_active(self->stream_, false);
+  }
+
+  // Under mu_.
+  bool due_to_rest() const {
+    return fifo_.empty() && Clock::now() - last_sound_ >= kRestAfter;
   }
 
   // What the graph says lies between this stream and the device: `delay`
@@ -217,12 +255,19 @@ class PipeWireSink final : public Sink {
     }
 
     int n = 0;
+    bool rest = false;
     {
       std::lock_guard<std::mutex> lk(mu_);
       n = std::min(max_samples, static_cast<int>(fifo_.size()));
       for (int i = 0; i < n; ++i)
         dst[i] = fifo_.front(), fifo_.pop_front();
+      if (n > 0)
+        last_sound_ = Clock::now();
+      else
+        rest = !resting_ && due_to_rest();
     }
+    if (rest && rest_ != nullptr)
+      pw_loop_signal_event(pw_thread_loop_get_loop(loop_), rest_);
     for (int i = n; i < max_samples; ++i)
       dst[i] = 0;  // pad underrun with silence
     const int filled = b->requested != 0 ? max_samples : n;
@@ -240,6 +285,9 @@ class PipeWireSink final : public Sink {
   pw_stream* stream_ = nullptr;
   mutable std::mutex mu_;
   std::deque<std::int16_t> fifo_;
+  bool resting_ = false;            // stopped, with nothing to play; under mu_
+  Clock::time_point last_sound_{};  // when samples last went out; under mu_
+  spa_source* rest_ = nullptr;      // runs on_rest() on the loop's thread
   std::uint64_t frames_ = 0;
   // A graph that reports more than this is reporting a fault.
   static constexpr std::int64_t kMaxLatencyNs = 2'000'000'000;

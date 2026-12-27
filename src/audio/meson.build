@@ -75,6 +75,19 @@ if have_pipewire
   )
 endif
 
+# A tone, a pause and the tone again through one sink: what run_audio_rest_test.py watches.
+if have_pipewire
+  audio_rest_probe_exe = executable(
+    'acl-audio-rest-probe',
+    files('audio_rest_probe_main.cpp'),
+    include_directories : [config_inc, core_inc],
+    link_with : [audio_lib, acl_log],
+    dependencies : [fmt_dep, pw_dep],
+    install : false,
+    build_rpath : a4l_lib_rpath,
+  )
+endif
+
 # Dev tool: print / set the host PipeWire master-output volume (the default sink), to verify the
 # svc/audio → AudioManager mapping. Built only when PipeWire is present.
 if have_pipewire

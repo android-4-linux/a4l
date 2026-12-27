@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A sound output with nothing to play for 2 s is stopped, and started again by the next sound. A
+  paused track left the ALSA or PipeWire stream running, so the sound server could not suspend
+  the device.
 - `docs/pinephone-pro.md` has the CPU settings that make scrolling smoother on a PinePhone Pro.
 - The screen stays on while an app asks for it, with `FLAG_KEEP_SCREEN_ON` on a window or
   `keepScreenOn` on a view, as video players do. The desktop is asked through Wayland's
