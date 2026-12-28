@@ -276,7 +276,7 @@ def main() -> int:
                 idle_out = fh.read()
             if idle.returncode == SKIP:
                 return skip("run-apk.sh (vendored framework not built)", idle_out[-2000:])
-            if idle.returncode != 0 or f"no Binder link for {IDLE_MS} ms" not in idle_out:
+            if idle.returncode != 0 or f"not used for {IDLE_MS} ms" not in idle_out:
                 sys.stderr.write(f"FAIL: the app in the background did not end by itself "
                                  f"(exit {idle.returncode})\n{idle_out[-4000:]}\n")
                 return 1

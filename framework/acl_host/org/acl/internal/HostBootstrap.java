@@ -8655,9 +8655,10 @@ public final class HostBootstrap {
     // androidx dependency). Best effort.
     /**
      * {@code a4l run --background} (#155): the app with no Activity, for other apps that bind
-     * its Services. The main Looper runs their calls into it. The app ends once it has had no
-     * Binder link for ACL_BACKGROUND_IDLE_MS (60 s when unset), as Android ends a process
-     * nothing needs; the app broker starts it again when another app asks for it.
+     * its Services. The main Looper runs their calls into it. The app ends once nothing has
+     * kept it (keepsBackground) and no call has crossed a Binder link for
+     * ACL_BACKGROUND_IDLE_MS (60 s when unset), as Android ends a process nothing needs; the
+     * app broker starts it again when another app asks for it.
      */
     public static void runBackground() {
         if (android.os.Looper.myLooper() == null) android.os.Looper.prepareMainLooper();
@@ -8667,11 +8668,12 @@ public final class HostBootstrap {
         Thread watch = new Thread(() -> {
             // It looks once in an idle time and not more often: every app the broker starts
             // has this thread for as long as it runs, in the back too, and each woke the
-            // processor every second. When a link went down is known, so an
+            // processor every second. When a link was last used is known, so an
             // app that only had links ends in time; after a window or a job it may take up
             // to twice as long.
             long idleSince = android.os.SystemClock.uptimeMillis();
             long wait = idleMs;
+            String kept = null;
             for (;;) {
                 try {
                     Thread.sleep(wait);
@@ -8679,17 +8681,18 @@ public final class HostBootstrap {
                     return;
                 }
                 long now = android.os.SystemClock.uptimeMillis();
-                idleSince = Math.max(idleSince, BinderLink.lastLinkDown());
+                idleSince = Math.max(idleSince,
+                        Math.max(BinderLink.lastLinkDown(), BinderLink.lastUse()));
                 wait = idleMs;
-                // A window open for an Activity keeps it as a link does.
-                // So does a job that runs or is due before long, or an install session with
-                // a file open: both are work the app was asked to do, and ending drops it.
-                if (BinderLink.linkCount() > 0 || PresentDriver.presenting()
-                        || AppJobs.keep(BinderLink.brokerLost()) || AppInstaller.busy()) {
+                String keeps = keepsBackground();
+                if (keeps != null && !keeps.equals(kept))
+                    android.util.Log.i("acl.background", "stays: " + keeps);
+                kept = keeps;
+                if (keeps != null) {
                     idleSince = now;
                 } else if (now - idleSince >= idleMs) {
                     android.util.Log.i("acl.background",
-                            "no Binder link for " + idleMs + " ms; ending");
+                            "not used for " + idleMs + " ms; ending");
                     // On the main thread, so no call into the app is half run.
                     new android.os.Handler(android.os.Looper.getMainLooper())
                             .post(() -> System.exit(0));
@@ -8702,6 +8705,26 @@ public final class HostBootstrap {
         watch.setDaemon(true);
         watch.start();
         android.os.Looper.loop();  // the main Looper cannot be quit: System.exit ends it
+    }
+
+    /**
+     * Why this background app does not end now, or null. An open Binder link is no reason: it
+     * stays until one side ends, so two idle apps would keep each other.
+     */
+    private static String keepsBackground() {
+        // The user's choice for an app others count on, such as Play services, which holds the
+        // connection push messages come over. Without its broker no app reaches it any more.
+        if ("1".equals(System.getenv("ACL_BACKGROUND_KEEP")) && !BinderLink.brokerLost())
+            return "ACL_BACKGROUND_KEEP";
+        if (BinderLink.inCall()) return "a Binder call";
+        String service = AppServices.keeping();
+        if (service != null) return service;
+        if (PresentDriver.presenting()) return "a window";
+        // Work the app was asked to do, and ending drops it: a job that runs or is due before
+        // long, or an install session with a file open.
+        if (AppJobs.keep(BinderLink.brokerLost())) return "a job";
+        if (AppInstaller.busy()) return "an install session";
+        return null;
     }
 
     private static long backgroundIdleMs() {

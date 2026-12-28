@@ -28,7 +28,7 @@ from run_app_service_test import first, skip
 
 SKIP = 77
 IDLE_MS = 2000
-ENDS = "no Binder link for"
+ENDS = "not used for"
 FRAME, REGISTERED, UNKNOWN = 1, 2, 9999
 
 

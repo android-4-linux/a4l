@@ -1808,6 +1808,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 240,
       is_parallel : false,
     )
+    # Two background apps with a link between them end once it is not used; a bound Service, one
+    # in the foreground and ACL_BACKGROUND_KEEP keep one. Needs host ART; SKIPs otherwise.
+    test(
+      'link-idle',
+      py3,
+      args : [files('run_link_idle_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 240,
+      is_parallel : false,
+    )
     # ACL_SLOW_MAIN: a main-thread message that runs long is logged by what it is, one that
     # does not is not. Needs host ART; SKIPs otherwise, which includes CI.
     test(

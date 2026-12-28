@@ -80,6 +80,7 @@ final class AppServices {
         // One per distinct intent the Service is bound with.
         final Map<Intent.FilterComparison, Binding> bindings = new HashMap<>();
         int foregroundId;   // the notification startForeground posted, 0 for none
+        boolean foreground;  // between startForeground and stopForeground
         final Map<ServiceConnection, Connection> conns = new LinkedHashMap<>();
 
         Record(String name, String pkg) {
@@ -1040,6 +1041,22 @@ final class AppServices {
         }
     }
 
+    /**
+     * The Service that keeps a background app from ending, or null: one in the foreground, or
+     * one another process has bound. A started one alone does not, as on Android, where it is
+     * stopped about a minute after its app went to the back.
+     */
+    static synchronized String keeping() {
+        for (Record r : sRecords.values()) {
+            if (r.service == null) continue;
+            if (r.foreground) return r.name + " is in the foreground";
+            for (ServedConnection sc : sServed.values()) {
+                if (r.conns.containsKey(sc)) return r.name + " is bound";
+            }
+        }
+        return null;
+    }
+
     // Other apps' bindings to this app's Services, by the client's connection object.
     private static final Map<IBinder, ServedConnection> sServed = new HashMap<>();
 
@@ -1265,6 +1282,7 @@ final class AppServices {
                 // Service is started again.
                 r.bindings.clear();
                 r.foregroundId = 0;
+                r.foreground = false;
                 for (Connection c : r.conns.values()) c.connected = false;
             }
         }
@@ -1348,6 +1366,7 @@ final class AppServices {
                 cancel = r.foregroundId;
                 r.foregroundId = 0;
             }
+            r.foreground = n != null && id != 0;
         }
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (nm == null) return;

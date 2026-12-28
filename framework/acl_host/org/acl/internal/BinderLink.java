@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -430,9 +431,30 @@ public final class BinderLink {
         return sLastDown;
     }
 
-    /** How many links to other apps this app has open, the inherited one included. */
-    static int linkCount() {
-        return links().size();
+    // When a call or a reply last crossed a link, SystemClock.uptimeMillis(); 0 for never.
+    private static volatile long sLastUse;
+    // The other sides' calls that run now.
+    private static final AtomicInteger sAnsweringNow = new AtomicInteger();
+
+    static long lastUse() {
+        return sLastUse;
+    }
+
+    /**
+     * Whether a link holds this app now: a call crosses one, or the link is the one the
+     * process inherited, whose other side has no broker to start this app again. An open link
+     * alone does not: it stays until one side ends, and two idle apps would keep each other.
+     */
+    static boolean inCall() {
+        BinderLink d = sDirect;
+        if (d != null && !d.mDead) return true;
+        if (sAnsweringNow.get() > 0) return true;
+        for (BinderLink l : links()) {
+            synchronized (l.mCalls) {
+                if (!l.mWaiting.isEmpty()) return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1294,6 +1316,8 @@ public final class BinderLink {
                 closeAll(got);
                 return DEAD;
             }
+            if (type == MSG_CALL || type == MSG_REPLY)
+                sLastUse = android.os.SystemClock.uptimeMillis();
             if (type == MSG_CALL) {
                 Incoming in = new Incoming();
                 in.callId = b.getLong();
@@ -1337,6 +1361,7 @@ public final class BinderLink {
     private boolean mClosed;
 
     private boolean send(byte[] msg, int[] fds) {
+        sLastUse = android.os.SystemClock.uptimeMillis();
         synchronized (mSendLock) {
             return !mClosed && nSend(mSock, msg, fds) == 0;
         }
@@ -1351,6 +1376,15 @@ public final class BinderLink {
     }
 
     private void answer(Incoming in) {
+        sAnsweringNow.incrementAndGet();
+        try {
+            answerIt(in);
+        } finally {
+            sAnsweringNow.decrementAndGet();
+        }
+    }
+
+    private void answerIt(Incoming in) {
         final boolean oneway = (in.flags & IBinder.FLAG_ONEWAY) != 0;
         Parcel data = Parcel.obtain();
         Parcel reply = Parcel.obtain();
