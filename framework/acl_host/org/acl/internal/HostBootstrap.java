@@ -8682,10 +8682,10 @@ public final class HostBootstrap {
                 idleSince = Math.max(idleSince, BinderLink.lastLinkDown());
                 wait = idleMs;
                 // A window open for an Activity keeps it as a link does.
-                // So does a job that waits or runs, or an install session with a file
-                // open: both are work the app was asked to do, and ending drops it.
+                // So does a job that runs or is due before long, or an install session with
+                // a file open: both are work the app was asked to do, and ending drops it.
                 if (BinderLink.linkCount() > 0 || PresentDriver.presenting()
-                        || AppJobs.any() || AppInstaller.busy()) {
+                        || AppJobs.keep(BinderLink.brokerLost()) || AppInstaller.busy()) {
                     idleSince = now;
                 } else if (now - idleSince >= idleMs) {
                     android.util.Log.i("acl.background",

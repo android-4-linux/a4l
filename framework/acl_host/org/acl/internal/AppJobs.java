@@ -474,22 +474,31 @@ final class AppJobs {
         return job != null ? job.info : null;
     }
 
-    // How far off a periodic job may be due and still keep a background app from ending.
-    private static final long KEEPS_MS = 5L * 60 * 1000;
+    // How far off a job may be due and still keep a background app from ending: a periodic
+    // one, and one that is to run once.
+    private static final long KEEPS_PERIODIC_MS = 5L * 60 * 1000;
+    private static final long KEEPS_ONCE_MS = 60L * 60 * 1000;
 
     /**
-     * Whether a job keeps a background app from ending: one that runs, one that waits to
-     * run once (an install that backs off must not be dropped), or a periodic one due soon.
-     * A periodic job due later does not: it always waits, and an app that has one would
-     * never end. It is lost with the app, as any job due after the app has ended is, and
-     * the app schedules it again at its next start. Nor does one that waits for content to
-     * change, until it has: that can be never.
+     * Whether a job keeps a background app from ending: one that runs, has work enqueued or
+     * is to be tried again (an install that backs off must not be dropped), or one due before
+     * long. One due later does not: androidx.work schedules its work days ahead, and an app
+     * that uses it would never end. It is lost with the app, as any job due after the app has
+     * ended is, and the app schedules it again at its next start. Nor does one that waits for
+     * content to change, until it has: that can be never.
+     *
+     * @param onlyRunning just the ones that run: for a process the broker no longer knows,
+     *     beside which it starts another that has the same jobs
      */
-    static synchronized boolean any() {
-        final long soon = android.os.SystemClock.uptimeMillis() + KEEPS_MS;
+    static synchronized boolean keep(boolean onlyRunning) {
+        final long now = android.os.SystemClock.uptimeMillis();
         for (Job job : sJobs.values()) {
-            if (job.run == null && job.trigger != null && job.trigger.firstAt == 0) continue;
-            if (job.run != null || !job.info.isPeriodic() || job.dueAt <= soon) return true;
+            if (job.run != null) return true;
+            if (onlyRunning) continue;
+            if (job.trigger != null && job.trigger.firstAt == 0) continue;
+            if (job.failures > 0 || job.hasWork) return true;
+            if (job.dueAt - now
+                    <= (job.info.isPeriodic() ? KEEPS_PERIODIC_MS : KEEPS_ONCE_MS)) return true;
         }
         return false;
     }

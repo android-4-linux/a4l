@@ -1798,6 +1798,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 240,
       is_parallel : false,
     )
+    # A background app ends with a job due days later, stays for one due soon, and passes over
+    # a broker message it does not know. Needs host ART; SKIPs otherwise.
+    test(
+      'job-idle',
+      py3,
+      args : [files('run_job_idle_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 240,
+      is_parallel : false,
+    )
     # ACL_SLOW_MAIN: a main-thread message that runs long is logged by what it is, one that
     # does not is not. Needs host ART; SKIPs otherwise, which includes CI.
     test(
