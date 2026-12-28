@@ -7126,6 +7126,9 @@ public final class HostBootstrap {
         }
     }
 
+    // How many more frames surfaces may wait for the layout after a resize. Main thread.
+    private static int sSizeFrames;
+
     /**
      * Before a frame: gives the SurfaceView on screen its surface and the TextureViews
      * theirs, in the top Activity's window and in each one on screen under it. There is one
@@ -7136,6 +7139,16 @@ public final class HostBootstrap {
             sTopDecor = new java.lang.ref.WeakReference<>(top);
         }
         releaseHiddenViews();
+        // The window has a new size and its views are not laid out to it yet: a surface made
+        // or resized now would have the old size, and another right after. An app that takes
+        // a surface's change for the end of a configuration change (SketchBook) waited for
+        // good on a second one. Not longer than a few frames: an app may ask for a layout
+        // on every one.
+        if (sSizeFrames > 0 && top.isLayoutRequested()) {
+            sSizeFrames--;
+            return;
+        }
+        sSizeFrames = 0;
         boolean surfaced = maybeInjectVideoSurface(top);
         maybeLogVideoPlayer(top);
         if (surfaced) prepareInTree(top);
@@ -12407,6 +12420,7 @@ public final class HostBootstrap {
                 d.dispatchConfigurationChanged(d.getResources().getConfiguration());
                 d.requestLayout();
             }
+            sSizeFrames = 10;
             android.util.Log.i("acl", "resizeWindow: " + w + "x" + h + " (" + cfg.screenWidthDp + "x"
                     + cfg.screenHeightDp + " dp" + (density ? ", now " + DISPLAY_DPI + " dpi" : "")
                     + "), " + sTask.size() + " activity(ies) told");

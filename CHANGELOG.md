@@ -10,6 +10,8 @@ Releases are source only. Each is a tag on `main`.
 - An app whose canvas fills a fullscreen window (SketchBook) shows its menus and can be left on a
   compositor that stops answering the window's frame callback: the views are paced by the canvas's
   plane. Work posted to the main thread no longer waits for a frame that does not come.
+- A canvas is given its surface after the views are laid out to a new window size, not at the old
+  size first. SketchBook used a whole core after its window went fullscreen.
 - An app can ask EGL for a recordable config (`EGL_RECORDABLE_ANDROID`) or one the display can show
   (`EGL_FRAMEBUFFER_TARGET_ANDROID`). Mesa refused the whole request, and a drawing app had no
   canvas.
