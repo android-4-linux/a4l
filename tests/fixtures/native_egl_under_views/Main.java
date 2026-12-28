@@ -11,6 +11,9 @@
 // the view's Surface to the library (native_egl.c), which draws green and blue halves with a
 // light band along the bottom from a thread of its own. The test reads the colors off a
 // screenshot.
+//
+// With A4L_TEST_STALL set, a popup is opened once the engine draws, a view of it is
+// invalidated, and work posted after that turns the banner yellow.
 package com.acl.nativeegl;
 
 import android.app.Activity;
@@ -23,6 +26,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.PopupWindow;
 
 public class Main extends Activity {
     static final int BANNER_HEIGHT = 96;
@@ -65,6 +69,30 @@ public class Main extends Activity {
                     FrameLayout.LayoutParams.MATCH_PARENT, BANNER_HEIGHT, Gravity.TOP));
             setContentView(root);
             log("screen created");
+            if (System.getenv("A4L_TEST_STALL") != null) stall(root, banner);
+        }
+
+        private void stall(final View root, final View banner) {
+            root.postDelayed(new Runnable() {
+                @Override public void run() {
+                    final View content = new View(Screen.this);
+                    content.setBackgroundColor(0xFF808080);
+                    new PopupWindow(content, 40, 40).showAtLocation(
+                            root, Gravity.CENTER, 0, 0);
+                    root.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            // Its window's traversal is scheduled, behind a sync barrier.
+                            content.invalidate();
+                            root.post(new Runnable() {
+                                @Override public void run() {
+                                    banner.setBackgroundColor(0xFFC0C020);
+                                    log("posted work ran");
+                                }
+                            });
+                        }
+                    }, 1500);
+                }
+            }, 2500);
         }
     }
 

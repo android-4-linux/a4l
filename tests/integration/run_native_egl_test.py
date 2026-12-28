@@ -137,14 +137,14 @@ def main() -> int:
         lines = []
         drawn = threading.Event()
 
-        def read():
+        def read(app, lines, drawn):
             for line in app.stdout:
                 lines.append(line)
                 if "NATIVEEGL: 120 frames in" in line or "NATIVEEGL: FAILED" in line:
                     drawn.set()
             drawn.set()
 
-        threading.Thread(target=read, daemon=True).start()
+        threading.Thread(target=read, args=(app, lines, drawn), daemon=True).start()
         drawn.wait(80)
         out = "".join(lines)
         if app.poll() == 77:
@@ -217,6 +217,43 @@ def main() -> int:
                              f"engine's frames in it={'libnativeegl.so' in dump}, app alive="
                              f"{os.path.exists('/proc/%d' % vm[0])}\n{dump[-3000:]}\n")
             return 1
+        # A compositor that stops answering the window's frame callback once a plane is
+        # shown, as KWin 5.27 did for a fullscreen window: the views are drawn all the same,
+        # paced by the plane. With neither answered, as with the screen off, nothing is
+        # drawn, and work the app posted runs all the same.
+        for drop, banner in (("window", (0xC0, 0xC0, 0x20)), ("all", None)):
+            os.killpg(app.pid, 15)
+            app.wait(timeout=10)
+            app = subprocess.Popen([os.path.join(tools, "run-apk.sh"), apk,
+                                    "--verify=off", "--present"],
+                                   env=dict(env, ACL_WL_DROP_CALLBACKS=drop,
+                                            A4L_TEST_STALL="1"),
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, errors="replace", start_new_session=True)
+            lines = []
+            drawn = threading.Event()
+            threading.Thread(target=read, args=(app, lines, drawn), daemon=True).start()
+            began = time.monotonic()
+            ran = False
+            while time.monotonic() - began < 40 and not ran and app.poll() is None:
+                time.sleep(0.2)
+                ran = any("NATIVEEGL: posted work ran" in ln for ln in lines)
+            time.sleep(1.5)
+            out = "".join(lines)
+            if not ran:
+                sys.stderr.write(f"FAIL: callbacks dropped ({drop}): work posted after a "
+                                 f"popup's invalidate did not run\n{out[-4000:]}\n")
+                return 1
+            if banner is None:
+                continue
+            image = shot(display, work)
+            x, y = WANT["banner"][0]
+            got = None if image is None else tuple(
+                image[2][(y * image[0] + x) * 3:(y * image[0] + x) * 3 + 3])
+            if got is None or any(abs(g - c) > TOLERANCE for g, c in zip(got, banner)):
+                sys.stderr.write(f"FAIL: callbacks dropped ({drop}): the banner is {got}, "
+                                 f"not {banner}\n{out[-4000:]}\n")
+                return 1
         sys.stdout.write("OK: an engine's native EGL picture under the banner, after a pbuffer "
                          f"and nine window surfaces, 120 swaps in {m.group(1)} ms; a thread "
                          f"dump in {took:.1f} s with the engine's thread in it\n")

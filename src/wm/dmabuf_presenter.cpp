@@ -107,6 +107,10 @@ constexpr std::uint32_t kDrmFormatArgb8888 = 0x34325241u;
 // the compositor withholds frame callbacks (occluded surface). ~30 Hz fallback.
 constexpr int kTickMs = 33;
 
+// How long a frame callback of the toplevel may take before its plane is asked
+// for one (follow_plane).
+constexpr std::uint64_t kOverdueNs = 200'000'000ull;
+
 // Event-less globals use WlPtr::Attach; interfaces with events use handler
 // subclasses.
 class CompositorH : public CWlCompositor<CompositorH> {};
@@ -137,7 +141,10 @@ class FrameH : public CWlCallback<FrameH> {
  public:
   bool* need = nullptr;
   std::uint64_t* count = nullptr;
+  const bool* deaf = nullptr;  // for a test: while set, the event is dropped
   void OnDone(std::uint32_t) override {
+    if (deaf != nullptr && *deaf)
+      return;
     if (need != nullptr)
       *need = true;
     if (count != nullptr)
@@ -402,6 +409,7 @@ class SubsurfacePlane {
                 *surface_.Get())) {
       frame_cb_._SetProxy(raw);
       frame_cb_.need = &frame_ready_;
+      frame_cb_.count = &callbacks_;
     }
     frame_ready_ = false;
     say_color(frame);
@@ -428,6 +436,23 @@ class SubsurfacePlane {
     surface_.Get()->Attach(nullptr, 0, 0);
     surface_.Get()->Commit();
     shown_ = false;
+  }
+  // The frame callbacks the plane has had.
+  std::uint64_t callbacks() const noexcept { return callbacks_; }
+  // Asks for a frame callback with a commit that has no new buffer. It comes
+  // only while the compositor shows the plane.
+  void ask_callback() noexcept {
+    if (surface_.Get() == nullptr || !shown_)
+      return;
+    if (wl_proxy* raw =
+            wl::construct<wl_callback_traits, wl_surface_traits::Op::Frame>(
+                *surface_.Get())) {
+      frame_cb_._SetProxy(raw);
+      frame_cb_.need = &frame_ready_;
+      frame_cb_.count = &callbacks_;
+    }
+    surface_.Get()->Damage(0, 0, 1, 1);
+    surface_.Get()->Commit();
   }
   // A frame is on the plane.
   bool shown() const noexcept { return shown_; }
@@ -460,6 +485,7 @@ class SubsurfacePlane {
   bool frame_ready_ =
       true;  // may present now (true) / waiting for the compositor's frame tick
   bool diag_ = false;
+  std::uint64_t callbacks_ = 0;
   std::uint64_t presented_ = 0, bail_full_ = 0;
   std::vector<std::unique_ptr<InFlight>> inflight_;
   // Tells the compositor what `frame`'s YUV is converted with, where it can
@@ -998,9 +1024,60 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     drain_video();  // buffer releases just dispatched may have freed a slot for
                     // a queued video frame
     presentation_.Reap();
+    follow_plane();
     while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
     }
     return !closed_;
+  }
+  // KWin 5.27 stopped answering the toplevel's frame callback once a
+  // fullscreen window's plane covered it, though both were on the screen:
+  // the views above the plane were not drawn again. So where the callback is
+  // overdue and a plane is shown, the plane is asked for one. If it comes,
+  // the window is on the screen and the toplevel's tick is taken. Behind
+  // another window or with the screen off neither comes, and the loop stays
+  // paused. Wayland thread.
+  void follow_plane() noexcept {
+    test_deaf_ = test_drop_callbacks_ != nullptr && video_plane_.shown();
+    if (test_deaf_ && std::string_view(test_drop_callbacks_) == "all")
+      return;
+    if (need_frame_ || !configured_ || suspended_ || hidden_ ||
+        !video_plane_.shown()) {
+      overdue_since_ns_ = 0;
+      plane_asked_ = false;
+      return;
+    }
+    const std::uint64_t now = monotonic_ns();
+    if (overdue_since_ns_ == 0 || overdue_count_ != frame_callbacks_) {
+      if (frame_callbacks_ != overdue_count_)
+        following_plane_ = false;  // the toplevel's own come again
+      overdue_since_ns_ = now;
+      overdue_count_ = frame_callbacks_;
+      plane_asked_ = false;
+    }
+    if (plane_asked_) {
+      if (video_plane_.callbacks() == plane_count_)
+        return;
+      if (!following_plane_ && !std::exchange(said_following_, true))
+        log::i(kTag,
+               "dmabuf present: no frame callback for the window, while its "
+               "plane has them; paced by the plane's");
+      following_plane_ = true;
+      plane_asked_ = false;
+      overdue_since_ns_ = 0;
+      need_frame_ = true;
+      return;
+    }
+    if (!following_plane_ && now - overdue_since_ns_ < kOverdueNs)
+      return;
+    plane_asked_ = true;
+    plane_count_ = video_plane_.callbacks();
+    video_plane_.ask_callback();
+  }
+  static std::uint64_t monotonic_ns() noexcept {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<std::uint64_t>(ts.tv_sec) * 1'000'000'000ull +
+           static_cast<std::uint64_t>(ts.tv_nsec);
   }
   bool ready() const noexcept override {
     // !suspended_: the compositor marked the toplevel not-visible
@@ -1620,6 +1697,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     surface_.Get()->Commit();
     last_slot_ = s;
     ++frame_index_;
+    follow_plane();
     while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
     }
     return true;
@@ -2162,6 +2240,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     fit_surface_scale();  // for GL mode, whose first buffer is Mesa's
     frame_.need = &need_frame_;
     frame_.count = &frame_callbacks_;
+    frame_.deaf = &test_deaf_;
 
     if (!create_shell_role())
       return false;
@@ -2962,6 +3041,16 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // toplevel occluded, so a frame can be dumped (ACL_GPU_DUMP) for headless
   // validation when no display is actively viewing.
   const bool ignore_suspend_ = std::getenv("ACL_IGNORE_SUSPEND") != nullptr;
+  // follow_plane's state: since when, and after how many of the toplevel's
+  // callbacks, one has been awaited; whether the plane was asked, and how many
+  // callbacks it had had by then.
+  std::uint64_t overdue_since_ns_ = 0, overdue_count_ = 0, plane_count_ = 0;
+  bool plane_asked_ = false, following_plane_ = false, said_following_ = false;
+  // Diagnostic, ACL_WL_DROP_CALLBACKS: the toplevel's frame callbacks are
+  // dropped while a plane is shown; with "all" the plane is not asked either,
+  // as if the window were not on the screen. For the test of follow_plane.
+  const char* const test_drop_callbacks_ = std::getenv("ACL_WL_DROP_CALLBACKS");
+  bool test_deaf_ = false;
   // Diagnostic, ACL_WL_SECOND_READER: a thread that reads the connection on a
   // queue of its own, as a driver's swapchain does, so that this queue's
   // events are often read by someone else. For the test of that case.

@@ -504,6 +504,17 @@ public final class PresentDriver {
             }
         };
 
+        final long[] lastCancel = new long[1];
+        // Where no frame comes (the compositor asks for none), the same from the events and
+        // the retry below: the sync barrier of a scheduled traversal would hold back every
+        // message posted since, a click or the home gesture among them.
+        final Runnable cancelWithoutFrame = () -> {
+            final long now = android.os.SystemClock.uptimeMillis();
+            if (now - lastCancel[0] < 100L) return;
+            lastCancel[0] = now;
+            HostBootstrap.cancelOverlayTraversals();
+        };
+
         // Added windows keep a real ViewRootImpl, which must not traverse: a4l lays them out and
         // draws them. Its scheduled traversal is cancelled in the phase before traversals, on
         // every frame, whether or not this loop's own traversal draws.
@@ -512,6 +523,7 @@ public final class PresentDriver {
             cancel[0] = new Runnable() {
                 @Override public void run() {
                     if (sSession != s) return;
+                    lastCancel[0] = android.os.SystemClock.uptimeMillis();
                     HostBootstrap.cancelOverlayTraversals();
                     try { postCallback.invoke(choreo, CALLBACK_INSETS_ANIMATION, cancel[0], null); }
                     catch (Throwable ignored) { /* the pass in presentOverlays is what is left */ }
@@ -530,6 +542,7 @@ public final class PresentDriver {
             @Override public void run() {
                 if (sSession != s) return;
                 if (!nDispatch(s)) { quitLooper(looper, s); return; }
+                cancelWithoutFrame.run();
                 final long waitNs = nMaybeDeliverVsync(s);
                 if (waitNs <= 0L) { quiet[0] = 0; return; }
                 final long ms = (waitNs + 999_999L) / 1_000_000L;
@@ -546,6 +559,7 @@ public final class PresentDriver {
                 @Override public int onFileDescriptorEvents(FileDescriptor fd, int events) {
                     quiet[0] = 0;
                     if (!nDispatch(s)) { quitLooper(looper, s); return 0; }
+                    cancelWithoutFrame.run();
                     clockVsync(s, handler, vsyncRetry[0]);
                     return EVENT_INPUT;
                 }
