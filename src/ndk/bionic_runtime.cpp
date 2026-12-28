@@ -2482,6 +2482,10 @@ unsigned int acl_native_egl_get_config_attrib(void* dpy,
                                               int attribute,
                                               int* value) {
   using Fn = unsigned int (*)(void*, void*, int, int*);
+  if (gfx::egl_attrib_is_androids(attribute) && value != nullptr) {
+    *value = 1;
+    return 1u;
+  }
   const unsigned int ok = reinterpret_cast<Fn>(g_mesa_egl_get_config_attrib)(
       dpy, config, attribute, value);
   if (ok != 0u && attribute == kEglSurfaceType && value != nullptr &&
@@ -2533,6 +2537,9 @@ unsigned int acl_native_egl_choose_config(void* dpy,
                                           int* num_config) {
   if (g_mesa_egl_choose_config == nullptr)
     return 0u;
+  const std::vector<int> known = gfx::egl_android_attribs_dropped(attribs);
+  if (!known.empty())
+    attribs = known.data();
   // A bounded copy with the surface type's pbuffer bit made a window bit. A
   // list longer than any real one is not rewritten.
   static constexpr int kMaxPairs = 64;

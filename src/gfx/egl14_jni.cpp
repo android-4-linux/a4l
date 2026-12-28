@@ -21,6 +21,7 @@
 #include <mutex>
 #include <vector>
 #include "gfx/egl10_jni.h"  // egl_app_*: a4l's side of an app's EGL
+#include "gfx/egl_attribs.h"
 #include "log/log.h"
 
 namespace acl::gfx {
@@ -244,25 +245,27 @@ jboolean JNICALL EGL14_eglChooseConfig(JNIEnv* e,
     configSize = 0;
   EGLConfig* c = configs != nullptr ? new EGLConfig[configSize] : nullptr;
   EGLint n = 0;
+  const EGLint* list = a != nullptr ? a + ao : nullptr;
+  const std::vector<int> known = egl_android_attribs_dropped(list);
+  if (!known.empty())
+    list = known.data();
   // On a4l's display the configs are chosen and ordered as EGL10's are.
-  EGLBoolean r =
-      egl_app_owns_display(from_handle(e, g_dpy_get, dpy))
-          ? egl_app_choose_config(from_handle(e, g_dpy_get, dpy),
-                                  a != nullptr ? a + ao : nullptr, c,
-                                  configSize, &n)
-          : eglChooseConfig(from_handle(e, g_dpy_get, dpy),
-                            a != nullptr ? a + ao : nullptr, c, configSize, &n);
+  EGLBoolean r = egl_app_owns_display(from_handle(e, g_dpy_get, dpy))
+                     ? egl_app_choose_config(from_handle(e, g_dpy_get, dpy),
+                                             list, c, configSize, &n)
+                     : eglChooseConfig(from_handle(e, g_dpy_get, dpy), list, c,
+                                       configSize, &n);
   // An app asks for a window config and then makes a pbuffer on it (media3's
   // placeholder surface does): on Android one config serves both. Mesa's
   // surfaceless platform has no window configs. Where nothing matched and a
   // window was asked for, ask again for a pbuffer; the offscreen surface the
   // app goes on to make is what that gives it. A list that names no surface
   // type asks for a window too, by EGL's default (WebRTC's EglBase).
-  if (r == EGL_TRUE && n == 0 && a != nullptr) {
+  if (r == EGL_TRUE && n == 0 && list != nullptr) {
     std::vector<EGLint> retry;
     bool asked_window = false;
     bool named_type = false;
-    for (const EGLint* p = a + ao; *p != EGL_NONE; p += 2) {
+    for (const EGLint* p = list; *p != EGL_NONE; p += 2) {
       EGLint value = p[1];
       named_type |= p[0] == EGL_SURFACE_TYPE;
       if (p[0] == EGL_SURFACE_TYPE && (value & EGL_WINDOW_BIT) != 0) {
@@ -304,9 +307,13 @@ jboolean JNICALL EGL14_eglGetConfigAttrib(JNIEnv* e,
                                           jintArray val,
                                           jint vo) {
   EGLint v = 0;
-  EGLBoolean r = eglGetConfigAttrib(
-      from_handle(e, g_dpy_get, dpy),
-      static_cast<EGLConfig>(from_handle(e, g_cfg_get, cfg)), attr, &v);
+  EGLBoolean r = EGL_TRUE;
+  if (egl_attrib_is_androids(attr))
+    v = 1;
+  else
+    r = eglGetConfigAttrib(
+        from_handle(e, g_dpy_get, dpy),
+        static_cast<EGLConfig>(from_handle(e, g_cfg_get, cfg)), attr, &v);
   if (val != nullptr)
     e->SetIntArrayRegion(val, vo, 1, &v);
   return r == EGL_TRUE;

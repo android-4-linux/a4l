@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: original a4l code; the EGL 1.4 specification's attribute lists
-// (EGL_SURFACE_TYPE and its bits). No GPL-3.0 sources.
+// (EGL_SURFACE_TYPE and its bits); the Khronos registry's
+// EGL_ANDROID_recordable and EGL_ANDROID_framebuffer_target. No GPL-3.0
+// sources.
 #ifndef ACL_GFX_EGL_ATTRIBS_H
 #define ACL_GFX_EGL_ATTRIBS_H
 
@@ -159,6 +161,43 @@ inline std::vector<int> egl_samples_lowered(const int* attribs, int samples) {
     out.push_back(p[0]);
     out.push_back(value);
   }
+  out.push_back(kEglNone);
+  return out;
+}
+
+inline constexpr int kEglRecordableAndroid = 0x3142;
+inline constexpr int kEglFramebufferTargetAndroid = 0x3147;
+
+// Whether `attribute` is one of a config that only Android's EGL knows: that a
+// video encoder can take its pictures, and that the display can show them.
+inline bool egl_attrib_is_androids(int attribute) {
+  return attribute == kEglRecordableAndroid ||
+         attribute == kEglFramebufferTargetAndroid;
+}
+
+// A copy of the config attribute list `attribs` without the attributes only
+// Android's EGL knows. Mesa refuses the whole list for one of them
+// (EGL_BAD_ATTRIBUTE), so an app that asks for a recordable config has none.
+// Every config is as good for either use here: a4l reads the pictures back or
+// hands them on as dma-bufs. Empty when the list has none of them, or is
+// longer than a config attribute list can be.
+inline std::vector<int> egl_android_attribs_dropped(const int* attribs) {
+  constexpr std::size_t kMaxPairs = 64;
+  std::vector<int> out;
+  bool dropped = false;
+  std::size_t pairs = 0;
+  for (const int* p = attribs; p != nullptr && *p != kEglNone; p += 2) {
+    if (++pairs > kMaxPairs)
+      return {};  // not an attribute list
+    if (egl_attrib_is_androids(p[0])) {
+      dropped = true;
+      continue;
+    }
+    out.push_back(p[0]);
+    out.push_back(p[1]);
+  }
+  if (!dropped)
+    return {};
   out.push_back(kEglNone);
   return out;
 }
