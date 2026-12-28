@@ -100,6 +100,7 @@
 #include "runtime/framework_natives.h"
 #include "runtime/image_reader_jni.h"  // media_jni loadLibrary -> ImageReader natives (M3c)
 #include "runtime/media_codec_jni.h"
+#include "runtime/media_player_jni.h"
 #include "runtime/media_recorder_jni.h"
 #include "runtime/native_activity_jni.h"
 #include "runtime/ndk_audio.h"
@@ -9147,6 +9148,7 @@ class ArtVm final : public JniVm {
     // for its key tones) gets an UnsatisfiedLinkError from the constructor.
     register_tone_generator_natives(env);
     register_audio_record_natives(env);
+    register_media_player_natives(env);
     register_media_recorder_natives(env);
     // A recording hears the microphone only while the desktop's permission
     // store allows this package one; it is asked at each start. The package

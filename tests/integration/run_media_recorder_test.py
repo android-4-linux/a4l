@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original a4l test harness; tests/fixtures/media_recorder/Main.java; the Weston
+# Provenance: original a4l test harness; tests/fixtures/media_recorder/Main.java and
+# tests/fixtures/media_player/Main.java; the Weston
 # helpers of run_gl_surfaceview_test.py; ISO/IEC 14496-12 for an MP4 file's boxes. No GPL-3.0
 # sources.
 #
@@ -8,10 +9,13 @@
 # had none of its natives: the app's record button failed. What is recorded is silence, as for
 # any app without the microphone's permission; the sound itself is in the unit tests.
 #
+# With "player", android.media.MediaPlayer: such a message played, paused, sought in and played
+# again. a4l had none of its natives either, and the app's play button failed.
+#
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, FFmpeg, Weston with its kiosk
 # shell, and a render node. Exits 77 (skip) where any of these is missing.
 #
-# Usage: run_media_recorder_test.py <a4l> <android.jar>
+# Usage: run_media_recorder_test.py <a4l> <android.jar> [player]
 
 import glob
 import os
@@ -31,6 +35,13 @@ SAYS = ["amplitude 0", "closed true", "released: IllegalStateException", "info 8
         "video: RuntimeException", "source twice: IllegalStateException",
         "no encoder: IllegalStateException", "no file: IOException", "done"]
 
+PLAYER_SAYS = ["length true", "before: false 0", "paused true false", "sought true 700",
+               "played true", "at the end: false true", "again true", "after a stop true",
+               "reset: IllegalStateException", "released: IllegalStateException",
+               "prepared true", "from the app's source true, the next true", "error -38",
+               "start first: nothing true", "address: IOException", "not a sound: IOException",
+               "done"]
+
 
 def seconds(data):
     """An MP4 or 3GPP file's rate and length, from its 'mdhd' box; None without one."""
@@ -42,10 +53,11 @@ def seconds(data):
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        sys.stderr.write("usage: run_media_recorder_test.py <a4l> <android.jar>\n")
+    player = sys.argv[3:] == ["player"]
+    if len(sys.argv) != 3 and not player:
+        sys.stderr.write("usage: run_media_recorder_test.py <a4l> <android.jar> [player]\n")
         return 2
-    acl, android_jar = sys.argv[1:]
+    acl, android_jar = sys.argv[1:3]
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     home = os.environ.get("ACL_ART_HOME", "")
     if not home or not os.path.isdir(home):
@@ -79,7 +91,8 @@ def main() -> int:
         os.makedirs(cls)
         os.makedirs(app)
         run([javac, "--release", "8", "-cp", android_jar, "-d", cls,
-             os.path.join(fixtures, "media_recorder/Main.java")])
+             os.path.join(fixtures, "media_player" if player else "media_recorder",
+                          "Main.java")])
         run([d8, "--min-api", "26", "--lib", android_jar, "--output", app]
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
         with open(os.path.join(app, "AndroidManifest.xml"), "wb") as fh:
@@ -113,9 +126,12 @@ def main() -> int:
 
         if "built without FFmpeg" in out or "FFmpeg could not be loaded" in out:
             return skip("no FFmpeg")
-        for want in SAYS:
+        for want in PLAYER_SAYS if player else SAYS:
             if want not in own:
                 return fail(f"no \"{want}\"")
+        if player:
+            sys.stdout.write("OK: MediaPlayer plays a recording as Android does\n")
+            return 0
         made = {}
         for path in glob.glob(os.path.join(work, "data", "**", "files", "*"), recursive=True):
             with open(path, "rb") as fh:

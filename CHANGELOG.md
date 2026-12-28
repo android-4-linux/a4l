@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `MediaPlayer` plays the sound of a file or of an app's `MediaDataSource`, with seeking and
+  looping. It does not show a video's picture, play an address, or change the speed.
 - `MediaRecorder` records sound: AAC in MP4, 3GPP and ADTS files, and Opus in Ogg and WebM where
   FFmpeg has libopus. AMR and HE-AAC are written as AAC. It does not record video.
 - A `singleInstance` screen started with `FLAG_ACTIVITY_CLEAR_TASK` no longer closes the app's other

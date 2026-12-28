@@ -43,6 +43,7 @@ unit_test_sources = files(
   'tone_generator_test.cpp',
   'audio_record_test.cpp',
   'file_recorder_test.cpp',
+  'sound_player_test.cpp',
   'permission_test.cpp',
   'audio_codec_test.cpp',
   'timed_release_test.cpp',
