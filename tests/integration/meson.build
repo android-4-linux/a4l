@@ -740,6 +740,25 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # android.media.MediaRecorder: a voice message, a pause, limits, each kind of file, and calls
+    # in the wrong order. Needs what clear-task-hop needs and FFmpeg; SKIPs otherwise.
+    test(
+      'media-recorder',
+      py3,
+      args : [files('run_media_recorder_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
+    # android.media.MediaPlayer, on what MediaRecorder made.
+    test(
+      'media-player',
+      py3,
+      args : [files('run_media_recorder_test.py'), acl_exe, framework_android_jar, 'player'],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # An app that starts its next Activity a moment after its last one finished: it is shown, and
     # the app ends once no more come. Needs what clear-task-hop needs; SKIPs otherwise.
     test(

@@ -42,6 +42,8 @@ unit_test_sources = files(
   'audio_track_test.cpp',
   'tone_generator_test.cpp',
   'audio_record_test.cpp',
+  'file_recorder_test.cpp',
+  'sound_player_test.cpp',
   'permission_test.cpp',
   'audio_codec_test.cpp',
   'timed_release_test.cpp',
@@ -168,7 +170,8 @@ if catch2_dep.found()
     dependencies : [catch2_dep, fmt_dep, jni_dep] + unit_test_deps,
   )
   # `depends` ensures the fixture is built before the test runs.
-  test('unit', unit_tests, env : test_env, depends : fixture_deps)
+  # Many wait on real time (a sound that plays, a device that goes idle): 37 s together.
+  test('unit', unit_tests, env : test_env, depends : fixture_deps, timeout : 180)
 
   # The list of devices a4l closes before the process exits is the process's own, and once
   # it has begun closing it stays so: a sink opened after that is closed at once. Its test
