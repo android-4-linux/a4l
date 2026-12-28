@@ -10,6 +10,7 @@
 # FLAG_FULLSCREEN, and clears it 2.5 s later. The test asserts:
 #   - with ACL_FULLSCREEN=app a4l asks for a fullscreen window, the app is given
 #     600x1000, and when the app shows its bars again the window goes back to its tile;
+#     a canvas added then gets one surface, of the new size;
 #   - with nothing set, the tiled window (which does not fill its screen) is left alone;
 #   - with ACL_FULLSCREEN=off it is left alone too.
 #
@@ -19,6 +20,7 @@
 # ACL_TEST_FULLSCREEN_KEEP=<dir> keeps the APK and the runs' logs there.
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -133,6 +135,12 @@ def main() -> int:
             return fail(f"the window did not go back to its {tile} tile", out)
         if "FS: done" not in out:
             return fail("the fixture did not finish", out)
+        # The canvas added as the window goes back has a surface of the new size only, not
+        # one of the old size first and a change right after.
+        given = re.findall(r"FS: surface (\d+x\d+)", out)
+        size = re.findall(r"FS: size (\d+x\d+)", out)[-1]
+        if given != [size]:
+            return fail(f"the canvas's surface was given the sizes {given}, not [{size}]", out)
 
         # 2. Nothing set: a window that does not fill its screen is left alone.
         out = play("default")
