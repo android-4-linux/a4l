@@ -8687,6 +8687,8 @@ public final class HostBootstrap {
             long idleSince = android.os.SystemClock.uptimeMillis();
             long wait = idleMs;
             String kept = null;
+            final java.util.concurrent.atomic.AtomicBoolean ending =
+                    new java.util.concurrent.atomic.AtomicBoolean();
             for (;;) {
                 try {
                     Thread.sleep(wait);
@@ -8694,8 +8696,7 @@ public final class HostBootstrap {
                     return;
                 }
                 long now = android.os.SystemClock.uptimeMillis();
-                idleSince = Math.max(idleSince,
-                        Math.max(BinderLink.lastLinkDown(), BinderLink.lastUse()));
+                idleSince = Math.max(idleSince, lastUsed());
                 wait = idleMs;
                 String keeps = keepsBackground();
                 if (keeps != null && !keeps.equals(kept))
@@ -8703,13 +8704,22 @@ public final class HostBootstrap {
                 kept = keeps;
                 if (keeps != null) {
                     idleSince = now;
+                } else if (ending.get()) {
+                    // The main thread has not come to it yet.
                 } else if (now - idleSince >= idleMs) {
+                    ending.set(true);
                     android.util.Log.i("acl.background",
                             "not used for " + idleMs + " ms; ending");
-                    // On the main thread, so no call into the app is half run.
-                    new android.os.Handler(android.os.Looper.getMainLooper())
-                            .post(() -> System.exit(0));
-                    return;
+                    // On the main thread, so no call into the app is half run. It looks
+                    // again there: the app may have been opened since, and its window
+                    // closed as it came up.
+                    final long since = idleSince;
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                        if (keepsBackground() == null && lastUsed() <= since) System.exit(0);
+                        android.util.Log.i("acl.background", "used again; stays");
+                        sStayed = android.os.SystemClock.uptimeMillis();
+                        ending.set(false);
+                    });
                 } else {
                     wait = idleMs - (now - idleSince);
                 }
@@ -8718,6 +8728,15 @@ public final class HostBootstrap {
         watch.setDaemon(true);
         watch.start();
         android.os.Looper.loop();  // the main Looper cannot be quit: System.exit ends it
+    }
+
+    // When it was last kept though it had been found unused: the idle time starts over.
+    private static volatile long sStayed;
+
+    // When something last used this background app, by SystemClock.uptimeMillis.
+    private static long lastUsed() {
+        return Math.max(Math.max(sStayed, AppServices.lastAsked()),
+                Math.max(BinderLink.lastLinkDown(), BinderLink.lastUse()));
     }
 
     /**

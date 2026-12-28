@@ -9,6 +9,7 @@
 #   once    one binds the other's Service and lets it go: both end
 #   hold    one binds it for a time: the other stays as long, then ends. The one that binds has
 #           ACL_BACKGROUND_KEEP, and stays until the broker is gone
+#   late    an app asked to show after it was found unused, and before it has ended, stays
 #   front   an app with a Service in the foreground stays as long as that is there
 #
 # Needs: a host ART build (ACL_ART_HOME) and the AOSP toolchain. Exits 77 (skip) otherwise.
@@ -195,6 +196,17 @@ def main() -> int:
         if o.poll() is not None or ENDS in o_said():
             return fail("hold: ACL_BACKGROUND_KEEP did not keep the app", o_said)
 
+        p, said = start("late", "serve", "late")
+        if not until(p, said, "LINKIDLE: busy", 90) or not until(p, said, ENDS, ends_in):
+            return fail("late: the app was not found unused", said)
+        subprocess.run([acl, "open", "--socket=" + sock, PKG + ".serve"], capture_output=True,
+                       timeout=20)
+        if not until(p, said, "LINKIDLE: free", 3 * HOLD_MS / 1000):
+            return fail("late: the app ended while its main thread was busy", said)
+        if not until(p, said, "used again; stays", 5) or p.poll() is not None:
+            return fail("late: the app ended though it was asked to show", said)
+        os.killpg(p.pid, signal.SIGKILL)
+
         p, said = start("front", "serve", "front")
         if not until(p, said, "LINKIDLE: in front", 90):
             return fail("front: the Service did not start", said)
@@ -209,7 +221,7 @@ def main() -> int:
         if not until(o, o_said, ENDS, ends_in):
             return fail("keep: the app stays though its broker is gone", o_said)
         sys.stdout.write("OK: a link not used keeps no background app; a bound Service, one in "
-                         "the foreground and ACL_BACKGROUND_KEEP do\n")
+                         "the foreground and ACL_BACKGROUND_KEEP do, and being asked to show\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
