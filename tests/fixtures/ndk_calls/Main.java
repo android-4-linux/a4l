@@ -66,6 +66,29 @@ public class Main extends Activity {
         return wrong;
     }
 
+    // The library has been set up once, though its JNI_OnLoad loads it again and so does this;
+    // Discord's ends the app at a second time. A native is found from inside its load.
+    static void loadedOnce() {
+        System.loadLibrary("ndkcalls");
+        final int all = Nested.loads();
+        Log.i("acl", "NC: load-once " + (Nested.seen == 1 && all == 1 ? "ok"
+                : "FAIL " + Nested.seen + " inside its load, " + all + " after"));
+    }
+
+    // Calls Google Drive links as it starts.
+    static void traffic() {
+        String said;
+        try {
+            said = android.net.TrafficStats.getUidTcpRxBytes(1) == -1
+                    && android.net.TrafficStats.getUidUdpTxPackets(1) == -1
+                    && android.net.TrafficStats.getMobileRxPackets() >= 0
+                    && android.net.TrafficStats.getRxBytes("lo") >= 0 ? "ok" : "FAIL values";
+        } catch (NoSuchMethodError e) {
+            said = "FAIL " + e.getMessage();
+        }
+        Log.i("acl", "NC: traffic-stats " + said);
+    }
+
     static void natives() throws InterruptedException {
         for (boolean ranNative : new boolean[] {true, false}) {
             final int e = signalInJava(ranNative);
@@ -223,6 +246,8 @@ public class Main extends Activity {
                 out.write(png);
             }
             System.loadLibrary("ndkcalls");
+            loadedOnce();
+            traffic();
             run(png, jpeg, f.getPath());
             natives();
             sharedMemory();

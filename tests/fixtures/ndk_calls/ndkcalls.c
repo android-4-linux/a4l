@@ -586,6 +586,32 @@ JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_signalThread(JNIEnv* env,
   return 0;
 }
 
+// How many times this library was set up. Its JNI_OnLoad makes a class whose
+// static initializer loads the library again and calls a native of it.
+static int onloads;
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
+  (void)reserved;
+  JNIEnv* env = NULL;
+  ++onloads;
+  if ((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) != JNI_OK)
+    return JNI_ERR;
+  if (onloads == 1) {
+    jclass nested = (*env)->FindClass(env, "com/acl/ndkcalls/Nested");
+    if (nested != NULL)
+      (*env)->GetStaticFieldID(env, nested, "seen", "I");  // initializes it
+    (*env)->ExceptionClear(env);
+  }
+  return JNI_VERSION_1_6;
+}
+
+JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Nested_loads(JNIEnv* env,
+                                                          jclass cls) {
+  (void)env;
+  (void)cls;
+  return onloads;
+}
+
 JNIEXPORT jint JNICALL Java_com_acl_ndkcalls_Main_nativeTid(JNIEnv* env,
                                                             jclass c) {
   (void)env;
