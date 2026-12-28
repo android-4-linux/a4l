@@ -145,3 +145,33 @@ TEST_CASE("a multisample request is lowered to what the GPU has",
   const std::vector<int> endless(400, kRedSize);
   CHECK(egl_samples_lowered(endless.data(), 4).empty());
 }
+
+TEST_CASE("a config request is rid of what only Android's EGL knows",
+          "[gfx][egl]") {
+  using acl::gfx::egl_android_attribs_dropped;
+  using acl::gfx::kEglFramebufferTargetAndroid;
+  using acl::gfx::kEglRecordableAndroid;
+  constexpr int kRedSize = 0x3024;
+  const int recordable[] = {kEglSurfaceType,
+                            kEglWindowBit,
+                            kEglRecordableAndroid,
+                            1,
+                            kRedSize,
+                            8,
+                            kEglFramebufferTargetAndroid,
+                            1,
+                            kEglNone};
+  CHECK(
+      egl_android_attribs_dropped(recordable) ==
+      std::vector<int>{kEglSurfaceType, kEglWindowBit, kRedSize, 8, kEglNone});
+  // Nothing else asked for: the default list.
+  const int only[] = {kEglRecordableAndroid, 1, kEglNone};
+  CHECK(egl_android_attribs_dropped(only) == std::vector<int>{kEglNone});
+  // A value that is the same number is no attribute.
+  const int value[] = {kRedSize, kEglRecordableAndroid, kEglNone};
+  CHECK(egl_android_attribs_dropped(value).empty());
+  CHECK(egl_android_attribs_dropped(nullptr).empty());
+  std::vector<int> endless(400, kEglRecordableAndroid);
+  endless.push_back(kEglNone);
+  CHECK(egl_android_attribs_dropped(endless.data()).empty());
+}

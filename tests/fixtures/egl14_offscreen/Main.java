@@ -70,6 +70,7 @@ public class Main extends Activity {
                 javax.microedition.khronos.egl.EGL10.EGL_RED_SIZE, 8,
                 javax.microedition.khronos.egl.EGL10.EGL_GREEN_SIZE, 8,
                 javax.microedition.khronos.egl.EGL10.EGL_BLUE_SIZE, 8,
+                0x3142 /* EGL_RECORDABLE_ANDROID */, 1,
                 javax.microedition.khronos.egl.EGL10.EGL_SURFACE_TYPE,
                 javax.microedition.khronos.egl.EGL10.EGL_PBUFFER_BIT,
                 javax.microedition.khronos.egl.EGL10.EGL_NONE};
@@ -162,7 +163,7 @@ public class Main extends Activity {
         if (!EGL14.eglInitialize(d, ver, 0, ver, 1)) return fail("eglInitialize");
         int[] common = {EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
                 EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
-                EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_NONE};
+                EGL14.EGL_ALPHA_SIZE, 8, 0x3142 /* EGL_RECORDABLE_ANDROID */, 1, EGL14.EGL_NONE};
         int[] attrs = new int[surfaceType.length + common.length];
         System.arraycopy(surfaceType, 0, attrs, 0, surfaceType.length);
         System.arraycopy(common, 0, attrs, surfaceType.length, common.length);

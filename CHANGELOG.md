@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app can ask EGL for a recordable config (`EGL_RECORDABLE_ANDROID`) or one the display can show
+  (`EGL_FRAMEBUFFER_TARGET_ANDROID`). Mesa refused the whole request, and a drawing app had no
+  canvas.
 - Two apps in the background that had once talked to each other kept each other running for good.
   One now ends when no call has crossed between them for a minute, unless another app has one of
   its Services bound, it has a Service in the foreground, or it has a window, a job or an install.

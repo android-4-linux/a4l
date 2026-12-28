@@ -67,6 +67,7 @@ enum {
   kEglRedSize = 0x3024,
   kEglGreenSize = 0x3023,
   kEglBlueSize = 0x3022,
+  kEglRecordableAndroid = 0x3142,  // Android's own: no desktop EGL knows it
   kEglWidth = 0x3057,
   kEglHeight = 0x3056,
   kEglContextClientVersion = 0x3098,
@@ -181,6 +182,8 @@ static void* render(void* unused) {
                              kEglOpenGlEs2Bit,
                              kEglSurfaceType,
                              kEglWindowBit,
+                             kEglRecordableAndroid,
+                             1,
                              kEglRedSize,
                              8,
                              kEglGreenSize,

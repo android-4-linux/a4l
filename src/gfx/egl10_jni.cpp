@@ -253,8 +253,12 @@ jboolean _eglGetConfigAttrib(JNIEnv* e,
     return JNI_FALSE;
   }
   EGLint v = 0;
-  const EGLBoolean ok = eglGetConfigAttrib(
-      get_display(e, display), get_config(e, config), attribute, &v);
+  EGLBoolean ok = EGL_TRUE;
+  if (egl_attrib_is_androids(attribute))
+    v = 1;
+  else
+    ok = eglGetConfigAttrib(get_display(e, display), get_config(e, config),
+                            attribute, &v);
   e->SetIntArrayRegion(value, 0, 1, &v);
   return to_jbool(ok);
 }
@@ -531,6 +535,9 @@ EGLBoolean egl_app_choose_config(EGLDisplay display,
                                  EGLint* num_out) {
   if (out == nullptr || want < 0)
     want = 0;
+  const std::vector<int> known = egl_android_attribs_dropped(attribs);
+  if (!known.empty())
+    attribs = known.data();
   // Mesa is asked for more configs than the app wants, so that the ordering
   // below can put one a gbm window can be made for first even for an app
   // that asks for a single config.
