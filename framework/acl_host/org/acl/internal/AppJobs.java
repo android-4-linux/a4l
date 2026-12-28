@@ -480,12 +480,12 @@ final class AppJobs {
     private static final long KEEPS_ONCE_MS = 60L * 60 * 1000;
 
     /**
-     * Whether a job keeps a background app from ending: one that runs, has work enqueued or
-     * is to be tried again (an install that backs off must not be dropped), or one due before
-     * long. One due later does not: androidx.work schedules its work days ahead, and an app
-     * that uses it would never end. It is lost with the app, as any job due after the app has
-     * ended is, and the app schedules it again at its next start. Nor does one that waits for
-     * content to change, until it has: that can be never.
+     * Whether a job keeps a background app from ending: one that runs or has work enqueued, or
+     * one due before long, for the first time or again. One due later does not: androidx.work
+     * schedules its work days ahead, and a job that fails each time waits longer each time, so
+     * an app with either would never end. It is lost with the app, as any job due after the
+     * app has ended is, and the app schedules it again at its next start. Nor does one that
+     * waits for content to change, until it has: that can be never.
      *
      * @param onlyRunning just the ones that run: for a process the broker no longer knows,
      *     beside which it starts another that has the same jobs
@@ -496,7 +496,7 @@ final class AppJobs {
             if (job.run != null) return true;
             if (onlyRunning) continue;
             if (job.trigger != null && job.trigger.firstAt == 0) continue;
-            if (job.failures > 0 || job.hasWork) return true;
+            if (job.hasWork) return true;
             if (job.dueAt - now
                     <= (job.info.isPeriodic() ? KEEPS_PERIODIC_MS : KEEPS_ONCE_MS)) return true;
         }

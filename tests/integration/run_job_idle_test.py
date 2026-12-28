@@ -7,6 +7,7 @@
 # broker over a message it did not know, so the broker started the next one.
 #
 #   far     a job due in three days: the app ends once it is idle
+#   retry   a job that failed, to be tried again in two hours: the app ends too
 #   soon    a job due in ten minutes, and a stand-in broker that sends a message of a type no
 #           a4l has: the app stays, on its broker connection, until the broker hangs up
 #
@@ -127,6 +128,12 @@ def main() -> int:
             return fail("far: the app did not schedule its job", said)
         if not until(p, said, ENDS, 5 * IDLE_MS / 1000):
             return fail("far: a job days ahead keeps the app", said)
+
+        p, said = start("retry", 0, JOB_RETRY_MS=str(2 * 3600 * 1000))
+        if not until(p, said, "job 1 finished, to run again", 90):
+            return fail("retry: the job did not fail", said)
+        if not until(p, said, ENDS, 5 * IDLE_MS / 1000):
+            return fail("retry: a job to be tried again in hours keeps the app", said)
 
         p, said = start("soon", 10 * 60 * 1000, ACL_BROKER=sock)
         conn, _ = listening.accept()
