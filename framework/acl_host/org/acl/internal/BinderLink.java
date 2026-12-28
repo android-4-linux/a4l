@@ -413,6 +413,16 @@ public final class BinderLink {
         return out;
     }
 
+    private static volatile boolean sBrokerLost;
+
+    /**
+     * Whether this process had a connection to the app broker and lost it. No other app gets
+     * to it any more: one that asks for the app is given a new process.
+     */
+    static boolean brokerLost() {
+        return sBrokerLost;
+    }
+
     // When a link last went down, SystemClock.uptimeMillis(); 0 for never.
     private static volatile long sLastDown;
 
@@ -795,6 +805,7 @@ public final class BinderLink {
             android.util.Log.i(TAG, "broker connection closed");
             synchronized (sendLock) {
                 sBroker = null;
+                sBrokerLost = true;
             }
             nClose(sock);
             synchronized (pending) {
@@ -953,10 +964,14 @@ public final class BinderLink {
                     if (q != null) q.add(down ? DOWN_MARK : new BinderLink[] {link});
                     return true;
                 }
+                // Not one this a4l knows: a newer broker's. It is passed over. To hang up here
+                // left a process no other app could reach, and the broker started another.
+                closeAll(fds);
+                android.util.Log.w(TAG, "broker: message type " + type + " is not known here");
+                return true;
             } catch (java.nio.BufferUnderflowException e) {
                 return false;
             }
-            return false;
         }
 
         /** A u32 length and that many bytes, at most {@code max}; null past either bound. */

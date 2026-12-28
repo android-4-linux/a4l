@@ -57,7 +57,7 @@ CHECKS = [
     "INSTALL: job for an undeclared service=0",
     "INSTALL: jobs cancelled all 2->0",
     "INSTALL: job periodic ran at once=false keeps the app=false one to run once in an"
-    " hour keeps it=true none=false",
+    " hour keeps it=true without a broker=false in two=false none=false",
     f"INSTALL: job again start 9 again {START} kept=true start 9 again {START} backoff=true"
     " then destroyed pending=false",
     "INSTALL: sessions none at first=true unknown=true",

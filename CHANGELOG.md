@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app started in the background ends when its next job is more than an hour away. A job days
+  ahead had kept it running for good.
+- An app passes over a message of the app broker's that it does not know. It had hung up, and the
+  broker started another process beside it for each app that asked.
 - `MediaPlayer` plays the sound of a file or of an app's `MediaDataSource`, with seeking and
   looping. It does not show a video's picture, play an address, or change the speed.
 - `MediaRecorder` records sound: AAC in MP4, 3GPP and ADTS files, and Opus in Ogg and WebM where

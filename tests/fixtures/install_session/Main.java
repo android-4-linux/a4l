@@ -171,20 +171,26 @@ public class Main extends Activity {
         say("jobs cancelled all " + before + "->" + js.getAllPendingJobs().size());
 
         // A periodic job does not run when it is scheduled, and one due far off does not
-        // keep a background app from ending, where a job that runs once does.
+        // keep a background app from ending, where a job to run once within the hour does. In a
+        // process the broker lost, none that only waits does.
         sEvents.clear();
         final java.lang.reflect.Method keeps =
-                Class.forName("org.acl.internal.AppJobs").getDeclaredMethod("any");
+                Class.forName("org.acl.internal.AppJobs").getDeclaredMethod("keep",
+                        boolean.class);
         keeps.setAccessible(true);
         js.schedule(job(10, "now").setPeriodic(60 * 60 * 1000L, 15 * 60 * 1000L).build());
         final String early = sEvents.poll(1500, TimeUnit.MILLISECONDS);
-        final Object far = keeps.invoke(null);
+        final Object far = keeps.invoke(null, false);
         js.schedule(job(11, "hold").setMinimumLatency(60 * 60 * 1000L).build());
-        final Object once = keeps.invoke(null);
+        final Object once = keeps.invoke(null, false);
+        final Object lost = keeps.invoke(null, true);
+        js.cancelAll();
+        js.schedule(job(12, "hold").setMinimumLatency(2 * 60 * 60 * 1000L).build());
+        final Object later = keeps.invoke(null, false);
         js.cancelAll();
         say("job periodic ran at once=" + (early != null) + " keeps the app=" + far
-                + " one to run once in an hour keeps it=" + once + " none="
-                + keeps.invoke(null));
+                + " one to run once in an hour keeps it=" + once + " without a broker=" + lost
+                + " in two=" + later + " none=" + keeps.invoke(null, false));
 
         // Asks to run again: a second run after the backoff, ten seconds at the least.
         Jobs.starts = 0;
