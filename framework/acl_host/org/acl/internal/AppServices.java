@@ -577,6 +577,13 @@ final class AppServices {
         if (caller != null) reply.writeStrongBinder(sAlive);
     }
 
+    private static volatile long sLastAsked;
+
+    /** When the app was last asked to show, by SystemClock.uptimeMillis; 0 if never. */
+    static long lastAsked() {
+        return sLastAsked;
+    }
+
     /**
      * Show, from the broker ({@code a4l open}, the desktop entry an install wrote): an app
      * with no screen open starts the Activity a launcher starts, as when another app asks for
@@ -588,6 +595,7 @@ final class AppServices {
      * for the Application would hold.
      */
     static void show(String link) {
+        sLastAsked = android.os.SystemClock.uptimeMillis();
         final Thread t = new Thread(() -> {
             final Context ctx = awaitApplication() ? HostBootstrap.sAppContext : null;
             final String pkg = appPackage(ctx);

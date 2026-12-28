@@ -12,6 +12,12 @@ Releases are source only. Each is a tag on `main`.
   plane. Work posted to the main thread no longer waits for a frame that does not come.
 - A canvas is given its surface after the views are laid out to a new window size, not at the old
   size first. SketchBook used a whole core after its window went fullscreen.
+- A native library is set up once, however often an app loads it. Discord aborted as it started.
+- `TrafficStats` has the per-protocol and per-interface calls. Google Drive did not start without.
+- An app opened in the second it was ending itself for being unused in the background stays, and
+  shows its window. Google Meet stayed on its splash screen.
+- `startIntentSenderForResult` with another app's `PendingIntent` returns its result. An app that
+  looks for a saved Google sign-in, as Dropbox does, took no taps after it.
 - An app can ask EGL for a recordable config (`EGL_RECORDABLE_ANDROID`) or one the display can show
   (`EGL_FRAMEBUFFER_TARGET_ANDROID`). Mesa refused the whole request, and a drawing app had no
   canvas.

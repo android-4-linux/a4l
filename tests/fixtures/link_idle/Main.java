@@ -6,6 +6,7 @@
 //   serve   nothing: its Service is there for the other to bind
 //   once    binds the other's Service and lets it go as soon as it has it
 //   hold    binds it and lets it go after HOLD_MS
+//   late    its main thread is busy from before it is found unused until HOLD_MS
 //   front   starts its own Service, which is in the foreground for HOLD_MS
 package com.acl.linkidle;
 
@@ -28,7 +29,13 @@ public class Main extends Application {
         super.onCreate();
         final String role = System.getenv("LINK_ROLE");
         say("up as " + role);
-        if ("front".equals(role)) {
+        if ("late".equals(role)) {
+            new Handler().post(() -> {
+                say("busy");
+                android.os.SystemClock.sleep(HOLD_MS);
+                say("free");
+            });
+        } else if ("front".equals(role)) {
             startService(new Intent(this, Served.class));
         } else if ("once".equals(role) || "hold".equals(role)) {
             final long hold = "hold".equals(role) ? HOLD_MS : 0;

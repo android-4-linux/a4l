@@ -18,6 +18,9 @@
 # right and nothing else in the buffer is written (tools/aosp/patches/README.md, the chunk
 # inflate). Its rate is in the OK line.
 #
+# And that a library is set up once, however often it is loaded, from inside its own
+# JNI_OnLoad too (Discord), and the TrafficStats calls Google Drive links.
+#
 # Needs: a host ART build (ACL_ART_HOME), a built bionic and the AOSP toolchain
 # (ACL_AOSP_ROOT), and a render node. Exits 77 (skip) where any is missing.
 #
@@ -37,7 +40,8 @@ CASES = ["header", "decode", "scale-crop", "orientation", "file", "bad-input", "
          "bitmap-ARGB_8888", "bitmap-RGB_565", "bitmap-ALPHA_8",
          "many-arguments", "missing-type", "signal-stack", "signal-attached",
          "signal-unattached", "sync", "drm", "java-drm",
-         "shared-memory", "system-library", "late-paths", "native-inflate"]
+         "shared-memory", "system-library", "late-paths", "native-inflate", "load-once",
+         "traffic-stats"]
 
 
 def main() -> int:
@@ -113,6 +117,7 @@ def main() -> int:
             os.makedirs(d, exist_ok=True)
         run([javac, "--release", "8", "-nowarn", "-cp", android_jar, "-d", cls,
              os.path.join(fixtures, "ndk_calls/Main.java"),
+             os.path.join(fixtures, "ndk_calls/Nested.java"),
              os.path.join(fixtures, "ndk_calls/Gone.java")])
         os.remove(os.path.join(cls, "com/acl/ndkcalls/Gone.class"))
         run([d8, "--min-api", "28", "--lib", android_jar, "--output", dexdir]

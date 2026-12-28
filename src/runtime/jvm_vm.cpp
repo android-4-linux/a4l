@@ -1342,6 +1342,93 @@ class RestoreLoader {
   jobject was_;
 };
 
+// The app's native libraries, each loaded once per class loader, as ART's
+// LoadNativeLibrary has it. JNI_OnLoad ran on every System.loadLibrary call,
+// and Discord's ends the app when it runs twice: it makes a class whose static
+// initializer loads the same library again.
+class LoadedLibs {
+ public:
+  enum class Begin {
+    Load,     // the caller loads it, and calls end()
+    Loaded,   // it is loaded
+    Loading,  // this thread is loading it, further up its stack
+  };
+  // Waits while another thread is loading it. `handle` and `by_class` are what
+  // end() was given, for Loaded.
+  Begin begin(JNIEnv* env,
+              const std::string& path,
+              jobject loader,
+              void** handle,
+              bool* by_class) {
+    std::unique_lock<std::mutex> lock(mu_);
+    for (;;) {
+      Lib* lib = find(env, path, loader);
+      if (lib == nullptr) {
+        libs_[path].push_back(
+            {loader != nullptr ? env->NewWeakGlobalRef(loader) : nullptr,
+             nullptr, false, std::this_thread::get_id()});
+        return Begin::Load;
+      }
+      if (lib->handle != nullptr) {
+        *handle = lib->handle;
+        *by_class = lib->by_class;
+        return Begin::Loaded;
+      }
+      if (lib->by == std::this_thread::get_id())
+        return Begin::Loading;
+      done_.wait(lock);
+    }
+  }
+  // The load is over. No handle: it failed, and the next call tries again.
+  void end(JNIEnv* env,
+           const std::string& path,
+           jobject loader,
+           void* handle,
+           bool by_class) {
+    {
+      const std::lock_guard<std::mutex> lock(mu_);
+      if (Lib* lib = find(env, path, loader)) {
+        lib->handle = handle;
+        lib->by_class = by_class;
+        if (handle == nullptr) {
+          if (lib->loader != nullptr)
+            env->DeleteWeakGlobalRef(lib->loader);
+          std::vector<Lib>& of = libs_[path];
+          of.erase(of.begin() + (lib - of.data()));
+        }
+      }
+    }
+    done_.notify_all();
+  }
+
+ private:
+  struct Lib {
+    jweak loader;        // null: the boot loader
+    void* handle;        // null while it is loading
+    bool by_class;       // its natives are bound a class at a time
+    std::thread::id by;  // who is loading it
+  };
+  Lib* find(JNIEnv* env, const std::string& path, jobject loader) {
+    const auto it = libs_.find(path);
+    if (it == libs_.end())
+      return nullptr;
+    for (Lib& lib : it->second) {
+      if ((lib.loader == nullptr) == (loader == nullptr) &&
+          (loader == nullptr || env->IsSameObject(lib.loader, loader)))
+        return &lib;
+    }
+    return nullptr;
+  }
+  std::mutex mu_;
+  std::condition_variable done_;
+  std::map<std::string, std::vector<Lib>> libs_;  // guarded by mu_
+};
+
+LoadedLibs& loaded_libs() {
+  static LoadedLibs* const libs = new LoadedLibs;  // outlives every thread
+  return *libs;
+}
+
 // Override of java.lang.Runtime.nativeLoad(String absPath, ClassLoader, Class
 // caller): returns null on success, an error String otherwise (the libcore
 // contract). `caller` is the class whose System.loadLibrary triggered the load
@@ -1375,12 +1462,44 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
     // that live in the app loader, not the boot loader FindClass otherwise
     // searches. ART's own LoadNativeLibrary does this via a class-loader
     // override; here `loader` is Runtime.nativeLoad's ClassLoader arg.
+    void* h = nullptr;
+    bool by_class = false;
+    std::string why;
+    const auto begun = loaded_libs().begin(env, path, loader, &h, &by_class);
+    if (begun == LoadedLibs::Begin::Loaded) {
+      if (by_class) {
+        if (jclass k = acl::ndk::loading_class(env, caller, loader)) {
+          acl::ndk::bind_class_natives(*rt, h, env, k);
+          env->DeleteLocalRef(k);
+        }
+        if (env->ExceptionCheck())
+          env->ExceptionClear();
+      }
+      return nullptr;
+    }
     const RestoreLoader restore(rt, env, loader);
     rt->set_app_class_loader(env, loader);
-    std::string why;
-    void* h = rt->load_library(path.c_str(), g_ndk_vm, env, &why);
-    if (h == nullptr)
+    if (begun == LoadedLibs::Begin::Loading) {
+      // From inside its JNI_OnLoad. The natives are not bound yet, and the
+      // class that asks may call one as soon as this returns.
+      if (void* again = rt->load(path.c_str(), &why)) {
+        if (acl::ndk::bind_lib_natives(*rt, again, env, loader, path.c_str()) ==
+            0) {
+          if (jclass k = acl::ndk::loading_class(env, caller, loader)) {
+            acl::ndk::bind_class_natives(*rt, again, env, k);
+            env->DeleteLocalRef(k);
+          }
+        }
+      }
+      if (env->ExceptionCheck())
+        env->ExceptionClear();
+      return nullptr;
+    }
+    h = rt->load_library(path.c_str(), g_ndk_vm, env, &why);
+    if (h == nullptr) {
+      loaded_libs().end(env, path, loader, nullptr, false);
       return err("acl-bionic: " + why);
+    }
     log::i(kTag, "loaded bionic native lib {}", path);
     // JNI_OnLoad's RegisterNatives (driven by load_library) binds what the lib
     // chose to register. Natives ART would otherwise bind by dlsym'ing
@@ -1391,7 +1510,8 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
     // across Gdx2DPixmap/BufferUtils/…), not just the loading class. See
     // ndk/native_bind.h.
     int bound = acl::ndk::bind_lib_natives(*rt, h, env, loader, path.c_str());
-    if (bound == 0) {
+    by_class = bound == 0;
+    if (by_class) {
       // A boot-classpath lib (null loader) or a .so with no by-name exports —
       // fall back to binding just the class that asked for the library.
       if (jclass k = acl::ndk::loading_class(env, caller, loader)) {
@@ -1399,6 +1519,7 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
         env->DeleteLocalRef(k);
       }
     }
+    loaded_libs().end(env, path, loader, h, by_class);
     if (bound > 0)
       log::i(kTag, "bound {} native(s) by name across the lib's classes",
              bound);
