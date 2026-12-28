@@ -416,8 +416,6 @@ jobject JNICALL AR_metrics(JNIEnv*, jobject) {
   return nullptr;
 }
 
-void JNICALL MR_native_init(JNIEnv*, jclass) {}
-
 }  // namespace
 
 void register_audio_record_natives(JNIEnv* env) {
@@ -508,20 +506,6 @@ void register_audio_record_natives(JNIEnv* env) {
   log::i(kTag, "android.media.AudioRecord natives registered ({} of {})", bound,
          std::size(methods));
   env->DeleteLocalRef(cls);
-
-  // AudioRecord checks its audio source against MediaRecorder's list, which
-  // initializes that class, and its initializer calls native_init. Bind that
-  // one so the class loads. The recorder itself is not here: its other
-  // natives stay unbound and say so when called.
-  if (jclass mr = env->FindClass("android/media/MediaRecorder")) {
-    const JNINativeMethod init{const_cast<char*>("native_init"),
-                               const_cast<char*>("()V"),
-                               reinterpret_cast<void*>(MR_native_init)};
-    if (env->RegisterNatives(mr, &init, 1) != JNI_OK)
-      log::w(kTag, "MediaRecorder: could not register native_init");
-    env->DeleteLocalRef(mr);
-  }
-  env->ExceptionClear();
 }
 
 }  // namespace acl::runtime

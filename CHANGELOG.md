@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `MediaRecorder` records sound: AAC in MP4, 3GPP and ADTS files, and Opus in Ogg and WebM where
+  FFmpeg has libopus. AMR and HE-AAC are written as AAC. It does not record video.
 - A `singleInstance` screen started with `FLAG_ACTIVITY_CLEAR_TASK` no longer closes the app's other
   screens, which are in another task on Android. Conversations' window was black after a call.
 - A closed camera is let go while its last picture is still shown. The picture kept every camera
