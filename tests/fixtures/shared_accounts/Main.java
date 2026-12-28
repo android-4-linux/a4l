@@ -254,6 +254,11 @@ public class Main extends Activity {
         check(asked("ASK", null) == RESULT_OK, "Ask's result");
         check(answer != null && (FRIEND + " " + Main.class.getName()).equals(
                 answer.getStringExtra("by")), "Ask's answer " + answer);
+        // The same by a PendingIntent of the owner's, as a sign-in library asks Play services.
+        check(sent("on") == RESULT_OK, "the result of the owner's PendingIntent");
+        check(answer != null && (FRIEND + " " + Main.class.getName()).equals(
+                answer.getStringExtra("by")), "the PendingIntent's answer " + answer);
+        check(sent("end") == RESULT_CANCELED, "a PendingIntent's, of an app that ended");
         // One that may not be started, and one whose app ends with no answer.
         check(asked("HIDDEN", null) == RESULT_CANCELED, "Hidden's result");
         check(asked("ASK", "end") == RESULT_CANCELED, "the result of an app that ended");
@@ -269,6 +274,16 @@ public class Main extends Activity {
                 .putExtra("then", then), 6);
         final Integer result = results.poll(40, TimeUnit.SECONDS);
         check(result != null, "no result of " + action);
+        return result;
+    }
+
+    private int sent(String then) throws Exception {
+        final PendingIntent ask = getContentResolver().call("com.acl.accts.open", "ask", then,
+                null).getParcelable("ask");
+        answer = null;
+        startIntentSenderForResult(ask.getIntentSender(), 8, null, 0, 0, 0);
+        final Integer result = results.poll(20, TimeUnit.SECONDS);
+        check(result != null, "no result of the owner's PendingIntent");
         return result;
     }
 

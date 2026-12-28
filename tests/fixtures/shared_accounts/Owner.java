@@ -120,6 +120,12 @@ public class Owner {
             final Bundle b = new Bundle();
             b.putString("from", of == null ? null : of[0]);
             b.putString("package", getCallingPackage());
+            if ("ask".equals(method)) {
+                // Its screen is another app's to start, for a result, by this only.
+                b.putParcelable("ask", PendingIntent.getActivity(getContext(), arg.hashCode(),
+                        new Intent(getContext(), Ask.class).putExtra("then", arg),
+                        PendingIntent.FLAG_IMMUTABLE));
+            }
             b.putParcelableArray("accounts",
                     AccountManager.get(getContext()).getAccountsByType(TYPE));
             return b;

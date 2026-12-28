@@ -16,6 +16,8 @@ Releases are source only. Each is a tag on `main`.
 - `TrafficStats` has the per-protocol and per-interface calls. Google Drive did not start without.
 - An app opened in the second it was ending itself for being unused in the background stays, and
   shows its window. Google Meet stayed on its splash screen.
+- `startIntentSenderForResult` with another app's `PendingIntent` returns its result. An app that
+  looks for a saved Google sign-in, as Dropbox does, took no taps after it.
 - An app can ask EGL for a recordable config (`EGL_RECORDABLE_ANDROID`) or one the display can show
   (`EGL_FRAMEBUFFER_TARGET_ANDROID`). Mesa refused the whole request, and a drawing app had no
   canvas.

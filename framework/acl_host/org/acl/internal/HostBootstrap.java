@@ -10812,9 +10812,23 @@ public final class HostBootstrap {
         @Override public void send(int code, android.content.Intent intent, String resolvedType,
                 android.os.IBinder token, android.content.IIntentReceiver finished,
                 String permission, android.os.Bundle options) {
-            sendIntentSender(this, code, intent);
+            final android.os.IBinder to = options == null ? null : options.getBinder(RESULT_TO);
+            if (to == null) {
+                sendIntentSender(this, code, intent);
+                return;
+            }
+            final String by = BinderLink.packageForUid(android.os.Binder.getCallingUid());
+            final AppServices.Caller caller = new AppServices.Caller(to, by,
+                    options.getString(RESULT_CLASS));
+            if (!sendIntentSender(this, code, intent, 0, 0, null, -1, caller))
+                caller.result(android.app.Activity.RESULT_CANCELED, null);
         }
     }
+
+    // In the options of a send from another app: who waits for the result of the Activity it
+    // starts (AppServices.ResultTo), and that Activity's class.
+    private static final String RESULT_TO = "org.acl.result_to";
+    private static final String RESULT_CLASS = "org.acl.result_class";
 
     // PendingIntent.getActivity/getBroadcast/getService. Two requests of the same kind, request
     // code and Intent (by filterEquals) are one PendingIntent, as on Android; the flags decide
@@ -10864,22 +10878,30 @@ public final class HostBootstrap {
     // `code` is the result code a broadcast's receivers get.
     private static boolean sendIntentSender(Object sender, int code,
             android.content.Intent fillIn) {
-        return sendIntentSender(sender, code, fillIn, 0, 0, null, -1);
+        return sendIntentSender(sender, code, fillIn, 0, 0, null, -1, null);
     }
 
     // The flags in `flagsMask` are set as `flagsValues` has them (Activity.startIntentSender).
     // `resultTo`, where `requestCode` is not negative, is the Activity that waits for a result:
-    // it gets that of an Activity of this app.
+    // it. `caller` is one in the app that sent it from there.
     private static boolean sendIntentSender(Object sender, int code,
             android.content.Intent fillIn, int flagsMask, int flagsValues,
-            android.os.IBinder resultTo, int requestCode) {
+            android.os.IBinder resultTo, int requestCode, AppServices.Caller caller) {
         final IntentSenderRecord r = intentSenderFor(sender);
         if (r == null && remoteSender(sender) != null) {
             try {
-                ((android.content.IIntentSender) sender).send(code, fillIn, null, null, null, null,
-                        null);
-                if (requestCode >= 0) android.util.Log.w("acl", "startIntentSenderForResult: "
-                        + "another app's; its result is not returned");
+                final AppServices.Caller waits = callerFor(resultTo, requestCode);
+                android.os.Bundle options = null;
+                if (waits != null) {
+                    options = new android.os.Bundle();
+                    options.putBinder(RESULT_TO, waits.resultTo);
+                    options.putString(RESULT_CLASS, waits.cls);
+                }
+                final android.content.IIntentSender to = (android.content.IIntentSender) sender;
+                to.send(code, fillIn, null, null, null, null, options);
+                // Canceled when the app that made it ends with no result sent.
+                if (waits != null)
+                    ((AppServices.ResultTo) waits.resultTo).waitFor(to.asBinder());
                 return true;
             } catch (android.os.RemoteException e) {
                 return false;
@@ -10904,6 +10926,10 @@ public final class HostBootstrap {
         }
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             try {
+                if (caller != null) {
+                    startForCaller(ctx, type, intent, caller);
+                    return;
+                }
                 switch (type) {
                     case INTENT_SENDER_BROADCAST:
                         ctx.send(intent, code);
@@ -10929,6 +10955,43 @@ public final class HostBootstrap {
             }
         });
         return true;
+    }
+
+    // A PendingIntent of this app's that another app sent for a result, on the main thread. Only
+    // an Activity gives one. This app starts it, whoever sent it, so it need not be exported.
+    private static void startForCaller(AppContext ctx, int type, android.content.Intent intent,
+            AppServices.Caller caller) {
+        final String pkg = ctx.getPackageName();
+        boolean sent = false;
+        try {
+            if (type != INTENT_SENDER_ACTIVITY) {
+                if (type == INTENT_SENDER_BROADCAST) ctx.send(intent, 0);
+                else ctx.startService(intent);
+            } else if (AppServices.startActivityOf(ctx, intent, caller)) {
+                sent = true;
+            } else {
+                if (intent.getComponent() == null) {
+                    final android.content.pm.ResolveInfo r =
+                            ctx.getPackageManager().resolveActivity(intent, 0);
+                    if (r != null && r.activityInfo != null
+                            && pkg.equals(r.activityInfo.packageName)) {
+                        intent.setComponent(new android.content.ComponentName(pkg,
+                                r.activityInfo.name));
+                    }
+                }
+                final String name = intent.getComponent() == null ? null
+                        : activityClass(intent.getComponent().getClassName());
+                final String proc = name == null ? null : otherProcess(name, pkg);
+                if (proc != null) {
+                    sent = AppServices.startActivityIn(ctx, intent, name, proc, caller);
+                } else {
+                    sent = true;  // it answers for one that does not start too
+                    startRoutedActivity(intent, true, pkg, caller);
+                }
+            }
+        } finally {
+            if (!sent) caller.result(android.app.Activity.RESULT_CANCELED, null);
+        }
     }
 
     // ActivityManager.getMemoryInfo: the host's memory, from /proc/meminfo. Left to the default
@@ -11199,7 +11262,7 @@ public final class HostBootstrap {
                     if ("startActivityIntentSender".equals(method.getName())) {
                         return sendIntentSender(a[1], 0, (android.content.Intent) a[3],
                                 (Integer) a[8], (Integer) a[9], (android.os.IBinder) a[5],
-                                (Integer) a[7]) ? 0 : -96;  // START_SUCCESS, START_CANCELED
+                                (Integer) a[7], null) ? 0 : -96;  // START_SUCCESS, START_CANCELED
                     }
                     return defaultValue(method.getReturnType());
                 });
