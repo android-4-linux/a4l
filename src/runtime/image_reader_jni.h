@@ -96,6 +96,15 @@ jlong image_reader_texture_from_surface(JNIEnv* env, jobject surface);
 // The same by what that Surface holds in mNativeObject.
 jlong image_reader_texture_of(jlong native_object);
 
+// Where the size an app gave a SurfaceTexture (setDefaultBufferSize) is found,
+// by what a Surface made on it holds. Returns false for one with none. A camera
+// takes it for the size of picture the app wants. Set once, at startup.
+using TextureSizeFn = bool (*)(JNIEnv* env,
+                               jlong native_object,
+                               int* w,
+                               int* h);
+void image_reader_set_texture_size(TextureSizeFn fn);
+
 // What `surface` holds in Surface.mNativeObject, as it is: a reader's context,
 // the token a4l gives the Surface of a GL view on the plane
 // (HostBootstrap.GL_PLANE_SURFACE), or 0. For telling these apart, not for use

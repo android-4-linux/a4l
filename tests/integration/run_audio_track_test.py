@@ -195,6 +195,9 @@ def main() -> int:
             counts = [int(n) for n in re.findall(rf"sink={sink} close: (\d+) frames", out)]
             if "AT: tone started true, unknown false, session true, after release false" not in out:
                 return "ToneGenerator did not start, refuse and release as it should", None
+            if ("AT: effects 0 aec false ns false made false equalizer unsupported "
+                    "visualizer unsupported") not in out:
+                return "the audio effects are not reported as absent", None
             if "android.media.AudioRecord natives registered (27 of 27)" not in out:
                 return "AudioRecord's natives were not all registered", None
             # 16 kHz mono 16-bit: a 40 ms buffer is 1280 bytes, and 100 ms is 1600 samples.

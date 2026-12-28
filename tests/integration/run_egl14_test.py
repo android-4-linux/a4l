@@ -112,6 +112,12 @@ def main() -> int:
             if not m.group(1).startswith("OK") or not m.group(1).endswith("0,255,0"):
                 sys.stderr.write(f"FAIL ({label}): {m.group(1)}\n{out[-6000:]}\n")
                 return 1
+            # The config asked for with no surface type, which EGL takes for a window's.
+            mu = re.search(r"EGL14 untyped: (OK .*|FAILED .*)", out)
+            if not mu or not mu.group(1).startswith("OK") or not mu.group(1).endswith("0,255,0"):
+                sys.stderr.write(f"FAIL ({label}): no surface type: {mu and mu.group(1)}\n"
+                                 f"{out[-6000:]}\n")
+                return 1
             # The same offscreen setup through EGL10, on a4l's own display: with no
             # GLSurfaceView that is Mesa's gbm platform, which has no pbuffer configs.
             m10 = re.search(r"EGL10: (OK .*|FAILED .*)", out)

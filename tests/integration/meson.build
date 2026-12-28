@@ -710,6 +710,15 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The same start of a singleInstance screen, which has a task of its own.
+    test(
+      'clear-task-own-task',
+      py3,
+      args : [files('run_clear_task_hop_test.py'), acl_exe, framework_android_jar, 'own-task'],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # How the first Activity starts: the flags of its Intent, and no step more once it has
     # finished. Needs what clear-task-hop needs; SKIPs otherwise.
     test(
@@ -762,6 +771,17 @@ if py3.found() and have_gl and have_ffmpeg
       args : [files('run_surface_on_top_test.py'), acl_exe, framework_android_jar],
       depends : [acl_exe],
       timeout : 240,
+      is_parallel : false,
+    )
+    # Two SurfaceViews drawn into with GL on one screen, as a video call has: both pictures, one
+    # over the other, read off a headless Weston's screen. Needs what surface-on-top needs;
+    # SKIPs otherwise, which includes CI. is_parallel off: it reads the screen.
+    test(
+      'two-surfaces',
+      py3,
+      args : [files('run_two_surfaces_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 180,
       is_parallel : false,
     )
     # A screen drawn by an engine through native EGL, opened from an app's own views (a
@@ -1246,6 +1266,15 @@ if py3.found() and have_gl and have_ffmpeg
         is_parallel : false,
       )
     endforeach
+    # A closed camera whose last picture is still held lets libcamera go. Needs a libcamera with
+    # the virtual pipeline and bubblewrap; SKIPs otherwise, which includes CI.
+    test(
+      'camera-hold',
+      py3,
+      args : [files('run_camera_hold_test.py'), acl_camera_probe],
+      depends : [acl_camera_probe],
+      timeout : 90,
+    )
     # The brightness an app's window asks for and a camera's preview raises, on a pretend
     # backlight. Needs what camera-preview needs; SKIPs otherwise.
     test(

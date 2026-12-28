@@ -7,6 +7,23 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A `singleInstance` screen started with `FLAG_ACTIVITY_CLEAR_TASK` no longer closes the app's other
+  screens, which are in another task on Android. Conversations' window was black after a call.
+- A closed camera is let go while its last picture is still shown. The picture kept every camera
+  device open, and a PinePhone Pro's lens motor powered, until the app ended.
+- A window with several SurfaceViews drawn into with GL shows them all, as a video call needs: one
+  is on the plane and the rest are drawn among the app's views. Only the first had a surface.
+- An app on the View-tree present can set its GL up on EGL14's default display before it has a view,
+  and `eglTerminate` on that display no longer ends the other contexts on it.
+- A camera2 preview into a SurfaceTexture has the size the app set with `setDefaultBufferSize`.
+- A recording that an app's native thread starts, as WebRTC does for a call, no longer hangs with
+  ACL_AUDIO=alsa on a PulseAudio host. The microphone is opened on a thread of a4l's own.
+- Apps that place calls with WebRTC get past setup: a GL config asked for without a surface type is
+  found, and `android.media.audiofx` says the host has no effects instead of failing to load.
+- `PackageManager.hasSystemFeature` answers for the host's cameras, so an app shows its camera and
+  video call buttons. libcamera runs only while an app has a camera open: before, asking which
+  cameras there are kept their devices open, and a PinePhone Pro's lens motor powered, until the app
+  ended.
 - A camera preview keeps to the frame rates its app asked for on a Rockchip ISP. In a dark room a
   PinePhone Pro's rear camera came down to one frame a second.
 - Apps find and use the host's cameras through `android.hardware.camera2`: a preview,

@@ -14,6 +14,7 @@
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -135,6 +136,7 @@ EGLDisplay surfaceless_display() {
 // Such a process gets the surfaceless platform; any other keeps Mesa's
 // default, the display a GL app's own EGL10 contexts are on. Decided once,
 // on the first call.
+std::atomic<EGLDisplay> g_default_display{EGL_NO_DISPLAY};
 EGLDisplay default_display() {
   static std::once_flag once;
   static EGLDisplay chosen = EGL_NO_DISPLAY;
@@ -163,6 +165,7 @@ EGLDisplay default_display() {
     }
     chosen = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   });
+  g_default_display.store(chosen);
   return chosen;
 }
 
@@ -205,9 +208,17 @@ jboolean JNICALL EGL14_eglInitialize(JNIEnv* e,
 }
 jboolean JNICALL EGL14_eglTerminate(JNIEnv* e, jclass, jobject dpy) {
   // a4l's device owns its display; the app's terminate does not end it.
-  if (egl_app_owns_display(from_handle(e, g_dpy_get, dpy)))
+  const EGLDisplay d = from_handle(e, g_dpy_get, dpy);
+  if (egl_app_owns_display(d))
     return JNI_TRUE;
-  return eglTerminate(from_handle(e, g_dpy_get, dpy)) == EGL_TRUE;
+  // Android counts the eglInitialize calls and ends the display with the last
+  // eglTerminate. Mesa ends it with the first, and every context in the
+  // process with it: an app that sets a context up and tears it down beside
+  // others (WebRTC's EglBase does) could make none after that. The default
+  // display stays for the life of the process.
+  if (d != EGL_NO_DISPLAY && d == g_default_display.load())
+    return JNI_TRUE;
+  return eglTerminate(d) == EGL_TRUE;
 }
 jstring JNICALL EGL14_eglQueryString(JNIEnv* e,
                                      jclass,
@@ -245,12 +256,15 @@ jboolean JNICALL EGL14_eglChooseConfig(JNIEnv* e,
   // placeholder surface does): on Android one config serves both. Mesa's
   // surfaceless platform has no window configs. Where nothing matched and a
   // window was asked for, ask again for a pbuffer; the offscreen surface the
-  // app goes on to make is what that gives it.
+  // app goes on to make is what that gives it. A list that names no surface
+  // type asks for a window too, by EGL's default (WebRTC's EglBase).
   if (r == EGL_TRUE && n == 0 && a != nullptr) {
     std::vector<EGLint> retry;
     bool asked_window = false;
+    bool named_type = false;
     for (const EGLint* p = a + ao; *p != EGL_NONE; p += 2) {
       EGLint value = p[1];
+      named_type |= p[0] == EGL_SURFACE_TYPE;
       if (p[0] == EGL_SURFACE_TYPE && (value & EGL_WINDOW_BIT) != 0) {
         value = (value & ~EGL_WINDOW_BIT) | EGL_PBUFFER_BIT;
         asked_window = true;
@@ -259,6 +273,11 @@ jboolean JNICALL EGL14_eglChooseConfig(JNIEnv* e,
       retry.push_back(value);
       if (retry.size() > 128)
         break;  // not an attribute list
+    }
+    if (!named_type) {
+      retry.push_back(EGL_SURFACE_TYPE);
+      retry.push_back(EGL_PBUFFER_BIT);
+      asked_window = true;
     }
     retry.push_back(EGL_NONE);
     if (asked_window)

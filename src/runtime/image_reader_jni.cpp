@@ -735,6 +735,8 @@ void register_image_reader_natives(JNIEnv* env) {
                  : "ImageReader native bind incomplete");
 }
 
+std::atomic<TextureSizeFn> g_texture_size{nullptr};
+
 SurfaceShape surface_shape(JNIEnv* env, jobject surface) {
   SurfaceShape s;
   auto* ctx = reinterpret_cast<ReaderCtx*>(
@@ -768,7 +770,14 @@ jlong JNICALL SU_usage(JNIEnv* env, jclass, jobject surface) {
   return surface_shape(env, surface).usage;
 }
 jint JNICALL SU_dimens(JNIEnv* env, jclass, jobject surface, jintArray out) {
-  const SurfaceShape s = surface_shape(env, surface);
+  SurfaceShape s = surface_shape(env, surface);
+  int w = 0, h = 0;
+  if (const TextureSizeFn size = g_texture_size.load();
+      size != nullptr &&
+      size(env, image_reader_surface_native_object(env, surface), &w, &h)) {
+    s.width = w;
+    s.height = h;
+  }
   const jint size[2] = {s.width, s.height};
   env->SetIntArrayRegion(out, 0, 2, size);
   return 0;
@@ -801,6 +810,10 @@ void JNICALL give_jpeg(JNIEnv* env,
   to.push(std::move(image));
 }
 }  // namespace
+
+void image_reader_set_texture_size(TextureSizeFn fn) {
+  g_texture_size.store(fn);
+}
 
 void register_camera_surface_natives(JNIEnv* env) {
   static const JNINativeMethod utils[] = {

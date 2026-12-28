@@ -102,6 +102,11 @@ public class Main extends Activity {
                 + has(map.getOutputSizes(ImageFormat.JPEG), 1280, 720));
         st.setDefaultBufferSize(W, H);
         shown = new Surface(st);
+        // What a camera session takes for the size of picture the texture is to be given.
+        Log.i(TAG, "CAMERA2: texture asks for " + Class.forName(
+                "android.hardware.camera2.utils.SurfaceUtils")
+                .getMethod("getSurfaceSize", Surface.class).invoke(null, shown) + " of " + W
+                + "x" + H);
         yuv = ImageReader.newInstance(W, H, ImageFormat.YUV_420_888, 2);
         yuv.setOnImageAvailableListener(r -> guard(() -> {
             try (Image i = r.acquireLatestImage()) {

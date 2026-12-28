@@ -92,6 +92,7 @@
 #include "ndk/native_bind.h"
 #include "ndk/webview_functor_vk.h"  // WebView AwDrawFn Vulkan functor %fs-bridge wrappers
 #include "pkg/apk.h"  // AAssetManager provider: read+inflate app assets from the APK
+#include "runtime/audio_effect_jni.h"
 #include "runtime/audio_record_jni.h"
 #include "runtime/audio_track_jni.h"  // the framework AudioTrack over audio::Track
 #include "runtime/binder_link_jni.h"
@@ -283,6 +284,8 @@ std::map<void*, StProducer>::node_type g_st_gl_retired;
 // Surface(surfaceTexture)): a GL window made on that Surface feeds the texture
 // by its handle. Under g_st_gl_mtx.
 std::map<jlong, jlong> g_st_handle_by_surface;
+// The SurfaceTexture itself, weakly, for what must not read one that has gone.
+std::map<jlong, jweak> g_st_weak_by_surface;
 // graphics_jni feed seam (dlsym'd once; the graphics lib is dlopen'd, resolved
 // via RTLD_DEFAULT).
 using StSetPixelsFn = void (*)(jlong, const void*, int, int, int);
@@ -1249,6 +1252,20 @@ bool supplement_rs_jni(JNIEnv* env, const std::string& path) {
   return true;
 }
 
+// android.media.audiofx's AudioEffect and Visualizer load libaudioeffect_jni
+// from their class initializers, and a4l has no such library: the class fails
+// to initialize, and with it a call app that asks for an echo canceller. The
+// load is taken as done once a4l's natives are registered for `caller`. True
+// when `path` was that library.
+bool supplement_audio_effect_jni(JNIEnv* env,
+                                 const std::string& path,
+                                 jclass caller) {
+  if (path.substr(path.rfind('/') + 1) != "libaudioeffect_jni.so")
+    return false;
+  register_audio_effect_natives(env, caller);
+  return true;
+}
+
 #if ACL_HAVE_GL
 // Runtime.nativeLoad where there is no bionic loader (ACL_BIONIC_LINKER
 // unset, as on arm64): media_jni is supplemented as above and every other
@@ -1265,7 +1282,8 @@ jstring JNICALL supplement_native_load(JNIEnv* env,
   const std::string path = c ? c : "";
   if (c)
     env->ReleaseStringUTFChars(jpath, c);
-  if (supplement_media_jni(env, path) || supplement_rs_jni(env, path))
+  if (supplement_media_jni(env, path) || supplement_rs_jni(env, path) ||
+      supplement_audio_effect_jni(env, path, caller))
     return nullptr;
   return g_art_native_load(env, jpath, loader, caller);
 }
@@ -1402,7 +1420,8 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
   }
   if (path.find("!/") != std::string::npos)
     return err("not a stored, page-aligned bionic library in the archive");
-  if (supplement_media_jni(env, path) || supplement_rs_jni(env, path))
+  if (supplement_media_jni(env, path) || supplement_rs_jni(env, path) ||
+      supplement_audio_effect_jni(env, path, static_cast<jclass>(caller)))
     return nullptr;
   // Not a bionic app lib: a glibc/system lib (a4l's own soundpool, or an ART
   // system lib like conscrypt's libjavacrypto that a boot class loads). ART
@@ -9211,6 +9230,10 @@ class ArtVm final : public JniVm {
                  if (handle != 0 && producer != 0) {
                    std::lock_guard<std::mutex> lk(g_st_gl_mtx);
                    g_st_handle_by_surface[producer] = handle;
+                   jweak& weak = g_st_weak_by_surface[producer];
+                   if (weak != nullptr)
+                     e->DeleteWeakGlobalRef(weak);
+                   weak = e->NewWeakGlobalRef(surfaceTexture);
                  }
                  return producer;
 #else
@@ -9522,6 +9545,22 @@ class ArtVm final : public JniVm {
     );
 #if ACL_HAVE_GL
     register_camera_surface_natives(env);
+    image_reader_set_texture_size([](JNIEnv* e, jlong native, int* w,
+                                     int* h) -> bool {
+      jobject texture = nullptr;
+      {
+        std::lock_guard<std::mutex> lk(g_st_gl_mtx);
+        if (const auto it = g_st_weak_by_surface.find(native);
+            it != g_st_weak_by_surface.end())
+          texture = e->NewLocalRef(it->second);
+      }
+      if (texture == nullptr)
+        return false;  // none, or it has gone since
+      const auto size = st_default_size();
+      const bool ok = size != nullptr && size(st_handle_of(e, texture), w, h);
+      e->DeleteLocalRef(texture);
+      return ok;
+    });
 #endif
     // Bind org.acl.internal.AclLocationManager to the svc/location hub (host
     // GeoClue2 over D-Bus when built with sdbus-c++, else a synthetic fixed
@@ -10248,7 +10287,11 @@ class ArtVm final : public JniVm {
       }
       // A GL view under the view tree: its window is made on the fallback
       // device (make_gl_plane_surface).
-      if (g_gl_plane.w.load() > 0 && g_gl_plane.h.load() > 0) {
+      // Or there will be one: an app on the View-tree present sets its context
+      // up before it has a view to draw into (a call's screen does), and its
+      // window has to be on the display that context is on.
+      if (acl_view_tree_present() ||
+          (g_gl_plane.w.load() > 0 && g_gl_plane.h.load() > 0)) {
         if (gfx::GlDevice* gbm = acl_fallback_gbm_device())
           return static_cast<EGLDisplay>(gbm->egl_display());
       }

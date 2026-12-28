@@ -13,10 +13,14 @@
 # setup screen, finished in its own onCreate, over the home screen; Teams was left on a blank
 # window.
 #
+# With "own-task", the screen started with the flags is singleInstance, as the call screen of
+# Conversations is. Android gives such a screen a task of its own and clears nothing else. a4l
+# cleared the list it was started from, and a hang-up left an empty, black window.
+#
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, Weston with its kiosk shell, and a
 # render node. Exits 77 (skip) where any of these is missing.
 #
-# Usage: run_clear_task_hop_test.py <a4l> <android.jar>
+# Usage: run_clear_task_hop_test.py <a4l> <android.jar> [own-task]
 
 import glob
 import os
@@ -30,11 +34,16 @@ from run_gl_surfaceview_test import first, start_weston
 from run_video_plane_test import skip
 
 PACKAGE = "com.acl.clearhop"
+# What the list, the call screen and the page log, in this order.
+OWN_TASK = ["list onResume 1", "call onResume", "call onDestroy", "list onResume 2",
+            "call onResume", "list onDestroy after 2", "page onResume", "call onResume",
+            "call onDestroy"]
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        sys.stderr.write("usage: run_clear_task_hop_test.py <a4l> <android.jar>\n")
+    own_task = sys.argv[3:] == ["own-task"]
+    if len(sys.argv) != 3 and not own_task:
+        sys.stderr.write("usage: run_clear_task_hop_test.py <a4l> <android.jar> [own-task]\n")
         return 2
     acl, android_jar = sys.argv[1], sys.argv[2]
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -77,9 +86,12 @@ def main() -> int:
         run(["cp", os.path.join(dexdir, "classes.dex"), appdir])
         with open(os.path.join(appdir, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(
-                utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
+                utf8=True, package=PACKAGE,
+                launcher=f"{PACKAGE}.Main$List" if own_task else f"{PACKAGE}.Main",
                 activities=[(f"{PACKAGE}.Main$Setup", None),
-                            (f"{PACKAGE}.Main$Home", None)]))
+                            (f"{PACKAGE}.Main$Home", None),
+                            (f"{PACKAGE}.Main$Call", None, {"launchMode": 3}),
+                            (f"{PACKAGE}.Main$Page", None)]))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "clearhop.apk")
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
@@ -114,6 +126,16 @@ def main() -> int:
             return 1
 
         own = [line.split("CLEARHOP: ", 1)[1].strip() for line in lines if "CLEARHOP: " in line]
+        if own_task:
+            # The page clears the list a turn later than it is resumed itself, or before.
+            order = [line for line in own if line != "list onDestroy after 2"]
+            if order != [w for w in OWN_TASK if w != "list onDestroy after 2"]:
+                return fail(f"not {OWN_TASK}")
+            if "list onDestroy after 2" not in own:
+                return fail("the page did not clear the list")
+            sys.stdout.write("OK: a singleInstance screen's clear-task start kept the list, "
+                             "which came back after it\n")
+            return 0
         for want in ("main onDestroy", "setup onDestroy", "home onResume", "home alive"):
             if want not in own:
                 return fail(f"no \"{want}\"")
