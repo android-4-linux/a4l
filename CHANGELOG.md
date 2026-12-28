@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Two apps in the background that had once talked to each other kept each other running for good.
+  One now ends when no call has crossed between them for a minute, unless another app has one of
+  its Services bound, it has a Service in the foreground, or it has a window, a job or an install.
+- `ACL_BACKGROUND_KEEP=1` in an app's environment keeps it running in the background, for one that
+  others count on, such as Play services, which holds the connection push messages come over.
 - An app started in the background ends when its next job is more than an hour away. A job days
   ahead had kept it running for good.
 - An app passes over a message of the app broker's that it does not know. It had hung up, and the
