@@ -242,6 +242,45 @@ public final class NotifyBridge {
         }
     }
 
+    /**
+     * Presses the replay button of the app's media notification. False when it has none, or
+     * shows it as disabled.
+     */
+    static boolean replay() {
+        PendingIntent send = null;
+        synchronized (NotifyBridge.class) {
+            for (Posted p : sByAppId.values()) {
+                if (p.notification == null || !isMedia(p.notification)
+                        || p.notification.actions == null) continue;
+                for (Notification.Action a : p.notification.actions) {
+                    if (a != null && a.actionIntent != null && isReplay(a.getIcon()))
+                        send = a.actionIntent;
+                }
+            }
+        }
+        if (send == null) return false;
+        try {
+            send.send();
+            return true;
+        } catch (PendingIntent.CanceledException e) {
+            return false;
+        }
+    }
+
+    // By the name of the icon: a title is in the user's language, and the button next to it
+    // may be one that rates the track. "replay_30" goes back 30 seconds.
+    private static boolean isReplay(Icon icon) {
+        final android.content.Context ctx = HostBootstrap.sAppContext;
+        if (icon == null || ctx == null || icon.getType() != Icon.TYPE_RESOURCE) return false;
+        try {
+            final String name = ctx.getResources().getResourceEntryName(icon.getResId());
+            return name.contains("replay") && !name.contains("disabled")
+                    && !name.matches(".*replay_?[0-9].*");
+        } catch (android.content.res.Resources.NotFoundException e) {
+            return false;
+        }
+    }
+
     /** NotificationManager.cancel, and stopForeground with removal. */
     static void cancel(int appId) {
         synchronized (sPostLock) {

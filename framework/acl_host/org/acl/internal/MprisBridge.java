@@ -22,8 +22,9 @@ import java.io.FileOutputStream;
  *
  * <p>The current session is the one that last changed and is not released. An app has one, as
  * a rule. One that has not played yet is left out: an app may make it at its start, with
- * nothing in it, and a desktop that shows one player at a time then showed that one. While it is on the bus, {@link NotifyBridge} holds back the session's own
- * notification, so the desktop shows the app's playback once.
+ * nothing in it, and a desktop that shows one player at a time then showed that one. While it
+ * is on the bus, {@link NotifyBridge} holds back the session's own notification, so the
+ * desktop shows the app's playback once.
  *
  * <p>Artwork that comes as a Bitmap is written to a PNG in the app's cache directory, since
  * MPRIS takes a URL. An http, https or file URI in the metadata is passed as it is, and a
@@ -194,7 +195,10 @@ final class MprisBridge implements MediaSessions.Watcher {
         if ((a & (PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE)) != 0)
             can |= CAN_PAUSE;
         if ((a & PlaybackState.ACTION_SKIP_TO_NEXT) != 0) can |= CAN_NEXT;
-        if ((a & PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0) can |= CAN_PREVIOUS;
+        // One that goes forward only, a radio, goes back to the start of its track: see back().
+        // Plasma Mobile 5.27 offers Next only with Previous.
+        if ((a & (PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SKIP_TO_NEXT)) != 0)
+            can |= CAN_PREVIOUS;
         if ((a & PlaybackState.ACTION_SEEK_TO) != 0) can |= CAN_SEEK;
         return can;
     }
@@ -326,6 +330,19 @@ final class MprisBridge implements MediaSessions.Watcher {
         });
     }
 
+    // The track before, or this one from its start, by a seek or by the replay button of the
+    // app's own notification.
+    private static void back(MediaSessions.Session s, PlaybackState ps) {
+        final long a = ps != null ? ps.getActions() : 0;
+        if ((a & PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0 || a == 0) {
+            s.transport("previous");
+        } else if ((a & PlaybackState.ACTION_SEEK_TO) != 0) {
+            s.transport("seekTo", 0L);
+        } else if (!NotifyBridge.replay()) {
+            android.util.Log.i("acl", "media: the app has no way back");
+        }
+    }
+
     private static void command(MediaSessions.Session s, PlaybackState ps, int kind, long arg) {
         switch (kind) {
             case PLAY:
@@ -344,7 +361,7 @@ final class MprisBridge implements MediaSessions.Watcher {
                 s.transport("next");
                 break;
             case PREVIOUS:
-                s.transport("previous");
+                back(s, ps);
                 break;
             case SEEK_BY:
                 s.transport("seekTo", Math.max(0, positionMs(ps) + arg / 1000));
