@@ -41,6 +41,7 @@ bool g_mapped = false;  // a buffer was committed
 bool g_entered = false;
 int g_height = 0;  // of the window's last buffer
 bool g_enable = false, g_disable = false;
+int g_times_up = 0;  // the third time, the window stays small after
 
 void say(const char* what, int height) {
   std::printf("keyboard-compositor: %s %d\n", what, height);
@@ -338,11 +339,12 @@ void ti_rect(wl_client*, wl_resource*, int32_t, int32_t, int32_t, int32_t) {}
 void ti_commit(wl_client*, wl_resource*) {
   if (g_enable) {
     say("keyboard up, window", g_height);
+    ++g_times_up;
     wl_event_source_timer_update(g_shrink_timer, 40);
   } else if (g_disable) {
     say("keyboard away, window", g_height);
     wl_event_source_timer_update(g_shrink_timer, 0);
-    if (g_height == kSmall)
+    if (g_height == kSmall && g_times_up < 3)
       configure(kFull);
   }
   g_enable = g_disable = false;

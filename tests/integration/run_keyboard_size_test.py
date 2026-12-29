@@ -8,6 +8,10 @@
 # a4l disabled the text input before it took up the smaller size, drew that size after, and
 # kept it.
 #
+# The app's configuration keeps its size meanwhile, as on Android: Google Meet hides the
+# keyboard when it changes. Where the window stays small after the keyboard, that is its size,
+# and the app is told.
+#
 # keyboard_compositor (tests/integration) plays KWin's part. The fixture shows and hides the
 # keyboard at leisure, then with 300 ms of work in between. Each time the window must be at its
 # full size after.
@@ -122,18 +126,28 @@ def main() -> int:
                              f"{seen}\n{out[-4000:]}\n")
             return 1
 
-        views = dict(re.findall(r"KBSIZE: ([a-z ]+), view (\d+)", out))
+        said = re.findall(r"KBSIZE: ([a-z ]+), view (\d+), metrics (\d+), told (\d+)", out)
+        views = {what: view for what, view, _, _ in said}
+        metrics = {what: size for what, _, size, _ in said}
+        told = {what: int(times) for what, _, _, times in said}
         if "done" not in views:
             return fail("the fixture did not finish")
         full = views["before"]
-        if int(views["up"]) >= int(full) or seen.count("configure 350") != 2:
+        if int(views["up"]) >= int(full) or seen.count("configure 350") != 3:
             return fail("the window did not get smaller for the keyboard: the test is off")
         if views["away"] != full:
             return fail("the window stayed small after the keyboard")
         if views["after busy"] != full:
             return fail("the window stayed small after an app showed and hid the keyboard "
                         "with its main thread busy")
-        sys.stdout.write("OK: the window got its full size back each time\n")
+        if told["after busy"] != told["before"]:
+            return fail("the keyboard changed the app's configuration")
+        if metrics["up"] != metrics["before"]:
+            return fail("the keyboard changed the display's size")
+        if told["small"] != told["before"] + 1 or metrics["small"] == metrics["before"]:
+            return fail("the app was not told once of a window that stayed small")
+        sys.stdout.write("OK: the window got its full size back each time, and the app was told "
+                         "of a new size only\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

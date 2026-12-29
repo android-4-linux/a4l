@@ -809,6 +809,12 @@ thread's next frame makes a render target and dma-bufs of it (`resize_targets` i
 `tools/aosp/graphics_jni/gpu_dmabuf.cpp`). Under `--split` nothing new crosses the boundary:
 the child is told by the same `SurfaceResize`, and its frames are checked by the same rule.
 
+The window a desktop makes lower for its on-screen keyboard is the exception (2026-12-28). On
+Android the keyboard changes the layout alone, never the configuration or the display's size, so
+the views are laid out in the lower window and nothing else is told. Google Meet hides the
+keyboard on any configuration change, and so lost it as soon as it was up. A lower window of the
+same width counts as the keyboard's while the app has asked for it, or did less than a second ago.
+
 Checked under headless sway, window floated and set to 800x600, 1000x700 and 640x480:
 
 | App | Single process | `--split` |
