@@ -3157,6 +3157,31 @@ public class Main extends Activity {
         }
         log(bar);
         expect("status bar tile no service".equals(bar), "status bar");
+        // Files shared between apps: none here. Google Messages lists its leases when it starts.
+        String blobs;
+        try {
+            android.app.blob.BlobStoreManager store =
+                    getSystemService(android.app.blob.BlobStoreManager.class);
+            blobs = "blobs " + store.getLeasedBlobs().size();
+            android.app.blob.BlobHandle one = android.app.blob.BlobHandle.createWithSha256(
+                    new byte[32], "one", 0, "tag");
+            try {
+                store.createSession(one);
+                blobs += " made";
+            } catch (java.io.IOException e) {
+                blobs += " none made";
+            }
+            try {
+                store.openBlob(one);
+                blobs += " opened";
+            } catch (SecurityException e) {
+                blobs += " none opened";
+            }
+        } catch (Throwable t) {
+            blobs = "blobs " + t;
+        }
+        log(blobs);
+        expect("blobs 0 none made none opened".equals(blobs), "blob store");
         // A Binder of a vendor interface, as SEService's listener is: both calls are native.
         String stability = "binder stability set";
         try {

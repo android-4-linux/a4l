@@ -9,6 +9,8 @@ Releases are source only. Each is a tag on `main`.
 
 - Apps get a StatusBarManager; one that offers its Quick Settings tile is told there is no status
   bar. Google Keep asks for it before its first screen, and did not start.
+- Apps get a BlobStoreManager, with an empty store. Google Messages lists its leases when it starts,
+  and failed on every try.
 - Apps are told of a built-in speaker and a built-in microphone (AudioManager.getDevices), and of
   the speaker as the device for calls. The lists were empty: Google Meet threw on each tap that
   starts or schedules a call, and nothing happened.
