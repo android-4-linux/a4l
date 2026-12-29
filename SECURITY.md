@@ -82,6 +82,15 @@ where the project is, stated so that nobody spends a report on them:
   not take it from the first when a second is allowed. As with every answer in the store, the
   check runs in the app's process and is not a boundary.
 
+- **An app is shown the user's accounts after one answer.** An app signed with another key than
+  the one that keeps the accounts (Play services, for Google's) is told of none. When it looks for
+  them, is on the screen, and there are some, the user is asked once whether it may see them
+  (`accounts` in the permission store). A yes gives it the accounts' names, email addresses among
+  them, and lets it ask the app that keeps them to sign in with one; passwords, user data and
+  tokens stay refused. Android shows them to an app with the contacts permission as well. a4l
+  does not: it reports that permission as granted to every app that declares it. The app that
+  keeps the accounts makes the check, but any app can write the store, so it is not a boundary.
+
 - **Text messages are kept in a file of the user's.** Android's SMS store is one SQLite file,
   `$XDG_DATA_HOME/a4l/telephony/mmssms.db`, readable by the user alone (0600, in a 0700
   directory) and not encrypted. It holds what the default SMS app wrote. An app reads it

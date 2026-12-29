@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app that is not signed as Play services is (Google Meet) can see the user's Google account:
+  the user is asked once, when the app looks for one, and the answer is kept for the app.
 - Sound through ALSA no longer cuts out where the sound server holds more than a4l gave it (Pandora
   on a PinePhone Pro, whose PulseAudio holds 116 to 156 ms): running dry in a sound makes the
   silence put before the next one longer, up to 200 ms.

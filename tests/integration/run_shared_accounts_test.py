@@ -14,11 +14,15 @@
 #              (setComponentEnabledSetting) in an earlier run.
 #   stranger   signed with another key: sees no account, then the one it is shown, and may
 #              read or change nothing in either case.
+# With acl-permission-stub, on a private session bus with that as the permission store and the
+# desktop's dialog: two apps signed with another key are asked about, once each. The user says no
+# to the stranger, which is not asked about again in a later run, and yes to the guest, which has
+# asked through the owner's ContentProvider alone.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain with aapt2 and framework-res.apk,
 # openssl, a render node and Weston. Exits 77 (skip) where any is missing.
 #
-# Usage: run_shared_accounts_test.py <a4l> <android.jar>
+# Usage: run_shared_accounts_test.py <a4l> <android.jar> [<acl-permission-stub>]
 import glob
 import os
 import shutil
@@ -29,19 +33,25 @@ import tempfile
 import time
 
 from run_app_service_test import first, skip, start_weston
+from run_permission_test import start_bus
 
 SKIP = 77
 PKG = "com.acl.accts."
 PARTS = (("friend", "add"), ("stranger", "hidden"), ("friend", "show"), ("stranger", "shown"),
          ("friend", "remove"))
+ASKED = (("friend", "add"), ("stranger", "no"), ("stranger", "never"), ("guest", "yes"),
+         ("guest", "kept"))
+SAYS = " | Allow user to see your accounts? | Android app: "
 IDLE_MS = "2000"
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        sys.stderr.write("usage: run_shared_accounts_test.py <a4l> <android.jar>\n")
+    if len(sys.argv) not in (3, 4):
+        sys.stderr.write("usage: run_shared_accounts_test.py <a4l> <android.jar> "
+                         "[<acl-permission-stub>]\n")
         return 2
     acl, android_jar = os.path.abspath(sys.argv[1]), sys.argv[2]
+    stub_exe = os.path.abspath(sys.argv[3]) if len(sys.argv) == 4 else ""
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     home = os.environ.get("ACL_ART_HOME", "")
     if not home or not os.path.isdir(home):
@@ -74,7 +84,10 @@ def main() -> int:
 
     fixture = os.path.join(src_root, "tests/fixtures/shared_accounts")
     work = tempfile.mkdtemp(prefix="a4l-accts-")
-    weston = broker = None
+    weston = broker = bus = stub = None
+    # Nobody is asked: no store, and no bus of the user's.
+    base = {k: v for k, v in os.environ.items() if k != "ACL_ALLOW_DEVICES"}
+    base["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nonexistent"
     try:
         cls, dexdir = (os.path.join(work, d) for d in ("cls", "dex"))
         for d in (cls, dexdir):
@@ -89,7 +102,7 @@ def main() -> int:
                                               "ec_paramgen_curve:P-256"])
                 for name in ("ours", "theirs")}
         apks = {}
-        for app in ("owner", "friend", "stranger"):
+        for app in ("owner", "friend", "stranger", "guest"):
             linked = os.path.join(work, app + "-u.apk")
             apks[app] = os.path.join(work, app + ".apk")
             run([aapt2, "link", "-o", linked, "--manifest",
@@ -97,7 +110,7 @@ def main() -> int:
                  "--rename-manifest-package", PKG + app, "-I", fres[0], compiled])
             run(["zip", "-X", "-0", "-j", "-q", linked, os.path.join(dexdir, "classes.dex")])
             run([zipalign, "-f", "4", linked, apks[app]])
-            key = keys["theirs" if app == "stranger" else "ours"]
+            key = keys["theirs" if app in ("stranger", "guest") else "ours"]
             with open(apks[app], "rb") as fh:
                 z = fh.read()
             with open(apks[app], "wb") as fh:
@@ -107,20 +120,45 @@ def main() -> int:
         weston, display = start_weston(runtime_dir, os.path.join(work, "weston.log"))
         if weston is None:
             return skip(display)
+        if stub_exe:
+            bus, address = start_bus(work)
+            if bus is None:
+                return skip(address)
+            conf = os.path.join(work, "config", "xdg-desktop-portal")
+            portals = os.path.join(work, "share", "xdg-desktop-portal", "portals")
+            os.makedirs(conf)
+            os.makedirs(portals)
+            with open(os.path.join(conf, "portals.conf"), "w") as fh:
+                fh.write("[preferred]\ndefault=a4ltest\n")
+            with open(os.path.join(portals, "a4ltest.portal"), "w") as fh:
+                fh.write("[portal]\nDBusName=a4l.test.Dialog\n"
+                         "Interfaces=org.freedesktop.impl.portal.Access;\n")
+            base.update(DBUS_SESSION_BUS_ADDRESS=address,
+                        XDG_CONFIG_HOME=os.path.join(work, "config"),
+                        XDG_DATA_DIRS=os.path.join(work, "share") + ":" + (
+                            os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"))
+            stub_log = os.path.join(work, "stub.log")
+            with open(stub_log, "wb") as log:
+                stub = subprocess.Popen([stub_exe, os.path.join(work, "grant"), "100"], env=base,
+                                        stdout=log, stderr=subprocess.STDOUT)
+            for _ in range(50):
+                if "STUB: ready" in open(stub_log).read():
+                    break
+                time.sleep(0.1)
         sock = os.path.join(work, "run", "broker.sock")
         os.mkdir(os.path.dirname(sock), 0o700)
         state = os.path.join(work, "state")
         broker_log = open(os.path.join(work, "broker.log"), "w+")
         broker = subprocess.Popen([acl, "broker", "--socket=" + sock,
                                    "--uids=" + os.path.join(state, "uids")],
-                                  stdout=broker_log, stderr=subprocess.STDOUT)
+                                  env=base, stdout=broker_log, stderr=subprocess.STDOUT)
         for _ in range(100):
             if os.path.exists(sock) or broker.poll() is not None:
                 break
             time.sleep(0.05)
 
         def start(app, part, *args):
-            env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="100", ACL_BIN=acl,
+            env = dict(base, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="100", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", ACL_AUDIO="null", ACL_BROKER=sock,
                        ACL_BACKGROUND_IDLE_MS=IDLE_MS,
                        XDG_CACHE_HOME=os.path.join(work, app, "cache"),
@@ -149,7 +187,7 @@ def main() -> int:
         want = f"{PKG}type {PKG}owner\n"
         if not os.path.isfile(kept) or open(kept).read() != want:
             return fail("the broker does not have the account type's owner", out)
-        for app, part in PARTS:
+        for app, part in ASKED if stub_exe else PARTS:
             if part == "show":
                 time.sleep(int(IDLE_MS) / 1000 + 2)  # the owner ends by itself
             _, out = start(app, part, "--present")
@@ -157,6 +195,16 @@ def main() -> int:
                     if "ACCTS: " in line]
             if said != [part + " ok"]:
                 return fail(f"{app}: {said}", out)
+        if stub_exe:
+            asked = [ln.split("STUB: dialog ", 1)[1].split(" | It is told")[0]
+                     + ln[ln.rindex(" -> "):] for ln in open(stub_log).read().splitlines()
+                     if ln.startswith("STUB: dialog ")]
+            want = [PKG + app + SAYS + PKG + app + answer
+                    for app, answer in (("stranger", " -> 1"), ("guest", " -> 0"))]
+            if asked != want:
+                return fail(f"asked {asked}", "")
+            sys.stdout.write("OK: an app that looks for accounts is asked about once\n")
+            return 0
         broker_log.flush()
         broker_log.seek(0)
         blog = broker_log.read()
@@ -181,7 +229,7 @@ def main() -> int:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
         return 1
     finally:
-        for p in (broker, weston):
+        for p in (broker, weston, stub, bus):
             if p is not None and p.poll() is None:
                 p.terminate()
                 try:

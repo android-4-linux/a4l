@@ -312,6 +312,23 @@ TEST_CASE("permission: the user is asked once", "[permission]") {
   has = Access::kUnavailable;
   CHECK_FALSE(ask());
   CHECK(asked == 5);
+
+  // Accounts: one no is final, and the settings page asks again.
+  const auto accounts = [&](bool refused_only = false) {
+    return acl::permission::ask(asker, "accounts", "com.example", "Example",
+                                refused_only);
+  };
+  has = Access::kUnset;
+  answer = Answer::kNone;
+  CHECK_FALSE(accounts());
+  CHECK((asked == 6 && has == Access::kUnset));
+  answer = Answer::kDenied;
+  CHECK_FALSE(accounts());
+  CHECK_FALSE(accounts());
+  CHECK((asked == 7 && has == Access::kNo && !refused));
+  answer = Answer::kGranted;
+  CHECK(accounts(true));
+  CHECK((asked == 8 && has == Access::kYes));
 }
 
 TEST_CASE("permission: an answer counts at once", "[permission]") {

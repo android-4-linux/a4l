@@ -78,7 +78,8 @@ struct Asker {
 // Whether the app may use the device, with the user asked where the store has
 // no answer. A yes is stored, and the second no; the first only as
 // refused_once, as Android lets an app ask once more. An entry that says "ask"
-// stays, and the user is asked each time. Nothing is asked or stored without a
+// stays, and the user is asked each time. For "accounts" the first no is
+// final. Nothing is asked or stored without a
 // store. One question at a time.
 // `refused_only`: for the app's settings page. The user is asked about what
 // they have refused, the final no included, and about nothing else.

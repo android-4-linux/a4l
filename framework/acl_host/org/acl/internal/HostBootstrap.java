@@ -7358,6 +7358,11 @@ public final class HostBootstrap {
         pause(top);
         return top;
     }
+    /** Whether an Activity of the app is resumed. Main thread. */
+    static boolean onScreen() {
+        final ActivityRecord top = sTask.peek();
+        return top != null && top.resumed;
+    }
     // Unless the answer had the app finish it or start another one over it.
     private static void resumeTop(ActivityRecord r) {
         if (r == null || r.resumed || sTask.peek() != r || r.activity.isFinishing()) return;
@@ -8682,6 +8687,7 @@ public final class HostBootstrap {
         // resumes its fragments there, not in onResume.
         if ("onResume".equals(name)) invokeActivityLifecycle(a, "onPostResume", null, null);
         activityCallbacks(a, name, true);
+        if ("onResume".equals(name)) AppAccounts.resumed();
     }
 
     // Activities whose onDestroy has run. Weak: an Activity is not kept for being in it.

@@ -127,7 +127,11 @@ public class Owner {
                         PendingIntent.FLAG_IMMUTABLE));
             }
             b.putParcelableArray("accounts",
-                    AccountManager.get(getContext()).getAccountsByType(TYPE));
+                    "for".equals(method)
+                            // What the app that asks may see, as Play services answers.
+                            ? AccountManager.get(getContext()).getAccountsByTypeForPackage(TYPE,
+                                    getCallingPackage())
+                            : AccountManager.get(getContext()).getAccountsByType(TYPE));
             return b;
         }
 

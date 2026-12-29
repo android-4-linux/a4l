@@ -48,7 +48,9 @@ import java.util.Map;
  * <p>What another app may do is what Android lets it: one signed as the app with the
  * authenticator is may do all that app may; any other may add an account, and see and use one
  * that has been made visible to it (setAccountVisibility), but not read its password, its user
- * data or a token.
+ * data or a token. Where nothing was set for it, the user is asked, once for an app: when it
+ * looks for accounts, there are some, and it is on the screen. On Android a permission to read
+ * the contacts shows them as well; a4l grants that one to every app, so it says nothing here.
  *
  * <p>An account of a type that no app has an authenticator for is kept by the app that adds it,
  * and seen by that app alone, as every account is where there is no broker.
@@ -538,8 +540,72 @@ final class AppAccounts {
         }
         if (set != null && set != AccountManager.VISIBILITY_UNDEFINED) return set;
         if (sameSigner(pkg)) return AccountManager.VISIBILITY_VISIBLE;
-        return rest != null && rest != AccountManager.VISIBILITY_UNDEFINED ? rest
-                : AccountManager.VISIBILITY_USER_MANAGED_NOT_VISIBLE;
+        // An authenticator that hides its accounts from apps in general is not overruled.
+        if (rest != null && rest != AccountManager.VISIBILITY_UNDEFINED
+                && rest != AccountManager.VISIBILITY_USER_MANAGED_NOT_VISIBLE) return rest;
+        if (HostPermissions.allowed(HostPermissions.ACCOUNTS, pkg))
+            return AccountManager.VISIBILITY_USER_MANAGED_VISIBLE;
+        wanted(account.type, pkg);
+        return AccountManager.VISIBILITY_USER_MANAGED_NOT_VISIBLE;
+    }
+
+    // ── Asking the user ──────────────────────────────────────────────────────────────────────
+
+    // In the app that keeps the accounts: the apps told that the user has to be asked, by the
+    // link to the process that was told. Each is told once a run of its own; it keeps the
+    // question until it is on the screen.
+    private final Map<String, BinderLink> mWanting =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * {@code pkg} looked for accounts of {@code type} and was shown none. Its own process asks
+     * the user, as with every permission. Only an app whose call is being answered is told: an
+     * authenticator that goes through every app there is asks nobody anything.
+     */
+    private void wanted(String type, String pkg) {
+        final BinderLink from = BinderLink.answering();
+        if (from == null || type == null || !authenticators().containsKey(type)
+                || !pkg.equals(BinderLink.packageForUid(from.peerUid()))) return;
+        // The answer goes into the store, and this app hears of it from there.
+        HostPermissions.watchStore();
+        if (mWanting.put(pkg, from) != from) from.tell(BinderLink.ROOT_ACCOUNTS_WANTED, type);
+    }
+
+    /** The store's answer for {@code pkg} is another now, in the app that keeps the accounts. */
+    static void storeChanged(String pkg) {
+        final AppAccounts store = sInstance;
+        if (store == null || store.mWanting.remove(pkg) == null) return;
+        final Thread t = new Thread(() -> {
+            for (String type : store.authenticators().keySet()) store.changed(type);
+        }, "a4l-accounts-answer");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    // In the app that looked: 0 nothing to ask, 1 the user is to be asked, 2 has been.
+    private static final java.util.concurrent.atomic.AtomicInteger sQuestion =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** ROOT_ACCOUNTS_WANTED, from the app that keeps the accounts of {@code type}. */
+    static void serveWanted(BinderLink link, String type) {
+        // An app may have asked by a ContentProvider alone, and have no AccountManager yet.
+        final AppAccounts store = AppServices.awaitApplication() ? instance() : null;
+        final String owner = store == null ? null : store.elsewhere(type);
+        if (owner == null || !owner.equals(BinderLink.packageForUid(link.peerUid()))) return;
+        if (sQuestion.compareAndSet(0, 1))
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                if (HostBootstrap.onScreen()) resumed();
+            });
+    }
+
+    /** An Activity of this app has been resumed: the user is there to be asked. Main thread. */
+    static void resumed() {
+        if (sQuestion.get() != 1 || !sQuestion.compareAndSet(1, 2)) return;
+        final Context app = HostBootstrap.sAppContext;
+        final Thread t = new Thread(() -> HostPermissions.askAccounts(app, app.getPackageName()),
+                "a4l-permission");
+        t.setDaemon(true);
+        t.start();
     }
 
     private Account[] accounts(String type, String pkg) {
