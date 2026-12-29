@@ -49,7 +49,10 @@ public class Main extends Activity {
         @Override public int onStartCommand(Intent i, int flags, int startId) {
             startForeground(8, sMain.build("Foreground", "playback"));
             stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
+            // The process ends with these shown: the Service's and the player's go with it.
+            startForeground(9, plain("Service's"));
+            sMain.nm.notify(10, plain("Stays"));
+            sMain.nm.notify(11, sMain.build("Player's", "playback"));
             log("PASS");
             // Leave the close time to reach the daemon.
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
@@ -57,6 +60,11 @@ public class Main extends Activity {
             }, 500);
             return START_NOT_STICKY;
         }
+    }
+
+    private static Notification plain(String title) {
+        return new Notification.Builder(sMain, "alerts")
+                .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title).build();
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());

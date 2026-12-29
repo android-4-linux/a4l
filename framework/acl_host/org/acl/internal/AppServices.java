@@ -1386,6 +1386,15 @@ final class AppServices {
         }
     }
 
+    /** The notification ids of the Services that are in the foreground. */
+    static java.util.Set<Integer> foregroundIds() {
+        final java.util.Set<Integer> ids = new java.util.HashSet<>();
+        synchronized (AppServices.class) {
+            for (Record r : sRecords.values()) if (r.foreground) ids.add(r.foregroundId);
+        }
+        return ids;
+    }
+
     private static void cancelNotification(Context ctx, int id) {
         try {
             NotificationManager nm = ctx.getSystemService(NotificationManager.class);
