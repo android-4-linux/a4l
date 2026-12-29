@@ -10,7 +10,7 @@ package android.net.nsd;
  * these from the host mDNS/DNS-SD daemon: a browse yields the name/type, and a
  * resolve adds the host, port and TXT attributes.
  */
-public final class NsdServiceInfo {
+public final class NsdServiceInfo implements android.os.Parcelable {
     private String serviceName;
     private String serviceType;
     private java.net.InetAddress host;
@@ -52,4 +52,45 @@ public final class NsdServiceInfo {
         return "NsdServiceInfo{name=" + serviceName + ", type=" + serviceType
                 + ", host=" + host + ", port=" + port + ", txt=" + attributes.size() + "}";
     }
+
+    private android.net.Network network;
+    /** The network it was found on, where an app said one. */
+    public android.net.Network getNetwork() { return network; }
+    public void setNetwork(android.net.Network network) { this.network = network; }
+
+    @Override public int describeContents() { return 0; }
+    @Override public void writeToParcel(android.os.Parcel out, int flags) {
+        out.writeString(serviceName);
+        out.writeString(serviceType);
+        out.writeByteArray(host == null ? null : host.getAddress());
+        out.writeInt(port);
+        out.writeInt(attributes.size());
+        for (java.util.Map.Entry<String, byte[]> a : attributes.entrySet()) {
+            out.writeString(a.getKey());
+            out.writeByteArray(a.getValue());
+        }
+        out.writeParcelable(network, flags);
+    }
+    public static final android.os.Parcelable.Creator<NsdServiceInfo> CREATOR =
+            new android.os.Parcelable.Creator<NsdServiceInfo>() {
+        @Override public NsdServiceInfo createFromParcel(android.os.Parcel in) {
+            final NsdServiceInfo i = new NsdServiceInfo();
+            i.serviceName = in.readString();
+            i.serviceType = in.readString();
+            final byte[] b = in.createByteArray();
+            try {
+                if (b != null) i.host = java.net.InetAddress.getByAddress(b);
+            } catch (java.net.UnknownHostException e) {
+                // Not resolved, then.
+            }
+            i.port = in.readInt();
+            for (int n = in.readInt(); n > 0; n--) {
+                final String key = in.readString();
+                i.attributes.put(key, in.createByteArray());
+            }
+            i.network = in.readParcelable(android.net.Network.class.getClassLoader());
+            return i;
+        }
+        @Override public NsdServiceInfo[] newArray(int n) { return new NsdServiceInfo[n]; }
+    };
 }

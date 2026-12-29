@@ -6,7 +6,7 @@ package android.net;
 
 // The capability/transport bits apps (and androidx WorkManager) read off the active
 // network. Built by ConnectivityManager from the svc/net snapshot.
-public final class NetworkCapabilities {
+public final class NetworkCapabilities implements android.os.Parcelable {
     // Transports (values per AOSP android.jar API 33).
     public static final int TRANSPORT_CELLULAR = 0;
     public static final int TRANSPORT_WIFI = 1;
@@ -109,4 +109,18 @@ public final class NetworkCapabilities {
         else if (t == 3) trans |= (1 << TRANSPORT_CELLULAR);
         return new NetworkCapabilities(trans, caps);
     }
+
+    @Override public int describeContents() { return 0; }
+    @Override public void writeToParcel(android.os.Parcel out, int flags) {
+        out.writeInt(transports);
+        out.writeInt(capabilities);
+    }
+    public static final android.os.Parcelable.Creator<NetworkCapabilities> CREATOR =
+            new android.os.Parcelable.Creator<NetworkCapabilities>() {
+        @Override public NetworkCapabilities createFromParcel(android.os.Parcel in) {
+            final int t = in.readInt();
+            return new NetworkCapabilities(t, in.readInt());
+        }
+        @Override public NetworkCapabilities[] newArray(int n) { return new NetworkCapabilities[n]; }
+    };
 }

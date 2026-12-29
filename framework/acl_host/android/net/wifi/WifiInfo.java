@@ -15,7 +15,8 @@ package android.net.wifi;
  * the accessors return the same "not connected" values a device reports in that state
  * ({@code <unknown ssid>}, a null BSSID, network id -1).
  */
-public class WifiInfo implements android.net.TransportInfo {
+public class WifiInfo
+        implements android.net.TransportInfo, android.os.Parcelable {
     /** Android's sentinel for an unavailable SSID (matches the platform constant). */
     public static final String SSID_NONE = "<unknown ssid>";
 
@@ -112,4 +113,68 @@ public class WifiInfo implements android.net.TransportInfo {
         return "WifiInfo{SSID=" + getSSID() + ", BSSID=" + getBSSID() + ", rssi=" + rssi
                 + ", linkSpeed=" + linkSpeed + ", frequency=" + frequency + "}";
     }
+
+    /** What a supplicant state means for the network as a whole. */
+    public static android.net.NetworkInfo.DetailedState getDetailedStateOf(SupplicantState s) {
+        switch (s) {
+            case SCANNING:
+                return android.net.NetworkInfo.DetailedState.SCANNING;
+            case AUTHENTICATING:
+            case ASSOCIATING:
+            case ASSOCIATED:
+            case FOUR_WAY_HANDSHAKE:
+            case GROUP_HANDSHAKE:
+                return android.net.NetworkInfo.DetailedState.CONNECTING;
+            case COMPLETED:
+                return android.net.NetworkInfo.DetailedState.OBTAINING_IPADDR;
+            case DISCONNECTED:
+            case INTERFACE_DISABLED:
+                return android.net.NetworkInfo.DetailedState.DISCONNECTED;
+            case UNINITIALIZED:
+                return android.net.NetworkInfo.DetailedState.IDLE;
+            case INVALID:
+                return android.net.NetworkInfo.DetailedState.FAILED;
+            default:  // DORMANT, INACTIVE
+                return android.net.NetworkInfo.DetailedState.DISCONNECTED;
+        }
+    }
+
+    public boolean isRestricted() { return false; }
+    public String getPasspointFqdn() { return null; }
+    public String getPasspointProviderFriendlyName() { return null; }
+    /** SubscriptionManager.INVALID_SUBSCRIPTION_ID: no carrier's network. */
+    public int getSubscriptionId() { return -1; }
+    /** The beacon is not read. */
+    public java.util.List<ScanResult.InformationElement> getInformationElements() { return null; }
+    public android.net.MacAddress getApMldMacAddress() { return null; }
+    public int getApMloLinkId() { return -1; }
+    public java.util.List<MloLink> getAffiliatedMloLinks() {
+        return java.util.Collections.emptyList();
+    }
+    public long getApplicableRedactions() { return 0; }
+    public WifiInfo makeCopy(long redactions) {
+        return new WifiInfo(connected, ssid, bssid, rssi, linkSpeed, frequency);
+    }
+
+    @Override public int describeContents() { return 0; }
+    @Override public void writeToParcel(android.os.Parcel out, int flags) {
+        out.writeInt(connected ? 1 : 0);
+        out.writeString(ssid);
+        out.writeString(bssid);
+        out.writeInt(rssi);
+        out.writeInt(linkSpeed);
+        out.writeInt(frequency);
+    }
+    public static final android.os.Parcelable.Creator<WifiInfo> CREATOR =
+            new android.os.Parcelable.Creator<WifiInfo>() {
+        @Override public WifiInfo createFromParcel(android.os.Parcel in) {
+            final boolean on = in.readInt() != 0;
+            final String s = in.readString();
+            final String b = in.readString();
+            final int r = in.readInt();
+            final int l = in.readInt();
+            return new WifiInfo(on, s, b, r, l, in.readInt());
+        }
+        @Override public WifiInfo[] newArray(int n) { return new WifiInfo[n]; }
+    };
 }

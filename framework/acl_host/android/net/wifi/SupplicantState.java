@@ -10,7 +10,7 @@ package android.net.wifi;
  * {@link #DISCONNECTED}; the intermediate supplicant handshake states exist for API
  * compatibility (apps switch over this enum) but are never produced.
  */
-public enum SupplicantState {
+public enum SupplicantState implements android.os.Parcelable {
     DISCONNECTED,
     INTERFACE_DISABLED,
     INACTIVE,
@@ -29,4 +29,16 @@ public enum SupplicantState {
     public static boolean isValidState(SupplicantState state) {
         return state != null && state != UNINITIALIZED && state != INVALID;
     }
+
+    @Override public int describeContents() { return 0; }
+    @Override public void writeToParcel(android.os.Parcel out, int flags) {
+        out.writeString(name());
+    }
+    public static final android.os.Parcelable.Creator<SupplicantState> CREATOR =
+            new android.os.Parcelable.Creator<SupplicantState>() {
+        @Override public SupplicantState createFromParcel(android.os.Parcel in) {
+            return valueOf(in.readString());
+        }
+        @Override public SupplicantState[] newArray(int n) { return new SupplicantState[n]; }
+    };
 }

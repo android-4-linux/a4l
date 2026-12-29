@@ -6,7 +6,7 @@
 // a4l does not filter on it. No GPL-3.0 sources.
 package android.net;
 
-public class NetworkRequest {
+public class NetworkRequest implements android.os.Parcelable {
     private final long transports;    // bitmask: (1L << TRANSPORT_*)
     private final long capabilities;  // bitmask: (1L << NET_CAPABILITY_*)
     private final NetworkSpecifier specifier;
@@ -75,6 +75,13 @@ public class NetworkRequest {
         public Builder setIncludeOtherUidNetworks(boolean include) { return this; }
 
         public Builder() {}
+        public Builder(NetworkRequest request) {
+            transports = request.transports;
+            capabilities = request.capabilities;
+            specifier = request.specifier;
+        }
+        /** The interface or the subscription by name; a4l has the one network. */
+        public Builder setNetworkSpecifier(String networkSpecifier) { return this; }
         public Builder addTransportType(int transportType) {
             transports = with(transports, transportType, true);
             return this;
@@ -100,4 +107,18 @@ public class NetworkRequest {
             return new NetworkRequest(transports, capabilities, specifier);
         }
     }
+
+    @Override public int describeContents() { return 0; }
+    @Override public void writeToParcel(android.os.Parcel out, int flags) {
+        out.writeLong(transports);
+        out.writeLong(capabilities);
+    }
+    public static final android.os.Parcelable.Creator<NetworkRequest> CREATOR =
+            new android.os.Parcelable.Creator<NetworkRequest>() {
+        @Override public NetworkRequest createFromParcel(android.os.Parcel in) {
+            final long t = in.readLong();
+            return new NetworkRequest(t, in.readLong(), null);
+        }
+        @Override public NetworkRequest[] newArray(int n) { return new NetworkRequest[n]; }
+    };
 }

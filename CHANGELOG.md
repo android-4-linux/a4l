@@ -7,6 +7,12 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- a4l's own network, Wi-Fi and Bluetooth classes have the public methods and types they lacked
+  (about 300). Pandora ended on two of them as it started. What a4l does not do for an app, such as
+  a Bluetooth socket or a Wi-Fi network of the app's own, is refused as Android refuses it.
+- PackageManager gives an app's icon, its own or another installed app's, and the system's icon for
+  one that has none; it gave null. Play services measures the icon of the app that asks for a
+  sign-in, and Dropbox's sign-in ended there. Another app's label and resources are read too.
 - An app whose canvas fills a fullscreen window (SketchBook) shows its menus and can be left on a
   compositor that stops answering the window's frame callback: the views are paced by the canvas's
   plane. Work posted to the main thread no longer waits for a frame that does not come.

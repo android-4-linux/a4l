@@ -4,7 +4,7 @@
 package android.net;
 
 /** An address on a link with its prefix length, as {@link LinkProperties} lists them. */
-public class LinkAddress {
+public class LinkAddress implements android.os.Parcelable {
     private final java.net.InetAddress address;
     private final int prefixLength;
 
@@ -27,4 +27,23 @@ public class LinkAddress {
     }
     @Override public int hashCode() { return address.hashCode() + 11 * prefixLength; }
     @Override public String toString() { return address.getHostAddress() + "/" + prefixLength; }
+
+    @Override public int describeContents() { return 0; }
+    @Override public void writeToParcel(android.os.Parcel out, int flags) {
+        out.writeByteArray(address.getAddress());
+        out.writeInt(prefixLength);
+    }
+    public static final android.os.Parcelable.Creator<LinkAddress> CREATOR =
+            new android.os.Parcelable.Creator<LinkAddress>() {
+        @Override public LinkAddress createFromParcel(android.os.Parcel in) {
+            final byte[] b = in.createByteArray();
+            final int bits = in.readInt();
+            try {
+                return new LinkAddress(java.net.InetAddress.getByAddress(b), bits);
+            } catch (java.net.UnknownHostException e) {
+                return null;
+            }
+        }
+        @Override public LinkAddress[] newArray(int n) { return new LinkAddress[n]; }
+    };
 }

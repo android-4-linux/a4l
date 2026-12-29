@@ -12,7 +12,10 @@ public class NetworkInfo implements android.os.Parcelable {
         DISCONNECTING, DISCONNECTED, FAILED, BLOCKED, VERIFYING_POOR_LINK, CAPTIVE_PORTAL_CHECK
     }
 
-    private final boolean connected;
+    private boolean connected;
+    private DetailedState detailed;  // what an app set; null: as `connected` says
+    private String reason, extraInfo, subtypeName = "";
+    private int subtype;
     private final int type;  // legacy ConnectivityManager.TYPE_*
 
     NetworkInfo(boolean connected, int type) {
@@ -49,13 +52,26 @@ public class NetworkInfo implements android.os.Parcelable {
     }
     // a4l has no mobile-network subtype; chromium's NetworkChangeNotifier reads these for the
     // connection-type/subtype it reports to WebView. Report unknown subtype + a plain connected state.
-    public int getSubtype() { return 0; }                 // TelephonyManager.NETWORK_TYPE_UNKNOWN
-    public String getSubtypeName() { return ""; }
+    public int getSubtype() { return subtype; }                 // TelephonyManager.NETWORK_TYPE_UNKNOWN
+    public String getSubtypeName() { return subtypeName; }
     public DetailedState getDetailedState() {
+        if (detailed != null) return detailed;
         return connected ? DetailedState.CONNECTED : DetailedState.DISCONNECTED;
     }
-    public String getReason() { return null; }
-    public String getExtraInfo() { return null; }
+    public String getReason() { return reason; }
+    public String getExtraInfo() { return extraInfo; }
     public boolean isRoaming() { return false; }
     public boolean isFailover() { return false; }
+
+    public NetworkInfo(int type, int subtype, String typeName, String subtypeName) {
+        this(false, type);
+        this.subtype = subtype;
+        this.subtypeName = subtypeName;
+    }
+    public void setDetailedState(DetailedState detailedState, String reason, String extraInfo) {
+        this.detailed = detailedState;
+        this.connected = detailedState == DetailedState.CONNECTED;
+        this.reason = reason;
+        this.extraInfo = extraInfo;
+    }
 }
