@@ -135,8 +135,13 @@ def main() -> int:
             if not m1 or m1.group(1) not in ("OK buffer false, drawn pixel 0,0,255", "NONE"):
                 sys.stderr.write(f"FAIL ({label}): GLES1: {m1 and m1.group(1)}\n{out[-6000:]}\n")
                 return 1
+            # Fences and the frame's time, by android.opengl.EGL15 and EGLExt.
+            m15 = re.search(r"EGL15: (OK .*|FAILED .*)", out)
+            if not m15 or not m15.group(1).startswith("OK") or "not valid" in m15.group(1):
+                sys.stderr.write(f"FAIL ({label}): EGL15: {m15 and m15.group(1)}\n{out[-6000:]}\n")
+                return 1
             notes.append(f"{label}: {m.group(1)[3:]}; EGL10 {m10.group(1)[3:]}; "
-                         f"GLES1 {m1.group(1)}")
+                         f"GLES1 {m1.group(1)}; EGL15 {m15.group(1)[3:]}")
         # An app with a window gets a display that windows can be made on: a surface on a
         # SurfaceTexture, which hears of the frame drawn on it.
         runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")

@@ -14,17 +14,23 @@
 
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <linux/sync_file.h>
+#include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>  // SYS_gettid
 #include <time.h>
 #include <unistd.h>  // syscall
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include "audio/audio.h"
 #include "gfx/ahardware_buffer.h"  // android.hardware.HardwareBuffer -> gfx AHardwareBuffer
@@ -394,29 +400,78 @@ jlong JNICALL HardwareBuffer_nReadFromParcel(JNIEnv*, jclass, jobject) {
   return 0;
 }
 
-// --- android.hardware.SyncFence -> trivial (a4l has no real GPU fences)
-// ------- The engine's ImageReader acquire path wraps each buffer's fence in a
-// SyncFence; a4l's CPU-produced buffers are already signaled, so a fence is a
-// no-op. nGetDestructor is called from SyncFence's <clinit> (a
-// NativeAllocationRegistry), so these must be registered before it is used.
-void syncfence_noop_free(void*) {}
+// --- android.hardware.SyncFence: a sync_file descriptor, owned by the object
+// ------- a4l's own buffers come with none (-1), which is signaled already; an
+// app gets a real one from EGLExt.eglDupNativeFenceFDANDROID.
+struct SyncFence {
+  explicit SyncFence(int f) : fd(f) {}
+  ~SyncFence() {
+    if (fd >= 0)
+      ::close(fd);
+  }
+  SyncFence(const SyncFence&) = delete;
+  SyncFence& operator=(const SyncFence&) = delete;
+  const int fd;
+};
+void syncfence_free(void* p) {
+  delete static_cast<SyncFence*>(p);
+}
 jlong JNICALL SyncFence_nGetDestructor(JNIEnv*, jclass) {
-  return reinterpret_cast<jlong>(&syncfence_noop_free);
+  return reinterpret_cast<jlong>(&syncfence_free);
 }
-jlong JNICALL SyncFence_nCreate(JNIEnv*, jclass, jint /*fd*/) {
-  return 0;
-}  // no native fence object
+jlong JNICALL SyncFence_nCreate(JNIEnv*, jclass, jint fd) {
+  return reinterpret_cast<jlong>(new SyncFence(fd));
+}
 jboolean JNICALL SyncFence_nIsValid(JNIEnv*, jclass, jlong p) {
-  return p != 0 ? JNI_TRUE : JNI_FALSE;
+  return reinterpret_cast<SyncFence*>(p)->fd >= 0 ? JNI_TRUE : JNI_FALSE;
 }
-jint JNICALL SyncFence_nGetFd(JNIEnv*, jclass, jlong) {
-  return -1;
+jint JNICALL SyncFence_nGetFd(JNIEnv*, jclass, jlong p) {
+  return reinterpret_cast<SyncFence*>(p)->fd;
 }
-jboolean JNICALL SyncFence_nWait(JNIEnv*, jclass, jlong, jlong) {
-  return JNI_TRUE;
-}  // already signaled
-jlong JNICALL SyncFence_nGetSignalTime(JNIEnv*, jclass, jlong) {
-  return 0;
+// A negative timeout waits for as long as it takes.
+jboolean JNICALL SyncFence_nWait(JNIEnv*, jclass, jlong p, jlong timeout_ns) {
+  const int fd = reinterpret_cast<SyncFence*>(p)->fd;
+  if (fd < 0)
+    return JNI_TRUE;
+  using Clock = std::chrono::steady_clock;
+  const auto start = Clock::now();
+  for (;;) {
+    timespec left{};
+    if (timeout_ns >= 0) {
+      const jlong gone = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             Clock::now() - start)
+                             .count();
+      const jlong ns = std::max<jlong>(0, timeout_ns - gone);
+      left.tv_sec = ns / 1000000000;
+      left.tv_nsec = ns % 1000000000;
+    }
+    pollfd pfd{fd, POLLIN, 0};
+    const int n = ::ppoll(&pfd, 1, timeout_ns >= 0 ? &left : nullptr, nullptr);
+    if (n > 0)
+      return (pfd.revents & (POLLERR | POLLNVAL)) == 0 ? JNI_TRUE : JNI_FALSE;
+    if (n == 0 || errno != EINTR)
+      return JNI_FALSE;
+  }
+}
+// SIGNAL_TIME_INVALID (-1) without a fence, SIGNAL_TIME_PENDING until it
+// signals, then the time of its last part.
+jlong JNICALL SyncFence_nGetSignalTime(JNIEnv*, jclass, jlong p) {
+  const int fd = reinterpret_cast<SyncFence*>(p)->fd;
+  sync_file_info info{};
+  if (fd < 0 || ::ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0)
+    return -1;
+  if (info.status == 0)
+    return std::numeric_limits<jlong>::max();
+  std::vector<sync_fence_info> parts(info.num_fences);
+  info = {};
+  info.num_fences = static_cast<__u32>(parts.size());
+  info.sync_fence_info = reinterpret_cast<__u64>(parts.data());
+  if (::ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0)
+    return -1;
+  jlong at = 0;
+  for (const sync_fence_info& f : parts)
+    at = std::max(at, static_cast<jlong>(f.timestamp_ns));
+  return at;
 }
 
 // --- android.os.SharedMemory, on a memfd as ASharedMemory is

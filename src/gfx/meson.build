@@ -49,7 +49,7 @@ if have_gl
   if have_jni
     gfx_sources += files('egl10_jni.cpp')
     # android.opengl.EGL14 natives (media3/ExoPlayer PlaceholderSurface + direct EGL14 users).
-    gfx_sources += files('egl14_jni.cpp')
+    gfx_sources += files('egl14_jni.cpp', 'egl15_jni.cpp')
     gfx_deps += jni_dep
   endif
 endif

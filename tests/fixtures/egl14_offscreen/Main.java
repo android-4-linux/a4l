@@ -47,6 +47,7 @@ public class Main extends Activity {
         Log.i(TAG, "EGL14 untyped: " + run(new int[0]));
         Log.i(TAG, run10());
         Log.i(TAG, gles1());
+        Log.i(TAG, "EGL15: " + fence());
         System.exit(0);
     }
 
@@ -210,6 +211,68 @@ public class Main extends Activity {
         EGL14.eglDestroySurface(d, s);
         EGL14.eglDestroyContext(d, c);
         return "EGL14 texture: " + (came ? "OK " : "FAILED: no frame, ") + size[0] + "x" + size[1];
+    }
+
+    // EGL15 and EGLExt, as WebRTC uses them for each frame it encodes: a fence after what was
+    // drawn, waited for, and the frame's time. A native fence too, where the driver has them.
+    static String fence() {
+        final EGLDisplay d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        final int[] ver = new int[2];
+        if (!EGL14.eglInitialize(d, ver, 0, ver, 1)) return fail("eglInitialize");
+        final int[] attrs = {EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE};
+        final EGLConfig[] configs = new EGLConfig[1];
+        final int[] n = new int[1];
+        if (!EGL14.eglChooseConfig(d, attrs, 0, configs, 0, 1, n, 0) || n[0] < 1)
+            return fail("eglChooseConfig");
+        final EGLContext c = EGL14.eglCreateContext(d, configs[0], EGL14.EGL_NO_CONTEXT,
+                new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
+        final EGLSurface s = EGL14.eglCreatePbufferSurface(d, configs[0],
+                new int[]{EGL14.EGL_WIDTH, 4, EGL14.EGL_HEIGHT, 4, EGL14.EGL_NONE}, 0);
+        if (!EGL14.eglMakeCurrent(d, s, s, c)) return fail("eglMakeCurrent");
+        try {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            final android.opengl.EGLSync f = android.opengl.EGL15.eglCreateSync(d,
+                    android.opengl.EGL15.EGL_SYNC_FENCE, new long[]{EGL14.EGL_NONE}, 0);
+            if (f == null || f.equals(android.opengl.EGL15.EGL_NO_SYNC))
+                return fail("eglCreateSync");
+            final int waited = android.opengl.EGL15.eglClientWaitSync(d, f,
+                    android.opengl.EGL15.EGL_SYNC_FLUSH_COMMANDS_BIT, 5000000000L);
+            if (waited != android.opengl.EGL15.EGL_CONDITION_SATISFIED)
+                return fail("eglClientWaitSync " + waited);
+            final long[] status = new long[2];
+            if (!android.opengl.EGL15.eglGetSyncAttrib(d, f,
+                    android.opengl.EGL15.EGL_SYNC_STATUS, status, 1)
+                    || status[1] != android.opengl.EGL15.EGL_SIGNALED)
+                return fail("eglGetSyncAttrib " + status[1]);
+            if (!android.opengl.EGL15.eglDestroySync(d, f)) return fail("eglDestroySync");
+            if (!android.opengl.EGLExt.eglPresentationTimeANDROID(d, s, 1000000L))
+                return fail("eglPresentationTimeANDROID");
+            String nat = "none";
+            if (EGL14.eglQueryString(d, EGL14.EGL_EXTENSIONS)
+                    .contains("EGL_ANDROID_native_fence_sync")) {
+                final android.opengl.EGLSync a = android.opengl.EGL15.eglCreateSync(d,
+                        android.opengl.EGLExt.EGL_SYNC_NATIVE_FENCE_ANDROID,
+                        new long[]{EGL14.EGL_NONE}, 0);
+                GLES20.glFlush();
+                final android.hardware.SyncFence sf =
+                        android.opengl.EGLExt.eglDupNativeFenceFDANDROID(d, a);
+                nat = !sf.isValid() ? "not valid"
+                        : !sf.awaitForever() ? "not valid, never signaled"
+                        : sf.getSignalTime() <= 0 || sf.getSignalTime() > System.nanoTime()
+                        ? "not valid, signaled at " + sf.getSignalTime() : "signaled";
+                sf.close();
+                android.opengl.EGL15.eglDestroySync(d, a);
+            }
+            return "OK fence, native fence " + nat;
+        } catch (Throwable t) {
+            return "FAILED " + t;
+        } finally {
+            EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_CONTEXT);
+            EGL14.eglDestroySurface(d, s);
+            EGL14.eglDestroyContext(d, c);
+        }
     }
 
     static String run(int[] surfaceType) {

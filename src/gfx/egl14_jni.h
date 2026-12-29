@@ -23,6 +23,10 @@ namespace acl::gfx {
 // success. Compiled only when ACL_HAVE_GL and JNI are present.
 jint register_egl14(JNIEnv* env);
 
+// The same for android.opengl.EGL15 and EGLExt (egl15_jni.cpp): fences, images,
+// and a frame's presentation time. WebRTC sets that for each frame it encodes.
+jint register_egl15(JNIEnv* env);
+
 }  // namespace acl::gfx
 
 #endif  // ACL_HAVE_GL
