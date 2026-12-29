@@ -39,6 +39,7 @@ public final class PresentDriver {
     // milliseconds to the next, or -1 when there is none.
     private static native long nTestTaps(long s);
     private static native void nSetImeVisible(long s, boolean visible); // show/hide compositor text-input
+    private static native void nSetImeType(long s, int inputType); // what the focused field takes
     private static native void nSetClipboard(long s, String text);       // put UTF-8 text on the host clipboard
 
     // The turn the Activity in front asks to be shown at: a wl_output.transform value, 0 none.
@@ -443,8 +444,33 @@ public final class PresentDriver {
         if (sImeWanted != visible) {
             sImeWanted = visible;
             android.util.Log.i("acl.present", "keyboard: " + (visible ? "show" : "hide"));
+            // The hide may be held until the window has the size asked for; one the app
+            // never draws at must not keep the keyboard up. Asked once more, it goes.
+            if (!visible && s != 0L) {
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    if (!sImeWanted && sSession != 0L) nSetImeVisible(sSession, false);
+                }, 500);
+            }
         }
-        if (s != 0L) nSetImeVisible(s, visible);
+        if (s == 0L) return;
+        if (visible) nSetImeType(s, sImeType);
+        nSetImeVisible(s, visible);
+    }
+
+    private static int sImeType;  // main thread
+
+    /**
+     * What the field that takes text takes, as its {@code EditorInfo.inputType}: the
+     * keyboard shown for it is a number pad for a phone number. Main thread.
+     */
+    static void setImeType(int inputType) {
+        if (sImeType == inputType) return;
+        sImeType = inputType;
+        // The type only, never what the field holds.
+        android.util.Log.i("acl.present", "keyboard: for input type 0x"
+                + Integer.toHexString(inputType));
+        final long s = sSession;
+        if (s != 0L) nSetImeType(s, inputType);
     }
 
     /**

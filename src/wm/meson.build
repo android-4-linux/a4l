@@ -314,6 +314,28 @@ if build_tests and have_wcs
         cpp_args : ['-Wno-missing-field-initializers'],
         build_rpath : a4l_lib_rpath,
       )
+      # Plays KWin's part when a phone's on-screen keyboard comes and goes.
+      keyboard_compositor = executable(
+        'keyboard_compositor',
+        [files('../../tests/integration/keyboard_compositor.cpp'),
+         xdg_server_hdr, xdg_protocol_code, ti_server_hdr, ti_protocol_code,
+         custom_target(
+           'linux-dmabuf-server-protocol-header',
+           input : linux_dmabuf_xml,
+           output : 'linux-dmabuf-unstable-v1-server-protocol.h',
+           command : [wl_scanner_prog, 'server-header', '@INPUT@', '@OUTPUT@'],
+         ),
+         custom_target(
+           'linux-dmabuf-protocol-code',
+           input : linux_dmabuf_xml,
+           output : 'linux-dmabuf-unstable-v1-protocol.c',
+           command : [wl_scanner_prog, 'private-code', '@INPUT@', '@OUTPUT@'],
+         )],
+        include_directories : include_directories('.'),
+        dependencies : [wayland_server_dep],
+        cpp_args : ['-Wno-missing-field-initializers'],
+        build_rpath : a4l_lib_rpath,
+      )
       # The compositor's ping is answered while the app keeps its main thread busy.
       ping_thread_test = executable(
         'ping_thread_test',

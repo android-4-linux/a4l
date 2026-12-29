@@ -494,6 +494,13 @@ class SplitPresenter final : public IPresenter {
     channel_.send(m);
   }
 
+  void set_ime_type(std::uint32_t input_type) noexcept override {
+    ipc::Message m;
+    m.type = ipc::MsgType::ImeType;
+    m.u32 = input_type;
+    channel_.send(m);
+  }
+
   void set_clipboard(const std::string& utf8) noexcept override {
     const std::string_view text =
         std::string_view(utf8).substr(0, ipc::kMaxText);
@@ -860,6 +867,10 @@ class Broker {
       case ipc::MsgType::ImeVisible:
         if (presenter_)
           presenter_->set_ime_visible(r.msg.u32 != 0);
+        break;
+      case ipc::MsgType::ImeType:
+        if (presenter_)
+          presenter_->set_ime_type(r.msg.u32);
         break;
       case ipc::MsgType::Clipboard:
         if (presenter_)

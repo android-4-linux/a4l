@@ -54,6 +54,8 @@ enum class MsgType : std::uint32_t {
   // Appended so that the child keeps a decoder's buffer only for as long as
   // the broker has the frame in use.
   VideoReleased,  // a4l -> child: done with a video frame (u32 = its id)
+  // Appended so that the keyboard suits the field.
+  ImeType,  // child -> acl: what the focused field takes (u32, an InputType)
 };
 
 // Sent in Hello. Bump when Message changes size or a payload changes layout:
@@ -63,8 +65,8 @@ enum class MsgType : std::uint32_t {
 // in the datagram (AudioOpen and AudioWrite changed, AudioClose added).
 // 6: AudioLatency. 7: VideoRefused. 8: VideoFrame.buffer. 9: VideoFrame.id
 // and VideoReleased. 10: VideoFrame.yuv_matrix and yuv_full_range.
-// 11: VideoFrame.crop_x and crop_y.
-inline constexpr std::uint32_t kProtocolVersion = 11;
+// 11: VideoFrame.crop_x and crop_y. 12: ImeType.
+inline constexpr std::uint32_t kProtocolVersion = 12;
 
 // Bounds both ends enforce on what the other sends.
 inline constexpr std::uint32_t kMaxSurfaceDim = 16384;

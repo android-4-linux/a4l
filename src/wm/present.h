@@ -478,6 +478,10 @@ class IPresenter {
   // focused text field). Default no-op for presenters without a text-input
   // binding. Called on the present/looper thread (approach A).
   virtual void set_ime_visible(bool /*visible*/) noexcept {}
+  // What the focused field takes, an android.text.InputType: the compositor's
+  // keyboard shows a number pad for a phone number. Same thread. Kept while
+  // the keyboard is hidden.
+  virtual void set_ime_type(std::uint32_t /*input_type*/) noexcept {}
 
   // Put UTF-8 text on the compositor's clipboard (wl_data_device
   // set_selection), so a Share / ClipboardManager.setPrimaryClip from the app
