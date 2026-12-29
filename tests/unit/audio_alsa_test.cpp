@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -37,6 +38,7 @@ struct DeviceEnv {
 
 std::atomic<int> g_drops{0};
 std::atomic<int> g_prepares{0};
+std::atomic<int> g_dry{0};  // writes of sound to answer with an underrun
 
 }  // namespace
 
@@ -52,6 +54,18 @@ extern "C" int snd_pcm_prepare(snd_pcm_t* pcm) {
   static const auto real = reinterpret_cast<int (*)(snd_pcm_t*)>(
       ::dlsym(RTLD_NEXT, "snd_pcm_prepare"));
   return real(pcm);
+}
+extern "C" snd_pcm_sframes_t snd_pcm_writei(snd_pcm_t* pcm,
+                                            const void* buffer,
+                                            snd_pcm_uframes_t size) {
+  static const auto real = reinterpret_cast<snd_pcm_sframes_t (*)(
+      snd_pcm_t*, const void*, snd_pcm_uframes_t)>(
+      ::dlsym(RTLD_NEXT, "snd_pcm_writei"));
+  if (g_dry > 0 && *static_cast<const std::int16_t*>(buffer) != 0) {
+    --g_dry;
+    return -EPIPE;
+  }
+  return real(pcm, buffer, size);
 }
 
 TEST_CASE("alsa: the device is 'default' unless ACL_ALSA_DEVICE names one",
@@ -111,8 +125,25 @@ TEST_CASE("alsa sink: a device with nothing to play is stopped, once",
   sink->close();
 }
 
+namespace {
+
 // What the device was given, by alsa-lib's "file" PCM over "null": runs of
 // silence and of sound, in frames.
+std::vector<std::pair<bool, int>> runs_of(const char* path) {
+  std::ifstream in(path, std::ios::binary);
+  std::vector<std::pair<bool, int>> runs;
+  std::int16_t frame[2];
+  while (in.read(reinterpret_cast<char*>(frame), sizeof frame)) {
+    const bool sound = frame[0] != 0;
+    if (runs.empty() || runs.back().first != sound)
+      runs.emplace_back(sound, 0);
+    ++runs.back().second;
+  }
+  return runs;
+}
+
+}  // namespace
+
 TEST_CASE("alsa sink: a cushion of silence goes before a sound that starts",
           "[audio][alsa]") {
   char path[] = "/tmp/a4l-alsa-XXXXXX";
@@ -120,6 +151,7 @@ TEST_CASE("alsa sink: a cushion of silence goes before a sound that starts",
   REQUIRE(fd >= 0);
   ::close(fd);
   const std::string device = std::string("file:'") + path + "',raw";
+  acl::audio::reset_alsa_cushion();
   const DeviceEnv env(device.c_str());
   auto sink = acl::audio::make_alsa_sink();
   REQUIRE(sink->open({48000, 2}));
@@ -134,19 +166,43 @@ TEST_CASE("alsa sink: a cushion of silence goes before a sound that starts",
   CHECK(sink->frames_written() == 3u * 4800u);  // the app's alone
   sink->close();
 
-  std::ifstream in(path, std::ios::binary);
-  std::vector<std::pair<bool, int>> runs;
-  std::int16_t frame[2];
-  while (in.read(reinterpret_cast<char*>(frame), sizeof frame)) {
-    const bool sound = frame[0] != 0;
-    if (runs.empty() || runs.back().first != sound)
-      runs.emplace_back(sound, 0);
-    ++runs.back().second;
-  }
+  const std::vector<std::pair<bool, int>> runs = runs_of(path);
   ::unlink(path);
   const std::vector<std::pair<bool, int>> want = {
       {false, 2400}, {true, 9600}, {false, 2400}, {true, 4800}};
   CHECK(runs == want);
+}
+
+TEST_CASE("alsa sink: running dry in a sound makes the cushion longer",
+          "[audio][alsa]") {
+  char path[] = "/tmp/a4l-alsa-XXXXXX";
+  const int fd = ::mkstemp(path);
+  REQUIRE(fd >= 0);
+  ::close(fd);
+  const std::string device = std::string("file:'") + path + "',raw";
+  acl::audio::reset_alsa_cushion();
+  const DeviceEnv env(device.c_str());
+  auto sink = acl::audio::make_alsa_sink();
+  REQUIRE(sink->open({48000, 2}));
+  const std::vector<std::int16_t> pcm(4800 * 2, 1000);  // 100 ms
+  const int n = static_cast<int>(pcm.size());
+  const auto dry = [&](int times) {
+    sink->write(pcm.data(), n);
+    std::this_thread::sleep_for(milliseconds(20));
+    g_dry = times;
+    sink->write(pcm.data(), n);
+    std::this_thread::sleep_for(milliseconds(700));
+  };
+  dry(1);
+  dry(3);  // up to 200 ms, and no further
+  sink->drain();
+  sink->close();
+  const std::vector<std::pair<bool, int>> runs = runs_of(path);
+  ::unlink(path);
+  const std::vector<std::pair<bool, int>> want = {
+      {false, 2400}, {true, 4800}, {false, 4800},  {true, 4800},
+      {false, 4800}, {true, 4800}, {false, 28800}, {true, 4800}};
+  CHECK((runs == want));
 }
 
 TEST_CASE("alsa sink: a device that cannot be opened fails open()",

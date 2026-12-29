@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Sound through ALSA no longer cuts out where the sound server holds more than a4l gave it (Pandora
+  on a PinePhone Pro, whose PulseAudio holds 116 to 156 ms): running dry in a sound makes the
+  silence put before the next one longer, up to 200 ms.
 - a4l's own network, Wi-Fi and Bluetooth classes have the public methods and types they lacked
   (about 300). Pandora ended on two of them as it started. What a4l does not do for an app, such as
   a Bluetooth socket or a Wi-Fi network of the app's own, is refused as Android refuses it.

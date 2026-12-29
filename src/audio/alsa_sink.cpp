@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: the ALSA PCM API (alsa-lib, LGPL-2.1, linked dynamically):
-// snd_pcm_open, snd_pcm_set_params, snd_pcm_writei, snd_pcm_recover,
+// snd_pcm_open, snd_pcm_hw_params, snd_pcm_writei, snd_pcm_recover,
 // snd_pcm_delay. After pipewire_sink.cpp. No GPL-3.0 sources.
 //
 // The ALSA AudioTrack backend, for a system with no PipeWire: a playback PCM
@@ -48,16 +48,28 @@ namespace {
 
 constexpr std::string_view kTag = "acl.audio";
 
-// What the device is asked to hold: enough that a late thread does not
-// underrun it, little enough that a player's picture stays with its sound.
-constexpr unsigned kDeviceLatencyUs = 100'000;
+// What the device has room for: the largest cushion, a track's lead and a
+// period. It holds what it is given, which is the cushion and the lead.
+constexpr unsigned kDeviceBufferUs = 300'000;
+constexpr unsigned kDevicePeriodUs = 25'000;
 // Silence handed over before a sound that starts, and that the device keeps
 // queued from then on: an app supplies its samples as they are played, so what
 // the device holds at the start is all it ever holds. PulseAudio takes 25 ms at
 // a time; with a track's lead of 30 ms alone, each block that came a little
-// late was a gap. With that lead it fits in kDeviceLatencyUs. latency_ns()
-// counts it.
+// late was a gap. latency_ns() counts it.
 constexpr int kCushionMs = 50;
+// A sound server can hold more than that itself, and take all of it at once
+// when a stream starts: PulseAudio on a PinePhone Pro holds 116 to 156 ms. The
+// device then ran dry, was started again with as little, and ran dry again,
+// some 50 times a second. So an underrun in the middle of a sound doubles the
+// cushion, up to this, for every sink the process opens from then on.
+constexpr int kMaxCushionMs = 200;
+std::atomic<int> g_cushion_ms{kCushionMs};
+// What the device is given beyond the cushion, at most: a track's lead and a
+// block. A device whose clock is slower than the machine's would otherwise fill
+// its whole buffer in time, and the sound would fall that far behind the
+// picture. The rest waits in the FIFO, by which a track paces itself.
+constexpr int kOverCushionMs = 50;
 // How long the thread waits for the device to take more before it looks at
 // whether it has been told to stop.
 constexpr int kWaitMs = 200;
@@ -173,11 +185,7 @@ class AlsaSink final : public Sink {
       pcm_ = nullptr;
       return false;
     }
-    rc = snd_pcm_set_params(pcm_, SND_PCM_FORMAT_S16_LE,
-                            SND_PCM_ACCESS_RW_INTERLEAVED,
-                            static_cast<unsigned>(fmt_.channels),
-                            static_cast<unsigned>(fmt_.sample_rate),
-                            1 /* let alsa-lib resample */, kDeviceLatencyUs);
+    rc = set_hw_params();
     if (rc < 0) {
       log::w(kTag, "sink=alsa: '{}' refused {} Hz, {} ch, S16 ({})", device,
              fmt_.sample_rate, fmt_.channels, snd_strerror(rc));
@@ -185,9 +193,8 @@ class AlsaSink final : public Sink {
       pcm_ = nullptr;
       return false;
     }
-    // set_params leaves the device to start once its buffer is full. A sound
-    // shorter than the buffer would then never start, so start at the first
-    // frame; the FIFO behind it fills faster than the device plays.
+    // Start at the first frame: a sound shorter than the buffer would never
+    // fill it. The FIFO behind it fills faster than the device plays.
     snd_pcm_sw_params_t* sw = nullptr;
     snd_pcm_sw_params_alloca(&sw);
     if (snd_pcm_sw_params_current(pcm_, sw) < 0 ||
@@ -199,6 +206,63 @@ class AlsaSink final : public Sink {
       return false;
     }
     return true;
+  }
+
+  // Not snd_pcm_set_params(), whose period is a quarter of the buffer: a
+  // device that works in long periods is short of the next one for longer.
+  int set_hw_params() {
+    snd_pcm_hw_params_t* hw = nullptr;
+    snd_pcm_hw_params_alloca(&hw);
+    auto rate = static_cast<unsigned>(fmt_.sample_rate);
+    unsigned buffer = kDeviceBufferUs;
+    unsigned period = kDevicePeriodUs;
+    int rc = snd_pcm_hw_params_any(pcm_, hw);
+    if (rc >= 0)  // let alsa-lib resample
+      rc = snd_pcm_hw_params_set_rate_resample(pcm_, hw, 1);
+    if (rc >= 0)
+      rc =
+          snd_pcm_hw_params_set_access(pcm_, hw, SND_PCM_ACCESS_RW_INTERLEAVED);
+    if (rc >= 0)
+      rc = snd_pcm_hw_params_set_format(pcm_, hw, SND_PCM_FORMAT_S16_LE);
+    if (rc >= 0)
+      rc = snd_pcm_hw_params_set_channels(pcm_, hw,
+                                          static_cast<unsigned>(fmt_.channels));
+    if (rc >= 0)
+      rc = snd_pcm_hw_params_set_rate(pcm_, hw, rate, 0);
+    if (rc >= 0)
+      rc = snd_pcm_hw_params_set_buffer_time_near(pcm_, hw, &buffer, nullptr);
+    if (rc >= 0)
+      rc = snd_pcm_hw_params_set_period_time_near(pcm_, hw, &period, nullptr);
+    if (rc >= 0)
+      rc = snd_pcm_hw_params(pcm_, hw);
+    if (rc >= 0)
+      rc = snd_pcm_hw_params_get_buffer_size(hw, &buffer_frames_);
+    return rc;
+  }
+
+  // How long until the device holds no more than it should, up to a period.
+  std::chrono::microseconds too_full() {
+    if (snd_pcm_state(pcm_) != SND_PCM_STATE_RUNNING)
+      return {};
+    const snd_pcm_sframes_t room = snd_pcm_avail_update(pcm_);
+    if (room < 0)
+      return {};  // the write that follows gets the error too
+    const std::int64_t over =
+        (static_cast<std::int64_t>(buffer_frames_) - room) * 1'000'000 /
+            fmt_.sample_rate -
+        std::int64_t{1000} * (g_cushion_ms.load() + kOverCushionMs);
+    return std::chrono::microseconds(
+        std::clamp<std::int64_t>(over, 0, kDevicePeriodUs));
+  }
+
+  // The silence that goes before a sound, at the length underruns have asked
+  // for.
+  const std::vector<std::int16_t>& cushion() {
+    silence_.assign(static_cast<std::size_t>(fmt_.sample_rate) *
+                        static_cast<std::size_t>(g_cushion_ms.load()) / 1000 *
+                        static_cast<std::size_t>(fmt_.channels),
+                    0);
+    return silence_;
   }
 
   // The frames the device holds and has not yet sounded.
@@ -213,11 +277,11 @@ class AlsaSink final : public Sink {
 
   // Waits for the device to sound what it holds: until it reports nothing
   // left or stops running (it underruns once it is empty), and no longer than
-  // twice what it was asked to hold. Not snd_pcm_drain(), which held a
+  // twice what it has room for. Not snd_pcm_drain(), which held a
   // Raspberry Pi 4's bcm2835 device for 3 s after a half-second tone.
   void wait_played() {
     const auto deadline = std::chrono::steady_clock::now() +
-                          std::chrono::microseconds(2 * kDeviceLatencyUs);
+                          std::chrono::microseconds(2 * kDeviceBufferUs);
     while (std::chrono::steady_clock::now() < deadline) {
       snd_pcm_sframes_t delay = 0;
       if (snd_pcm_state(pcm_) != SND_PCM_STATE_RUNNING ||
@@ -232,7 +296,7 @@ class AlsaSink final : public Sink {
   // that does gets it in hand_over(). False when the device is gone for good.
   bool play(const std::vector<std::int16_t>& chunk) {
     using Clock = std::chrono::steady_clock;
-    if (Clock::now() >= dry_at_ && !hand_over(silence_))
+    if (Clock::now() >= dry_at_ && !hand_over(cushion()))
       return false;
     return hand_over(chunk);
   }
@@ -246,6 +310,10 @@ class AlsaSink final : public Sink {
         const std::lock_guard<std::mutex> lk(mu_);
         if (stop_)
           return true;
+      }
+      if (const auto wait = too_full(); wait.count() > 0) {
+        std::this_thread::sleep_for(wait);
+        continue;
       }
       const snd_pcm_sframes_t n =
           snd_pcm_writei(pcm_, chunk.data() + done * ch,
@@ -266,10 +334,19 @@ class AlsaSink final : public Sink {
         }
         // It is empty and has room, and what it does not take is not missed.
         if (n == -EPIPE && &chunk != &silence_) {
-          snd_pcm_writei(pcm_, silence_.data(),
-                         static_cast<snd_pcm_uframes_t>(silence_.size() / ch));
-          dry_at_ = std::chrono::steady_clock::now() +
-                    std::chrono::milliseconds(kCushionMs);
+          const auto now = std::chrono::steady_clock::now();
+          const int had = g_cushion_ms.load();
+          // With sound still to play by the clock, the cushion was too small;
+          // without, the app had none to give.
+          if (now < dry_at_ && had < kMaxCushionMs) {
+            g_cushion_ms = std::min(2 * had, kMaxCushionMs);
+            log::i(kTag, "sink=alsa: ran dry in a sound; {} ms ahead from now",
+                   g_cushion_ms.load());
+          }
+          const std::vector<std::int16_t>& quiet = cushion();
+          snd_pcm_writei(pcm_, quiet.data(),
+                         static_cast<snd_pcm_uframes_t>(quiet.size() / ch));
+          dry_at_ = now + std::chrono::milliseconds(g_cushion_ms.load());
         }
         continue;
       }
@@ -291,8 +368,6 @@ class AlsaSink final : public Sink {
                               static_cast<std::size_t>(fmt_.sample_rate) / 50) *
         ch;
     std::vector<std::int16_t> chunk;
-    silence_.assign(
-        static_cast<std::size_t>(fmt_.sample_rate) * kCushionMs / 1000 * ch, 0);
     bool lost = false;
     bool running = false;  // given something to play since it was last stopped
     for (;;) {
@@ -341,6 +416,7 @@ class AlsaSink final : public Sink {
 
   Format fmt_;
   snd_pcm_t* pcm_ = nullptr;
+  snd_pcm_uframes_t buffer_frames_ = 0;
   std::thread thread_;
   mutable std::mutex mu_;
   std::condition_variable more_;
@@ -363,6 +439,10 @@ class AlsaSink final : public Sink {
 };
 
 }  // namespace
+
+void reset_alsa_cushion() noexcept {
+  g_cushion_ms = kCushionMs;
+}
 
 std::unique_ptr<Sink> make_alsa_sink() {
   return std::make_unique<AlsaSink>();
