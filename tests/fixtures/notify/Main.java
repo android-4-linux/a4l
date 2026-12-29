@@ -47,7 +47,7 @@ public class Main extends Activity {
         @Override public android.os.IBinder onBind(Intent i) { return null; }
 
         @Override public int onStartCommand(Intent i, int flags, int startId) {
-            startForeground(8, sMain.build("Foreground"));
+            startForeground(8, sMain.build("Foreground", "playback"));
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
             log("PASS");
@@ -69,8 +69,8 @@ public class Main extends Activity {
                 flags | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private Notification build(String title) {
-        return new Notification.Builder(this, "playback")
+    private Notification build(String title, String channel) {
+        return new Notification.Builder(this, channel)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setLargeIcon(Icon.createWithBitmap(art))
                 .setContentTitle(title)
@@ -122,8 +122,8 @@ public class Main extends Activity {
                 // The same notification again: nothing to send. Then a new title, which
                 // replaces the first on the desktop, and a cancel, which closes it. The title
                 // ends in a character outside the basic plane (a musical note).
-                nm.notify(ID, build("Track"));
-                nm.notify(ID, build("Next track \uD83C\uDFB5"));
+                nm.notify(ID, build("Track", "alerts"));
+                nm.notify(ID, build("Next track \uD83C\uDFB5", "alerts"));
                 nm.cancel(ID);
                 // Last, a foreground Service's notification.
                 startService(new Intent(Main.this, Playback.class));
@@ -133,7 +133,9 @@ public class Main extends Activity {
         nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("playback", "Playback",
                 NotificationManager.IMPORTANCE_LOW));
-        nm.notify(ID, build("Track"));
+        nm.createNotificationChannel(new NotificationChannel("alerts", "Alerts",
+                NotificationManager.IMPORTANCE_HIGH));
+        nm.notify(ID, build("Track", "alerts"));
         log("posted");
     }
 }

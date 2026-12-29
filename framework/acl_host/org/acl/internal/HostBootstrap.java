@@ -11823,10 +11823,28 @@ public final class HostBootstrap {
                 == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
+    // The app's notification channels, by ID.
+    private static final java.util.Map<String, android.app.NotificationChannel> sChannels =
+            java.util.Collections.synchronizedMap(
+                    new java.util.LinkedHashMap<String, android.app.NotificationChannel>());
+
+    /**
+     * How much {@code n} may interrupt, an IMPORTANCE_ value: its channel's. From an app that
+     * names no channel, as one for Android 7 or older does not, its priority says.
+     */
+    static int notificationImportance(android.app.Notification n) {
+        final android.app.NotificationChannel ch =
+                n.getChannelId() == null ? null : sChannels.get(n.getChannelId());
+        if (ch != null) return ch.getImportance();
+        if (n.priority >= android.app.Notification.PRIORITY_HIGH)
+            return android.app.NotificationManager.IMPORTANCE_HIGH;
+        return n.priority < android.app.Notification.PRIORITY_DEFAULT
+                ? android.app.NotificationManager.IMPORTANCE_LOW
+                : android.app.NotificationManager.IMPORTANCE_DEFAULT;
+    }
+
     private static Object makeNotificationHandler(Class<?> iface) {
-        final java.util.Map<String, android.app.NotificationChannel> channels =
-                java.util.Collections.synchronizedMap(
-                        new java.util.LinkedHashMap<String, android.app.NotificationChannel>());
+        final java.util.Map<String, android.app.NotificationChannel> channels = sChannels;
         return java.lang.reflect.Proxy.newProxyInstance(
                 iface.getClassLoader(), new Class<?>[]{iface},
                 (p, method, a) -> {

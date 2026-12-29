@@ -63,7 +63,7 @@ int main() {
                     const std::string& body,
                     const std::vector<std::string>& actions,
                     const std::map<std::string, sdbus::Variant>& hints,
-                    int32_t /*timeout*/) -> uint32_t {
+                    int32_t timeout) -> uint32_t {
     const uint32_t id = replaces != 0 ? replaces : next_id++;
     std::string list;
     bool has_a0 = false;
@@ -72,12 +72,23 @@ int main() {
       has_a0 = has_a0 || actions[i] == "a0";
     }
     const auto resident = hints.find("resident");
+    // " entry=ID shown=NAME timeout=MS" for one sent under a desktop entry.
+    std::string under;
+    if (const auto e = hints.find("desktop-entry"); e != hints.end()) {
+      const auto shown = hints.find("x-kde-display-appname");
+      under = " entry=" + e->second.get<std::string>() + " shown=" +
+              (shown != hints.end() ? shown->second.get<std::string>() : "-") +
+              " timeout=" + std::to_string(timeout);
+    }
+    const auto urgency = hints.find("urgency");  // without one: 1, normal
     std::printf(
         "STUB: notify id=%u replaces=%u app=%s summary=%s body=%s actions=%s "
-        "image=%s resident=%d\n",
+        "image=%s resident=%d urgency=%d%s\n",
         id, replaces, app.c_str(), summary.c_str(), body.c_str(), list.c_str(),
         describe_image(hints).c_str(),
-        resident != hints.end() && resident->second.get<bool>() ? 1 : 0);
+        resident != hints.end() && resident->second.get<bool>() ? 1 : 0,
+        urgency != hints.end() ? int{urgency->second.get<uint8_t>()} : 1,
+        under.c_str());
     std::fflush(stdout);
     if (has_a0 && !invoked) {
       invoked = true;

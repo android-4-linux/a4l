@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -75,7 +76,8 @@ std::string to_utf8(JNIEnv* env, jstring s) {
 }
 
 // NotifyBridge.nNotify(String app, int replacesId, String summary, String body,
-//     String[] actions, byte[] rgba, int w, int h, boolean resident) -> long
+//     String[] actions, byte[] rgba, int w, int h, boolean resident,
+//     boolean quiet) -> long
 // actions is key, label, key, label; rgba is w*h*4 bytes or null.
 jlong JNICALL n_notify(JNIEnv* env,
                        jclass,
@@ -87,7 +89,8 @@ jlong JNICALL n_notify(JNIEnv* env,
                        jbyteArray rgba,
                        jint w,
                        jint h,
-                       jboolean resident) {
+                       jboolean resident,
+                       jboolean quiet) {
   INotifyBackend* b = backend().get();
   if (b == nullptr)
     return 0;
@@ -97,6 +100,19 @@ jlong JNICALL n_notify(JNIEnv* env,
   c.summary = to_utf8(env, summary);
   c.body = to_utf8(env, body);
   c.resident = resident == JNI_TRUE;
+  c.quiet = quiet == JNI_TRUE;
+  // A shell with no list of quiet notifications, but a setting per app for
+  // which ones pop up (Plasma Mobile), can list what comes from this entry.
+  static const std::string quiet_entry = [] {
+    const char* e = std::getenv("ACL_NOTIFY_QUIET_ENTRY");
+    return std::string{e != nullptr ? e : ""};
+  }();
+  if (c.quiet && !quiet_entry.empty()) {
+    c.quiet = false;
+    c.persistent = true;  // one that expires leaves that list
+    c.desktop_entry = quiet_entry;
+    c.show_app = true;
+  }
   const jsize n_actions = actions != nullptr ? env->GetArrayLength(actions) : 0;
   for (jsize i = 0; i + 1 < n_actions; i += 2) {
     auto* key = static_cast<jstring>(env->GetObjectArrayElement(actions, i));
@@ -171,7 +187,7 @@ void register_notify_natives(JNIEnv* env) {
       {const_cast<char*>("nNotify"),
        const_cast<char*>(
            "(Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;"
-           "[Ljava/lang/String;[BIIZ)J"),
+           "[Ljava/lang/String;[BIIZZ)J"),
        reinterpret_cast<void*>(&n_notify)},
       {const_cast<char*>("nClose"), const_cast<char*>("(J)V"),
        reinterpret_cast<void*>(&n_close)},

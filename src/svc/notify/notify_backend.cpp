@@ -130,8 +130,12 @@ class FreedesktopBackend final : public INotifyBackend {
     }
     if (c.resident)
       hints.emplace("resident", sdbus::Variant{true});
+    if (c.quiet)
+      hints.emplace("urgency", sdbus::Variant{uint8_t{0}});
     if (!c.desktop_entry.empty())
       hints.emplace("desktop-entry", sdbus::Variant{c.desktop_entry});
+    if (c.show_app)
+      hints.emplace("x-kde-display-appname", sdbus::Variant{c.app});
     uint32_t id = 0;
     try {
       proxy_->callMethod("Notify")
@@ -143,9 +147,9 @@ class FreedesktopBackend final : public INotifyBackend {
     } catch (const sdbus::Error& e) {
       log::w(kTag, "Notify failed: {}", e.getMessage());
     }
-    log::i(kTag, "notify id={} replaces={} app={} actions={} image={}x{}", id,
+    log::i(kTag, "notify id={} replaces={} app={} actions={} image={}x{}{}", id,
            c.replaces_id, c.app, c.actions.size(), image_ok(c) ? c.image_w : 0,
-           image_ok(c) ? c.image_h : 0);
+           image_ok(c) ? c.image_h : 0, c.quiet ? " quiet" : "");
     return id;
   }
 
