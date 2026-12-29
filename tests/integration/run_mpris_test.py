@@ -63,12 +63,17 @@ def main():
         return skip("gdbus not found")
     root = os.path.abspath(os.environ.get("ACL_AOSP_ROOT", os.path.join(home, "..", "..", "..")))
     d8 = os.path.join(home, "bin", "d8")
+    aapt2 = os.path.join(home, "bin", "aapt2")
     zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
     javac = first(os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/javac"),
                   os.path.join(root, "prebuilts/jdk/jdk17/linux-x86/bin/javac"))
-    for name, tool in (("d8", d8), ("zipalign", zipalign), ("javac", javac)):
+    for name, tool in (("d8", d8), ("aapt2", aapt2), ("zipalign", zipalign), ("javac", javac)):
         if not tool or not os.access(tool, os.X_OK):
             return skip(f"{name} not found")
+    fres = sorted(glob.glob(os.path.join(
+        root, "out/target/product/*/system/framework/framework-res.apk")))
+    if not fres:
+        return skip("framework-res.apk not built")
 
     def run(cmd, **kw):
         subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
@@ -78,25 +83,21 @@ def main():
     weston = bus = app = stub = None
     log_path = os.path.join(work, "app.log")
     try:
-        sys.path.insert(0, fixtures)
-        from make_axml import build_axml  # noqa: E402
-        appdir = os.path.join(work, "app")
         cls = os.path.join(work, "cls")
         dexdir = os.path.join(work, "dex")
-        for d in (appdir, cls, dexdir):
+        for d in (cls, dexdir):
             os.makedirs(d)
         run([javac, "--release", "8", "-cp", android_jar, "-d", cls,
              os.path.join(fixtures, "mpris/Main.java")])
         run([d8, "--min-api", "26", "--lib", android_jar, "--output", dexdir]
             + glob.glob(os.path.join(cls, "**/*.class"), recursive=True))
-        run(["cp", os.path.join(dexdir, "classes.dex"), appdir])
-        with open(os.path.join(appdir, "AndroidManifest.xml"), "wb") as fh:
-            fh.write(build_axml(utf8=True, package=PACKAGE, launcher=f"{PACKAGE}.Main",
-                                providers=[(f"{PACKAGE}.Main$Art", "com.acl.mpris.art")]))
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "mpris.apk")
-        run(["zip", "-X", "-0", "-j", "-q", unaligned,
-             os.path.join(appdir, "AndroidManifest.xml"), os.path.join(appdir, "classes.dex")])
+        compiled = os.path.join(work, "res.zip")
+        run([aapt2, "compile", "--dir", os.path.join(fixtures, "mpris/res"), "-o", compiled])
+        run([aapt2, "link", "-o", unaligned, "--manifest",
+             os.path.join(fixtures, "mpris/AndroidManifest.xml"), "-I", fres[0], compiled])
+        run(["zip", "-X", "-0", "-j", "-q", unaligned, os.path.join(dexdir, "classes.dex")])
         run([zipalign, "-f", "4", unaligned, apk])
 
         bus, address = start_bus(work)
@@ -172,7 +173,7 @@ def main():
         for want in ("'PlaybackStatus': <'Playing'>", "'xesam:title': <'First'>",
                      "'xesam:artist': <['Band']>", "'xesam:album': <'Album'>",
                      "'mpris:length': <int64 200000000>", "'CanGoNext': <true>",
-                     "'CanGoPrevious': <false>", "'CanSeek': <true>", "'CanPlay': <true>",
+                     "'CanGoPrevious': <true>", "'CanSeek': <true>", "'CanPlay': <true>",
                      "'CanPause': <true>", "'CanControl': <true>"):
             if want not in got:
                 return fail(f"the player's properties lack {want}:\n{got}")
@@ -233,6 +234,17 @@ def main():
         if not until("the position", lambda: 29_000_000 <= position() <= 31_000_000):
             return fail(f"Position is {position()} after a seek to 30 s")
 
+        # Back is the start of the track: a seek, and without one the replay button of the app's
+        # notification, not one beside it.
+        for what in ("seek 0", "button ic_notification_replay"):
+            rc, out = call(PLAYER + ".Previous")
+            if rc != 0 or not until("back", lambda: "MPRIS: " + what in app_log()):
+                return fail(f"Previous (exit {rc}) did not bring '{what}': {out}")
+            if what == "seek 0" and not until(
+                    "the radio", lambda: "'CanSeek': <false>" in props(PLAYER)
+                    and "MPRIS: radio" in app_log()):
+                return fail("the session is not a radio")
+
         # Stop releases the session: the player leaves the bus and the held notification
         # is shown.
         def owned():
@@ -264,8 +276,10 @@ def main():
                         + "\n  ".join(stub_lines()) + "\nexpected\n  " + "\n  ".join(shown))
 
         want = ["MPRIS: ready", "MPRIS: pause", "MPRIS: play", "MPRIS: next",
-                "MPRIS: art read", "MPRIS: seek 30000", "MPRIS: stop"]
-        seen = [m.group(0) for m in re.finditer(r"MPRIS: (art read|[a-z]+( \d+)?)", app_log())]
+                "MPRIS: art read", "MPRIS: seek 30000", "MPRIS: seek 0", "MPRIS: radio",
+                "MPRIS: button ic_notification_replay", "MPRIS: stop"]
+        seen = [m.group(0) for m in re.finditer(
+            r"MPRIS: (art read|button \w+|[a-z]+( \d+)?)", app_log())]
         if seen != want:
             return fail(f"the session was asked {seen}, not {want}")
     except subprocess.CalledProcessError as e:

@@ -16,10 +16,13 @@ import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.drawable.Icon;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -96,6 +99,33 @@ public class Main extends Activity {
         @Override public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }
     }
 
+    // From now on as a radio: it goes to the next track, and has a replay button in its
+    // notification only.
+    private void radio() {
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setState(PlaybackState.STATE_PLAYING, 0, 1f)
+                .setActions(PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT)
+                .build());
+        final Notification.Builder b = new Notification.Builder(this, "playback")
+                .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Now playing 2")
+                .setStyle(new Notification.MediaStyle()
+                        .setMediaSession(session.getSessionToken()));
+        for (String name : new String[] {"ic_thumb_down", "ic_notification_replay",
+                "ic_replay_30"}) {
+            registerReceiver(new android.content.BroadcastReceiver() {
+                @Override public void onReceive(android.content.Context c, Intent i) {
+                    log("button " + name);
+                }
+            }, new android.content.IntentFilter(name));
+            b.addAction(new Notification.Action.Builder(Icon.createWithResource(this,
+                    getResources().getIdentifier(name, "drawable", getPackageName())), "Button",
+                    PendingIntent.getBroadcast(this, 0, new Intent(name)
+                            .setPackage(getPackageName()), PendingIntent.FLAG_IMMUTABLE)).build());
+        }
+        getSystemService(NotificationManager.class).notify(7, b.build());
+        log("radio");
+    }
+
     // The session's own notification, and one that has nothing to do with it. The desktop is
     // to show the first only while the session is not on its media controls.
     private void notifyMedia(String title) {
@@ -139,7 +169,8 @@ public class Main extends Activity {
             @Override public void onSeekTo(long pos) {
                 log("seek " + pos);
                 position = pos;
-                state(PlaybackState.STATE_PAUSED);
+                if (pos == 0) radio();
+                else state(PlaybackState.STATE_PAUSED);
             }
         }, new Handler(Looper.getMainLooper()));
         // As a media app does at its start: stopped, with nothing it can do. Not a player yet.
