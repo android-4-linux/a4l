@@ -131,6 +131,16 @@ public class Main extends Activity {
         check(result != null && result == RESULT_OK, "Settings' result " + result);
         check(names().equals("user1 user2"), "after: " + names());
         check(am.getAccounts().length == 2, "all: " + names(am.getAccounts()));
+        // Its provider is known here by the authority, though nothing of it runs in this app.
+        final android.content.pm.ProviderInfo files =
+                pm.resolveContentProvider(OWNER + ".files", 0);
+        check(files != null && OWNER.equals(files.packageName)
+                && OWNER.equals(files.applicationInfo.packageName) && files.exported,
+                "the owner's provider: " + files);
+        check(pm.resolveContentProvider(OWNER + ".private", 0) == null, "a private provider");
+        final long since = System.currentTimeMillis()
+                - pm.getPackageInfo(OWNER, 0).firstInstallTime;
+        check(since > 0 && since < 3600000, "the owner was installed " + since + " ms ago");
         final Account a = new Account("user1", TYPE);
         check("secret".equals(am.getPassword(a)), "password " + am.getPassword(a));
         check(FRIEND.equals(am.getUserData(a, "from")), "from " + am.getUserData(a, "from"));

@@ -5,7 +5,7 @@
 // ContentResolver for the type of a URI under the authority the string holds, which reaches
 // the provider only if it was installed under that name and not under the reference to it.
 // While it is attached the provider finds itself by that authority and reads the XML its
-// <meta-data> names, as a FileProvider does.
+// <meta-data> names, as a FileProvider does. Its context is the app's Application, as on Android.
 // The Activity then lists the roots of a documents provider, which starts only if the
 // manifest's android:permission reached it, and asks the Files app to open that provider, as an app
 // whose files are kept behind one does from its launcher. a4l's own Files screen lists the
@@ -63,6 +63,9 @@ public class Main extends Activity {
                 }
                 if (pm.resolveContentProvider("com.acl.authres.none", 0) != null) {
                     paths += ", an undeclared one found";
+                }
+                if (!(getContext() instanceof android.app.Application)) {
+                    paths += ", its context is a " + getContext().getClass().getName();
                 }
             } catch (Exception e) {
                 paths = e.toString();

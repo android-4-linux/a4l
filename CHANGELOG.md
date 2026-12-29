@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A provider's context is the app's Application, an app finds the exported providers of the other
+  installed packages, and another app's install time is no longer 0. Google Keep fetched no notes.
 - The on-screen keyboard no longer counts as a configuration change where the desktop makes the
   window lower for it. Google Meet hides the keyboard on one, and lost it as soon as it was up.
 - An app that draws with EGL14 on a TextureView gets its surface (Google Meet's videos).

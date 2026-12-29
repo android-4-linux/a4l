@@ -4300,6 +4300,59 @@ public final class HostBootstrap {
         return out;
     }
 
+    /**
+     * The enabled, exported providers the APK at {@code apk} declares for package {@code p}, by
+     * each of their authorities. Without the applicationInfo and the metaData. Empty when the
+     * APK cannot be read.
+     */
+    static java.util.Map<String, android.content.pm.ProviderInfo> providersOf(String apk,
+            String p) {
+        final java.util.Map<String, android.content.pm.ProviderInfo> out =
+                new java.util.HashMap<>();
+        if (apk == null) return out;
+        final String NS = "http://schemas.android.com/apk/res/android";
+        android.content.res.AssetManager am = null;
+        android.content.res.XmlResourceParser xml = null;
+        try {
+            am = new android.content.res.AssetManager();
+            final int cookie = am.addAssetPath(apk);
+            if (cookie == 0) return out;
+            xml = am.openXmlResourceParser(cookie, "AndroidManifest.xml");
+            for (int ev = xml.getEventType();
+                 ev != android.content.res.XmlResourceParser.END_DOCUMENT; ev = xml.next()) {
+                if (ev != android.content.res.XmlResourceParser.START_TAG
+                        || !"provider".equals(xml.getName())
+                        || !xml.getAttributeBooleanValue(NS, "enabled", true)
+                        || !xml.getAttributeBooleanValue(NS, "exported", false)) continue;
+                final android.content.pm.ProviderInfo i = new android.content.pm.ProviderInfo();
+                i.name = normalizeClass(xml.getAttributeValue(NS, "name"), p);
+                i.authority = xml.getAttributeValue(NS, "authorities");
+                if (i.name == null || i.authority == null) continue;
+                i.packageName = p;
+                final String process = xml.getAttributeValue(NS, "process");
+                i.processName = process == null ? p
+                        : process.startsWith(":") ? p + process : process;
+                i.exported = true;
+                i.grantUriPermissions =
+                        xml.getAttributeBooleanValue(NS, "grantUriPermissions", false);
+                final String both = xml.getAttributeValue(NS, "permission");
+                final String read = xml.getAttributeValue(NS, "readPermission");
+                final String write = xml.getAttributeValue(NS, "writePermission");
+                i.readPermission = read != null ? read : both;
+                i.writePermission = write != null ? write : both;
+                for (String a : i.authority.split(";")) {
+                    if (!a.isEmpty()) out.putIfAbsent(a, i);
+                }
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "providers of " + p + ": " + t);
+        } finally {
+            if (xml != null) xml.close();
+            if (am != null) am.close();
+        }
+        return out;
+    }
+
     /** The icon and the label an APK's <application> names; 0 and null where it has none. */
     static final class AppLook {
         int icon, labelRes;
@@ -5103,6 +5156,13 @@ public final class HostBootstrap {
                 if (services == null) services = servicesOf(apkPathOf(p), name);
                 return services;
             }
+            // Its exported providers by authority, read once.
+            private java.util.Map<String, android.content.pm.ProviderInfo> providers;
+            synchronized java.util.Map<String, android.content.pm.ProviderInfo> providers(
+                    String name) {
+                if (providers == null) providers = providersOf(apkPathOf(p), name);
+                return providers;
+            }
         }
         private static final java.util.Map<String, Other> sOthers = new java.util.HashMap<>();
         // Packages found missing, each logged once; guarded by sOthers.
@@ -5187,6 +5247,14 @@ public final class HostBootstrap {
             pi.versionName = o.p.versionName.isEmpty() ? null : o.p.versionName;
             pi.setLongVersionCode(o.p.versionCode);
             pi.applicationInfo = otherApplicationInfo(p, o);
+            // When its APK was written, as for the app itself (selfPackageInfo). Play services
+            // lets a Google app see the accounts only where this is not 0.
+            final String apk = apkPathOf(o.p);
+            final long written = apk == null ? 0 : new java.io.File(apk).lastModified();
+            if (written > 0) {
+                pi.firstInstallTime = written;
+                pi.lastUpdateTime = written;
+            }
             return signed(pi, flags, o.signing);
         }
         // StubPackageManager returns null, and callers do getApplicationLabel(...).toString(): Urban
@@ -5729,13 +5797,31 @@ public final class HostBootstrap {
         /**
          * The app's provider for an authority, whichever of its processes it runs in, as its
          * manifest declares it; null for one it does not declare. FileProvider reads its
-         * paths from the metaData.
+         * paths from the metaData. Another installed package's exported one too, where its
+         * authority starts with that package's name, as nearly all do: an app takes a Play
+         * services with no provider "com.google.android.gms.chimera" for a broken one, and
+         * uses none of the modules they share. One with another name is not found.
          */
         @Override public android.content.pm.ProviderInfo resolveContentProvider(
                 String authority, int flags) {
             final android.content.pm.ProviderInfo pi =
                     authority == null ? null : sProviderInfo.get(authority);
-            return pi == null ? null : new android.content.pm.ProviderInfo(pi);
+            if (pi != null) return new android.content.pm.ProviderInfo(pi);
+            if (authority == null) return null;
+            for (String name : BinderLink.packages()) {
+                if (name.equals(pkg) || !authority.startsWith(name)) continue;
+                if (authority.length() > name.length() && authority.charAt(name.length()) != '.')
+                    continue;
+                final Other other = otherPackage(name);
+                final android.content.pm.ProviderInfo theirs =
+                        other == null ? null : other.providers(name).get(authority);
+                if (theirs == null) continue;
+                final android.content.pm.ProviderInfo out =
+                        new android.content.pm.ProviderInfo(theirs);
+                out.applicationInfo = otherApplicationInfo(name, other);
+                return out;
+            }
+            return null;
         }
         @Override public android.content.pm.ProviderInfo resolveContentProviderAsUser(
                 String authority, int flags, int userId) {
@@ -6794,7 +6880,9 @@ public final class HostBootstrap {
                         ? f.instantiateProvider(base.getClassLoader(), cls)
                         : (android.content.ContentProvider) Class.forName(cls, false,
                                 base.getClassLoader()).getConstructor().newInstance();
-                cp.attachInfo(base, infos.get(p));  // → ContentProvider.onCreate()
+                // The Application, as ActivityThread.installProvider has it: Google Keep's
+                // provider takes getContext() for it.
+                cp.attachInfo(sApplication != null ? sApplication : base, infos.get(p));
                 // android:authorities is a ';'-separated list; register each so the resolver routes.
                 if (auth != null) {
                     for (String a : auth.split(";")) {

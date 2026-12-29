@@ -46,12 +46,12 @@
             </intent-filter>
         </activity>
         <provider android:name="com.acl.accts.Owner$Open" android:exported="true"
-            android:authorities="com.acl.accts.open" />
+            android:authorities="com.acl.accts.open;com.acl.accts.owner.files" />
         <provider android:name="com.acl.accts.Owner$Guarded" android:exported="true"
             android:authorities="com.acl.accts.guarded"
             android:readPermission="com.acl.accts.READ" />
         <provider android:name="com.acl.accts.Owner$Closed" android:exported="false"
-            android:authorities="com.acl.accts.closed" />
+            android:authorities="com.acl.accts.closed;com.acl.accts.owner.private" />
         <service android:name="com.acl.accts.Owner$Keeper" android:exported="false">
             <intent-filter>
                 <action android:name="android.accounts.AccountAuthenticator" />
