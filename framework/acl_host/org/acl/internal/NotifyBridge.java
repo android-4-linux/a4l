@@ -161,6 +161,7 @@ public final class NotifyBridge {
                 return;
             }
             sRefused.remove(appId);
+            closeAtExit();
             synchronized (NotifyBridge.class) {
                 Posted p = sByAppId.get(appId);
                 if (p == null) {
@@ -252,6 +253,45 @@ public final class NotifyBridge {
             if (p != null) sByServer.remove(p.server);
         }
         if (p != null && p.server != 0) nClose(p.server);
+    }
+
+    private static boolean sExitHook;  // guarded by the class lock
+    private static final long EXIT_WAIT_MS = 1000;
+
+    // Android takes down what a foreground Service or a media session shows when its process
+    // ends, and leaves the rest. The desktop knows no process, and the app's next run cannot
+    // name the old one: each run of a player left one more in the list.
+    private static void closeAtExit() {
+        synchronized (NotifyBridge.class) {
+            if (sExitHook) return;
+            sExitHook = true;
+        }
+        try {
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                final java.util.Set<Integer> services = AppServices.foregroundIds();
+                final List<Long> ended = new ArrayList<>();
+                synchronized (NotifyBridge.class) {
+                    for (Posted p : sByAppId.values()) {
+                        if (p.server != 0 && (isMedia(p.notification)
+                                || services.contains(p.appId))) ended.add(p.server);
+                    }
+                }
+                if (ended.isEmpty()) return;
+                // A desktop that does not answer must not keep the process.
+                final Thread t = new Thread(() -> {
+                    for (long id : ended) nClose(id);
+                }, "a4l-notify-close");
+                t.setDaemon(true);
+                t.start();
+                try {
+                    t.join(EXIT_WAIT_MS);
+                } catch (InterruptedException e) {
+                    // The process ends.
+                }
+            }, "a4l-notify-exit"));
+        } catch (IllegalStateException e) {
+            // Already ending.
+        }
     }
 
     static void cancelAll() {
