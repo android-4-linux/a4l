@@ -16,6 +16,10 @@ namespace acl::audio {
 // The PCM both directions open: ACL_ALSA_DEVICE, or "default".
 std::string alsa_device_name();
 
+// Forgets the underruns seen, which make every later sound start with more
+// silence. For tests, which run in any order.
+void reset_alsa_cushion() noexcept;
+
 std::unique_ptr<Sink> make_alsa_sink();
 
 // The capture PCM. Not gated: make_source() does that.
