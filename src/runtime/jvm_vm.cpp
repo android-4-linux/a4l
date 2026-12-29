@@ -2565,6 +2565,12 @@ struct PresentSession {
   // The display's scale changed and the app has not been told its density
   // yet (take_display_scale, view_session_resize). Present thread.
   bool density_changed = false;
+  // The on-screen keyboard was asked for, and when it was last sent away: a
+  // window that gets lower meanwhile has the keyboard under it
+  // (view_session_resize). `keyboard_size`: it is lower for that now.
+  bool ime_asked = false;
+  std::chrono::steady_clock::time_point ime_dropped{};
+  bool keyboard_size = false;
   std::unique_ptr<wm::IPresenter> presenter;
   std::unique_ptr<RenderThread>
       rthread;  // owns all GrContext work when deferred (ACL_PRESENT_RT)
@@ -2876,6 +2882,22 @@ struct KeyWindow {
   KeyWindow& operator=(const KeyWindow&) = delete;
 };
 
+// Asks the presenter for the on-screen keyboard, or sends it away. Present
+// thread.
+void ask_ime(PresentSession* s, bool visible) {
+  if (s->ime_asked && !visible)
+    s->ime_dropped = std::chrono::steady_clock::now();
+  s->ime_asked = visible;
+  s->presenter->set_ime_visible(visible);  // no-op if unchanged
+}
+
+// The keyboard is up, or went so lately that the compositor may still be
+// giving the window its size back.
+bool ime_up(const PresentSession* s) {
+  return s->ime_asked || std::chrono::steady_clock::now() - s->ime_dropped <
+                             std::chrono::seconds(1);
+}
+
 // Sync the compositor's text-input to the currently-focused view. Called after
 // each input event: when a tap moves focus onto a text editor (EditText /
 // Compose TextField, i.e. View .onCheckIsTextEditor() == true) this is a FRESH
@@ -2925,8 +2947,7 @@ void present_sync_ime_focus(PresentSession* s) {
     env->DeleteLocalRef(vcls);
   if (env->ExceptionCheck() == JNI_TRUE)
     env->ExceptionClear();
-  s->presenter->set_ime_visible(
-      want);  // no-ops if unchanged (dedup in the presenter)
+  ask_ime(s, want);
 }
 
 // An xkb keysym -> its Unicode codepoint if it is a PRINTABLE character
@@ -4039,7 +4060,7 @@ void JNICALL PresentDriver_nSetImeVisible(JNIEnv*,
                                           jboolean visible) {
   auto* s = reinterpret_cast<PresentSession*>(sp);
   if (s != nullptr && s->presenter)
-    s->presenter->set_ime_visible(visible == JNI_TRUE);
+    ask_ime(s, visible == JNI_TRUE);
 }
 // The inputType of the field that takes text. Same thread.
 void JNICALL PresentDriver_nSetImeType(JNIEnv*, jclass, jlong sp, jint type) {
@@ -4163,6 +4184,24 @@ void gl_session_resize(JNIEnv* env, PresentSession* s, int w, int h) {
   log::i(kTag, "GL session: resized to {}x{}", w, h);
 }
 
+// Tells the app its window's size. `keyboard`: a window that only got lower
+// has the on-screen keyboard under it, which changes no configuration.
+void tell_window_size(JNIEnv* env, PresentSession* s, bool keyboard) {
+  s->keyboard_size = false;
+  if (s->hostbootstrap_cls != nullptr) {
+    if (jmethodID m = env->GetStaticMethodID(
+            s->hostbootstrap_cls, "resizeWindow", "(Landroid/view/View;IIZ)Z"))
+      s->keyboard_size = env->CallStaticBooleanMethod(
+                             s->hostbootstrap_cls, m, s->view, s->w, s->h,
+                             static_cast<jboolean>(keyboard)) == JNI_TRUE;
+    if (env->ExceptionCheck() == JNI_TRUE)
+      env->ExceptionClear();
+  }
+  // AConfiguration in native code follows, as the Java Configuration does.
+  if (!s->keyboard_size && s->w > 0 && s->h > 0)
+    acl::ndk::set_display_config(s->w, s->h, 0);
+}
+
 // The compositor resized a View-tree app's window. The session takes the size
 // (the measure specs, the picture's bounds, and through the RenderThread's next
 // job the GPU render target and its dma-bufs), and the app is told the way
@@ -4181,16 +4220,7 @@ void view_session_resize(JNIEnv* env, PresentSession* s, int w, int h) {
   const jint ms_mask = 0x3 << 30;
   s->wspec = (w & ~ms_mask) | ms_exactly;
   s->hspec = (h & ~ms_mask) | ms_exactly;
-  if (s->hostbootstrap_cls != nullptr) {
-    if (jmethodID m = env->GetStaticMethodID(
-            s->hostbootstrap_cls, "resizeWindow", "(Landroid/view/View;II)V"))
-      env->CallStaticVoidMethod(s->hostbootstrap_cls, m, s->view, w, h);
-    if (env->ExceptionCheck() == JNI_TRUE)
-      env->ExceptionClear();
-  }
-  // AConfiguration in native code follows, as the Java Configuration does.
-  if (w > 0 && h > 0)
-    acl::ndk::set_display_config(w, h, 0);
+  tell_window_size(env, s, ime_up(s));
   // Draw the next frames whatever the idle gate thinks: nothing the app drew
   // may have changed, and the window has.
   if (g_force_record_pulse.load(std::memory_order_relaxed) < 3)
@@ -4342,6 +4372,9 @@ jboolean JNICALL PresentDriver_nDispatch(JNIEnv* env, jclass, jlong sp) {
       else
         view_session_resize(env, s, rw, rh);
     }
+    // The keyboard went and the window stayed lower: that is its size now.
+    if (s->keyboard_size && !ime_up(s))
+      tell_window_size(env, s, false);
   }
   // Sample the latest real presentation feedback (present thread == OnPresented
   // thread) for the RenderThread to forward to Chromium's WebView compositor

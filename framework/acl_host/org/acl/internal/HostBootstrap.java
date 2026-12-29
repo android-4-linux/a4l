@@ -749,8 +749,18 @@ public final class HostBootstrap {
     static volatile int DISPLAY_W = 1920, DISPLAY_H = 1080, DISPLAY_DPI = 160;
     public static void setDisplay(int w, int h, int densityDpi) {
         if (w > 0) DISPLAY_W = w;
-        if (h > 0) DISPLAY_H = h;
+        if (h > 0) {
+            DISPLAY_H = h;
+            sKeyboardWindowH = 0;
+        }
         if (densityDpi > 0) DISPLAY_DPI = densityDpi;
+    }
+    // The window's height while the on-screen keyboard has made it lower than the display, 0
+    // otherwise. The display and the configuration keep their size then, as on Android.
+    private static volatile int sKeyboardWindowH;
+    private static int windowHeight() {
+        final int h = sKeyboardWindowH;
+        return h != 0 ? h : DISPLAY_H;
     }
     // The density the app's Resources were last given: DISPLAY_DPI as it was when they were
     // built, or at the last resizeWindow. 0: none yet. resizeWindow gives them the density
@@ -10377,14 +10387,14 @@ public final class HostBootstrap {
                     try {
                         Object r = cwf.getField(fld).get(frames);
                         if (r instanceof android.graphics.Rect)
-                            ((android.graphics.Rect) r).set(0, 0, DISPLAY_W, DISPLAY_H);
+                            ((android.graphics.Rect) r).set(0, 0, DISPLAY_W, windowHeight());
                     } catch (Throwable ignored) {}
                 }
                 setField(vriCls, vri, "mTmpFrames", frames);
             } catch (Throwable ignored) {}
             // The visible-insets/frame Rects some paths read directly off the ViewRootImpl.
             for (String rf : new String[]{"mWinFrame"}) {
-                try { setField(vriCls, vri, rf, new android.graphics.Rect(0, 0, DISPLAY_W, DISPLAY_H)); }
+                try { setField(vriCls, vri, rf, new android.graphics.Rect(0, 0, DISPLAY_W, windowHeight())); }
                 catch (Throwable ignored) {}
             }
             try {
@@ -12680,11 +12690,30 @@ public final class HostBootstrap {
     // screenLayout|orientation in configChanges: none is destroyed and created again, which a4l
     // cannot do. An app that needs a relaunch to pick up, say, a layout-sw600dp resource keeps
     // the layout it inflated. Main thread.
-    public static void resizeWindow(android.view.View decor, int w, int h) {
-        if (w <= 0 || h <= 0) return;
+    //
+    // `keyboard`: the on-screen keyboard is up, or has just gone. A window that only got lower
+    // then has the keyboard under it: the views are laid out in what is left, and nothing else
+    // changes, as on Android. Google Meet hides the keyboard when its configuration changes:
+    // told of one here, it hid each keyboard as it came. The same when the window is back at
+    // the display's height. Returns whether the window is lower for the keyboard now.
+    public static boolean resizeWindow(android.view.View decor, int w, int h, boolean keyboard) {
+        if (w <= 0 || h <= 0) return false;
+        if (w == DISPLAY_W && (sResourcesDpi == 0 || sResourcesDpi == DISPLAY_DPI)
+                && (h == DISPLAY_H ? sKeyboardWindowH != 0 : keyboard && h < DISPLAY_H)) {
+            sKeyboardWindowH = h == DISPLAY_H ? 0 : h;
+            for (android.view.View d : decorsWith(decor)) {
+                resizeViewRootFrames(d, w, h);
+                d.requestLayout();
+            }
+            sSizeFrames = 10;
+            android.util.Log.i("acl", "resizeWindow: " + w + "x" + h
+                    + (h == DISPLAY_H ? ", the keyboard is gone" : ", for the keyboard"));
+            return h != DISPLAY_H;
+        }
         try {
             DISPLAY_W = w;
             DISPLAY_H = h;
+            sKeyboardWindowH = 0;
             final android.content.res.Configuration cfg = appConfiguration();
             // The application is handed this one, and reads the device's language from it. Not
             // Locale.getDefault(): an app that has a language setting of its own changes that.
@@ -12713,13 +12742,7 @@ public final class HostBootstrap {
                 android.util.Log.w("acl", "resizeWindow: ViewConfiguration keeps its limit: " + e);
             }
             // The frames a hollow ViewRootImpl answers getWindowVisibleDisplayFrame from.
-            java.util.List<android.view.View> decors = new java.util.ArrayList<android.view.View>();
-            if (decor != null) decors.add(decor);
-            for (ActivityRecord r : sTask) {
-                android.view.Window win = r.activity.getWindow();
-                android.view.View d = win != null ? win.peekDecorView() : null;
-                if (d != null && !decors.contains(d)) decors.add(d);
-            }
+            final java.util.List<android.view.View> decors = decorsWith(decor);
             for (android.view.View d : decors) resizeViewRootFrames(d, w, h);
             if (sApplication != null) sApplication.onConfigurationChanged(cfg);
             // Bottom of the task first, as each would have seen it had it been on top.
@@ -12747,6 +12770,19 @@ public final class HostBootstrap {
         } catch (Throwable t) {
             android.util.Log.w("acl", "resizeWindow failed: " + t);
         }
+        return false;
+    }
+
+    // `decor`, and those of the task's activities, once each. Main thread.
+    private static java.util.List<android.view.View> decorsWith(android.view.View decor) {
+        final java.util.List<android.view.View> decors = new java.util.ArrayList<>();
+        if (decor != null) decors.add(decor);
+        for (ActivityRecord r : sTask) {
+            final android.view.Window win = r.activity.getWindow();
+            final android.view.View d = win != null ? win.peekDecorView() : null;
+            if (d != null && !decors.contains(d)) decors.add(d);
+        }
+        return decors;
     }
 
     private static void resizeViewRootFrames(android.view.View decor, int w, int h) {
