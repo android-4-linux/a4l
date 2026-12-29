@@ -474,13 +474,17 @@ jboolean JNICALL EGL14_eglReleaseThread(JNIEnv*, jclass) {
 // app it is the window a4l makes for that view, as for EGL10. On any other
 // display there is no window to make: that display is Mesa's own, on a
 // connection a4l's surfaces are not part of.
-jobject JNICALL EGL14_eglCreateWindowSurface(JNIEnv* e,
-                                             jclass,
-                                             jobject dpy,
-                                             jobject cfg,
-                                             jobject win,
-                                             jintArray attribs,
-                                             jint ao) {
+using CreateSurface = EGLSurface (*)(JNIEnv*,
+                                     jobject,
+                                     EGLConfig,
+                                     const EGLint*);
+jobject create_window_surface(JNIEnv* e,
+                              jobject dpy,
+                              jobject cfg,
+                              jobject win,
+                              jintArray attribs,
+                              jint ao,
+                              CreateSurface create) {
   const EGLDisplay d = from_handle(e, g_dpy_get, dpy);
   if (win == nullptr || !egl_app_owns_display(d)) {
     log::w(kTag, "eglCreateWindowSurface: {} -> EGL_NO_SURFACE",
@@ -490,26 +494,33 @@ jobject JNICALL EGL14_eglCreateWindowSurface(JNIEnv* e,
   }
   EGLint* a =
       attribs != nullptr ? e->GetIntArrayElements(attribs, nullptr) : nullptr;
-  const EGLSurface s = egl_app_create_window_surface(
-      e, win, static_cast<EGLConfig>(from_handle(e, g_cfg_get, cfg)),
-      a != nullptr ? a + ao : nullptr);
+  const EGLSurface s =
+      create(e, win, static_cast<EGLConfig>(from_handle(e, g_cfg_get, cfg)),
+             a != nullptr ? a + ao : nullptr);
   if (a != nullptr)
     e->ReleaseIntArrayElements(attribs, a, JNI_ABORT);
   return to_handle(e, g_sur_cls, g_sur_ctor, s);
 }
+jobject JNICALL EGL14_eglCreateWindowSurface(JNIEnv* e,
+                                             jclass,
+                                             jobject dpy,
+                                             jobject cfg,
+                                             jobject win,
+                                             jintArray attribs,
+                                             jint ao) {
+  return create_window_surface(e, dpy, cfg, win, attribs, ao,
+                               egl_app_create_window_surface);
+}
 // A window surface on a SurfaceTexture, the producer end of a TextureView.
-// Not made through EGL14 yet.
-jobject JNICALL EGL14_eglCreateWindowSurfaceTexture(JNIEnv*,
+jobject JNICALL EGL14_eglCreateWindowSurfaceTexture(JNIEnv* e,
                                                     jclass,
-                                                    jobject,
-                                                    jobject,
-                                                    jobject,
-                                                    jintArray,
-                                                    jint) {
-  log::w(kTag,
-         "eglCreateWindowSurface: a SurfaceTexture's window via EGL14 is not "
-         "supported yet -> EGL_NO_SURFACE");
-  return g_no_sur;
+                                                    jobject dpy,
+                                                    jobject cfg,
+                                                    jobject texture,
+                                                    jintArray attribs,
+                                                    jint ao) {
+  return create_window_surface(e, dpy, cfg, texture, attribs, ao,
+                               egl_app_create_texture_surface);
 }
 
 const JNINativeMethod kMethods[] = {

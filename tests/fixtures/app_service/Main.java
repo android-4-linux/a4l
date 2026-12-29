@@ -3140,6 +3140,33 @@ public class Main extends Activity {
         log("absent services " + absent);
         expect("dialer=null call=false locales=0/true cameras=true same=true".equals(absent),
                 "absent services");
+        // What Google Meet asks for a call: the mode it set, read back and told to its listener,
+        // and the video sizes of a camera, of which there is no hundredth.
+        String call;
+        try {
+            final android.media.AudioManager audio =
+                    getSystemService(android.media.AudioManager.class);
+            final int[] told = {-1};
+            final java.util.concurrent.CountDownLatch heard =
+                    new java.util.concurrent.CountDownLatch(1);
+            audio.addOnModeChangedListener(Runnable::run, m -> {
+                told[0] = m;
+                heard.countDown();
+            });
+            call = "mode " + audio.getMode();
+            audio.setMode(android.media.AudioManager.MODE_IN_COMMUNICATION);
+            heard.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            call += " " + audio.getMode() + " told " + told[0];
+            audio.setMode(android.media.AudioManager.MODE_NORMAL);
+            call += " " + audio.getMode() + " profile " + android.media.CamcorderProfile.hasProfile(
+                    99, android.media.CamcorderProfile.QUALITY_HIGH)
+                    + " " + android.media.CamcorderProfile.getAll(
+                    "99", android.media.CamcorderProfile.QUALITY_HIGH);
+        } catch (Throwable t) {
+            call = "call " + t;
+        }
+        log(call);
+        expect("mode 0 3 told 3 0 profile false null".equals(call), "call mode");
         // The status bar, which an app asks for to offer its Quick Settings tile (Google Keep,
         // before its first screen): there is no such bar, and the app is told so.
         String bar;

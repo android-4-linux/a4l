@@ -31,6 +31,16 @@ public class Main extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (System.getenv("A4L_TEST_EGL_WINDOW") != null) {
+            // Once the window is up: an app that has one gets a display to make windows on.
+            final android.view.View v = new android.view.View(this);
+            setContentView(v);
+            v.postDelayed(() -> {
+                Log.i(TAG, texture());
+                System.exit(0);
+            }, 1500);
+            return;
+        }
         Log.i(TAG, "EGL14: " + run(new int[] {EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT}));
         // The surface type left out, as WebRTC's EglBase leaves it out: EGL then takes a window
         // to be asked for.
@@ -154,6 +164,52 @@ public class Main extends Activity {
             EGL14.eglDestroySurface(d, s);
             EGL14.eglDestroyContext(d, c);
         }
+    }
+
+    // A window surface on a SurfaceTexture, as Google Meet draws each video: a frame drawn and
+    // swapped arrives at the texture.
+    static String texture() {
+        final EGLDisplay d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        final int[] ver = new int[2];
+        if (!EGL14.eglInitialize(d, ver, 0, ver, 1)) return "EGL14 texture: " + fail("eglInitialize");
+        final int[] attrs = {EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_NONE};
+        final EGLConfig[] configs = new EGLConfig[1];
+        final int[] n = new int[1];
+        if (!EGL14.eglChooseConfig(d, attrs, 0, configs, 0, 1, n, 0) || n[0] < 1)
+            return "EGL14 texture: " + fail("eglChooseConfig");
+        final EGLContext c = EGL14.eglCreateContext(d, configs[0], EGL14.EGL_NO_CONTEXT,
+                new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
+        final android.os.HandlerThread thread = new android.os.HandlerThread("frames");
+        thread.start();
+        final android.graphics.SurfaceTexture st = new android.graphics.SurfaceTexture(false);
+        st.setDefaultBufferSize(64, 32);
+        final java.util.concurrent.CountDownLatch frame =
+                new java.util.concurrent.CountDownLatch(1);
+        st.setOnFrameAvailableListener(t -> frame.countDown(),
+                new android.os.Handler(thread.getLooper()));
+        final EGLSurface s = EGL14.eglCreateWindowSurface(d, configs[0], st,
+                new int[]{EGL14.EGL_NONE}, 0);
+        if (s == null || s == EGL14.EGL_NO_SURFACE)
+            return "EGL14 texture: " + fail("eglCreateWindowSurface");
+        final int[] size = new int[2];
+        EGL14.eglQuerySurface(d, s, EGL14.EGL_WIDTH, size, 0);
+        EGL14.eglQuerySurface(d, s, EGL14.EGL_HEIGHT, size, 1);
+        if (!EGL14.eglMakeCurrent(d, s, s, c)) return "EGL14 texture: " + fail("eglMakeCurrent");
+        GLES20.glClearColor(0f, 0f, 1f, 1f);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        if (!EGL14.eglSwapBuffers(d, s)) return "EGL14 texture: " + fail("eglSwapBuffers");
+        boolean came = false;
+        try {
+            came = frame.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Log.i(TAG, "interrupted");
+        }
+        EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+        EGL14.eglDestroySurface(d, s);
+        EGL14.eglDestroyContext(d, c);
+        return "EGL14 texture: " + (came ? "OK " : "FAILED: no frame, ") + size[0] + "x" + size[1];
     }
 
     static String run(int[] surfaceType) {

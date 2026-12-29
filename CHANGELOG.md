@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app that draws with EGL14 on a TextureView gets its surface (Google Meet's videos).
+- `CamcorderProfile` answers with the video sizes of the host's cameras. CameraX reads it when it
+  starts, and did not start.
+- An app reads back the audio mode it set, and its listeners hear of it.
 - The on-screen keyboard is told what a text field takes: a number pad for a phone number, no
   completion for a password. An app may change it with the keyboard up (the keypad button of
   Google Meet).

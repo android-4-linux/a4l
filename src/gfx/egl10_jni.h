@@ -121,6 +121,11 @@ EGLSurface egl_app_create_window_surface(JNIEnv* env,
                                          jobject surface,
                                          EGLConfig config,
                                          const EGLint* attribs);
+// The same on a SurfaceTexture, the producer's end of a TextureView.
+EGLSurface egl_app_create_texture_surface(JNIEnv* env,
+                                          jobject surface_texture,
+                                          EGLConfig config,
+                                          const EGLint* attribs);
 // eglMakeCurrent, eglSwapBuffers and eglDestroySurface, each made where the
 // app's native GL looks for the context when the surface is one a4l made.
 EGLBoolean egl_app_make_current(EGLDisplay display,

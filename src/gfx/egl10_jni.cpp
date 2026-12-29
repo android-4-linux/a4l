@@ -351,15 +351,9 @@ jlong _eglCreateWindowSurfaceTexture(JNIEnv* e,
     throw_iae(e, "eglCreateWindowSurfaceTexture: null SurfaceTexture");
     return 0;
   }
-  if (g_hooks.create_surfacetexture_surface == nullptr) {
-    log::w(kTag,
-           "eglCreateWindowSurfaceTexture: no acl SurfaceTexture->GL hook");
-    return reinterpret_cast<jlong>(EGL_NO_SURFACE);
-  }
   const std::vector<EGLint> a = attribs_of(e, attrib_list);
-  EGLSurface s = g_hooks.create_surfacetexture_surface(
-      e, surface_texture, get_config(e, config), a.data(), g_hooks.user);
-  return reinterpret_cast<jlong>(s);
+  return reinterpret_cast<jlong>(egl_app_create_texture_surface(
+      e, surface_texture, get_config(e, config), a.data()));
 }
 // Mixed Java-EGL/native-GL bridging: run a Java-side GL Mesa call under the
 // thread's native-GL donor %fs (defined in bionic_runtime.cpp, the
@@ -700,6 +694,19 @@ EGLSurface egl_app_create_window_surface(JNIEnv* env,
   }
   return g_hooks.create_window_surface(env, surface, config, attribs,
                                        g_hooks.user);
+}
+
+EGLSurface egl_app_create_texture_surface(JNIEnv* env,
+                                          jobject surface_texture,
+                                          EGLConfig config,
+                                          const EGLint* attribs) {
+  if (g_hooks.create_surfacetexture_surface == nullptr) {
+    log::w(kTag,
+           "eglCreateWindowSurfaceTexture: no acl SurfaceTexture->GL hook");
+    return EGL_NO_SURFACE;
+  }
+  return g_hooks.create_surfacetexture_surface(env, surface_texture, config,
+                                               attribs, g_hooks.user);
 }
 
 EGLBoolean egl_app_make_current(EGLDisplay dpy,

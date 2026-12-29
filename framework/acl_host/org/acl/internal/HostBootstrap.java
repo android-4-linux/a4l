@@ -11689,6 +11689,27 @@ public final class HostBootstrap {
                 });
     }
 
+    private static final java.util.ArrayList<android.media.IAudioModeDispatcher>
+            sAudioModeDispatchers = new java.util.ArrayList<>();
+    private static int sAudioMode;  // AudioManager.MODE_NORMAL; under sAudioModeDispatchers
+
+    private static void setAudioMode(int mode) {
+        final java.util.ArrayList<android.media.IAudioModeDispatcher> tell;
+        synchronized (sAudioModeDispatchers) {
+            // Below MODE_NORMAL are MODE_CURRENT and MODE_INVALID, which set nothing.
+            if (mode < 0 || mode == sAudioMode) return;
+            sAudioMode = mode;
+            tell = new java.util.ArrayList<>(sAudioModeDispatchers);
+        }
+        for (android.media.IAudioModeDispatcher d : tell) {
+            try {
+                d.dispatchAudioModeChanged(mode);
+            } catch (Throwable t) {
+                android.util.Log.w("acl.audio", "audio mode listener: " + t);
+            }
+        }
+    }
+
     // IAudioService translated to the host PipeWire master volume (svc/audio → default sink):
     // stream get/set/adjust/mute route to AudioBridge; everything else defaults. The stream type
     // (arg 0) is passed through but currently maps to the one master output.
@@ -11698,6 +11719,26 @@ public final class HostBootstrap {
                 (p, method, a) -> {
                     try {
                         switch (method.getName()) {
+                            // The mode is the app's own: a4l changes nothing for it, but an app
+                            // reads back what it set (Google Meet, for a call).
+                            case "setMode":  // (int mode, IBinder cb, String pkg)
+                                setAudioMode((Integer) a[0]);
+                                return null;
+                            case "getMode":
+                                synchronized (sAudioModeDispatchers) {
+                                    return sAudioMode;
+                                }
+                            case "registerModeDispatcher":
+                                synchronized (sAudioModeDispatchers) {
+                                    sAudioModeDispatchers.add(
+                                            (android.media.IAudioModeDispatcher) a[0]);
+                                }
+                                return null;
+                            case "unregisterModeDispatcher":
+                                synchronized (sAudioModeDispatchers) {
+                                    sAudioModeDispatchers.remove(a[0]);
+                                }
+                                return null;
                             case "getStreamVolume":    return AudioBridge.getVolume((Integer) a[0]);
                             case "getStreamMaxVolume": return AudioBridge.maxVolume((Integer) a[0]);
                             case "getStreamMinVolume": return AudioBridge.minVolume((Integer) a[0]);
