@@ -9527,8 +9527,11 @@ class ArtVm final : public JniVm {
            const_cast<char*>("()[B"),
            reinterpret_cast<void*>(+[](JNIEnv* e, jclass) -> jbyteArray {
              return e->NewByteArray(0);
-           })}};
-      env->RegisterNatives(drm, m, 4);
+           })},
+          // The finalizer of one whose constructor threw calls this.
+          {const_cast<char*>("native_release"), const_cast<char*>("()V"),
+           reinterpret_cast<void*>(+[](JNIEnv*, jobject) {})}};
+      env->RegisterNatives(drm, m, 5);
       env->DeleteLocalRef(drm);
     }
     if (env->ExceptionCheck() == JNI_TRUE)

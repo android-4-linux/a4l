@@ -309,4 +309,80 @@ public class ConnectivityManager {
     // Packed connectivity snapshot from svc/net: bit0 connected, bit1 validated,
     // bit2 metered, bits3-5 transport (0 none,1 wifi,2 eth,3 cellular).
     private static native int nGetState();
+
+    /** Every type Android has had; which of them the host has is another matter. */
+    public static boolean isNetworkTypeValid(int networkType) {
+        return networkType >= 0 && networkType <= 18;
+    }
+    public void setNetworkPreference(int preference) {}
+    public int getNetworkPreference() { return TYPE_WIFI; }
+    public boolean getBackgroundDataSetting() { return true; }
+    public void reportBadNetwork(Network network) {}
+    public boolean requestBandwidthUpdate(Network network) { return false; }
+    /** The one network: 0 for none of the MULTIPATH_PREFERENCE values where it is metered. */
+    public int getMultipathPreference(Network network) { return isActiveNetworkMetered() ? 0 : 7; }
+    public byte[] getNetworkWatchlistConfigHash() { return null; }
+    /** Only a VPN app is told who owns a connection. */
+    public int getConnectionOwnerUid(int protocol, java.net.InetSocketAddress local,
+            java.net.InetSocketAddress remote) {
+        return android.os.Process.INVALID_UID;
+    }
+
+    // The process is on the one network whether bound to it or not.
+    private static volatile Network sBound;
+    public boolean bindProcessToNetwork(Network network) {
+        sBound = network;
+        return true;
+    }
+    public Network getBoundNetworkForProcess() { return sBound; }
+    public static boolean setProcessDefaultNetwork(Network network) {
+        sBound = network;
+        return true;
+    }
+    public static Network getProcessDefaultNetwork() { return sBound; }
+
+    // Sent as a network that fits comes up, with the network and the request.
+    private static final java.util.Map<android.app.PendingIntent, NetworkCallback> sIntents =
+            new java.util.HashMap<>();
+    private void watch(final NetworkRequest req, final android.app.PendingIntent operation,
+            final boolean once) {
+        if (req == null || operation == null)
+            throw new IllegalArgumentException("null request or PendingIntent");
+        final NetworkCallback cb = new NetworkCallback() {
+            @Override public void onAvailable(Network network) {
+                final android.content.Context c = android.app.ActivityThread.currentApplication();
+                if (c == null) return;
+                try {
+                    operation.send(c, 0, new Intent()
+                            .putExtra("android.net.extra.NETWORK", network)
+                            .putExtra("android.net.extra.NETWORK_REQUEST", req));
+                } catch (android.app.PendingIntent.CanceledException e) {
+                    unregisterNetworkCallback(operation);
+                }
+                if (once) unregisterNetworkCallback(operation);
+            }
+        };
+        synchronized (sIntents) {
+            if (sIntents.containsKey(operation)) return;
+            sIntents.put(operation, cb);
+        }
+        request(req, cb, null, 0);
+    }
+    public void requestNetwork(NetworkRequest req, android.app.PendingIntent operation) {
+        watch(req, operation, true);
+    }
+    public void registerNetworkCallback(NetworkRequest req,
+            android.app.PendingIntent operation) {
+        watch(req, operation, false);
+    }
+    public void unregisterNetworkCallback(android.app.PendingIntent operation) {
+        final NetworkCallback cb;
+        synchronized (sIntents) {
+            cb = sIntents.remove(operation);
+        }
+        if (cb != null) unregisterNetworkCallback(cb);
+    }
+    public void releaseNetworkRequest(android.app.PendingIntent operation) {
+        unregisterNetworkCallback(operation);
+    }
 }

@@ -10,7 +10,7 @@ package android.net;
  * a4l derives this from the host's proxy settings rather than inventing one, so an app
  * that honors the platform proxy reaches the network the same way host programs do.
  */
-public class ProxyInfo {
+public class ProxyInfo implements android.os.Parcelable {
     private final String host;
     private final int port;
     private final String exclusionList;
@@ -52,4 +52,29 @@ public class ProxyInfo {
         return "ProxyInfo{" + host + ":" + port
                 + (exclusionList.isEmpty() ? "" : " exclude=" + exclusionList) + "}";
     }
+
+    public ProxyInfo(ProxyInfo source) {
+        this(source == null ? null : source.host, source == null ? 0 : source.port,
+                source == null ? "" : source.exclusionList);
+    }
+
+    /** a4l runs no PAC script: such a proxy names no host, and is not valid. */
+    public static ProxyInfo buildPacProxy(Uri pacUri) { return new ProxyInfo(null, 0, ""); }
+    public static ProxyInfo buildPacProxy(Uri pacUri, int port) { return buildPacProxy(pacUri); }
+
+    @Override public int describeContents() { return 0; }
+    @Override public void writeToParcel(android.os.Parcel out, int flags) {
+        out.writeString(host);
+        out.writeInt(port);
+        out.writeString(exclusionList);
+    }
+    public static final android.os.Parcelable.Creator<ProxyInfo> CREATOR =
+            new android.os.Parcelable.Creator<ProxyInfo>() {
+        @Override public ProxyInfo createFromParcel(android.os.Parcel in) {
+            final String h = in.readString();
+            final int p = in.readInt();
+            return new ProxyInfo(h, p, in.readString());
+        }
+        @Override public ProxyInfo[] newArray(int n) { return new ProxyInfo[n]; }
+    };
 }

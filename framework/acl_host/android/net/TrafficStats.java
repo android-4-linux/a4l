@@ -19,7 +19,7 @@ public class TrafficStats {
     private static final ThreadLocal<Integer> sThreadTag = new ThreadLocal<>();
     private static final ThreadLocal<Integer> sThreadUid = new ThreadLocal<>();
 
-    private TrafficStats() {}
+    public TrafficStats() {}
 
     // Sum column `col` (0-based within a /proc/net/dev data row: 0=rx_bytes, 8=tx_bytes) across
     // every non-loopback interface. Returns UNSUPPORTED if the file can't be read.
@@ -104,4 +104,10 @@ public class TrafficStats {
     public static void untagFileDescriptor(java.io.FileDescriptor fd) {}
     public static void incrementOperationCount(int operationCount) {}
     public static void incrementOperationCount(int tag, int operationCount) {}
+
+    public static int getAndSetThreadStatsTag(int tag) {
+        final int had = getThreadStatsTag();
+        setThreadStatsTag(tag);
+        return had;
+    }
 }

@@ -89,6 +89,76 @@ public class Main extends Activity {
         Log.i("acl", "NC: traffic-stats " + said);
     }
 
+    private static <T extends android.os.Parcelable> T sent(T t,
+            android.os.Parcelable.Creator<T> creator) {
+        final android.os.Parcel p = android.os.Parcel.obtain();
+        t.writeToParcel(p, 0);
+        final int end = p.dataPosition();
+        p.setDataPosition(0);
+        final T back = creator.createFromParcel(p);
+        if (p.dataPosition() != end) throw new IllegalStateException(t + " read short");
+        p.recycle();
+        return back;
+    }
+    private static void need(boolean ok, String what) {
+        if (!ok) throw new IllegalStateException(what);
+    }
+
+    // Public API of the network and Bluetooth classes a4l has its own of. Pandora links the
+    // first two as it starts.
+    @SuppressWarnings("deprecation")
+    static void publicApi(android.content.Context c) {
+        String said = "ok";
+        try {
+            need(android.net.wifi.WifiInfo.getDetailedStateOf(
+                    android.net.wifi.SupplicantState.COMPLETED)
+                    == android.net.NetworkInfo.DetailedState.OBTAINING_IPADDR, "detailed state");
+            final android.bluetooth.BluetoothAdapter bt =
+                    android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+            if (bt != null) {
+                try {
+                    bt.listenUsingRfcommWithServiceRecord("a4l", new java.util.UUID(1, 2));
+                    need(false, "listens");
+                } catch (java.io.IOException | SecurityException expected) {
+                    // No sockets, or no permission to ask for one.
+                }
+            }
+            final android.net.wifi.WifiManager wifi =
+                    c.getSystemService(android.net.wifi.WifiManager.class);
+            need(wifi.addNetwork(new android.net.wifi.WifiConfiguration()) == -1, "addNetwork");
+            need(wifi.getConfiguredNetworks().isEmpty(), "configured networks");
+            need(wifi.calculateSignalLevel(-30) == wifi.getMaxSignalLevel(), "signal level");
+            need(android.net.wifi.ScanResult.convertFrequencyMhzToChannelIfSupported(5180) == 36,
+                    "channel");
+            final android.net.MacAddress mac =
+                    android.net.MacAddress.fromString("02:00:5e:10:00:ff");
+            need(sent(mac, android.net.MacAddress.CREATOR).toString()
+                    .equals("02:00:5e:10:00:ff"), "MAC address");
+            final android.net.LinkProperties lp = new android.net.LinkProperties();
+            lp.setInterfaceName("test0");
+            lp.setMtu(1400);
+            lp.setDnsServers(java.util.Arrays.asList(
+                    java.net.InetAddress.getByAddress(new byte[] {(byte) 192, 0, 2, 1})));
+            final android.net.LinkProperties back =
+                    sent(lp, android.net.LinkProperties.CREATOR);
+            need(back.getInterfaceName().equals("test0") && back.getMtu() == 1400
+                    && back.getDnsServers().equals(lp.getDnsServers()), "link properties");
+            final android.net.nsd.NsdServiceInfo nsd = new android.net.nsd.NsdServiceInfo();
+            nsd.setServiceName("n");
+            nsd.setServiceType("_t._tcp");
+            nsd.setPort(9);
+            nsd.setAttribute("k", "v");
+            final android.net.nsd.NsdServiceInfo found =
+                    sent(nsd, android.net.nsd.NsdServiceInfo.CREATOR);
+            need(found.getPort() == 9 && found.getAttributes().containsKey("k"), "service");
+            for (android.net.RouteInfo r : new android.net.LinkProperties().getRoutes())
+                need(r.getDestination() != null, "route");
+        } catch (Throwable t) {
+            said = "FAIL " + t;
+        }
+        Log.i("acl", "NC: public-api " + said);
+    }
+
     static void natives() throws InterruptedException {
         for (boolean ranNative : new boolean[] {true, false}) {
             final int e = signalInJava(ranNative);
@@ -248,6 +318,7 @@ public class Main extends Activity {
             System.loadLibrary("ndkcalls");
             loadedOnce();
             traffic();
+            publicApi(this);
             run(png, jpeg, f.getPath());
             natives();
             sharedMemory();

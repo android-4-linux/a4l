@@ -102,6 +102,8 @@ public final class NsdManager {
 
     public void stopServiceDiscovery(DiscoveryListener listener) {
         if (listener == null) return;
+        final Object on = wrapped.remove(listener);
+        if (on != null) listener = (DiscoveryListener) on;
         Long h = discoveries.remove(listener);
         if (h == null) {
             listener.onStopDiscoveryFailed(null, FAILURE_INTERNAL_ERROR);
@@ -160,6 +162,8 @@ public final class NsdManager {
 
     public void unregisterService(RegistrationListener listener) {
         if (listener == null) return;
+        final Object on = wrapped.remove(listener);
+        if (on != null) listener = (RegistrationListener) on;
         Long h = registrations.remove(listener);
         if (h == null) {
             listener.onUnregistrationFailed(null, FAILURE_INTERNAL_ERROR);
@@ -167,5 +171,81 @@ public final class NsdManager {
         }
         org.acl.internal.NsdBridge.unregisterService(h);
         listener.onServiceUnregistered(null);
+    }
+
+    // The same with the thread to answer on. There is one network, so which is asked for does
+    // not matter.
+    private final java.util.Map<Object, Object> wrapped =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<Object, Object>());
+
+    public void discoverServices(String serviceType, int protocolType,
+            android.net.Network network, final java.util.concurrent.Executor executor,
+            final DiscoveryListener listener) {
+        final DiscoveryListener on = new DiscoveryListener() {
+            @Override public void onStartDiscoveryFailed(String type, int error) {
+                executor.execute(() -> listener.onStartDiscoveryFailed(type, error));
+            }
+            @Override public void onStopDiscoveryFailed(String type, int error) {
+                executor.execute(() -> listener.onStopDiscoveryFailed(type, error));
+            }
+            @Override public void onDiscoveryStarted(String type) {
+                executor.execute(() -> listener.onDiscoveryStarted(type));
+            }
+            @Override public void onDiscoveryStopped(String type) {
+                executor.execute(() -> listener.onDiscoveryStopped(type));
+            }
+            @Override public void onServiceFound(NsdServiceInfo i) {
+                executor.execute(() -> listener.onServiceFound(i));
+            }
+            @Override public void onServiceLost(NsdServiceInfo i) {
+                executor.execute(() -> listener.onServiceLost(i));
+            }
+        };
+        if (wrapped.putIfAbsent(listener, on) != null) {
+            on.onStartDiscoveryFailed(serviceType, FAILURE_ALREADY_ACTIVE);
+            return;
+        }
+        discoverServices(serviceType, protocolType, on);
+        if (!discoveries.containsKey(on)) wrapped.remove(listener);  // it did not start
+    }
+    public void discoverServices(String serviceType, int protocolType,
+            android.net.NetworkRequest networkRequest, java.util.concurrent.Executor executor,
+            DiscoveryListener listener) {
+        discoverServices(serviceType, protocolType, (android.net.Network) null, executor,
+                listener);
+    }
+    public void resolveService(NsdServiceInfo serviceInfo,
+            final java.util.concurrent.Executor executor, final ResolveListener listener) {
+        resolveService(serviceInfo, new ResolveListener() {
+            @Override public void onResolveFailed(NsdServiceInfo i, int error) {
+                executor.execute(() -> listener.onResolveFailed(i, error));
+            }
+            @Override public void onServiceResolved(NsdServiceInfo i) {
+                executor.execute(() -> listener.onServiceResolved(i));
+            }
+        });
+    }
+    public void registerService(NsdServiceInfo serviceInfo, int protocolType,
+            final java.util.concurrent.Executor executor, final RegistrationListener listener) {
+        final RegistrationListener on = new RegistrationListener() {
+            @Override public void onRegistrationFailed(NsdServiceInfo i, int error) {
+                executor.execute(() -> listener.onRegistrationFailed(i, error));
+            }
+            @Override public void onUnregistrationFailed(NsdServiceInfo i, int error) {
+                executor.execute(() -> listener.onUnregistrationFailed(i, error));
+            }
+            @Override public void onServiceRegistered(NsdServiceInfo i) {
+                executor.execute(() -> listener.onServiceRegistered(i));
+            }
+            @Override public void onServiceUnregistered(NsdServiceInfo i) {
+                executor.execute(() -> listener.onServiceUnregistered(i));
+            }
+        };
+        if (wrapped.putIfAbsent(listener, on) != null) {
+            on.onRegistrationFailed(serviceInfo, FAILURE_ALREADY_ACTIVE);
+            return;
+        }
+        registerService(serviceInfo, protocolType, on);
+        if (!registrations.containsKey(on)) wrapped.remove(listener);  // it did not start
     }
 }

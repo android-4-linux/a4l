@@ -236,6 +236,8 @@ public class WifiManager {
 
         WifiLock(String tag) { this.tag = tag; }
 
+        public void setWorkSource(android.os.WorkSource ws) {}
+
         public void acquire() {
             synchronized (this) { if (referenceCounted) refCount++; else refCount = 1; }
         }
@@ -257,5 +259,165 @@ public class WifiManager {
         public boolean isHeld() { synchronized (this) { return refCount > 0; } }
 
         @Override public String toString() { return "WifiLock{" + tag + " held=" + isHeld() + "}"; }
+    }
+
+    // ── What a4l does not do for an app ───────────────────────────────────────────────────
+    // The answers are those of a device whose hardware has not the feature, or of Android 10 and
+    // later to an app that may not configure networks. Without the methods an app that only
+    // asked was ended by a NoSuchMethodError.
+    public boolean is60GHzBandSupported() { return false; }
+    public boolean isStaApConcurrencySupported() { return false; }
+    public boolean isStaConcurrencyForLocalOnlyConnectionsSupported() { return false; }
+    public boolean isMakeBeforeBreakWifiSwitchingSupported() { return false; }
+    public boolean isStaConcurrencyForMultiInternetSupported() { return false; }
+    public boolean isDeviceToApRttSupported() { return false; }
+    public boolean isPreferredNetworkOffloadSupported() { return false; }
+    public boolean isTdlsSupported() { return false; }
+    public boolean isEnhancedPowerReportingSupported() { return false; }
+    public boolean isStaBridgedApConcurrencySupported() { return false; }
+    public boolean isBridgedApConcurrencySupported() { return false; }
+    public boolean isWpa3SaeSupported() { return false; }
+    public boolean isWpa3SuiteBSupported() { return false; }
+    public boolean isEnhancedOpenSupported() { return false; }
+    public boolean isEasyConnectSupported() { return false; }
+    public boolean isEasyConnectEnrolleeResponderModeSupported() { return false; }
+    public boolean isWapiSupported() { return false; }
+    public boolean isWpa3SaePublicKeySupported() { return false; }
+    public boolean isPasspointTermsAndConditionsSupported() { return false; }
+    public boolean isWpa3SaeH2eSupported() { return false; }
+    public boolean isWifiDisplayR2Supported() { return false; }
+    public boolean isDecoratedIdentitySupported() { return false; }
+    public boolean isTrustOnFirstUseSupported() { return false; }
+    public boolean isEasyConnectDppAkmSupported() { return false; }
+    public boolean isAutoWakeupEnabled() { return false; }
+    public boolean isWifiPasspointEnabled() { return false; }
+    public boolean is24GHzBandSupported() { return true; }
+    public boolean isWifiStandardSupported(int standard) {
+        return standard == ScanResult.WIFI_STANDARD_LEGACY
+                || standard == ScanResult.WIFI_STANDARD_11N;
+    }
+    public boolean isScanThrottleEnabled() { return true; }
+    public boolean isCarrierNetworkOffloadEnabled(int subscriptionId, boolean merged) {
+        return false;
+    }
+    public int getStaConcurrencyForMultiInternetMode() { return 0; }
+
+    public int getMaxSignalLevel() { return 4; }
+    public int calculateSignalLevel(int rssi) {
+        return calculateSignalLevel(rssi, getMaxSignalLevel() + 1);
+    }
+
+    @Deprecated public java.util.List<WifiConfiguration> getConfiguredNetworks() {
+        return java.util.Collections.emptyList();
+    }
+    public java.util.List<WifiConfiguration> getCallerConfiguredNetworks() {
+        return java.util.Collections.emptyList();
+    }
+    @Deprecated public int addNetwork(WifiConfiguration config) { return -1; }
+    @Deprecated public int updateNetwork(WifiConfiguration config) { return -1; }
+    @Deprecated public boolean removeNetwork(int netId) { return false; }
+    public boolean removeNonCallerConfiguredNetworks() { return false; }
+    @Deprecated public boolean enableNetwork(int netId, boolean attemptConnect) { return false; }
+    @Deprecated public boolean disableNetwork(int netId) { return false; }
+    @Deprecated public boolean disconnect() { return false; }
+    @Deprecated public boolean reconnect() { return false; }
+    @Deprecated public boolean reassociate() { return false; }
+    @Deprecated public boolean pingSupplicant() { return isWifiEnabled(); }
+    @Deprecated public boolean saveConfiguration() { return false; }
+    public void allowAutojoinGlobal(boolean allowAutojoin) {}
+    public void queryAutojoinGlobal(java.util.concurrent.Executor executor,
+            java.util.function.Consumer<Boolean> results) {
+        executor.execute(() -> results.accept(true));
+    }
+    public void setTdlsEnabled(java.net.InetAddress remote, boolean enable) {}
+    public void setTdlsEnabledWithMacAddress(String remote, boolean enable) {}
+
+    /** STATUS_NETWORK_SUGGESTIONS_ERROR_APP_DISALLOWED. */
+    public int addNetworkSuggestions(java.util.List<WifiNetworkSuggestion> l) { return 2; }
+    public int removeNetworkSuggestions(java.util.List<WifiNetworkSuggestion> l) { return 0; }
+    public int removeNetworkSuggestions(java.util.List<WifiNetworkSuggestion> l, int action) {
+        return 0;
+    }
+    public java.util.List<WifiNetworkSuggestion> getNetworkSuggestions() {
+        return java.util.Collections.emptyList();
+    }
+    public int getMaxNumberOfNetworkSuggestionsPerApp() { return 1024; }
+    public void removePasspointConfiguration(String fqdn) {
+        throw new IllegalArgumentException("no such configuration");
+    }
+    public java.util.List getPasspointConfigurations() {
+        return java.util.Collections.emptyList();
+    }
+    public void flushPasspointAnqpCache() {}
+
+    public abstract static class ScanResultsCallback {
+        public ScanResultsCallback() {}
+        public abstract void onScanResultsAvailable();
+    }
+    public void registerScanResultsCallback(java.util.concurrent.Executor executor,
+            ScanResultsCallback callback) {}
+    public void unregisterScanResultsCallback(ScanResultsCallback callback) {}
+
+    public abstract static class SubsystemRestartTrackingCallback {
+        public SubsystemRestartTrackingCallback() {}
+        public abstract void onSubsystemRestarting();
+        public abstract void onSubsystemRestarted();
+    }
+    public void registerSubsystemRestartTrackingCallback(java.util.concurrent.Executor executor,
+            SubsystemRestartTrackingCallback callback) {}
+    public void unregisterSubsystemRestartTrackingCallback(
+            SubsystemRestartTrackingCallback callback) {}
+
+    public interface SuggestionConnectionStatusListener {
+        void onConnectionStatus(WifiNetworkSuggestion suggestion, int failureReason);
+    }
+    public void addSuggestionConnectionStatusListener(java.util.concurrent.Executor executor,
+            SuggestionConnectionStatusListener listener) {}
+    public void removeSuggestionConnectionStatusListener(
+            SuggestionConnectionStatusListener listener) {}
+    public interface SuggestionUserApprovalStatusListener {
+        void onUserApprovalStatusChange(int status);
+    }
+    public void addSuggestionUserApprovalStatusListener(java.util.concurrent.Executor executor,
+            SuggestionUserApprovalStatusListener listener) {}
+    public void removeSuggestionUserApprovalStatusListener(
+            SuggestionUserApprovalStatusListener listener) {}
+
+    @Deprecated public abstract static class WpsCallback {
+        public WpsCallback() {}
+        public abstract void onStarted(String pin);
+        public abstract void onSucceeded();
+        public abstract void onFailed(int reason);
+    }
+    /** Fails, as it does on Android 9 and later. */
+    @Deprecated public void startWps(WpsInfo config, WpsCallback listener) {
+        if (listener != null) listener.onFailed(0);
+    }
+    @Deprecated public void cancelWps(WpsCallback listener) {
+        if (listener != null) listener.onFailed(0);
+    }
+
+    /** A hotspot of the app's own. a4l opens none. */
+    public static class LocalOnlyHotspotCallback {
+        public static final int REQUEST_REGISTERED = 0;
+        public static final int ERROR_NO_CHANNEL = 1;
+        public static final int ERROR_GENERIC = 2;
+        public static final int ERROR_INCOMPATIBLE_MODE = 3;
+        public static final int ERROR_TETHERING_DISALLOWED = 4;
+        public LocalOnlyHotspotCallback() {}
+        public void onStarted(LocalOnlyHotspotReservation reservation) {}
+        public void onStopped() {}
+        public void onFailed(int reason) {}
+    }
+    public class LocalOnlyHotspotReservation implements AutoCloseable {
+        private LocalOnlyHotspotReservation() {}
+        @Deprecated public WifiConfiguration getWifiConfiguration() { return null; }
+        @Override public void close() {}
+    }
+    public void startLocalOnlyHotspot(LocalOnlyHotspotCallback callback,
+            android.os.Handler handler) {
+        if (callback == null) return;
+        (handler != null ? handler : new android.os.Handler(android.os.Looper.getMainLooper()))
+                .post(() -> callback.onFailed(LocalOnlyHotspotCallback.ERROR_GENERIC));
     }
 }

@@ -142,4 +142,25 @@ public final class BluetoothDevice implements android.os.Parcelable {
                     return new BluetoothDevice[size];
                 }
             };
+
+    /** BluetoothStatusCodes.ERROR_DEVICE_NOT_BONDED: the name the user gave it stays. */
+    public int setAlias(String alias) { return 3; }
+    // The user confirms and types in a4l's own dialog (createBond).
+    public boolean setPin(byte[] pin) { return false; }
+    public boolean setPairingConfirmation(boolean confirm) { return false; }
+    // Made here, and refused when connected.
+    public BluetoothSocket createRfcommSocketToServiceRecord(java.util.UUID uuid)
+            throws java.io.IOException {
+        return new BluetoothSocket(this, BluetoothSocket.TYPE_RFCOMM);
+    }
+    public BluetoothSocket createInsecureRfcommSocketToServiceRecord(java.util.UUID uuid)
+            throws java.io.IOException {
+        return createRfcommSocketToServiceRecord(uuid);
+    }
+    public BluetoothSocket createL2capChannel(int psm) throws java.io.IOException {
+        return new BluetoothSocket(this, BluetoothSocket.TYPE_L2CAP);
+    }
+    public BluetoothSocket createInsecureL2capChannel(int psm) throws java.io.IOException {
+        return createL2capChannel(psm);
+    }
 }

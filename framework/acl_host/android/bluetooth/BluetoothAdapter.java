@@ -241,4 +241,30 @@ public final class BluetoothAdapter {
         }
         return true;
     }
+
+    public BluetoothDevice getRemoteLeDevice(String address, int addressType) {
+        return getRemoteDevice(address);
+    }
+    public java.time.Duration getDiscoverableTimeout() { return null; }
+    public int getMaxConnectedAudioDevices() { return 1; }
+
+    // a4l has no Bluetooth sockets. An app is told as when the adapter cannot listen.
+    private static BluetoothServerSocket listen() throws java.io.IOException {
+        org.acl.internal.BluetoothBridge.need("android.permission.BLUETOOTH_CONNECT");
+        throw new java.io.IOException("a4l has no Bluetooth sockets");
+    }
+    public BluetoothServerSocket listenUsingRfcommWithServiceRecord(String name,
+            java.util.UUID uuid) throws java.io.IOException {
+        return listen();
+    }
+    public BluetoothServerSocket listenUsingInsecureRfcommWithServiceRecord(String name,
+            java.util.UUID uuid) throws java.io.IOException {
+        return listen();
+    }
+    public BluetoothServerSocket listenUsingL2capChannel() throws java.io.IOException {
+        return listen();
+    }
+    public BluetoothServerSocket listenUsingInsecureL2capChannel() throws java.io.IOException {
+        return listen();
+    }
 }

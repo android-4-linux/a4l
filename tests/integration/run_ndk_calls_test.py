@@ -19,7 +19,8 @@
 # inflate). Its rate is in the OK line.
 #
 # And that a library is set up once, however often it is loaded, from inside its own
-# JNI_OnLoad too (Discord), and the TrafficStats calls Google Drive links.
+# JNI_OnLoad too (Discord), and the TrafficStats calls Google Drive links,
+# and public API of the network and Bluetooth classes a4l has its own of.
 #
 # Needs: a host ART build (ACL_ART_HOME), a built bionic and the AOSP toolchain
 # (ACL_AOSP_ROOT), and a render node. Exits 77 (skip) where any is missing.
@@ -41,7 +42,7 @@ CASES = ["header", "decode", "scale-crop", "orientation", "file", "bad-input", "
          "many-arguments", "missing-type", "signal-stack", "signal-attached",
          "signal-unattached", "sync", "drm", "java-drm",
          "shared-memory", "system-library", "late-paths", "native-inflate", "load-once",
-         "traffic-stats"]
+         "traffic-stats", "public-api"]
 
 
 def main() -> int:
