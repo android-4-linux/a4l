@@ -3140,6 +3140,48 @@ public class Main extends Activity {
         log("absent services " + absent);
         expect("dialer=null call=false locales=0/true cameras=true same=true".equals(absent),
                 "absent services");
+        // The status bar, which an app asks for to offer its Quick Settings tile (Google Keep,
+        // before its first screen): there is no such bar, and the app is told so.
+        String bar;
+        try {
+            final int[] said = {-1};
+            getSystemService(android.app.StatusBarManager.class).requestAddTileService(
+                    new ComponentName(this, Main.class), "tile",
+                    android.graphics.drawable.Icon.createWithResource(
+                            this, android.R.drawable.ic_menu_add),
+                    Runnable::run, answer -> said[0] = answer);
+            bar = "status bar tile " + (said[0] == android.app.StatusBarManager
+                    .TILE_ADD_REQUEST_ERROR_NO_STATUS_BAR_SERVICE ? "no service" : said[0]);
+        } catch (Throwable t) {
+            bar = "status bar " + t;
+        }
+        log(bar);
+        expect("status bar tile no service".equals(bar), "status bar");
+        // Files shared between apps: none here. Google Messages lists its leases when it starts.
+        String blobs;
+        try {
+            android.app.blob.BlobStoreManager store =
+                    getSystemService(android.app.blob.BlobStoreManager.class);
+            blobs = "blobs " + store.getLeasedBlobs().size();
+            android.app.blob.BlobHandle one = android.app.blob.BlobHandle.createWithSha256(
+                    new byte[32], "one", 0, "tag");
+            try {
+                store.createSession(one);
+                blobs += " made";
+            } catch (java.io.IOException e) {
+                blobs += " none made";
+            }
+            try {
+                store.openBlob(one);
+                blobs += " opened";
+            } catch (SecurityException e) {
+                blobs += " none opened";
+            }
+        } catch (Throwable t) {
+            blobs = "blobs " + t;
+        }
+        log(blobs);
+        expect("blobs 0 none made none opened".equals(blobs), "blob store");
         // A Binder of a vendor interface, as SEService's listener is: both calls are native.
         String stability = "binder stability set";
         try {

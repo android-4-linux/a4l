@@ -1773,6 +1773,26 @@ public final class HostBootstrap {
                     return null;
                 }
             }
+            if ("statusbar".equals(name)) {
+                // StatusBarManager(Context) (package-private), over a service that has no bar
+                // (makeStatusBarHandler). Google Keep takes it before its first screen, to
+                // offer its Quick Settings tile, and did not start on a null.
+                try {
+                    java.lang.reflect.Constructor<?> c = android.app.StatusBarManager.class
+                            .getDeclaredConstructor(android.content.Context.class);
+                    c.setAccessible(true);
+                    return c.newInstance(this);
+                } catch (Throwable t) {
+                    return null;
+                }
+            }
+            if ("blob_store".equals(name)) {
+                // Over a store with nothing in it (makeBlobStoreHandler). Google Messages lists
+                // its leases when it starts, and failed on a null each time it tried.
+                return new android.app.blob.BlobStoreManager(this,
+                        android.app.blob.IBlobStoreManager.Stub.asInterface(
+                                android.os.ServiceManager.getService(name)));
+            }
             if ("alarm".equals(name)) {
                 // AlarmManager(IAlarmManager, Context), over the app's own alarms (AppAlarms),
                 // which go off while it runs. An app may schedule exact alarms.
@@ -2623,6 +2643,8 @@ public final class HostBootstrap {
             if ("android.permission.PermissionCheckerManager".equals(serviceClass.getName()))
                 return "permission_checker";
             if (serviceClass == android.app.KeyguardManager.class) return "keyguard";
+            if (serviceClass == android.app.StatusBarManager.class) return "statusbar";
+            if (serviceClass == android.app.blob.BlobStoreManager.class) return "blob_store";
             if (serviceClass == android.app.AlarmManager.class) return "alarm";
             if (serviceClass == android.view.LayoutInflater.class) return "layout_inflater";
             // Flutter's FlutterEngine ctor reads getSystemService(WindowManager.class) via
@@ -11717,6 +11739,53 @@ public final class HostBootstrap {
                 });
     }
 
+    // IStatusBarService on a desktop: no status bar of Android's, so nothing to open, close or
+    // disable, and no Quick Settings for an app's tile. An app that asks for one is answered as
+    // on a device without a status bar.
+    private static Object makeStatusBarHandler(Class<?> iface) {
+        return java.lang.reflect.Proxy.newProxyInstance(
+                iface.getClassLoader(), new Class<?>[]{iface},
+                (p, method, a) -> {
+                    if ("requestAddTile".equals(method.getName())
+                            && a[a.length - 1] instanceof
+                                    com.android.internal.statusbar.IAddTileResultCallback) {
+                        ((com.android.internal.statusbar.IAddTileResultCallback) a[a.length - 1])
+                                .onTileRequest(android.app.StatusBarManager
+                                        .TILE_ADD_REQUEST_ERROR_NO_STATUS_BAR_SERVICE);
+                        return null;
+                    }
+                    return defaultForReturn(method);
+                });
+    }
+
+    // IBlobStoreManager: large files that apps share with one another. a4l keeps none, so there
+    // is no blob to open or to lease, and none can be added. Refused as Android refuses: with a
+    // SecurityException for a blob the app has no access to, and an IOException for a new one.
+    private static Object makeBlobStoreHandler(Class<?> iface) {
+        return java.lang.reflect.Proxy.newProxyInstance(
+                iface.getClassLoader(), new Class<?>[]{iface},
+                (p, method, a) -> {
+                    switch (method.getName()) {
+                        case "getLeasedBlobs":
+                        case "queryBlobsForUser":
+                            return new java.util.ArrayList<>();
+                        case "createSession":
+                            throw new android.os.ParcelableException(
+                                    new java.io.IOException("a4l has no blob store"));
+                        case "openSession":
+                        case "openBlob":
+                        case "acquireLease":
+                        case "releaseLease":
+                            throw new SecurityException("no such blob");
+                        case "waitForIdle":
+                            ((android.os.RemoteCallback) a[0]).sendResult(null);
+                            return null;
+                        default:
+                            return defaultForReturn(method);
+                    }
+                });
+    }
+
     // IStorageManager translated to the app's StorageVolume list (svc/storage): getVolumeList →
     // the primary emulated volume (app external root) + host UDisks2 removable media; everything
     // else defaults. getVolumeList's signature is (int userId, String pkg, int flags) across the
@@ -12201,6 +12270,9 @@ public final class HostBootstrap {
         // KeyguardManager's ctor does ServiceManager.getServiceOrThrow("trust") (throws without it);
         // a no-op ITrustManager proxy is enough (isDeviceLocked/isKeyguardLocked → false).
         svc.put("trust", "android.app.trust.ITrustManager");
+        // StatusBarManager finds its service by name, and calls it without a null check.
+        svc.put("statusbar", "com.android.internal.statusbar.IStatusBarService");
+        svc.put("blob_store", "android.app.blob.IBlobStoreManager");
         // TelephonyRegistryManager (getSystemService("telephony_registry")) registers telephony
         // callbacks and listeners with ITelephonyRegistry; HostTelephony calls them as the
         // host's modem changes. Its "phone" and "isub" are there only while there is a modem.
@@ -12279,6 +12351,8 @@ public final class HostBootstrap {
                                 : "mount".equals(name) ? makeStorageHandler(iface)
                                 : "uimode".equals(name) ? makeUiModeHandler(iface)
                                 : "power".equals(name) ? makePowerHandler(iface)
+                                : "statusbar".equals(name) ? makeStatusBarHandler(iface)
+                                : "blob_store".equals(name) ? makeBlobStoreHandler(iface)
                                 : "media_session".equals(name) ? makeSessionManagerHandler(iface)
                                 : "media_router".equals(name) ? makeMediaRouterHandler(iface)
                                 : "activity_task".equals(name) ? makeActivityTaskHandler(iface)
