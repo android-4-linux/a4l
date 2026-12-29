@@ -50,6 +50,10 @@ STUB = [
 ]
 
 
+# With ACL_NOTIFY_QUIET_ENTRY the quiet one goes under that entry instead, to stay until closed.
+QUIET_ENTRY = "com.acl.quiet"
+
+
 def first(*paths):
     for pat in paths:
         for p in sorted(glob.glob(pat)):
@@ -133,8 +137,10 @@ def stop(proc):
 
 
 def main():
-    if len(sys.argv) != 4:
-        sys.stderr.write("usage: run_notify_test.py <a4l> <android.jar> <acl-notify-stub>\n")
+    quiet_entry = sys.argv[4:] == ["quiet-entry"]
+    if len(sys.argv) != 4 and not quiet_entry:
+        sys.stderr.write("usage: run_notify_test.py <a4l> <android.jar> <acl-notify-stub> "
+                         "[quiet-entry]\n")
         return 2
     acl, android_jar, stub_exe = sys.argv[1], sys.argv[2], sys.argv[3]
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -211,6 +217,11 @@ def main():
                    ACL_PRESENT_GPU="1",
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))
+        expected = STUB
+        if quiet_entry:
+            env["ACL_NOTIFY_QUIET_ENTRY"] = QUIET_ENTRY
+            expected = [ln.replace("urgency=0", f"urgency=1 entry={QUIET_ENTRY} shown=Example "
+                                                "timeout=0") for ln in STUB]
         p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
                             "--present"], env=env, capture_output=True, text=True, timeout=240)
         out = p.stdout + p.stderr
@@ -226,9 +237,9 @@ def main():
             pos = at + len(c)
         with open(stub_log) as fh:
             seen = [ln.strip() for ln in fh if ln.startswith("STUB: ") and "ready" not in ln]
-        if seen != STUB:
+        if seen != expected:
             sys.stderr.write("FAIL: the daemon saw\n  " + "\n  ".join(seen)
-                             + "\nexpected\n  " + "\n  ".join(STUB) + f"\n{story}\n")
+                             + "\nexpected\n  " + "\n  ".join(expected) + f"\n{story}\n")
             return 1
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")

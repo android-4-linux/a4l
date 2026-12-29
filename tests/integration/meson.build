@@ -1000,6 +1000,14 @@ if py3.found() and have_gl and have_ffmpeg
         depends : [acl_exe, notify_stub],
         timeout : 300,
       )
+      test(
+        'notify-quiet-entry',
+        py3,
+        args : [files('run_notify_test.py'), acl_exe, framework_android_jar, notify_stub,
+                'quiet-entry'],
+        depends : [acl_exe, notify_stub],
+        timeout : 300,
+      )
       # What an app reads from TelephonyManager and is told by its callbacks follows the
       # host's modem, which python-dbusmock plays on a private system bus. Needs host ART;
       # SKIPs otherwise, which includes CI.

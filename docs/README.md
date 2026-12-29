@@ -31,6 +31,7 @@ a status claim in it.
 | [device-checks.md](device-checks.md) | Checks by hand on a device: calls, texts, modem, GPS |
 | [pi-network.md](pi-network.md) | Networking on a wired link |
 | [pinephone-pro.md](pinephone-pro.md) | CPU settings for smoother scrolling on a PinePhone Pro |
+| [quiet-notifications.md](quiet-notifications.md) | Listing quiet notifications without a popup on Plasma Mobile |
 | [pi-plan.md](pi-plan.md) | The Raspberry Pi and RK3588 bring-up plan |
 
 ## What runs

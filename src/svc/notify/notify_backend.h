@@ -49,6 +49,9 @@ struct NotifyContent {
   // The desktop entry the notification is for, without ".desktop"; the shell
   // shows that app's name and icon. Empty for none.
   std::string desktop_entry;
+  // Show `app` over the notification, not the desktop entry's name. Plasma's
+  // hint; others ignore it.
+  bool show_app = false;
 };
 
 // A host-side notification event routed back to the app layer.

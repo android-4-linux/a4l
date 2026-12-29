@@ -134,6 +134,8 @@ class FreedesktopBackend final : public INotifyBackend {
       hints.emplace("urgency", sdbus::Variant{uint8_t{0}});
     if (!c.desktop_entry.empty())
       hints.emplace("desktop-entry", sdbus::Variant{c.desktop_entry});
+    if (c.show_app)
+      hints.emplace("x-kde-display-appname", sdbus::Variant{c.app});
     uint32_t id = 0;
     try {
       proxy_->callMethod("Notify")

@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -100,6 +101,18 @@ jlong JNICALL n_notify(JNIEnv* env,
   c.body = to_utf8(env, body);
   c.resident = resident == JNI_TRUE;
   c.quiet = quiet == JNI_TRUE;
+  // A shell with no list of quiet notifications, but a setting per app for
+  // which ones pop up (Plasma Mobile), can list what comes from this entry.
+  static const std::string quiet_entry = [] {
+    const char* e = std::getenv("ACL_NOTIFY_QUIET_ENTRY");
+    return std::string{e != nullptr ? e : ""};
+  }();
+  if (c.quiet && !quiet_entry.empty()) {
+    c.quiet = false;
+    c.persistent = true;  // one that expires leaves that list
+    c.desktop_entry = quiet_entry;
+    c.show_app = true;
+  }
   const jsize n_actions = actions != nullptr ? env->GetArrayLength(actions) : 0;
   for (jsize i = 0; i + 1 < n_actions; i += 2) {
     auto* key = static_cast<jstring>(env->GetObjectArrayElement(actions, i));
