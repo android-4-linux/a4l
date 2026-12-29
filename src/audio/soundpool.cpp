@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -362,7 +363,11 @@ class SoundPool {
   }
 
   ~SoundPool() {
-    running_ = false;
+    {
+      const std::lock_guard<std::mutex> lk(m_);
+      running_ = false;
+    }
+    more_.notify_all();
     if (mixer_.joinable())
       mixer_.join();
     if (sink_ != nullptr)
@@ -392,6 +397,7 @@ class SoundPool {
     v->loop = loop;
     v->rate = clamp_rate(rate);
     v->active = true;
+    more_.notify_all();
     return sid;
   }
 
@@ -403,6 +409,7 @@ class SoundPool {
   }
   void resume(int stream_id) {
     with_voice(stream_id, [](Voice& v) { v.paused = false; });
+    more_.notify_all();
   }
   void set_loop(int stream_id, int loop) {
     with_voice(stream_id, [loop](Voice& v) { v.loop = loop; });
@@ -421,6 +428,7 @@ class SoundPool {
   }
   void auto_resume() {
     for_each([](Voice& v) { v.paused = false; });
+    more_.notify_all();
   }
   void set_muted(bool m) { muted_ = m; }
   void unload(int sound_id) {
@@ -463,16 +471,28 @@ class SoundPool {
         fn(v);
   }
 
+  // Whether a voice has sound to give. Under m_.
+  bool sounding() const {
+    return std::any_of(voices_.begin(), voices_.end(),
+                       [](const Voice& v) { return v.active && !v.paused; });
+  }
+
   void mix_loop() {
     std::vector<std::int32_t> acc(static_cast<std::size_t>(kMixFrames) *
                                   kChannels);
     std::vector<std::int16_t> out(static_cast<std::size_t>(kMixFrames) *
                                   kChannels);
     while (running_) {
-      const auto t0 = std::chrono::steady_clock::now();
+      std::chrono::steady_clock::time_point t0;
       std::fill(acc.begin(), acc.end(), 0);
       {
-        std::lock_guard<std::mutex> lk(m_);
+        std::unique_lock<std::mutex> lk(m_);
+        // An app keeps a pool for as long as it runs. With nothing to play,
+        // the sink is given nothing: silence would hold the device open.
+        more_.wait(lk, [this] { return !running_ || sounding(); });
+        if (!running_)
+          return;
+        t0 = std::chrono::steady_clock::now();
         const bool mute = muted_;
         for (Voice& v : voices_) {
           if (!v.active || v.paused)
@@ -536,6 +556,7 @@ class SoundPool {
   const int max_streams_;
   std::unique_ptr<Sink> sink_;
   std::mutex m_;
+  std::condition_variable more_;  // a voice to mix, or the end
   std::unordered_map<int, Sound> sounds_;
   std::vector<Voice> voices_;
   int next_sound_id_ = 1;

@@ -175,6 +175,10 @@ def main() -> int:
         hz = int(rate.group(1)) if rate else 44100
         if single < TONE_SECONDS * hz:
             return fail(f"single-process wrote {single} frames, under {TONE_SECONDS} s", out)
+        # The pool is there for half a second after the tone. It gives the sink nothing then: an
+        # app keeps its pool, and silence would hold the sound device open for as long.
+        if single > TONE_SECONDS * hz + hz // 10:
+            return fail(f"single-process wrote {single} frames, over {TONE_SECONDS} s", out)
 
         # 5. Across the boundary.
         rc, out = launch(["--split", "--present"], "split")
@@ -205,9 +209,8 @@ def main() -> int:
             return fail(f"the app sent {sent} frames and the broker's sink got {got}", out)
         if sent < TONE_SECONDS * hz:
             return fail(f"the app sent {sent} frames, under {TONE_SECONDS} s", out)
-        # The mixer runs for as long as the pool lives, so the two counts differ by how long
-        # each run took to release it: within a quarter of a second.
-        if abs(sent - single) > hz // 4:
+        # The mixer writes the tone and no more, in both.
+        if sent != single:
             return fail(f"--split sent {sent} frames, single-process wrote {single}", out)
         sys.stdout.write(f"OK: {sent} frames at {hz} Hz sent by the app process, {got} at the "
                          f"broker's sink, 0 dropped, 0 rejected; single-process wrote {single}\n")
