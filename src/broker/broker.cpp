@@ -1094,7 +1094,8 @@ class Broker {
     for (char** e = environ; *e != nullptr; ++e) {
       const std::string_view kv(*e);
       const std::string_view name = kv.substr(0, kv.find('='));
-      if (!launch_env_kept(name) && name.rfind("ACL_", 0) != 0)
+      if (launch_env_of_session(name) ||
+          (!launch_env_kept(name) && name.rfind("ACL_", 0) != 0))
         env_s.emplace_back(kv);
     }
     env_s.insert(env_s.end(), l.env.begin(), l.env.end());

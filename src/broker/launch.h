@@ -40,6 +40,10 @@ bool launch_arg_kept(std::string_view arg);
 // are made new for each run, nor --split's.
 bool launch_env_kept(std::string_view name);
 
+// Whether an app the broker starts has `name` from the broker's environment
+// and never from its record: what the desktop needs, the same for every app.
+bool launch_env_of_session(std::string_view name);
+
 // Makes the record of one app the way to start another that has none: a
 // package installed and never run is started as the app that asks for it, or
 // the app that installed it, was. What was that app's own is taken out: of

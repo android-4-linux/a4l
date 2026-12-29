@@ -19,6 +19,7 @@ for kv in 'ShowPopups false' 'ShowInHistory true'; do
 done
 ```
 
-and start apps with `ACL_NOTIFY_QUIET_ENTRY=io.github.android_4_linux.a4l.quiet`. They then stay in
-the list until the user or the app takes them away. Plasma reads the settings when it starts.
+and set `ACL_NOTIFY_QUIET_ENTRY=io.github.android_4_linux.a4l.quiet` for the broker, which gives it
+to every app it starts, or for `a4l run`. They then stay in the list until the user or the app takes
+them away. Plasma reads the settings when it starts.
 Without the settings, do not set the variable: they would pop up and stay up.
