@@ -41,7 +41,7 @@ cc_library_shared {
         "com_google_android_gles_jni_GLImpl.cpp", // verbatim AOSP glgen (GL10/GL11, GLES1)
         "gles_shim.cpp",                          // acl: registerNativeMethods shim + register_acl_gles
         "android_opengl_GLUtils.cpp",             // acl: GLUtils.native_texImage2D (Bitmap -> texture)
-        "acl_gles_route.c",                       // acl: generated GLES2 donor-%fs routing wrappers
+        "acl_gles_route.c",                       // acl: generated GLES2 and GLES3 donor-%fs routing wrappers
     ],
     local_include_dirs: [
         "shim",  // a4l minimal android_runtime/AndroidRuntime.h + utils/misc.h stand-ins

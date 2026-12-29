@@ -10741,6 +10741,7 @@ class ArtVm final : public JniVm {
       log::i(kTag,
              "egl14: android.opengl.EGL14 registered (pbuffer/offscreen GL for "
              "video)");
+    gfx::register_egl15(env);  // says what it lacks
 
     // Phase 3: back the app's NATIVE EGL (Flutter/Impeller, via the bionic
     // libEGL forwarders) with the SAME GL session as egl10 — a4l's wl_display

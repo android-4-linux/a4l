@@ -211,6 +211,10 @@ def main() -> int:
             sys.stderr.write("FAIL: native code found no GL context on the second window, or "
                              f"its swap failed\n{out[-4000:]}\n")
             return 1
+        if egl14 and "GLNATIVE: fences on the second window: ok" not in out:
+            sys.stderr.write("FAIL: Java's OpenGL ES 3 or EGL15 calls missed the context on the "
+                             f"second window\n{out[-4000:]}\n")
+            return 1
         if egl14 and ("a second window for the SurfaceView" in out
                       or "eglSwapBuffers failed" in out):
             sys.stderr.write("FAIL: the second window took the view's window\n"

@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Java's OpenGL ES 3 calls reach a context that is bound for native GL, as the ES 2 ones did.
+  Google Meet's fences were never made there. Needs `libacl_gles_jni` built again.
+- `EGL15` and `EGLExt` work, and a `SyncFence` waits for its fence. Google Meet encodes its
+  video with them.
 - A provider's context is the app's Application, an app finds the exported providers of the other
   installed packages, and another app's install time is no longer 0. Google Keep fetched no notes.
 - The on-screen keyboard no longer counts as a configuration change where the desktop makes the
