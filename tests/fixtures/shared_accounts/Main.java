@@ -101,6 +101,13 @@ public class Main extends Activity {
                 == PackageManager.SIGNATURE_MATCH, "not signed alike");
         check("user".contentEquals(getApplicationInfo().nonLocalizedLabel), "label "
                 + getApplicationInfo().nonLocalizedLabel);
+        final PackageManager pm = getPackageManager();
+        final int wide = pm.getApplicationIcon(OWNER).getIntrinsicWidth();
+        check(wide == 37, "the owner's icon is " + wide + " wide");
+        check("The owner".contentEquals(pm.getApplicationLabel(
+                pm.getApplicationInfo(OWNER, 0))), "the owner's label");
+        // An app without an icon has the system's.
+        check(pm.getApplicationIcon(getPackageName()).getIntrinsicWidth() > 0, "own icon");
         String of = null;
         for (AuthenticatorDescription d : am.getAuthenticatorTypes())
             if (TYPE.equals(d.type)) of = d.packageName;

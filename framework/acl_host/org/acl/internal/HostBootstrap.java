@@ -1279,6 +1279,7 @@ public final class HostBootstrap {
             // The app's name, as a resource or as text. An app reads the two fields itself:
             // Google Maps does in a background task, which failed with neither there.
             ai.labelRes = manifestLabelRes;
+            ai.icon = manifestIcon;
             // android:enableOnBackInvokedCallback. The framework takes an app's
             // OnBackInvokedCallback only with it, and logs and drops one otherwise; with it
             // an Activity registers its own, which finishes it (dispatchBack).
@@ -1298,6 +1299,7 @@ public final class HostBootstrap {
         private int manifestTargetSdk;
         // android:label of <application>: one of the two at most.
         private int manifestLabelRes;
+        private int manifestIcon;
         private String manifestLabel;
         private boolean manifestBackCallbacks;
 
@@ -1315,6 +1317,7 @@ public final class HostBootstrap {
                             inApp = true;
                             final String NS = "http://schemas.android.com/apk/res/android";
                             manifestLabelRes = xml.getAttributeResourceValue(NS, "label", 0);
+                            manifestIcon = xml.getAttributeResourceValue(NS, "icon", 0);
                             if (manifestLabelRes == 0)
                                 manifestLabel = xml.getAttributeValue(NS, "label");
                             manifestBackCallbacks = xml.getAttributeBooleanValue(NS,
@@ -4258,6 +4261,41 @@ public final class HostBootstrap {
         return out;
     }
 
+    /** The icon and the label an APK's <application> names; 0 and null where it has none. */
+    static final class AppLook {
+        int icon, labelRes;
+        String label;
+    }
+
+    static AppLook appLookOf(String apk, String p) {
+        final AppLook out = new AppLook();
+        if (apk == null) return out;
+        final String NS = "http://schemas.android.com/apk/res/android";
+        android.content.res.AssetManager am = null;
+        android.content.res.XmlResourceParser xml = null;
+        try {
+            am = new android.content.res.AssetManager();
+            final int cookie = am.addAssetPath(apk);
+            if (cookie == 0) return out;
+            xml = am.openXmlResourceParser(cookie, "AndroidManifest.xml");
+            for (int ev = xml.getEventType();
+                 ev != android.content.res.XmlResourceParser.END_DOCUMENT; ev = xml.next()) {
+                if (ev != android.content.res.XmlResourceParser.START_TAG
+                        || !"application".equals(xml.getName())) continue;
+                out.icon = xml.getAttributeResourceValue(NS, "icon", 0);
+                out.labelRes = xml.getAttributeResourceValue(NS, "label", 0);
+                if (out.labelRes == 0) out.label = xml.getAttributeValue(NS, "label");
+                break;
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "icon and label of " + p + ": " + t);
+        } finally {
+            if (xml != null) xml.close();
+            if (am != null) am.close();
+        }
+        return out;
+    }
+
     // The <meta-data> of an APK's <application>, as ApplicationInfo.metaData has it: those
     // directly in the element, not a component's. A value that names a resource is read from
     // the APK's own resources. Empty when the APK cannot be read.
@@ -5008,6 +5046,18 @@ public final class HostBootstrap {
                 if (metaData == null) metaData = applicationMetaDataOf(apkPathOf(p), name);
                 return metaData;
             }
+            // Its icon and label, and its resources, each read once.
+            private AppLook look;
+            synchronized AppLook look(String name) {
+                if (look == null) look = appLookOf(apkPathOf(p), name);
+                return look;
+            }
+            private Resources resources;
+            synchronized Resources resources() {
+                final String apk = apkPathOf(p);
+                if (resources == null && apk != null) resources = otherPackageResources(apk);
+                return resources;
+            }
             // Its exported services and their actions, read once.
             private java.util.Map<String, java.util.Set<String>> services;
             synchronized java.util.Map<String, java.util.Set<String>> services(String name) {
@@ -5084,6 +5134,11 @@ public final class HostBootstrap {
             // com.google.android.gms.games.APP_ID here before it signs a game in to Play
             // Games; with none it reported the game as misconfigured.
             ai.metaData = new android.os.Bundle(o.metaData(p));
+            // Play services shows both where it asks whether to sign in to an app.
+            final AppLook look = o.look(p);
+            ai.icon = look.icon;
+            ai.labelRes = look.labelRes;
+            ai.nonLocalizedLabel = look.label;
             return ai;
         }
         private static android.content.pm.PackageInfo otherPackageInfo(String p, Other o,
@@ -5104,21 +5159,65 @@ public final class HostBootstrap {
         // PackageItemInfo.loadLabel reads a labelRes through this.
         @Override public CharSequence getText(String p, int resId,
                 android.content.pm.ApplicationInfo info) {
-            final AppContext c = sAppContext;
-            if (c == null || !pkg.equals(p)) return null;
             try {
-                return c.getResources().getText(resId);
-            } catch (android.content.res.Resources.NotFoundException e) {
+                return getResourcesForApplication(p).getText(resId);
+            } catch (android.content.pm.PackageManager.NameNotFoundException
+                    | Resources.NotFoundException e) {
                 return null;
             }
+        }
+        @Override public android.graphics.drawable.Drawable getDrawable(String p, int resId,
+                android.content.pm.ApplicationInfo info) {
+            try {
+                return resId == 0 ? null : getResourcesForApplication(p).getDrawable(resId, null);
+            } catch (android.content.pm.PackageManager.NameNotFoundException
+                    | Resources.NotFoundException e) {
+                android.util.Log.w("acl", "no drawable 0x" + Integer.toHexString(resId) + " in "
+                        + p);
+                return null;
+            }
+        }
+        // An icon is never null on Android: an app with none has the system's. Play services
+        // measures the icon of the app that asks for a sign-in.
+        @Override public android.graphics.drawable.Drawable getDefaultActivityIcon() {
+            return Resources.getSystem().getDrawable(android.R.drawable.sym_def_app_icon, null);
+        }
+        @Override public android.graphics.drawable.Drawable loadUnbadgedItemIcon(
+                android.content.pm.PackageItemInfo item,
+                android.content.pm.ApplicationInfo app) {
+            android.graphics.drawable.Drawable d = item == null || item.packageName == null
+                    ? null : getDrawable(item.packageName, item.icon, app);
+            if (d == null && app != null && app != item && app.packageName != null)
+                d = getDrawable(app.packageName, app.icon, app);
+            return d != null ? d : getDefaultActivityIcon();
+        }
+        @Override public android.graphics.drawable.Drawable loadItemIcon(
+                android.content.pm.PackageItemInfo item,
+                android.content.pm.ApplicationInfo app) {
+            return loadUnbadgedItemIcon(item, app);
+        }
+        @Override public android.graphics.drawable.Drawable getApplicationIcon(
+                android.content.pm.ApplicationInfo info) {
+            return loadUnbadgedItemIcon(info, info);
+        }
+        @Override public android.graphics.drawable.Drawable getApplicationIcon(String p) {
+            return getApplicationIcon(getApplicationInfo(p, 0));
+        }
+        @Override public android.graphics.drawable.Drawable getActivityIcon(
+                android.content.ComponentName c) {
+            return getApplicationIcon(c == null ? pkg : c.getPackageName());
+        }
+        @Override public android.graphics.drawable.Drawable getActivityIcon(
+                android.content.Intent i) {
+            return getActivityIcon(i == null ? null : i.getComponent());
         }
         @Override public CharSequence getApplicationLabel(android.content.pm.ApplicationInfo info) {
             if (info != null) {
                 if (info.nonLocalizedLabel != null) return info.nonLocalizedLabel;
                 if (info.labelRes != 0) {
                     try {
-                        CharSequence l = sAppContext != null
-                                ? sAppContext.getResources().getText(info.labelRes) : null;
+                        final CharSequence l = getText(info.packageName != null
+                                ? info.packageName : pkg, info.labelRes, info);
                         if (l != null) return l;
                     } catch (Throwable ignored) { }
                 }
@@ -5850,6 +5949,9 @@ public final class HostBootstrap {
             final AppContext c = sAppContext;
             if (c != null && pkg.equals(p)) return c.getResources();
             if ("android".equals(p) || "system".equals(p)) return Resources.getSystem();
+            final Other other = otherPackage(p);
+            final Resources theirs = other == null ? null : other.resources();
+            if (theirs != null) return theirs;
             throw new android.content.pm.PackageManager.NameNotFoundException(String.valueOf(p));
         }
         @Override public Resources getResourcesForApplication(
