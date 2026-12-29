@@ -200,6 +200,18 @@ public class Main extends Activity {
         if (!EGL14.eglMakeCurrent(d, s, s, c)) return "EGL14 texture: " + fail("eglMakeCurrent");
         GLES20.glClearColor(0f, 0f, 1f, 1f);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        // The context is bound for native GL here: OpenGL ES 3 and EGL15 have to find it too.
+        final long sync = android.opengl.GLES30.glFenceSync(
+                android.opengl.GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (sync == 0) return "EGL14 texture: " + fail("glFenceSync");
+        android.opengl.GLES30.glDeleteSync(sync);
+        final android.opengl.EGLSync fence = android.opengl.EGL15.eglCreateSync(d,
+                android.opengl.EGL15.EGL_SYNC_FENCE, new long[]{EGL14.EGL_NONE}, 0);
+        if (fence.equals(android.opengl.EGL15.EGL_NO_SYNC)
+                || android.opengl.EGL15.eglClientWaitSync(d, fence,
+                        android.opengl.EGL15.EGL_SYNC_FLUSH_COMMANDS_BIT, 5000000000L)
+                        != android.opengl.EGL15.EGL_CONDITION_SATISFIED)
+            return "EGL14 texture: " + fail("eglCreateSync");
         if (!EGL14.eglSwapBuffers(d, s)) return "EGL14 texture: " + fail("eglSwapBuffers");
         boolean came = false;
         try {

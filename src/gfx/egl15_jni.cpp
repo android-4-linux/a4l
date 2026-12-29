@@ -19,6 +19,9 @@
 #include <vector>
 #include "log/log.h"
 
+extern "C" int acl_gl_donor_route_get(void);
+extern "C" void acl_gl_run_on_donor(void (*fn)(void*), void* arg);
+
 namespace acl::gfx {
 namespace {
 constexpr const char* kTag = "acl.gfx.egl15";
@@ -87,6 +90,18 @@ void JNICALL EGL15_nativeClassInit(JNIEnv* e, jclass egl15) {
   }
 }
 
+// Makes a call that needs the current context where the context is: a thread
+// that draws on one of a4l's surfaces has it bound for native GL
+// (egl_app_make_current).
+template <typename F>
+void with_context(F& f) {
+  if (acl_gl_donor_route_get() == 0) {
+    f();
+    return;
+  }
+  acl_gl_run_on_donor([](void* p) { (*static_cast<F*>(p))(); }, &f);
+}
+
 // The attributes from `offset` on, ended by EGL_NONE whether the app did or
 // not. False with an exception pending for what Android refuses.
 bool attributes(JNIEnv* e,
@@ -119,8 +134,12 @@ jobject JNICALL EGL15_eglCreateSync(JNIEnv* e,
   EGLDisplay const d = native(e, dpy);
   if (e->ExceptionCheck() == JNI_TRUE || !attributes(e, list, offset, &attribs))
     return nullptr;
-  return wrap(e, g_sync,
-              eglCreateSync(d, static_cast<EGLenum>(type), attribs.data()));
+  EGLSync s = EGL_NO_SYNC;
+  auto make = [&] {
+    s = eglCreateSync(d, static_cast<EGLenum>(type), attribs.data());
+  };
+  with_context(make);
+  return wrap(e, g_sync, s);
 }
 
 jboolean JNICALL EGL15_eglGetSyncAttrib(JNIEnv* e,
@@ -166,15 +185,24 @@ jint JNICALL EGL15_eglClientWaitSync(JNIEnv* e,
   EGLSync const s = e->ExceptionCheck() == JNI_TRUE ? nullptr : native(e, sync);
   if (e->ExceptionCheck() == JNI_TRUE)
     return EGL_FALSE;
-  return eglClientWaitSync(d, s, flags, static_cast<EGLTime>(timeout));
+  EGLint got = EGL_FALSE;
+  auto wait = [&] {
+    got = eglClientWaitSync(d, s, flags, static_cast<EGLTime>(timeout));
+  };
+  with_context(wait);
+  return got;
 }
 
 jboolean JNICALL
 EGL15_eglWaitSync(JNIEnv* e, jclass, jobject dpy, jobject sync, jint flags) {
   EGLDisplay const d = native(e, dpy);
   EGLSync const s = e->ExceptionCheck() == JNI_TRUE ? nullptr : native(e, sync);
-  return e->ExceptionCheck() == JNI_FALSE &&
-         eglWaitSync(d, s, flags) == EGL_TRUE;
+  if (e->ExceptionCheck() == JNI_TRUE)
+    return JNI_FALSE;
+  EGLBoolean ok = EGL_FALSE;
+  auto wait = [&] { ok = eglWaitSync(d, s, flags); };
+  with_context(wait);
+  return ok == EGL_TRUE;
 }
 
 jobject JNICALL EGL15_eglGetPlatformDisplay(JNIEnv* e,
@@ -219,10 +247,14 @@ jobject JNICALL EGL15_eglCreateImage(JNIEnv* e,
       e->ExceptionCheck() == JNI_TRUE ? nullptr : native(e, ctx);
   if (e->ExceptionCheck() == JNI_TRUE || !attributes(e, list, offset, &attribs))
     return nullptr;
-  return wrap(e, g_image,
-              eglCreateImage(d, c, static_cast<EGLenum>(target),
-                             reinterpret_cast<EGLClientBuffer>(buffer),
-                             attribs.data()));
+  EGLImage image = EGL_NO_IMAGE;
+  auto make = [&] {
+    image = eglCreateImage(d, c, static_cast<EGLenum>(target),
+                           reinterpret_cast<EGLClientBuffer>(buffer),
+                           attribs.data());
+  };
+  with_context(make);
+  return wrap(e, g_image, image);
 }
 
 jboolean JNICALL EGL15_eglDestroyImage(JNIEnv* e,

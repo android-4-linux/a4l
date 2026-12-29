@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: original a4l tooling. Parses the Khronos GLES2 gl2.h prototypes and emits glibc-side
+# Provenance: original a4l tooling. Parses the Khronos GLES3 gl3.h prototypes (GLES2's among them) and emits glibc-side
 # donor-%fs routing wrappers for libacl_gles_jni: for a mixed Java-EGL/native-GL app (Java sets up GL
 # via gles_jni + GLUtils, but renders in native code), the Java GL must run on the SAME donor %fs
 # native GL uses, else Mesa's %fs-keyed current-context is invisible across the two paths. Each
@@ -16,7 +16,7 @@ ROOT = os.path.dirname(HERE)
 AOSP = os.environ.get("ACL_AOSP_ROOT", "")
 if not AOSP:
     sys.exit("set ACL_AOSP_ROOT to an AOSP tree")
-GL2H = os.path.join(AOSP, "frameworks/native/opengl/include/GLES2/gl2.h")
+GL3H = os.path.join(AOSP, "frameworks/native/opengl/include/GLES3/gl3.h")
 OUT = os.path.join(ROOT, "tools/aosp/gles_jni/acl_gles_route.c")
 
 # Non-greedy return type up to GL_APIENTRY. No \s+ before GL_APIENTRY: a pointer return glues it
@@ -42,7 +42,7 @@ def split_params(params):
 
 
 def main():
-    src = open(GL2H).read()
+    src = open(GL3H).read()
     funcs = []
     for ret, name, params in PROTO.findall(src):
         funcs.append((ret.strip(), name, split_params(params)))
@@ -55,8 +55,8 @@ def main():
     # REUSE-IgnoreStart
     L.append("// SPDX-License-Identifier: Apache-2.0")
     # REUSE-IgnoreEnd
-    L.append("// Provenance: acl GL-context donor-%fs routing wrappers (GLES2). No GPL-3.0 sources.")
-    L.append("#include <GLES2/gl2.h>")
+    L.append("// Provenance: acl GL-context donor-%fs routing wrappers (GLES2, GLES3). No GPL-3.0 sources.")
+    L.append("#include <GLES3/gl3.h>")
     L.append("#include <string.h>")
     L.append("")
     L.append("extern int acl_gl_donor_route_get(void);")

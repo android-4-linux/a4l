@@ -176,6 +176,7 @@ public class Main extends Activity {
                 // GL for its strings first, and a null one ends it.
                 android.opengl.EGL14.eglMakeCurrent(dpy, second, second, ctx);
                 final String v = nativeVersion();
+                Log.i(TAG, "GLNATIVE: fences on the second window: " + fences(dpy));
                 final boolean swapped = android.opengl.EGL14.eglSwapBuffers(dpy, second);
                 android.opengl.EGL14.eglMakeCurrent(dpy, win, win, ctx);
                 Log.i(TAG, "GLNATIVE: on the second window native GL="
@@ -186,6 +187,24 @@ public class Main extends Activity {
                 Log.i(TAG, "GLNATIVE: 60 frames");
             }
         }
+    }
+
+    // Java's OpenGL ES 3 and EGL15 calls reach the context where it is bound for native GL.
+    private static String fences(android.opengl.EGLDisplay dpy) {
+        final long sync = android.opengl.GLES30.glFenceSync(
+                android.opengl.GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (sync == 0) return "glFenceSync gave 0";
+        android.opengl.GLES30.glDeleteSync(sync);
+        final android.opengl.EGLSync fence = android.opengl.EGL15.eglCreateSync(dpy,
+                android.opengl.EGL15.EGL_SYNC_FENCE, new long[] {EGL14.EGL_NONE}, 0);
+        if (fence == null || fence.equals(android.opengl.EGL15.EGL_NO_SYNC))
+            return "eglCreateSync gave none, error 0x"
+                    + Integer.toHexString(EGL14.eglGetError());
+        final int waited = android.opengl.EGL15.eglClientWaitSync(dpy, fence,
+                android.opengl.EGL15.EGL_SYNC_FLUSH_COMMANDS_BIT, 5000000000L);
+        android.opengl.EGL15.eglDestroySync(dpy, fence);
+        return waited == android.opengl.EGL15.EGL_CONDITION_SATISFIED ? "ok"
+                : "eglClientWaitSync gave 0x" + Integer.toHexString(waited);
     }
 
     // What is current, as Java's EGL10 and EGL14 have it, on a thread that draws in native
