@@ -41,7 +41,11 @@ public final class HostPermissions {
             android.content.pm.PackageManager.OnPermissionsChangedListener l) {
         if (l == null) return;
         sChangeListeners.addIfAbsent(l);
-        // The store is watched from the first listener on: most apps have none.
+        watchStore();
+    }
+
+    /** From the first who wants to know on: most apps have none. */
+    static void watchStore() {
         if (sWatching.compareAndSet(false, true)) {
             try {
                 nWatchStore();
@@ -58,7 +62,9 @@ public final class HostPermissions {
 
     // Called by svc/permission on its watcher thread.
     private static void storeChanged(String app) {
-        if (app == null || sChangeListeners.isEmpty()) return;
+        if (app == null) return;
+        AppAccounts.storeChanged(app);
+        if (sChangeListeners.isEmpty()) return;
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             final int uid = HostBootstrap.uidOfPackage(app);
             if (uid < 0) return;  // not an app a4l knows
@@ -267,7 +273,10 @@ public final class HostPermissions {
                         HostBootstrap.settingsPageOpened();
                         request(names, pkg, label(app, pkg),
                                 new java.util.HashSet<>(java.util.Arrays.asList(names)), true);
+                        nDeviceRequest(ACCOUNTS, pkg, label(app, pkg), true);
                     }
+                } catch (UnsatisfiedLinkError e) {
+                    // native not registered: nothing to ask with
                 } finally {
                     sPageOpen.set(false);
                     HostBootstrap.settingsPageClosed(done);
@@ -395,6 +404,24 @@ public final class HostPermissions {
             android.util.Log.w("acl", "permission dialog: " + t);  // stays denied
         }
         return allowed(device, pkg);
+    }
+
+    // Whether an app sees the accounts another app keeps, as Play services does the user's Google
+    // accounts. No permission of Android's says so: there an app is shown an account the user
+    // picked for it, or all of them with the contacts.
+    static final String ACCOUNTS = "accounts";
+
+    /**
+     * Asks the user whether the app {@code pkg} may see their accounts, where the store has no
+     * answer. The first no is kept: the app never asks for this itself, so it would be asked
+     * again each time it looks. Waits for the user, so not for the main thread.
+     */
+    static void askAccounts(android.content.Context app, String pkg) {
+        try {
+            nDeviceRequest(ACCOUNTS, pkg, label(app, pkg), false);
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "permission dialog: " + t);  // stays denied
+        }
     }
 
     /** The app's name for the dialog. */

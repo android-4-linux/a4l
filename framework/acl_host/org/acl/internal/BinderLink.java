@@ -120,6 +120,9 @@ public final class BinderLink {
     // This app's accounts of a type are others now (AppAccounts.othersChanged): string type ->
     // nothing.
     static final int ROOT_ACCOUNTS_CHANGED = 13;
+    // This app asked for accounts of a type, and the user has not said whether it may see them
+    // (AppAccounts.serveWanted): string type -> nothing.
+    static final int ROOT_ACCOUNTS_WANTED = 14;
 
     private static final int MAX_FDS_IN = 65;
     private static final long DRAIN_MS = 2000;
@@ -366,6 +369,34 @@ public final class BinderLink {
                 }
             }
         }, "a4l-tell-all").start();
+    }
+
+    /**
+     * The link whose call this thread is answering, or null: also where the app's own code
+     * has cleared the caller's identity since.
+     */
+    static BinderLink answering() {
+        final long[] a = sAnswering.get();
+        if (a == null) return null;
+        for (BinderLink l : links()) if (l.linkId() == a[0]) return l;
+        return null;
+    }
+
+    /** Makes the root call {@code code} with {@code text} to this app, and leaves the answer. */
+    void tell(int code, String text) {
+        daemon(() -> {
+            final Parcel data = Parcel.obtain();
+            final Parcel reply = Parcel.obtain();
+            try {
+                data.writeString(text);
+                rootCall(code, data, reply);
+            } catch (android.os.RemoteException e) {
+                // That app has ended.
+            } finally {
+                data.recycle();
+                reply.recycle();
+            }
+        }, "a4l-tell").start();
     }
 
     /** The uid of the app on the other side, or -1 before it is known. */
@@ -1502,6 +1533,10 @@ public final class BinderLink {
         }
         if (code == ROOT_ACCOUNTS_CHANGED) {
             AppAccounts.othersChanged(data.readString());
+            return OK;
+        }
+        if (code == ROOT_ACCOUNTS_WANTED) {
+            AppAccounts.serveWanted(this, data.readString());
             return OK;
         }
         if (code == ROOT_REQUESTS) {

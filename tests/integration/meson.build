@@ -1687,6 +1687,18 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 600,
       is_parallel : false,
     )
+    # The question whether an app may see them, with a stand-in store and dialog.
+    if have_sdbus
+      test(
+        'shared-accounts-ask',
+        py3,
+        args : [files('run_shared_accounts_test.py'), acl_exe, framework_android_jar,
+                permission_stub],
+        depends : [acl_exe, permission_stub],
+        timeout : 600,
+        is_parallel : false,
+      )
+    endif
     # The Gservices provider a4l has in Play services' process: written by an app of that
     # package, read over the app broker by an app that asks for the permission and by no other.
     # The fixture is built with aapt2. Needs host ART; SKIPs otherwise, which includes CI.

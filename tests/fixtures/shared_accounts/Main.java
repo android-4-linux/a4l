@@ -69,6 +69,10 @@ public class Main extends Activity {
                     case "show": show(); break;
                     case "shown": shown(); break;
                     case "remove": remove(); break;
+                    case "no": no(); break;
+                    case "never": never(); break;
+                    case "yes": yes(); break;
+                    case "kept": kept(); break;
                     default: throw new AssertionError("no part " + part);
                 }
                 log(part + " ok");
@@ -312,6 +316,49 @@ public class Main extends Activity {
         refused();
         check(am.hasFeatures(new Account("user1", TYPE), new String[] {"user1"}, null, null)
                 .getResult(), "no feature");
+    }
+
+    // The user is asked whether this app may see the accounts, and says no.
+    void no() throws Exception {
+        check(names().isEmpty(), "sees " + names());
+        // Past the answer; each look would bring another question.
+        for (int i = 0; i < 30; i++) {
+            Thread.sleep(200);
+            check(names().isEmpty() && byOwner().isEmpty(), "sees " + names() + byOwner());
+        }
+        refused();
+    }
+
+    // In another run.
+    void never() throws Exception {
+        no();
+    }
+
+    // Asked by the owner's ContentProvider, as an app asks Play services, and by nothing else.
+    // The user says yes.
+    void yes() throws Exception {
+        check(byOwner().isEmpty(), "sees " + byOwner());
+        for (int i = 0; i < 100 && byOwner().isEmpty(); i++) Thread.sleep(200);
+        check(byOwner().equals("user1 user2"), "after the answer: " + byOwner());
+        check(names().equals("user1 user2"), "its own look: " + names());
+        // Their names, and nothing that is in them.
+        refused();
+        check(am.hasFeatures(new Account("user1", TYPE), new String[] {"user1"}, null, null)
+                .getResult(), "no feature");
+    }
+
+    // Seen at once, or as soon as the owner has started.
+    void kept() throws Exception {
+        for (int i = 0; i < 100 && names().isEmpty(); i++) Thread.sleep(200);
+        check(names().equals("user1 user2"), "sees " + names());
+    }
+
+    private String byOwner() {
+        final Bundle b = getContentResolver().call("com.acl.accts.open", "for", null, null);
+        check(b != null, "the open provider did not answer");
+        b.setClassLoader(getClassLoader());
+        final android.os.Parcelable[] got = b.getParcelableArray("accounts");
+        return names(Arrays.copyOf(got, got.length, Account[].class));
     }
 
     void remove() throws Exception {

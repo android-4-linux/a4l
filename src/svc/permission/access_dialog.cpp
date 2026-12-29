@@ -238,6 +238,10 @@ constexpr Question kQuestions[] = {
     {"install-apps", "install and remove apps",
      "An app it installs runs with your access to this computer.",
      "system-software-install-symbolic"},
+    {"accounts", "see your accounts",
+     "It is told their names, such as your Google account's email address, and "
+     "can ask to sign in with them.",
+     "avatar-default-symbolic"},
     {"notification", "show notifications", "",
      "preferences-desktop-notification-symbolic"},
 };
@@ -444,7 +448,9 @@ bool ask(const Asker& asker,
          device);
   if (before == Access::kAsk)
     return allow;
-  if (allow || once)
+  // Accounts: a4l asks when the app looks for them, not the app itself, so
+  // that a second question would come with its next look.
+  if (allow || once || (device == "accounts" && !final_no))
     asker.store(device, app, allow);
   else if (!final_no)
     asker.set_refused(device, app, true);
