@@ -21,7 +21,8 @@ import java.io.FileOutputStream;
  * next, previous and seek into the session's own transport commands.
  *
  * <p>The current session is the one that last changed and is not released. An app has one, as
- * a rule. While it is on the bus, {@link NotifyBridge} holds back the session's own
+ * a rule. One that has not played yet is left out: an app may make it at its start, with
+ * nothing in it, and a desktop that shows one player at a time then showed that one. While it is on the bus, {@link NotifyBridge} holds back the session's own
  * notification, so the desktop shows the app's playback once.
  *
  * <p>Artwork that comes as a Bitmap is written to a PNG in the app's cache directory, since
@@ -74,14 +75,14 @@ final class MprisBridge implements MediaSessions.Watcher {
             if (session != mCurrent) return;
             mCurrent = null;
             for (MediaSessions.Session other : MediaSessions.sessions()) {
-                if (other.metadata != null || other.playbackState != null) mCurrent = other;
+                if (playback(other.playbackState) != 0) mCurrent = other;
             }
             if (mCurrent == null) {
                 leaveBus();
                 return;
             }
-        } else if (session.metadata != null || session.playbackState != null) {
-            mCurrent = session;
+        } else if (session == mCurrent || playback(session.playbackState) != 0) {
+            mCurrent = session;  // once it has played it stays, stopped too
         } else {
             return;  // nothing to show yet
         }

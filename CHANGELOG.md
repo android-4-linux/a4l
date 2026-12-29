@@ -7,6 +7,7 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app's media session is on the desktop's media controls from when it first plays, not before.
 - A notification the desktop refuses for coming too soon after another is sent again.
 - An app that asks for every account no longer starts each app that has an account type: one that
   does not run is taken to have the accounts it last showed.
