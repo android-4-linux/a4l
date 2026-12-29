@@ -97,7 +97,7 @@ TEST_CASE("alsa sink: samples written are handed to the device and counted",
 }
 
 // A device left running is powered for as long as the app holds a paused track.
-TEST_CASE("alsa sink: a device with nothing to play is stopped, once",
+TEST_CASE("alsa sink: a device with nothing to play is stopped",
           "[audio][alsa]") {
   const DeviceEnv env("null");
   auto sink = acl::audio::make_alsa_sink();
@@ -106,15 +106,15 @@ TEST_CASE("alsa sink: a device with nothing to play is stopped, once",
   const std::vector<std::int16_t> pcm(4800 * 2, 1000);  // 100 ms
   const int n = static_cast<int>(pcm.size());
   std::this_thread::sleep_for(milliseconds(200));
-  CHECK(g_drops == 0);  // opened, nothing played: nothing to stop
+  CHECK(g_drops == 1);  // opened: PulseAudio runs a device left prepared
   sink->write(pcm.data(), n);
   std::this_thread::sleep_for(milliseconds(1000));
-  CHECK(g_drops == 0);  // a short gap keeps it
+  CHECK(g_drops == 1);  // a short gap keeps it
   sink->write(pcm.data(), n);
   std::this_thread::sleep_for(milliseconds(3000));
-  CHECK(g_drops == 1);
+  CHECK(g_drops == 2);
   std::this_thread::sleep_for(milliseconds(2500));
-  CHECK(g_drops == 1);  // and not again while it rests
+  CHECK(g_drops == 2);  // and not again while it rests
   // The next sound starts it again.
   g_prepares = 0;
   sink->write(pcm.data(), n);

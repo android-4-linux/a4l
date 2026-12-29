@@ -7,6 +7,7 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An ALSA output that has not played yet no longer keeps the speaker running under PulseAudio.
 - `docs/pinephone-pro.md` lists every setting changed on the phone, why, and how to undo it.
 - `SoundPool` gives the sound device nothing while no sound plays. It sent silence for as long as an
   app kept a pool, which held the device open.
