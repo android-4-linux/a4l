@@ -7,6 +7,7 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A notification the desktop refuses for coming too soon after another is sent again.
 - An app that asks for every account no longer starts each app that has an account type: one that
   does not run is taken to have the accounts it last showed.
 - An ALSA output that has not played yet no longer keeps the speaker running under PulseAudio.

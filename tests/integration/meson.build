@@ -1001,6 +1001,14 @@ if py3.found() and have_gl and have_ffmpeg
         timeout : 300,
       )
       test(
+        'notify-refused',
+        py3,
+        args : [files('run_notify_test.py'), acl_exe, framework_android_jar, notify_stub,
+                'refuses'],
+        depends : [acl_exe, notify_stub],
+        timeout : 300,
+      )
+      test(
         'notify-quiet-entry',
         py3,
         args : [files('run_notify_test.py'), acl_exe, framework_android_jar, notify_stub,

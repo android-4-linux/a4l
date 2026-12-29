@@ -124,9 +124,15 @@ public class Main extends Activity {
                 // ends in a character outside the basic plane (a musical note).
                 nm.notify(ID, build("Track", "alerts"));
                 nm.notify(ID, build("Next track \uD83C\uDFB5", "alerts"));
-                nm.cancel(ID);
-                // Last, a foreground Service's notification.
-                startService(new Intent(Main.this, Playback.class));
+                // A daemon that refuses that one gets it again.
+                final boolean refuses = System.getenv("ACL_STUB_REFUSE") != null;
+                main.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        nm.cancel(ID);
+                        // Last, a foreground Service's notification.
+                        startService(new Intent(Main.this, Playback.class));
+                    }
+                }, refuses ? 3000 : 0);
             }
         }, new IntentFilter(ACTION));
 
