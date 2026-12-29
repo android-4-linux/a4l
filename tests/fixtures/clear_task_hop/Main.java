@@ -120,9 +120,23 @@ public class Main extends Activity {
                     if (isDestroyed()) return;
                     mAlive = true;
                     log("home alive");
-                    finish();
+                    new Thread(Home.this::endTask).start();
                 }
             }, 1500);
+        }
+
+        /** The app finds its own task, as a call screen that watches for it does, and ends it. */
+        private void endTask() {
+            final java.util.List<android.app.ActivityManager.AppTask> tasks =
+                    getSystemService(android.app.ActivityManager.class).getAppTasks();
+            final android.app.ActivityManager.RecentTaskInfo t =
+                    tasks.size() == 1 ? tasks.get(0).getTaskInfo() : null;
+            log("task found=" + (t != null && t.taskId > 0 && t.taskId == getTaskId()
+                    && t.id == t.taskId && t.isRunning)
+                    + " activities=" + (t != null ? t.numActivities : -1)
+                    + " top=" + (t != null && getComponentName().equals(t.topActivity)));
+            if (t != null) tasks.get(0).finishAndRemoveTask();
+            else runOnUiThread(this::finish);
         }
 
         @Override protected void onDestroy() {

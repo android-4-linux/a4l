@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app finds its own task in `ActivityManager.getAppTasks`, with the ID `getTaskId` gives.
+  Google Meet watches its call's task there and hung up a second after joining.
 - Java's OpenGL ES 3 calls reach a context that is bound for native GL, as the ES 2 ones did.
   Google Meet's fences were never made there. Needs `libacl_gles_jni` built again.
 - `EGL15` and `EGLExt` work, and a `SyncFence` waits for its fence. Google Meet encodes its

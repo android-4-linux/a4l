@@ -11411,6 +11411,81 @@ public final class HostBootstrap {
                 });
     }
 
+    // The app's Activities are one task to it, whatever their launch mode. Android's IDs start
+    // at 1 too.
+    private static final int TASK_ID = 1;
+
+    // The Activities, top first, for a thread that is not the main one, which alone changes
+    // them: a copy made during a change is made again.
+    private static java.util.List<ActivityRecord> taskSnapshot() {
+        for (int i = 0; ; i++) {
+            try {
+                final java.util.List<ActivityRecord> out = new java.util.ArrayList<>();
+                for (ActivityRecord r : sTask) if (r != null) out.add(r);
+                return out;
+            } catch (java.util.ConcurrentModificationException | IndexOutOfBoundsException e) {
+                if (i == 20) throw e;
+                Thread.yield();
+            }
+        }
+    }
+
+    // ActivityManager.getAppTasks: the app's task while it has an Activity in this process.
+    // Google Meet looks for its call's task here and leaves the call when it is missing.
+    private static java.util.List<android.os.IBinder> appTasks() {
+        final java.util.List<android.os.IBinder> out = new java.util.ArrayList<>();
+        if (!taskSnapshot().isEmpty()) out.add(new AppTask());
+        return out;
+    }
+
+    private static final class AppTask extends android.app.IAppTask.Stub {
+        @Override public android.app.ActivityManager.RecentTaskInfo getTaskInfo() {
+            final java.util.List<ActivityRecord> task = taskSnapshot();
+            final android.app.ActivityManager.RecentTaskInfo info =
+                    new android.app.ActivityManager.RecentTaskInfo();
+            info.taskId = info.persistentId = TASK_ID;
+            info.id = task.isEmpty() ? -1 : TASK_ID;  // -1: not running
+            info.isRunning = !task.isEmpty();
+            info.numActivities = task.size();
+            info.taskDescription = new android.app.ActivityManager.TaskDescription();
+            if (task.isEmpty()) return info;
+            final android.app.Activity root = task.get(task.size() - 1).activity;
+            info.baseIntent = root.getIntent() != null
+                    ? new android.content.Intent(root.getIntent()) : new android.content.Intent();
+            info.baseActivity = root.getComponentName();
+            info.origActivity = info.realActivity = info.baseActivity;
+            if (info.baseIntent.getComponent() == null)
+                info.baseIntent.setComponent(info.baseActivity);
+            info.topActivity = task.get(0).activity.getComponentName();
+            return info;
+        }
+
+        @Override public void finishAndRemoveTask() {
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                // The top one last: none under it is resumed on the way.
+                final java.util.List<ActivityRecord> task = taskSnapshot();
+                java.util.Collections.reverse(task);
+                for (ActivityRecord r : task) r.activity.finish();
+            });
+        }
+
+        @Override public void moveToFront(android.app.IApplicationThread thread, String pkg) {
+            new android.os.Handler(android.os.Looper.getMainLooper())
+                    .post(HostBootstrap::bringToFront);
+        }
+
+        @Override public int startActivity(android.os.IBinder who, String pkg, String feature,
+                android.content.Intent intent, String type, android.os.Bundle options) {
+            sAppContext.startActivity(new android.content.Intent(intent)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK), options);
+            return 0;  // START_SUCCESS
+        }
+
+        // The desktop's list of windows is its own.
+        @Override public void setExcludeFromRecents(boolean exclude) {
+        }
+    }
+
     // IActivityTaskManager: getActivityClientController() hands back a controller whose finishActivity
     // (token, code, data, finishTask) drives a4l's Activity task stack — Activity.finish() ->
     // ActivityClient.finishActivity(mToken,...) -> here. The toolbar Up arrow, the BACK key
@@ -11451,6 +11526,9 @@ public final class HostBootstrap {
                                         return requestedOrientation((android.os.IBinder) ca[0],
                                                 r != null ? r.activity : null);
                                     }
+                                    // Activity.getTaskId, and isTaskRoot, which asks for 0 or more.
+                                    if ("getTaskForActivity".equals(cm.getName()))
+                                        return TASK_ID;
                                     if ("moveActivityTaskToBack".equals(cm.getName()))
                                         return moveTaskToBack();
                                     if ("finishActivity".equals(cm.getName()) && ca != null && ca.length >= 1
@@ -11488,6 +11566,7 @@ public final class HostBootstrap {
                                     return defaultValue(cm.getReturnType());
                                 });
                     }
+                    if ("getAppTasks".equals(method.getName())) return appTasks();
                     if ("getDeviceConfigurationInfo".equals(method.getName())) {
                         return deviceConfigurationInfo();
                     }
