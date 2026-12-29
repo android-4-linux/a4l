@@ -370,6 +370,9 @@ class AlsaSink final : public Sink {
     std::vector<std::int16_t> chunk;
     bool lost = false;
     bool running = false;  // given something to play since it was last stopped
+    // Open and prepared is enough for PulseAudio to run the speaker, until the
+    // first sound and through a rest from it.
+    snd_pcm_drop(pcm_);
     for (;;) {
       chunk.clear();
       {

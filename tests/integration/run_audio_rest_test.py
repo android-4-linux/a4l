@@ -109,6 +109,11 @@ def main():
                     failures.append(f"the probe said {got!r}, not {want!r}")
                 return got
 
+            line("opened")
+            seen, ok = wait_state(env, ("idle", "suspended"), 2.5)
+            print(f"opened: {seen}")
+            if not ok:
+                failures.append(f"the stream is {seen} before its first sound")
             line("playing")
             seen, ok = wait_state(env, ("running",), 3)
             print(f"playing: {seen}")

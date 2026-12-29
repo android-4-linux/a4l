@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Provenance: a4l dev tool; after capture_probe_main.cpp. No GPL-3.0 sources.
 //
-// acl-audio-rest-probe: a 0.5 s tone, 5 s with nothing to play, and the tone
-// again, through one open sink. A line before each part, so that a test can
-// look at the sound server meanwhile (run_audio_rest_test.py).
+// acl-audio-rest-probe: one open sink with nothing to play for 3 s, a 0.5 s
+// tone, nothing for 5 s, and the tone again. A line before each part, so that
+// a test can look at the sound server meanwhile (run_audio_rest_test.py).
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -28,6 +28,7 @@ int main() {
     std::fflush(stdout);
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
   };
+  part("opened", 3000);
   sink->write(tone.data(), static_cast<int>(tone.size()));
   part("playing", 500);
   part("quiet", 5000);
