@@ -1773,6 +1773,19 @@ public final class HostBootstrap {
                     return null;
                 }
             }
+            if ("statusbar".equals(name)) {
+                // StatusBarManager(Context) (package-private), over a service that has no bar
+                // (makeStatusBarHandler). Google Keep takes it before its first screen, to
+                // offer its Quick Settings tile, and did not start on a null.
+                try {
+                    java.lang.reflect.Constructor<?> c = android.app.StatusBarManager.class
+                            .getDeclaredConstructor(android.content.Context.class);
+                    c.setAccessible(true);
+                    return c.newInstance(this);
+                } catch (Throwable t) {
+                    return null;
+                }
+            }
             if ("alarm".equals(name)) {
                 // AlarmManager(IAlarmManager, Context), over the app's own alarms (AppAlarms),
                 // which go off while it runs. An app may schedule exact alarms.
@@ -2623,6 +2636,7 @@ public final class HostBootstrap {
             if ("android.permission.PermissionCheckerManager".equals(serviceClass.getName()))
                 return "permission_checker";
             if (serviceClass == android.app.KeyguardManager.class) return "keyguard";
+            if (serviceClass == android.app.StatusBarManager.class) return "statusbar";
             if (serviceClass == android.app.AlarmManager.class) return "alarm";
             if (serviceClass == android.view.LayoutInflater.class) return "layout_inflater";
             // Flutter's FlutterEngine ctor reads getSystemService(WindowManager.class) via
@@ -11717,6 +11731,25 @@ public final class HostBootstrap {
                 });
     }
 
+    // IStatusBarService on a desktop: no status bar of Android's, so nothing to open, close or
+    // disable, and no Quick Settings for an app's tile. An app that asks for one is answered as
+    // on a device without a status bar.
+    private static Object makeStatusBarHandler(Class<?> iface) {
+        return java.lang.reflect.Proxy.newProxyInstance(
+                iface.getClassLoader(), new Class<?>[]{iface},
+                (p, method, a) -> {
+                    if ("requestAddTile".equals(method.getName())
+                            && a[a.length - 1] instanceof
+                                    com.android.internal.statusbar.IAddTileResultCallback) {
+                        ((com.android.internal.statusbar.IAddTileResultCallback) a[a.length - 1])
+                                .onTileRequest(android.app.StatusBarManager
+                                        .TILE_ADD_REQUEST_ERROR_NO_STATUS_BAR_SERVICE);
+                        return null;
+                    }
+                    return defaultForReturn(method);
+                });
+    }
+
     // IStorageManager translated to the app's StorageVolume list (svc/storage): getVolumeList →
     // the primary emulated volume (app external root) + host UDisks2 removable media; everything
     // else defaults. getVolumeList's signature is (int userId, String pkg, int flags) across the
@@ -12201,6 +12234,8 @@ public final class HostBootstrap {
         // KeyguardManager's ctor does ServiceManager.getServiceOrThrow("trust") (throws without it);
         // a no-op ITrustManager proxy is enough (isDeviceLocked/isKeyguardLocked → false).
         svc.put("trust", "android.app.trust.ITrustManager");
+        // StatusBarManager finds its service by name, and calls it without a null check.
+        svc.put("statusbar", "com.android.internal.statusbar.IStatusBarService");
         // TelephonyRegistryManager (getSystemService("telephony_registry")) registers telephony
         // callbacks and listeners with ITelephonyRegistry; HostTelephony calls them as the
         // host's modem changes. Its "phone" and "isub" are there only while there is a modem.
@@ -12279,6 +12314,7 @@ public final class HostBootstrap {
                                 : "mount".equals(name) ? makeStorageHandler(iface)
                                 : "uimode".equals(name) ? makeUiModeHandler(iface)
                                 : "power".equals(name) ? makePowerHandler(iface)
+                                : "statusbar".equals(name) ? makeStatusBarHandler(iface)
                                 : "media_session".equals(name) ? makeSessionManagerHandler(iface)
                                 : "media_router".equals(name) ? makeMediaRouterHandler(iface)
                                 : "activity_task".equals(name) ? makeActivityTaskHandler(iface)

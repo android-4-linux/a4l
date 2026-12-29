@@ -3140,6 +3140,23 @@ public class Main extends Activity {
         log("absent services " + absent);
         expect("dialer=null call=false locales=0/true cameras=true same=true".equals(absent),
                 "absent services");
+        // The status bar, which an app asks for to offer its Quick Settings tile (Google Keep,
+        // before its first screen): there is no such bar, and the app is told so.
+        String bar;
+        try {
+            final int[] said = {-1};
+            getSystemService(android.app.StatusBarManager.class).requestAddTileService(
+                    new ComponentName(this, Main.class), "tile",
+                    android.graphics.drawable.Icon.createWithResource(
+                            this, android.R.drawable.ic_menu_add),
+                    Runnable::run, answer -> said[0] = answer);
+            bar = "status bar tile " + (said[0] == android.app.StatusBarManager
+                    .TILE_ADD_REQUEST_ERROR_NO_STATUS_BAR_SERVICE ? "no service" : said[0]);
+        } catch (Throwable t) {
+            bar = "status bar " + t;
+        }
+        log(bar);
+        expect("status bar tile no service".equals(bar), "status bar");
         // A Binder of a vendor interface, as SEService's listener is: both calls are native.
         String stability = "binder stability set";
         try {
