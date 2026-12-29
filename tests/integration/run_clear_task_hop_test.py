@@ -136,7 +136,8 @@ def main() -> int:
             sys.stdout.write("OK: a singleInstance screen's clear-task start kept the list, "
                              "which came back after it\n")
             return 0
-        for want in ("main onDestroy", "setup onDestroy", "home onResume", "home alive"):
+        for want in ("main onDestroy", "setup onDestroy", "home onResume", "home alive",
+                     "task found=true activities=1 top=true", "home onDestroy after alive"):
             if want not in own:
                 return fail(f"no \"{want}\"")
         if "home onDestroy before alive" in own:
