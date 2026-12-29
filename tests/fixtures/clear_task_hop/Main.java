@@ -120,9 +120,20 @@ public class Main extends Activity {
                     if (isDestroyed()) return;
                     mAlive = true;
                     log("home alive");
-                    new Thread(Home.this::endTask).start();
+                    // A call screen's "Share screen": declined here, and answered.
+                    startActivityForResult(getSystemService(
+                            android.media.projection.MediaProjectionManager.class)
+                            .createScreenCaptureIntent(), CAPTURE);
                 }
             }, 1500);
+        }
+
+        private static final int CAPTURE = 5;
+
+        @Override protected void onActivityResult(int request, int result, Intent data) {
+            log("capture answered request=" + request + " canceled="
+                    + (result == RESULT_CANCELED));
+            new Thread(this::endTask).start();
         }
 
         /** The app finds its own task, as a call screen that watches for it does, and ends it. */

@@ -17,6 +17,8 @@
 # Conversations is. Android gives such a screen a task of its own and clears nothing else. a4l
 # cleared the list it was started from, and a hang-up left an empty, black window.
 #
+# The home screen also asks for a screen capture, which a4l declines, and must get the answer.
+#
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, Weston with its kiosk shell, and a
 # render node. Exits 77 (skip) where any of these is missing.
 #
@@ -137,6 +139,7 @@ def main() -> int:
                              "which came back after it\n")
             return 0
         for want in ("main onDestroy", "setup onDestroy", "home onResume", "home alive",
+                     "capture answered request=5 canceled=true",
                      "task found=true activities=1 top=true", "home onDestroy after alive"):
             if want not in own:
                 return fail(f"no \"{want}\"")

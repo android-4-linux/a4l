@@ -9,6 +9,8 @@ Releases are source only. Each is a tag on `main`.
 
 - `SoundPool` gives the sound device nothing while no sound plays. It sent silence for as long as an
   app kept a pool, which held the device open.
+- `getSystemService` gives a `MediaProjectionManager`, and the screen capture it asks for is
+  declined. Google Meet's "Share screen" crashed the app.
 - An app finds its own task in `ActivityManager.getAppTasks`, with the ID `getTaskId` gives.
   Google Meet watches its call's task there and hung up a second after joining.
 - Java's OpenGL ES 3 calls reach a context that is bound for native GL, as the ES 2 ones did.

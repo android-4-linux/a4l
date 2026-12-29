@@ -1796,6 +1796,16 @@ public final class HostBootstrap {
                     return null;
                 }
             }
+            if ("media_projection".equals(name)) {
+                // Never null: an app calls createScreenCaptureIntent unguarded, as Google Meet
+                // does for "Share screen". What that Intent asks for is declined (isScreenCapture).
+                try {
+                    return new android.media.projection.MediaProjectionManager(this);
+                } catch (RuntimeException e) {
+                    android.util.Log.w("acl", "MediaProjectionManager: " + e, e);
+                    return null;
+                }
+            }
             if ("blob_store".equals(name)) {
                 // Over a store with nothing in it (makeBlobStoreHandler). Google Messages lists
                 // its leases when it starts, and failed on a null each time it tried.
@@ -2661,6 +2671,8 @@ public final class HostBootstrap {
                 return "permission_checker";
             if (serviceClass == android.app.KeyguardManager.class) return "keyguard";
             if (serviceClass == android.app.StatusBarManager.class) return "statusbar";
+            if (serviceClass == android.media.projection.MediaProjectionManager.class)
+                return "media_projection";
             if (serviceClass == android.app.blob.BlobStoreManager.class) return "blob_store";
             if (serviceClass == android.app.AlarmManager.class) return "alarm";
             if (serviceClass == android.view.LayoutInflater.class) return "layout_inflater";
@@ -9148,6 +9160,14 @@ public final class HostBootstrap {
             if (!ownComponent) return false;
             return launchInternalActivity(intent);
         }
+        // MediaProjectionManager.createScreenCaptureIntent: Android's screen that asks whether the
+        // app may record. a4l cannot record the desktop, so the answer is the user's "Cancel".
+        private boolean isScreenCapture(android.content.Intent intent) {
+            return intent != null && SCREEN_CAPTURE.equals(intent.getComponent());
+        }
+        private static final android.content.ComponentName SCREEN_CAPTURE =
+                new android.content.ComponentName("com.android.systemui",
+                        "com.android.systemui.media.MediaProjectionPermissionActivity");
         // `callerToken` is the starting activity's token and `requestCode` its startActivityForResult
         // code (-1 for a plain startActivity). Stash them so the launched activity's record can remember
         // who to return a result to (consumed in registerActivity). Cleared if the launch is suppressed.
@@ -9184,6 +9204,16 @@ public final class HostBootstrap {
             }
             // not launched; don't leak to the next
             sPendingCallerToken = null; sPendingRequestCode = -1; sPendingForward = null;
+            if (isScreenCapture(intent)) {
+                android.util.Log.i("acl", "screen capture asked; a4l has none, so declined");
+                if (requestCode >= 0 && callerToken != null) {
+                    // Posted: on Android the answer never comes inside startActivityForResult.
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(
+                            () -> resultFromElsewhere(callerToken, requestCode,
+                                    android.app.Activity.RESULT_CANCELED, null));
+                }
+                return null;
+            }
             // An Activity of another app, named: that app's to start.
             if (intent != null && intent.getComponent() != null && sAppContext != null
                     && AppServices.startActivityOf(sAppContext, intent,
@@ -12498,6 +12528,8 @@ public final class HostBootstrap {
         // StatusBarManager finds its service by name, and calls it without a null check.
         svc.put("statusbar", "com.android.internal.statusbar.IStatusBarService");
         svc.put("blob_store", "android.app.blob.IBlobStoreManager");
+        // No projection is ever active, so there is nothing to report or stop.
+        svc.put("media_projection", "android.media.projection.IMediaProjectionManager");
         // TelephonyRegistryManager (getSystemService("telephony_registry")) registers telephony
         // callbacks and listeners with ITelephonyRegistry; HostTelephony calls them as the
         // host's modem changes. Its "phone" and "isub" are there only while there is a modem.
