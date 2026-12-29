@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Apps are told of a built-in speaker and a built-in microphone (AudioManager.getDevices), and of
+  the speaker as the device for calls. The lists were empty: Google Meet threw on each tap that
+  starts or schedules a call, and nothing happened.
 - An app that is not signed as Play services is (Google Meet) can see the user's Google account:
   the user is asked once, when the app looks for one, and the answer is kept for the app.
 - Sound through ALSA no longer cuts out where the sound server holds more than a4l gave it (Pandora

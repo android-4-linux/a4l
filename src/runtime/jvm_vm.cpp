@@ -8612,6 +8612,91 @@ class JvmVm final : public JniVm {
   }
 };
 
+// AudioSystem.listAudioPorts: the sound devices AudioManager.getDevices tells
+// an app of. a4l plays to the host's default output and records from its
+// default input, whatever they are, and is not told when they change: one
+// built-in speaker and one built-in microphone, always there. The microphone is
+// listed whether or not the app may use it, as on Android.
+jint JNICALL list_audio_ports(JNIEnv* env,
+                              jclass,
+                              jobject ports,
+                              jintArray generation) {
+  constexpr jint kSuccess = 0;        // AudioManager.SUCCESS
+  constexpr jint kError = -1;         // AudioManager.ERROR
+  constexpr jint kSpeaker = 0x2;      // AudioSystem.DEVICE_OUT_SPEAKER
+  constexpr jint kMic = -0x7ffffffc;  // DEVICE_IN_BUILTIN_MIC: 0x80000004
+  constexpr jint kOutStereo = 0xc;    // AudioFormat.CHANNEL_OUT_STEREO
+  constexpr jint kInMono = 0x10;      // AudioFormat.CHANNEL_IN_MONO
+  constexpr jint kPcm16 = 2;          // AudioFormat.ENCODING_PCM_16BIT
+  constexpr jint kRate = 48000;
+  // The speaker's id is AudioBridge.SPEAKER_ID.
+  struct Port {
+    jint id, type, channels;
+  };
+  constexpr Port kPorts[] = {{1, kSpeaker, kOutStereo}, {2, kMic, kInMono}};
+
+  if (ports == nullptr || generation == nullptr ||
+      env->GetArrayLength(generation) < 1)
+    return kError;
+  if (env->PushLocalFrame(32) != 0)
+    return kError;
+  const auto ints = [env](std::initializer_list<jint> v) {
+    jintArray a = env->NewIntArray(static_cast<jsize>(v.size()));
+    if (a != nullptr && v.size() != 0)
+      env->SetIntArrayRegion(a, 0, static_cast<jsize>(v.size()), v.begin());
+    return a;
+  };
+  bool ok = false;
+  jclass port = env->FindClass("android/media/AudioDevicePort");
+  jclass handle = port ? env->FindClass("android/media/AudioHandle") : nullptr;
+  jclass gain = handle ? env->FindClass("android/media/AudioGain") : nullptr;
+  jclass list = gain ? env->FindClass("java/util/ArrayList") : nullptr;
+  jmethodID new_handle =
+      list ? env->GetMethodID(handle, "<init>", "(I)V") : nullptr;
+  jmethodID new_port =
+      new_handle
+          ? env->GetMethodID(port, "<init>",
+                             "(Landroid/media/AudioHandle;Ljava/lang/String;"
+                             "[I[I[I[I[Landroid/media/AudioGain;I"
+                             "Ljava/lang/String;[I[I)V")
+          : nullptr;
+  jmethodID add = new_port
+                      ? env->GetMethodID(list, "add", "(Ljava/lang/Object;)Z")
+                      : nullptr;
+  if (add != nullptr) {
+    // No name: AudioDeviceInfo.getProductName then gives the model's.
+    jstring none = env->NewStringUTF("");
+    jobjectArray gains = none ? env->NewObjectArray(0, gain, nullptr) : nullptr;
+    ok = gains != nullptr;
+    for (const Port& p : kPorts) {
+      if (!ok)
+        break;
+      jobject h = env->NewObject(handle, new_handle, p.id);
+      jintArray rates = h ? ints({kRate}) : nullptr;
+      jintArray masks = rates ? ints({p.channels}) : nullptr;
+      jintArray formats = masks ? ints({kPcm16}) : nullptr;
+      jintArray empty = formats ? ints({}) : nullptr;
+      jobject made =
+          empty ? env->NewObject(port, new_port, h, none, rates, masks, empty,
+                                 formats, gains, p.type, none, empty, empty)
+                : nullptr;
+      if (made != nullptr)
+        env->CallBooleanMethod(ports, add, made);
+      ok = made != nullptr && env->ExceptionCheck() == JNI_FALSE;
+    }
+  }
+  if (env->ExceptionCheck() == JNI_TRUE) {
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+  }
+  env->PopLocalFrame(nullptr);
+  if (!ok)
+    return kError;
+  const jint one = 1;  // as listAudioPatches answers
+  env->SetIntArrayRegion(generation, 0, 1, &one);
+  return kSuccess;
+}
+
 // Host ART backend (ADR-0001 target): dlopens a prebuilt host ART's libart.so
 // and boots it via the JNI Invocation API, so the app's DEX runs natively — no
 // translation. ACL_ART_HOME points at the host ART tree's out/host/linux-x86
@@ -9563,10 +9648,11 @@ class ArtVm final : public JniVm {
     // AudioManager.registerAudioDeviceCallback (next in the same audio_service
     // chain) enumerates audio ports via
     // AudioSystem.listAudioPorts/listAudioPatches — device-only natives. Report
-    // "no ports" success with matching port/patch generations so
-    // updateAudioPortCache's retry loop exits.
+    // the speaker and the microphone (list_audio_ports) and no patches, with
+    // matching port/patch generations so updateAudioPortCache's retry loop
+    // exits.
     if (jclass as = find_class_optional(env, "android/media/AudioSystem")) {
-      const auto empty_ports =
+      const auto no_patches =
           +[](JNIEnv* e, jclass, jobject, jintArray gen) -> jint {
         if (gen != nullptr && e->GetArrayLength(gen) >= 1) {
           jint one = 1;
@@ -9577,10 +9663,10 @@ class ArtVm final : public JniVm {
       const JNINativeMethod m[] = {
           {const_cast<char*>("listAudioPorts"),
            const_cast<char*>("(Ljava/util/ArrayList;[I)I"),
-           reinterpret_cast<void*>(empty_ports)},
+           reinterpret_cast<void*>(list_audio_ports)},
           {const_cast<char*>("listAudioPatches"),
            const_cast<char*>("(Ljava/util/ArrayList;[I)I"),
-           reinterpret_cast<void*>(empty_ports)},
+           reinterpret_cast<void*>(no_patches)},
           // AudioManager.isWiredHeadsetOn / isBluetoothA2dpOn ask per device
           // type. a4l plays through the host's default sink and tracks no
           // headset or Bluetooth device: DEVICE_STATE_UNAVAILABLE (0).
@@ -9591,8 +9677,8 @@ class ArtVm final : public JniVm {
       };
       if (env->RegisterNatives(as, m, 3) == JNI_OK)
         log::i(kTag,
-               "android.media.AudioSystem.listAudioPorts/Patches -> acl no-op "
-               "success");
+               "android.media.AudioSystem.listAudioPorts -> a speaker and a "
+               "microphone");
       env->DeleteLocalRef(as);
     }
     if (env->ExceptionCheck() == JNI_TRUE)
