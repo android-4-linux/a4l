@@ -61,10 +61,58 @@ public final class NotifyBridge {
     private static final Map<Long, Posted> sByServer = new HashMap<>();
     private static final Object sPostLock = new Object();
 
+    // What the daemon last refused, by the app's id, and how often; guarded by sPostLock.
+    private static final Map<Integer, Refused> sRefused = new HashMap<>();
+    private static final int MAX_RETRIES = 3;
+    private static final long RETRY_MS = 1500;
+
+    private static final class Refused {
+        String pkg;
+        Notification notification;
+        int times;
+    }
+
     /** NotificationManager.notify, and a Service's startForeground. */
     static void post(String pkg, int appId, Notification n) {
         if (n == null) return;
+        synchronized (sPostLock) {
+            show(pkg, appId, n, 0);
+        }
+    }
+
+    // The daemon took none. Plasma refuses one that is like another a moment before, a
+    // replacement too, and what it shows is then old: the last one is sent again.
+    private static void refused(String pkg, int appId, Notification n, int times) {
+        final Refused waiting = sRefused.get(appId);
+        if (waiting != null) {
+            // Its turn comes: an app may post many times a second.
+            waiting.pkg = pkg;
+            waiting.notification = n;
+            return;
+        }
+        if (times >= MAX_RETRIES) return;
+        final Refused r = new Refused();
+        r.pkg = pkg;
+        r.notification = n;
+        r.times = times + 1;
+        sRefused.put(appId, r);
+        final Thread t = new Thread(() -> {
+            android.os.SystemClock.sleep(RETRY_MS * r.times);
+            synchronized (sPostLock) {
+                // Another was shown since, or it was cancelled.
+                if (sRefused.get(appId) != r) return;
+                sRefused.remove(appId);
+                show(r.pkg, appId, r.notification, r.times);
+            }
+        }, "a4l-notify-again");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    // Holds sPostLock.
+    private static void show(String pkg, int appId, Notification n, int times) {
         if (sMediaControls && isMedia(n)) {
+            sRefused.remove(appId);
             hold(pkg, appId, n);
             return;
         }
@@ -97,6 +145,7 @@ public final class NotifyBridge {
                 final Posted p = sByAppId.get(appId);
                 if (p != null && p.signature == signature) {
                     // Same on the desktop; the intents may be new.
+                    sRefused.remove(appId);
                     p.notification = n;
                     return;
                 }
@@ -107,7 +156,11 @@ public final class NotifyBridge {
             final long server = nNotify(appName(pkg), (int) prev, title, body,
                     actions.toArray(new String[0]), rgba, size[0], size[1], resident,
                     quiet);
-            if (server == 0) return;
+            if (server == 0) {
+                refused(pkg, appId, n, times);
+                return;
+            }
+            sRefused.remove(appId);
             synchronized (NotifyBridge.class) {
                 Posted p = sByAppId.get(appId);
                 if (p == null) {
@@ -190,6 +243,9 @@ public final class NotifyBridge {
 
     /** NotificationManager.cancel, and stopForeground with removal. */
     static void cancel(int appId) {
+        synchronized (sPostLock) {
+            sRefused.remove(appId);
+        }
         final Posted p;
         synchronized (NotifyBridge.class) {
             p = sByAppId.remove(appId);
@@ -199,6 +255,9 @@ public final class NotifyBridge {
     }
 
     static void cancelAll() {
+        synchronized (sPostLock) {
+            sRefused.clear();
+        }
         final List<Posted> all;
         synchronized (NotifyBridge.class) {
             all = new ArrayList<>(sByAppId.values());

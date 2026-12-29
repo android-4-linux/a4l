@@ -138,9 +138,10 @@ def stop(proc):
 
 def main():
     quiet_entry = sys.argv[4:] == ["quiet-entry"]
-    if len(sys.argv) != 4 and not quiet_entry:
+    refuses = sys.argv[4:] == ["refuses"]
+    if len(sys.argv) != 4 and not quiet_entry and not refuses:
         sys.stderr.write("usage: run_notify_test.py <a4l> <android.jar> <acl-notify-stub> "
-                         "[quiet-entry]\n")
+                         "[quiet-entry|refuses]\n")
         return 2
     acl, android_jar, stub_exe = sys.argv[1], sys.argv[2], sys.argv[3]
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -193,6 +194,8 @@ def main():
         if bus is None:
             return skip(address)
         bus_env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address)
+        if refuses:
+            bus_env["ACL_STUB_REFUSE"] = "1"
         stub_log = os.path.join(work, "stub.log")
         with open(stub_log, "wb") as log:
             stub = subprocess.Popen([stub_exe], env=bus_env, stdout=log,
@@ -218,6 +221,8 @@ def main():
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))
         expected = STUB
+        if refuses:  # the replacement at first, which is then sent again
+            expected = STUB[:1] + ["STUB: refused summary=Next track \U0001f3b5"] + STUB[1:]
         if quiet_entry:
             env["ACL_NOTIFY_QUIET_ENTRY"] = QUIET_ENTRY
             expected = [ln.replace("urgency=0", f"urgency=1 entry={QUIET_ENTRY} shown=Example "

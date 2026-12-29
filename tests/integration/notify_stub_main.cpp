@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <string>
 #include <thread>
@@ -57,6 +58,7 @@ int main() {
   auto object = sdbus::createObject(*conn, sdbus::ObjectPath{kPath});
   uint32_t next_id = 1;
   bool invoked = false;
+  bool refused = std::getenv("ACL_STUB_REFUSE") == nullptr;
 
   auto notify = [&](const std::string& app, uint32_t replaces,
                     const std::string& /*icon*/, const std::string& summary,
@@ -64,6 +66,16 @@ int main() {
                     const std::vector<std::string>& actions,
                     const std::map<std::string, sdbus::Variant>& hints,
                     int32_t timeout) -> uint32_t {
+    // As Plasma does with one that comes too soon after another like it.
+    if (replaces != 0 && !refused) {
+      refused = true;
+      std::printf("STUB: refused summary=%s\n", summary.c_str());
+      std::fflush(stdout);
+      throw sdbus::Error{
+          sdbus::Error::Name{"org.freedesktop.Notifications.Error."
+                             "ExcessNotificationGeneration"},
+          "too many"};
+    }
     const uint32_t id = replaces != 0 ? replaces : next_id++;
     std::string list;
     bool has_a0 = false;
