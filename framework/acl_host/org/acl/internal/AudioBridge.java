@@ -13,6 +13,10 @@ package org.acl.internal;
 public final class AudioBridge {
     private AudioBridge() {}
 
+    // The id of the speaker among the sound devices apps are told of (audio_ports in
+    // src/runtime/jvm_vm.cpp, which lists it under the same id).
+    static final int SPEAKER_ID = 1;
+
     static native boolean nAvailable();
     static native int nMaxVolume(int stream);
     static native int nMinVolume(int stream);

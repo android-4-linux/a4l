@@ -11693,9 +11693,17 @@ public final class HostBootstrap {
                             // AudioManager.getAvailableCommunicationDevices() walks this array
                             // without a null check. Chromium calls it when a page starts media
                             // (AudioManagerAndroid.getAudioInputDeviceNames), and ends the
-                            // process on the NullPointerException. No devices, not null.
+                            // process on the NullPointerException. Google Meet throws where
+                            // the list is empty. The speaker, which is the host's default
+                            // output whatever that is, and is always the one in use.
                             case "getAvailableCommunicationDeviceIds":
-                                return new int[0];
+                                return new int[] {AudioBridge.SPEAKER_ID};
+                            case "getCommunicationDevice":
+                                return AudioBridge.SPEAKER_ID;
+                            case "setCommunicationDevice": {  // (IBinder cb, int portId)
+                                final int id = (Integer) a[1];  // 0: the choice is taken back
+                                return id == 0 || id == AudioBridge.SPEAKER_ID;
+                            }
                             default:
                                 return defaultValue(method.getReturnType());
                         }

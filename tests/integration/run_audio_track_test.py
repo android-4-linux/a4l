@@ -9,6 +9,8 @@
 # asserts, in both modes:
 #   - every frame written reached the audio sink, and the playback position reached the end;
 #   - a ToneGenerator's tone reached the sink whole, and an unknown tone type was refused;
+#   - AudioManager lists a built-in speaker and a built-in microphone, and the speaker is the
+#     device for calls. Google Meet throws on an empty list, and its buttons did nothing;
 #   - the blocking writes took about as long as the audio they wrote. A track whose writes
 #     return at once plays nothing in time and lets a player run through its whole stream in
 #     an instant, so this is the property a media player depends on.
@@ -198,6 +200,12 @@ def main() -> int:
             if ("AT: effects 0 aec false ns false made false equalizer unsupported "
                     "visualizer unsupported") not in out:
                 return "the audio effects are not reported as absent", None
+            # AudioDeviceInfo: TYPE_BUILTIN_SPEAKER is 2, TYPE_BUILTIN_MIC is 15.
+            if ("AT: devices 2out 15in outputs 1 inputs 1 talk true now true set true"
+                    not in out):
+                said = re.search(r"AT: devices.*", out)
+                return ("the speaker and the microphone are not reported: "
+                        + (said.group(0) if said else "nothing said")), None
             if "android.media.AudioRecord natives registered (27 of 27)" not in out:
                 return "AudioRecord's natives were not all registered", None
             # 16 kHz mono 16-bit: a 40 ms buffer is 1280 bytes, and 100 ms is 1600 samples.

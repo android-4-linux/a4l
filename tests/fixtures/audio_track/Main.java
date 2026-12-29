@@ -18,7 +18,9 @@ package com.acl.audiotrack;
 import android.app.Activity;
 import android.graphics.Color;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioTimestamp;
 import android.media.AudioTrack;
 import android.media.audiofx.AcousticEchoCanceler;
@@ -33,6 +35,7 @@ import android.widget.TextView;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.List;
 
 public class Main extends Activity {
     static final String TAG = "acl";
@@ -57,6 +60,7 @@ public class Main extends Activity {
                     tone();
                     record();
                     effects();
+                    devices();
                     Log.i(TAG, "AT: done");
                     rc = 0;
                 } catch (Throwable e) {
@@ -276,5 +280,26 @@ public class Main extends Activity {
                 + " ns " + NoiseSuppressor.isAvailable()
                 + " made " + (AcousticEchoCanceler.create(1) != null)
                 + " equalizer " + equalizer + " visualizer " + visualizer);
+    }
+
+    // The sound devices, as a calling app asks for them: it picks one from the list, and may
+    // give up on an empty one.
+    private void devices() {
+        final AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        final StringBuilder all = new StringBuilder();
+        AudioDeviceInfo speaker = null;
+        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_ALL)) {
+            all.append(' ').append(d.getType()).append(d.isSink() ? "out" : "in");
+            if (d.isSink()) speaker = d;
+        }
+        final List<AudioDeviceInfo> talk = am.getAvailableCommunicationDevices();
+        final AudioDeviceInfo now = am.getCommunicationDevice();
+        Log.i(TAG, "AT: devices" + all + " outputs "
+                + am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).length + " inputs "
+                + am.getDevices(AudioManager.GET_DEVICES_INPUTS).length + " talk "
+                + (talk.size() == 1 && talk.get(0).equals(speaker)) + " now "
+                + (now != null && now.equals(speaker)) + " set "
+                + (speaker != null && am.setCommunicationDevice(speaker)));
+        am.clearCommunicationDevice();
     }
 }
