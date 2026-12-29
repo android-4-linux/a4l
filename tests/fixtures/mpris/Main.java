@@ -142,9 +142,14 @@ public class Main extends Activity {
                 state(PlaybackState.STATE_PAUSED);
             }
         }, new Handler(Looper.getMainLooper()));
-        track("First", 200000, true);
-        state(PlaybackState.STATE_PLAYING);
+        // As a media app does at its start: stopped, with nothing it can do. Not a player yet.
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setState(PlaybackState.STATE_STOPPED, 0, 0f)
+                .setActions(PlaybackState.ACTION_PLAY_FROM_SEARCH).build());
         session.setActive(true);
+        track("First", 200000, true);
+        new Handler(Looper.getMainLooper()).postDelayed(
+                () -> state(PlaybackState.STATE_PLAYING), 2000);
         getSystemService(NotificationManager.class).notify(8,
                 new Notification.Builder(this, "playback")
                         .setSmallIcon(android.R.drawable.ic_media_play)
