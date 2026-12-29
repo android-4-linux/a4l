@@ -5,6 +5,7 @@
 package org.acl.internal;
 
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -29,7 +30,8 @@ public final class NotifyBridge {
     // Post or replace (replacesId != 0) a host notification; returns the server id. actions is
     // key, label, key, label. rgba is w*h*4 bytes, not premultiplied, or null.
     static native long nNotify(String app, int replacesId, String summary, String body,
-            String[] actions, byte[] rgba, int w, int h, boolean resident);
+            String[] actions, byte[] rgba, int w, int h, boolean resident,
+            boolean quiet);
     static native void nClose(long id);
 
     // The longest edge of the image sent. The pixels travel in the Notify message; the native
@@ -83,7 +85,8 @@ public final class NotifyBridge {
         }
         final int[] size = new int[2];
         final byte[] rgba = imageOf(n, size);
-        int signature = Arrays.hashCode(new Object[]{title, body, actions});
+        final boolean quiet = isQuiet(n);
+        int signature = Arrays.hashCode(new Object[]{title, body, actions, quiet});
         signature = 31 * signature + Arrays.hashCode(rgba);
         // One post at a time, so two for the same id cannot both go out as new. The class lock
         // is not held across nNotify: that call waits for the daemon's reply, and onEvent, on
@@ -102,7 +105,8 @@ public final class NotifyBridge {
             // Transport controls stay up after a click.
             final boolean resident = n.actions != null && n.actions.length > 0;
             final long server = nNotify(appName(pkg), (int) prev, title, body,
-                    actions.toArray(new String[0]), rgba, size[0], size[1], resident);
+                    actions.toArray(new String[0]), rgba, size[0], size[1], resident,
+                    quiet);
             if (server == 0) return;
             synchronized (NotifyBridge.class) {
                 Posted p = sByAppId.get(appId);
@@ -120,6 +124,17 @@ public final class NotifyBridge {
                 sByServer.put(server, p);
             }
         }
+    }
+
+    // Whether Android would list the notification without showing it over the screen: it shows
+    // only one of high importance, and of a group only the part that is to alert.
+    private static boolean isQuiet(Notification n) {
+        if (HostBootstrap.notificationImportance(n) < NotificationManager.IMPORTANCE_HIGH)
+            return true;
+        if (n.getGroup() == null) return false;
+        final boolean summary = (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+        return n.getGroupAlertBehavior() == (summary ? Notification.GROUP_ALERT_CHILDREN
+                : Notification.GROUP_ALERT_SUMMARY);
     }
 
     // A notification of a media session: Notification.MediaStyle names its session.
@@ -260,12 +275,12 @@ public final class NotifyBridge {
     // Called from svc/notify (D-Bus signal thread). kind 0 = action invoked,
     // 1 = closed (reason: 1 expired, 2 dismissed, 3 closed-by-call, 4 undefined).
     static void onEvent(final long id, final int kind, final String actionKey, final int reason) {
-        System.out.println("acl notify event: id=" + id
-                + (kind == 0 ? " action=" + actionKey : " closed reason=" + reason));
         PendingIntent send = null;
         synchronized (NotifyBridge.class) {
             final Posted p = sByServer.get(id);
-            if (p == null) return;
+            if (p == null) return;  // another program's: the daemon tells everyone
+            System.out.println("acl notify event: id=" + id
+                    + (kind == 0 ? " action=" + actionKey : " closed reason=" + reason));
             final Notification n = p.notification;
             if (kind == 0) {
                 if (DEFAULT_ACTION.equals(actionKey)) {

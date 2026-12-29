@@ -11,6 +11,8 @@ Releases are source only. Each is a tag on `main`.
   app kept a pool, which held the device open.
 - `getSystemService` gives a `MediaProjectionManager`, and the screen capture it asks for is
   declined. Google Meet's "Share screen" crashed the app.
+- A notification below high importance goes to the desktop with low urgency, as Android lists one
+  without showing it over the screen. A foreground service's or a sync's popped up like a message.
 - An app finds its own task in `ActivityManager.getAppTasks`, with the ID `getTaskId` gives.
   Google Meet watches its call's task there and hung up a second after joining.
 - Java's OpenGL ES 3 calls reach a context that is bound for native GL, as the ES 2 ones did.

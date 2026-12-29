@@ -40,10 +40,12 @@ CHECKS = [
 # would shrink it to for Android's shade.
 SHOWN = "actions=default:,a0:Pause image=256x128/1024/1/8/4/131072/336699ff resident=1"
 STUB = [
-    f"STUB: notify id=1 replaces=0 app=Example summary=Track body=Artist {SHOWN}",
-    f"STUB: notify id=1 replaces=1 app=Example summary=Next track \U0001f3b5 body=Artist {SHOWN}",
+    f"STUB: notify id=1 replaces=0 app=Example summary=Track body=Artist {SHOWN} urgency=1",
+    f"STUB: notify id=1 replaces=1 app=Example summary=Next track \U0001f3b5 body=Artist "
+    f"{SHOWN} urgency=1",
     "STUB: close id=1",
-    f"STUB: notify id=2 replaces=0 app=Example summary=Foreground body=Artist {SHOWN}",
+    f"STUB: notify id=2 replaces=0 app=Example summary=Foreground body=Artist {SHOWN} "
+    "urgency=0",
     "STUB: close id=2",
 ]
 

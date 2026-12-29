@@ -75,7 +75,8 @@ std::string to_utf8(JNIEnv* env, jstring s) {
 }
 
 // NotifyBridge.nNotify(String app, int replacesId, String summary, String body,
-//     String[] actions, byte[] rgba, int w, int h, boolean resident) -> long
+//     String[] actions, byte[] rgba, int w, int h, boolean resident,
+//     boolean quiet) -> long
 // actions is key, label, key, label; rgba is w*h*4 bytes or null.
 jlong JNICALL n_notify(JNIEnv* env,
                        jclass,
@@ -87,7 +88,8 @@ jlong JNICALL n_notify(JNIEnv* env,
                        jbyteArray rgba,
                        jint w,
                        jint h,
-                       jboolean resident) {
+                       jboolean resident,
+                       jboolean quiet) {
   INotifyBackend* b = backend().get();
   if (b == nullptr)
     return 0;
@@ -97,6 +99,7 @@ jlong JNICALL n_notify(JNIEnv* env,
   c.summary = to_utf8(env, summary);
   c.body = to_utf8(env, body);
   c.resident = resident == JNI_TRUE;
+  c.quiet = quiet == JNI_TRUE;
   const jsize n_actions = actions != nullptr ? env->GetArrayLength(actions) : 0;
   for (jsize i = 0; i + 1 < n_actions; i += 2) {
     auto* key = static_cast<jstring>(env->GetObjectArrayElement(actions, i));
@@ -171,7 +174,7 @@ void register_notify_natives(JNIEnv* env) {
       {const_cast<char*>("nNotify"),
        const_cast<char*>(
            "(Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;"
-           "[Ljava/lang/String;[BIIZ)J"),
+           "[Ljava/lang/String;[BIIZZ)J"),
        reinterpret_cast<void*>(&n_notify)},
       {const_cast<char*>("nClose"), const_cast<char*>("(J)V"),
        reinterpret_cast<void*>(&n_close)},

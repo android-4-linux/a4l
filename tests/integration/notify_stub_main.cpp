@@ -72,12 +72,14 @@ int main() {
       has_a0 = has_a0 || actions[i] == "a0";
     }
     const auto resident = hints.find("resident");
+    const auto urgency = hints.find("urgency");  // without one: 1, normal
     std::printf(
         "STUB: notify id=%u replaces=%u app=%s summary=%s body=%s actions=%s "
-        "image=%s resident=%d\n",
+        "image=%s resident=%d urgency=%d\n",
         id, replaces, app.c_str(), summary.c_str(), body.c_str(), list.c_str(),
         describe_image(hints).c_str(),
-        resident != hints.end() && resident->second.get<bool>() ? 1 : 0);
+        resident != hints.end() && resident->second.get<bool>() ? 1 : 0,
+        urgency != hints.end() ? int{urgency->second.get<uint8_t>()} : 1);
     std::fflush(stdout);
     if (has_a0 && !invoked) {
       invoked = true;
