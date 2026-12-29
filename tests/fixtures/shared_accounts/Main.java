@@ -66,6 +66,7 @@ public class Main extends Activity {
                 switch (part) {
                     case "add": add(); break;
                     case "hidden": hidden(); break;
+                    case "all": all(); break;
                     case "show": show(); break;
                     case "shown": shown(); break;
                     case "remove": remove(); break;
@@ -251,6 +252,11 @@ public class Main extends Activity {
     }
 
     // The owner has ended by now, and is started again for this.
+    // Every account there is, with the owner not running: what it last showed.
+    void all() throws Exception {
+        check(am.getAccounts().length == 2, "all: " + names(am.getAccounts()));
+    }
+
     void show() throws Exception {
         check(names().equals("user1 user2"), "at the start: " + names());
         final Account a = new Account("user1", TYPE);

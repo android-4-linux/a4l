@@ -330,7 +330,17 @@ public final class BinderLink {
     /** Tells the broker that this app has the authenticator for an account type. */
     static void ownAccountType(String type) {
         Broker b = sBroker;
-        if (b != null) b.ownAccountType(type);
+        if (b == null) return;
+        b.ownAccountType(type);
+        b.publish(Broker.ACCOUNTS_PREFIX + type);
+    }
+
+    /** The link to {@code owner}, which keeps the accounts of {@code type}, if it runs. */
+    static BinderLink accountsLink(String type, String owner) {
+        final Broker b = sBroker;
+        final BinderLink l = b == null ? null : b.linkFor(Broker.ACCOUNTS_PREFIX + type);
+        // Any app may publish a name: only the owner's answer counts.
+        return l != null && owner.equals(packageForUid(l.mPeerUid)) ? l : null;
     }
 
     /**
@@ -637,6 +647,7 @@ public final class BinderLink {
         static final int MAX_LINK = 4096;  // kMaxLink
         static final String APP_PREFIX = "a4l.app:";  // + package: that app (broker.h)
         static final String PROVIDER_PREFIX = "a4l.provider:";  // + authority (broker.h)
+        static final String ACCOUNTS_PREFIX = "a4l.accounts:";  // + type: its running owner
 
         final int sock;
         final Object sendLock = new Object();

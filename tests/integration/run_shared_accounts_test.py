@@ -9,7 +9,7 @@
 #              one through Settings' "Add account", each through the owner's own screen; reads
 #              the password, the user data and a token; and is not made to start a screen of
 #              its own that other apps may not. Later, with the owner no longer running, it
-#              still has its accounts at once, shows one to the stranger, and removes it. It
+#              lists every account without starting it, still has its accounts at once, shows one to the stranger, and removes it. It
 #              opens a screen of the owner's by its action, which the owner has turned on
 #              (setComponentEnabledSetting) in an earlier run.
 #   stranger   signed with another key: sees no account, then the one it is shown, and may
@@ -37,8 +37,8 @@ from run_permission_test import start_bus
 
 SKIP = 77
 PKG = "com.acl.accts."
-PARTS = (("friend", "add"), ("stranger", "hidden"), ("friend", "show"), ("stranger", "shown"),
-         ("friend", "remove"))
+PARTS = (("friend", "add"), ("stranger", "hidden"), ("friend", "all"), ("friend", "show"),
+         ("stranger", "shown"), ("friend", "remove"))
 ASKED = (("friend", "add"), ("stranger", "no"), ("stranger", "never"), ("guest", "yes"),
          ("guest", "kept"))
 SAYS = " | Allow user to see your accounts? | Android app: "
@@ -180,6 +180,11 @@ def main() -> int:
                              f"apps it started\n{broker_log.read()[-7000:]}\n")
             return 1
 
+        def owner_starts():
+            broker_log.flush()
+            with open(broker_log.name) as fh:
+                return fh.read().count(f"asked for {PKG}owner: started it")
+
         code, out = start("owner", "", "--background")
         if code == SKIP:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
@@ -188,9 +193,12 @@ def main() -> int:
         if not os.path.isfile(kept) or open(kept).read() != want:
             return fail("the broker does not have the account type's owner", out)
         for app, part in ASKED if stub_exe else PARTS:
-            if part == "show":
+            if part == "all":
                 time.sleep(int(IDLE_MS) / 1000 + 2)  # the owner ends by itself
+                before = owner_starts()
             _, out = start(app, part, "--present")
+            if part == "all" and owner_starts() != before:
+                return fail("a look at every account started the owner", out)
             said = [line.split("ACCTS: ", 1)[1].strip() for line in out.splitlines()
                     if "ACCTS: " in line]
             if said != [part + " ok"]:
