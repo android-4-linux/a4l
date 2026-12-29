@@ -2162,6 +2162,13 @@ public final class HostBootstrap {
                                     // No Android input method to bind: InputMethodManager
                                     // takes the answer apart, and reports a null as a bug.
                                     if (mn.equals("startInputOrWindowGainedFocus")) {
+                                        // The field says what it takes; again when an app
+                                        // changes that (TextView.setInputType).
+                                        for (Object o : a) {
+                                            if (o instanceof android.view.inputmethod.EditorInfo)
+                                                PresentDriver.setImeType(((android.view.inputmethod
+                                                        .EditorInfo) o).inputType);
+                                        }
                                         // Input starts or ends for the served view: a Compose
                                         // field took or lost the focus inside its one view,
                                         // which no view focus change tells of.

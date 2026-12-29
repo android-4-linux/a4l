@@ -4040,6 +4040,12 @@ void JNICALL PresentDriver_nSetImeVisible(JNIEnv*,
   if (s != nullptr && s->presenter)
     s->presenter->set_ime_visible(visible == JNI_TRUE);
 }
+// The inputType of the field that takes text. Same thread.
+void JNICALL PresentDriver_nSetImeType(JNIEnv*, jclass, jlong sp, jint type) {
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  if (s != nullptr && s->presenter)
+    s->presenter->set_ime_type(static_cast<std::uint32_t>(type));
+}
 // Put UTF-8 text on the host clipboard (wl_data_device.set_selection). Called
 // from HostBootstrap when a Share / ClipboardManager copy is routed to the
 // host. Runs on the present/main thread.
@@ -5930,6 +5936,8 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nShowWindow)},
       {const_cast<char*>("nSetImeVisible"), const_cast<char*>("(JZ)V"),
        reinterpret_cast<void*>(PresentDriver_nSetImeVisible)},
+      {const_cast<char*>("nSetImeType"), const_cast<char*>("(JI)V"),
+       reinterpret_cast<void*>(PresentDriver_nSetImeType)},
       {const_cast<char*>("nSetOrientation"), const_cast<char*>("(JI)V"),
        reinterpret_cast<void*>(PresentDriver_nSetOrientation)},
       {const_cast<char*>("nSetFullscreen"), const_cast<char*>("(JZ)V"),

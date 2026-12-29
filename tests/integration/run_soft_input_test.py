@@ -11,6 +11,8 @@
 # The fixture gives a field the focus from a timer, with no touch, and asks for the keyboard.
 # showSoftInput must answer true once the field has the focus (and false before), a4l must
 # take the request, restartInput must do no harm, and hideSoftInputFromWindow must hide it.
+# When the field turns to phone numbers and back, a4l must hear of both: the button for that in
+# Google Meet left the keyboard as it was.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, Weston with its kiosk shell, and a
 # render node. Exits 77 (skip) where any of these is missing.
@@ -121,6 +123,10 @@ def main() -> int:
         if "SOFTINPUT: restarted" not in out or "FATAL EXCEPTION" in out \
                 or "startInputOrWindowGainedFocus must not return" in out:
             return fail("restartInput failed")
+        # The field changes what it takes with the keyboard up: a number pad, then letters.
+        phone = out.find(" keyboard: for input type 0x3")
+        if phone < 0 or out.find(" keyboard: for input type 0x1", phone) < 0:
+            return fail("the keyboard was not told what the field takes")
         if "SOFTINPUT: hide=true" not in out or hide < show:
             return fail("hideSoftInputFromWindow did not hide the keyboard")
         # Asked through the insets controller, as Compose asks: a4l looks at the focused

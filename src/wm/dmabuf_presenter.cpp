@@ -15,6 +15,7 @@
 // present (ACL_HAVE_WCS && ACL_HAVE_VULKAN).
 
 #include "wm/idle_inhibit.h"
+#include "wm/ime_content.h"
 #include "wm/ping_thread.h"
 #include "wm/present.h"
 #include "wm/present_clock.h"
@@ -33,6 +34,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>  // getenv/strtoul (ACL_WL_SHELL shell selection)
@@ -911,10 +913,18 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // wl_proxy access). Activate() enables the text_input + commits (content
   // type/surrounding text staged); Deactivate() disables it.
   void set_ime_visible(bool visible) noexcept override {
+    if (!visible && ime_hide_held_ &&
+        std::chrono::steady_clock::now() - ime_held_at_ >= kImeHoldLimit)
+      send_ime_hide();  // asked for again: the size never came
     if (!ime_bound_ || ime_visible_ == visible)
       return;
     ime_visible_ = visible;
-    if (visible) {
+    if (visible && std::exchange(ime_hide_held_, false)) {
+      // Hidden and shown again before the hide was sent: it is still up, and
+      // what it is for may be another field.
+      if (ime_entered_)
+        push_ime_state();
+    } else if (visible) {
       // zwp_text_input_v3: enable → (state) → commit. The facade's Activate()
       // only actually enables once the compositor has sent `enter` (surface
       // focused); before that it just records intent (want_active_) and OnEnter
@@ -926,6 +936,19 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       ti_.Activate();
       if (ime_entered_)
         push_ime_state();
+    } else if (size_due() || events_waiting()) {
+      // KWin (5.27) makes the window smaller for its keyboard, and larger
+      // again when the text input is disabled, if it is smaller by then. An
+      // app that shows and hides the keyboard while its main thread is busy
+      // had it disabled first and drew the smaller size after, and kept it.
+      // So the hide waits for the size asked for (settle_ime).
+      ime_hide_held_ = true;
+      ime_held_at_ = std::chrono::steady_clock::now();
+      const std::uint64_t one = 1;
+      [[maybe_unused]] const auto n =
+          ::write(video_wake_fd_, &one, sizeof(one));
+      log::i("acl.wm.dmabuf", "IME hide, after the window's size");
+      return;
     } else {
       ti_.Deactivate();  // facade issues disable + commit
     }
@@ -933,6 +956,59 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     }
     log::i("acl.wm.dmabuf", "IME {} (text-input-v3)",
            visible ? "show" : "hide");
+  }
+  // What the field with the keyboard takes: an Android EditorInfo.inputType.
+  void set_ime_type(std::uint32_t input_type) noexcept override {
+    if (ime_type_ == input_type)
+      return;
+    ime_type_ = input_type;
+    if (!ime_bound_ || !ime_visible_ || !ime_entered_)
+      return;  // said when it is shown
+    push_ime_state();
+    while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
+    }
+  }
+  // Whether the compositor asked for a size the window has not been drawn at.
+  // Only while the caller takes sizes up, and frames are being shown.
+  bool size_due() const noexcept {
+    if (!sizes_taken_ || !configured_ || suspended_ || hidden_ || closed_ ||
+        asked_w_ <= 0 || asked_h_ <= 0)
+      return false;
+    return asked_w_ != taken_w_ || asked_h_ != taken_h_ ||
+           frames_since_size_.load(std::memory_order_relaxed) < kFramesToFit;
+  }
+  // Whether the connection holds events a4l has not acted on yet.
+  bool events_waiting() noexcept {
+    wl_display* const d = display_.Get();
+    if (wl_display_prepare_read(d) != 0)
+      return true;
+    wl_display_cancel_read(d);
+    pollfd pfd{wl_display_get_fd(d), POLLIN, 0};
+    return ::poll(&pfd, 1, 0) > 0;
+  }
+  // The hide set_ime_visible held, once the window has its size. After events
+  // were read; a frame's callback brings the next look.
+  void settle_ime() noexcept {
+    if (ime_hide_held_ && !size_due())
+      send_ime_hide();
+  }
+  void send_ime_hide() noexcept {
+    ime_hide_held_ = false;
+    ti_.Deactivate();
+    while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
+    }
+    log::i("acl.wm.dmabuf", "IME hide (text-input-v3)");
+  }
+  // A frame was handed over. One drawn before the last size was taken can
+  // come after it, so a frame counts by its size. Where that is not known
+  // (width 0), or never is the one asked for, some frames do.
+  void count_frame(std::uint32_t width, std::uint32_t height) noexcept {
+    const auto w = static_cast<std::uint32_t>(fit_w_);
+    const auto h = static_cast<std::uint32_t>(fit_h_);
+    if (width != 0 && width == w && height == h)
+      frames_since_size_.store(kFramesToFit, std::memory_order_relaxed);
+    else
+      frames_since_size_.fetch_add(1, std::memory_order_relaxed);
   }
   // Put UTF-8 text on the compositor clipboard (wl_data_device.set_selection).
   // Recreates the data source each time (its text lives in the handler); the
@@ -973,12 +1049,9 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   void push_ime_state() noexcept {
     ti_.SetSurroundingText("", 0, 0);
     ti_.SetTextChangeCause(wl::ime::ChangeCause::kOther);
-    // content_hint: match a real GTK text field (gnome-text-editor sends
-    // kCompletion) — the last protocol difference from a client whose OSK the
-    // compositor DOES show. NONE(0) may read to gnome-shell as "no text entry
-    // intent".
-    ti_.SetContentType(wl::ime::ContentHint::kCompletion,
-                       wl::ime::ContentPurpose::kNormal);
+    const ImeContent content = ime_content(ime_type_);
+    ti_.SetContentType(static_cast<wl::ime::ContentHint>(content.hint),
+                       static_cast<wl::ime::ContentPurpose>(content.purpose));
     // A cursor rectangle (surface-local) is what an on-screen keyboard /
     // candidate window anchors to; gnome-shell's OSK stays hidden without one.
     // Placeholder near the bottom-center until the focused editor's real caret
@@ -1025,6 +1098,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
                     // a queued video frame
     presentation_.Reap();
     follow_plane();
+    settle_ime();
     while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
     }
     return !closed_;
@@ -1697,6 +1771,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     surface_.Get()->Commit();
     last_slot_ = s;
     ++frame_index_;
+    count_frame(frame.width, frame.height);
     follow_plane();
     while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
     }
@@ -1736,6 +1811,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       commit_external(/*feedback=*/true);
     }
     ++frame_index_;
+    count_frame(static_cast<std::uint32_t>(width),
+                static_cast<std::uint32_t>(height));
     return true;
   }
   void arm_external() noexcept override {
@@ -1821,6 +1898,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // a4l opens at its own size. A compositor that wants another one says so
   // in a configure, the first included (a tiling compositor's tile).
   bool take_resize(int* width, int* height) noexcept override {
+    sizes_taken_ = true;
     // A configure of 0x0 leaves the size to a4l, within the bounds sent
     // with it (toplevel_bounds.h).
     int bw = 0, bh = 0;
@@ -1843,6 +1921,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       return false;
     taken_w_ = asked_w_;
     taken_h_ = asked_h_;
+    frames_since_size_.store(0, std::memory_order_relaxed);
     if (rot != rot_) {
       log::i(kTag, "window {}x{} units: picture turned {} (was {})", asked_w_,
              asked_h_, rot * 90, rot_ * 90);
@@ -1858,6 +1937,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     // turned shape where the picture is turned.
     w_ = to_buffer(rot_ != kRotateNone ? asked_h_ : asked_w_);
     h_ = to_buffer(rot_ != kRotateNone ? asked_w_ : asked_h_);
+    fit_w_ = w_;
+    fit_h_ = h_;
     refit_opaque_region();
     // GL mode (Mesa attaches the buffers; submit() is never called): the
     // geometry and the surface's size go with the size taken. Otherwise they
@@ -1929,6 +2010,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // -> frame_time_ns().
   void arm_present() noexcept override {
     mesa_attaches_ = true;
+    count_frame(0, 0);
     if (!surface_.IsNull())
       presentation_.Arm(surface_.Get()->GetProxy(),
                         static_cast<std::uint32_t>(frame_index_++));
@@ -2570,6 +2652,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   }
   void OnLeave() override {
     ime_entered_ = false;
+    if (std::exchange(ime_hide_held_, false))
+      ti_.Deactivate();
     log::i("acl.wm.dmabuf", "IME leave (surface unfocused)");
   }
   void OnCommitString(std::string_view utf8) override {
@@ -3009,6 +3093,16 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   bool pointer_down_ = false;
   wl::WlPtr<wl::TouchHandler<Presenter>> touch_;  // on wl_seat capabilities
   TouchPointers fingers_;                         // the fingers that are down
+  std::uint32_t ime_type_ = 0;  // EditorInfo.inputType of the field
+  bool ime_hide_held_ = false;  // hidden by the app, not yet disabled
+  bool sizes_taken_ = false;    // the caller takes up the sizes asked for
+  std::chrono::steady_clock::time_point ime_held_at_{};
+  static constexpr std::chrono::milliseconds kImeHoldLimit{400};
+  // The size take_resize last reported, in pixels, and the frames handed over
+  // since (count_frame). Another thread may draw; it only counts.
+  std::int32_t fit_w_ = 0, fit_h_ = 0;
+  static constexpr std::uint32_t kFramesToFit = 4;  // the swapchain's depth
+  std::atomic<std::uint32_t> frames_since_size_{kFramesToFit};
   bool want_ime_ = false, ime_bound_ = false, ime_visible_ = false,
        ime_entered_ = false;
   int w_ = 0, h_ = 0;  // in buffer pixels, the app's

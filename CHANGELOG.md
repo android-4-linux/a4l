@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The on-screen keyboard is told what a text field takes: a number pad for a phone number, no
+  completion for a password. An app may change it with the keyboard up (the keypad button of
+  Google Meet).
+- An app that shows and hides the keyboard while it is busy gets its full window back on KDE's
+  Plasma Mobile: the hide waits until the window has the size asked for.
 - Apps get a StatusBarManager; one that offers its Quick Settings tile is told there is no status
   bar. Google Keep asks for it before its first screen, and did not start.
 - Apps get a BlobStoreManager, with an empty store. Google Messages lists its leases when it starts,

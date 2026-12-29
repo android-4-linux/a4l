@@ -641,6 +641,19 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The window gets its full size back when the keyboard goes, also when an app shows and
+    # hides it while busy. Needs host ART and a render node; SKIPs otherwise, which includes CI.
+    if have_wcs and wayland_server_dep.found() and find_program('wayland-scanner', required : false).found()
+      test(
+        'keyboard-size',
+        py3,
+        args : [files('run_keyboard_size_test.py'), acl_exe, framework_android_jar,
+                keyboard_compositor],
+        depends : [acl_exe, keyboard_compositor],
+        timeout : 300,
+        is_parallel : false,
+      )
+    endif
     # A ViewGroup with a LayoutTransition finishes a change, in an Activity and
     # in a Dialog: the window starts the transition when it draws. Needs Weston,
     # a render node and the host ART; SKIPs otherwise, which includes CI.

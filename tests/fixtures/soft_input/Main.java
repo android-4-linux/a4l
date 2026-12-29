@@ -52,6 +52,11 @@ public class Main extends Activity {
                 log("show=" + imm.showSoftInput(field, 0));
                 imm.restartInput(field);
                 log("restarted");
+                // A dialer's button from letters to a number pad, and back.
+                field.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+                log("phone");
+                field.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+                log("text");
             }
         }, 1500);
         box.postDelayed(new Runnable() {
