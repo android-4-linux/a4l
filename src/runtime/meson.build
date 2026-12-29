@@ -57,7 +57,8 @@ if have_jni
                            'audio_effect_jni.cpp',
                            'audio_record_jni.cpp',
                            'media_player_jni.cpp',
-                           'media_recorder_jni.cpp')
+                           'media_recorder_jni.cpp',
+                           'camcorder_profile_jni.cpp')
   # android.renderscript: a4l's own natives for ScriptIntrinsicBlur.
   runtime_sources += files('renderscript_jni.cpp', 'rs_blur.cpp')
   # android.app.NativeActivity and android.view.InputQueue over the bionic loader.

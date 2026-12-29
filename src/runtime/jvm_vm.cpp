@@ -96,6 +96,7 @@
 #include "runtime/audio_record_jni.h"
 #include "runtime/audio_track_jni.h"  // the framework AudioTrack over audio::Track
 #include "runtime/binder_link_jni.h"
+#include "runtime/camcorder_profile_jni.h"
 #include "runtime/debug_heap_jni.h"
 #include "runtime/framework_natives.h"
 #include "runtime/image_reader_jni.h"  // media_jni loadLibrary -> ImageReader natives (M3c)
@@ -9364,6 +9365,7 @@ class ArtVm final : public JniVm {
     register_audio_record_natives(env);
     register_media_player_natives(env);
     register_media_recorder_natives(env);
+    register_camcorder_profile_natives(env);
     // A recording hears the microphone only while the desktop's permission
     // store allows this package one; it is asked at each start. The package
     // is also the name the input stream carries on the desktop.

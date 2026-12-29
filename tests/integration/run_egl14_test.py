@@ -22,6 +22,8 @@ import subprocess
 import sys
 import tempfile
 
+from run_gl_surfaceview_test import start_weston
+
 SKIP = 77
 
 
@@ -65,6 +67,7 @@ def main() -> int:
 
     fixtures = os.path.join(src_root, "tests/fixtures")
     work = tempfile.mkdtemp(prefix="a4l-egl14-")
+    weston = None
     try:
         sys.path.insert(0, fixtures)
         from make_axml import build_axml  # noqa: E402
@@ -134,6 +137,29 @@ def main() -> int:
                 return 1
             notes.append(f"{label}: {m.group(1)[3:]}; EGL10 {m10.group(1)[3:]}; "
                          f"GLES1 {m1.group(1)}")
+        # An app with a window gets a display that windows can be made on: a surface on a
+        # SurfaceTexture, which hears of the frame drawn on it.
+        runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
+        weston, display = None, "XDG_RUNTIME_DIR not set"
+        if runtime_dir and glob.glob("/dev/dri/renderD*"):
+            weston, display = start_weston(runtime_dir, work)
+        if weston is None:
+            notes.append(f"no window: {display}")
+        else:
+            env = dict(base, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="60", ACL_BIN=acl,
+                       ACL_PRESENT_GPU="1", A4L_TEST_EGL_WINDOW="1",
+                       XDG_CACHE_HOME=os.path.join(work, "cache"),
+                       XDG_DATA_HOME=os.path.join(work, "data"))
+            p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk,
+                                "--verify=off", "--present"],
+                               env=env, capture_output=True, text=True, timeout=180)
+            out = p.stdout + p.stderr
+            mt = re.search(r"EGL14 texture: (OK .*|FAILED.*)", out)
+            if not mt or mt.group(1) != "OK 64x32":
+                sys.stderr.write(f"FAIL (window): EGL14 texture: {mt and mt.group(1)}\n"
+                                 f"{out[-6000:]}\n")
+                return 1
+            notes.append("window: a texture's surface " + mt.group(1)[3:])
         sys.stdout.write("OK: " + "; ".join(notes) + "\n")
         return 0
     except subprocess.CalledProcessError as e:
@@ -143,6 +169,9 @@ def main() -> int:
         sys.stderr.write("FAIL: timed out\n")
         return 1
     finally:
+        if weston is not None and weston.poll() is None:
+            weston.terminate()
+            weston.wait(timeout=10)
         shutil.rmtree(work, ignore_errors=True)
 
 
