@@ -202,6 +202,10 @@ TEST_CASE("broker: what a launch record keeps", "[broker]") {
   CHECK_FALSE(launch_env_kept("ACL_TEST_MS"));
   CHECK_FALSE(launch_env_kept("ACL_INTENT_VIEW_URI"));
   CHECK_FALSE(launch_env_kept("ACL_GPU_DUMP"));
+  // The broker's own goes to every app it starts.
+  CHECK_FALSE(launch_env_kept("ACL_NOTIFY_QUIET_ENTRY"));
+  CHECK(acl::broker::launch_env_of_session("ACL_NOTIFY_QUIET_ENTRY"));
+  CHECK_FALSE(acl::broker::launch_env_of_session("ACL_AUDIO"));
   CHECK_FALSE(launch_env_kept("XDG_RUNTIME_DIR"));
   CHECK_FALSE(launch_env_kept("PATH"));
   CHECK_FALSE(launch_env_kept("WAYLAND_DISPLAY"));

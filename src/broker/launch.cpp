@@ -49,6 +49,10 @@ bool launch_arg_kept(std::string_view arg) {
   return true;
 }
 
+bool launch_env_of_session(std::string_view name) {
+  return name == "ACL_NOTIFY_QUIET_ENTRY";
+}
+
 bool launch_env_kept(std::string_view name) {
   // This run's own: its uid, its broker and descriptors, its turn through
   // --runtime, and --split's, which a run in the background does not use.
@@ -70,7 +74,7 @@ bool launch_env_kept(std::string_view name) {
   // the test hooks (timed taps and keys), the link it was launched with, and
   // the frame dump.
   if (starts_with(name, "ACL_TEST_") || name == "ACL_INTENT_VIEW_URI" ||
-      name == "ACL_GPU_DUMP")
+      name == "ACL_GPU_DUMP" || launch_env_of_session(name))
     return false;
   return starts_with(name, "ACL_") || starts_with(name, "ANDROID_") ||
          starts_with(name, "LC_") ||
