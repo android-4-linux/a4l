@@ -297,7 +297,7 @@ final class AppAccounts {
                 for (String t : type != null ? Collections.singleton(type)
                         : BinderLink.accountTypes().keySet()) {
                     final String owner = elsewhere(t);
-                    if (owner != null) out.addAll(listed(owner, t));
+                    if (owner != null) out.addAll(listed(owner, t, type != null));
                     else if (type != null)
                         out.addAll(Arrays.asList((Account[]) here(m, a, me)));
                 }
@@ -1176,8 +1176,22 @@ final class AppAccounts {
      * The accounts of {@code type} that {@code owner} shows this app. Where it has to be
      * started first, what it showed last, so that an app is not told it is signed out while
      * that takes place; it is told should they prove to be others.
+     *
+     * Without {@code start} an owner that has answered before is asked only if it runs. A call
+     * for every account there is, which the Play Store makes when it starts, would else start
+     * each app that has an account type.
      */
-    private List<Account> listed(String owner, String type) {
+    private List<Account> listed(String owner, String type, boolean start) {
+        if (!start) {
+            final BinderLink link = BinderLink.accountsLink(type, owner);
+            final List<Account> now = fetch(link, owner, type);
+            if (now != null) {
+                tell(type, remember(type, now), now);
+                return now;
+            }
+            final List<Account> before = seen(type);
+            if (before != null) return before;
+        }
         final BinderLink.AppLink app = BinderLink.appLink(owner);
         if (app != null && !app.starting()) {
             final List<Account> now = fetch(app.link, owner, type);
@@ -1194,12 +1208,19 @@ final class AppAccounts {
             t.setDaemon(true);
             t.start();
         }
-        final List<Account> out = new ArrayList<>();
+        final List<Account> before = seen(type);
+        return before != null ? before : new ArrayList<>();
+    }
+
+    /** The accounts of {@code type} this app was last shown; null: it never was. */
+    private List<Account> seen(String type) {
         synchronized (mSeen) {
-            for (String name : mSeen.getOrDefault(type, Collections.emptyList()))
-                out.add(new Account(name, type));
+            final List<String> names = mSeen.get(type);
+            if (names == null) return null;
+            final List<Account> out = new ArrayList<>();
+            for (String name : names) out.add(new Account(name, type));
+            return out;
         }
-        return out;
     }
 
     private List<Account> fetch(BinderLink link, String owner, String type) {
@@ -1239,8 +1260,9 @@ final class AppAccounts {
         final List<String> names = new ArrayList<>();
         for (Account a : now) names.add(a.name);
         synchronized (mSeen) {
-            final List<String> was = mSeen.getOrDefault(type, Collections.emptyList());
-            if (was.equals(names)) return null;
+            final List<String> had = mSeen.get(type);
+            if (names.equals(had)) return null;
+            final List<String> was = had != null ? had : Collections.emptyList();
             mSeen.put(type, names);
             final JSONObject o = new JSONObject();
             try {
@@ -1250,7 +1272,7 @@ final class AppAccounts {
             } catch (Exception ex) {
                 android.util.Log.w(TAG, "not saved to " + mSeenFile + ": " + ex);
             }
-            return was;
+            return was.equals(names) ? null : was;  // the first answer may be "none"
         }
     }
 

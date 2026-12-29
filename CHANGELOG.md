@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app that asks for every account no longer starts each app that has an account type: one that
+  does not run is taken to have the accounts it last showed.
 - An ALSA output that has not played yet no longer keeps the speaker running under PulseAudio.
 - `docs/pinephone-pro.md` lists every setting changed on the phone, why, and how to undo it.
 - `SoundPool` gives the sound device nothing while no sound plays. It sent silence for as long as an
