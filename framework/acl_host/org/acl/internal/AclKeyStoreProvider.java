@@ -102,6 +102,9 @@ public final class AclKeyStoreProvider extends Provider {
                 java.security.Security.addProvider(new AclKeyStoreProvider());
                 android.util.Log.i(TAG, "AndroidKeyStore provider installed (Secret Service-backed)");
             }
+            if (java.security.Security.getProvider(AclKeyStoreCryptoProvider.NAME) == null) {
+                java.security.Security.addProvider(new AclKeyStoreCryptoProvider());
+            }
         } catch (Throwable t) {
             android.util.Log.w(TAG, "AndroidKeyStore provider install failed: " + t);
         }
