@@ -25,6 +25,10 @@ public class Main extends Activity {
     private int pauses;
     private int resumes;
     private int starts;
+    // When the question was put, and the touches since, in ms after that.
+    private long askedAt;
+    private final java.util.List<Long> touches = new java.util.ArrayList<>();
+    private int inQuestion;
 
     private static void log(String s) { System.out.println("PERM: " + s); }
 
@@ -76,6 +80,7 @@ public class Main extends Activity {
         handler.post(new Runnable() {
             @Override public void run() {
                 ticks++;
+                getWindow().getDecorView().invalidate();  // the test's taps go by frames
                 handler.postDelayed(this, 20);
             }
         });
@@ -97,7 +102,25 @@ public class Main extends Activity {
         resumes++;
     }
 
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (e.getAction() == android.view.MotionEvent.ACTION_DOWN)
+            touches.add(android.os.SystemClock.uptimeMillis() - askedAt);
+        return super.dispatchTouchEvent(e);
+    }
+
+    // The dialog is modal for the app. It is up for 400 ms: a touch in the middle of that must
+    // not come. One just before it or just after the answer may.
+    private void countTouches() {
+        long took = android.os.SystemClock.uptimeMillis() - askedAt;
+        if (took >= 400) {
+            for (long at : touches)
+                if (at >= took - 300 && at <= took - 100) inQuestion++;
+        }
+        touches.clear();
+    }
+
     private void ask() {
+        askedAt = android.os.SystemClock.uptimeMillis();
         String[] names = REQUESTS[next].clone();
         for (int i = 0; i < names.length; i++) names[i] = P + names[i];
         ticks = 0;
@@ -105,6 +128,7 @@ public class Main extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
+        countTouches();
         String s = "request " + code;
         for (int i = 0; i < names.length; i++)
             s += " " + names[i].substring(P.length()) + "=" + grants[i] + "/"
@@ -144,7 +168,21 @@ public class Main extends Activity {
         log("op " + ((android.app.AppOpsManager) getSystemService(APP_OPS_SERVICE)).startOpNoThrow(
                 android.app.AppOpsManager.OPSTR_FINE_LOCATION, android.os.Process.myUid(),
                 getPackageName(), null, null) + " scan listener " + scan);
-        log("PASS");
-        System.exit(0);
+        log("touches while asked " + inQuestion);
+        // With no question open they come again.
+        touches.clear();
+        final long deadline = android.os.SystemClock.uptimeMillis() + 10000;
+        handler.post(new Runnable() {
+            @Override public void run() {
+                if (touches.isEmpty() && android.os.SystemClock.uptimeMillis() < deadline) {
+                    getWindow().getDecorView().invalidate();
+                    handler.postDelayed(this, 16);
+                    return;
+                }
+                log("touched after the questions " + !touches.isEmpty());
+                log("PASS");
+                System.exit(0);
+            }
+        });
     }
 }

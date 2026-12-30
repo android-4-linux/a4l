@@ -5,6 +5,7 @@
 // is on screen, and the name a dialog gives to be attached to it.
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -19,6 +20,15 @@ class ShownWindow {
   void expect() {
     const std::lock_guard<std::mutex> lock(mu_);
     expected_ = true;
+    shown_ = false;
+  }
+  // The window that was to come does not.
+  void not_expected() {
+    {
+      const std::lock_guard<std::mutex> lock(mu_);
+      expected_ = false;
+    }
+    cv_.notify_all();
   }
   // Its first frame is on the way to the screen.
   void shown() {
@@ -39,8 +49,21 @@ class ShownWindow {
   void await(std::chrono::milliseconds limit) {
     std::unique_lock<std::mutex> lock(mu_);
     if (expected_)
-      cv_.wait_for(lock, limit, [this] { return shown_; });
+      cv_.wait_for(lock, limit, [this] { return shown_ || !expected_; });
   }
+  // The user is being asked about the app: the app's window takes no input
+  // until the question is answered (InputGate).
+  class Asking {
+   public:
+    explicit Asking(ShownWindow& w) : w_(w) { w_.asking_.fetch_add(1); }
+    ~Asking() { w_.asking_.fetch_sub(1); }
+    Asking(const Asking&) = delete;
+    Asking& operator=(const Asking&) = delete;
+
+   private:
+    ShownWindow& w_;
+  };
+  bool asking() const { return asking_.load() > 0; }
   // As the desktop portals' parent_window. Empty: not known.
   std::string parent() {
     const std::lock_guard<std::mutex> lock(mu_);
@@ -50,6 +73,7 @@ class ShownWindow {
  private:
   std::mutex mu_;
   std::condition_variable cv_;
+  std::atomic<int> asking_{0};
   bool expected_ = false;
   bool shown_ = false;
   std::string handle_;

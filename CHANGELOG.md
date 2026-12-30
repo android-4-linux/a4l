@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The desktop's dialog about a permission is modal for its app: the app gets no touch or key that
+  begins while it is up, several questions come one at a time in the order they were asked, and an
+  app started from its desktop entry has its window before it, so the dialog is attached to it.
 - An app whose first screen an engine draws (Flutter) shows its picture when it is started from its
   desktop entry; its window stayed empty.
 - An app that asks for the keystore's ciphers by their provider's name on Android,

@@ -1133,7 +1133,8 @@ if py3.found() and have_gl and have_ffmpeg
         install : false,
       )
       foreach t : [['permission-store', []], ['permission-ask', ['ask']],
-                   ['permission-area', ['area']], ['permission-before', ['before']]]
+                   ['permission-area', ['area']], ['permission-before', ['before']],
+                   ['permission-opened', ['opened']]]
         test(
           t[0],
           py3,

@@ -2528,6 +2528,12 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // wp_presentation feedback — the vsync clock that aligns Choreographer's
   // frameTimeNanos.
   void OnPresented(const wl::PresentFeedback& fb) noexcept {
+    // An engine's own first picture is on screen: a4l submits none for it.
+    if (mesa_attaches_ && !mesa_shown_) {
+      mesa_shown_ = true;
+      log::i(kTag, "the app's own first picture is on screen");
+      shown_window().shown();
+    }
     last_present_ns_ = to_monotonic_ns(
         fb.present_ns,
         presentation_.Bound() ? presentation_.clock() : CLOCK_MONOTONIC);
@@ -3058,6 +3064,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   // An app's own EGL window is on the toplevel (arm_present was called): a
   // resize is then the only time the surface's size can be said.
   bool mesa_attaches_ = false;
+  bool mesa_shown_ = false;
   bool ext_armed_ = false;  // arm_external() asked; submit_external() pending
   // When keepalive() last asked for a tick on a commit with no buffer (see
   // stalled_wait_ns); 0 when none waits.

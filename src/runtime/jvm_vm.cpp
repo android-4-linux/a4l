@@ -114,6 +114,7 @@
 #include "runtime/vsync_cap.h"
 #include "svc/svc.h"
 #include "wm/back_gesture.h"
+#include "wm/input_gate.h"
 #include "wm/present.h"
 #include "wm/shown_window.h"
 #include "wm/split_present.h"
@@ -2637,6 +2638,7 @@ struct PresentSession {
   wm::BackGesture back_gesture;
   bool back_gesture_on = true;
   bool back_replay = false;        // delivering what the gesture let through
+  wm::InputGate input_gate;        // nothing while the user is asked
   std::int64_t down_time = 0;      // of the touch in progress, input_now_ms()
   std::int64_t key_down_time = 0;  // of the last key press, input_now_ms()
   std::uint64_t frames = 0;        // presented-frame count (progress evidence)
@@ -3272,6 +3274,8 @@ bool present_can_step_aside(JNIEnv* env) {
 }
 
 void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
+  if (!s->back_replay && !s->input_gate.pass(ev, wm::shown_window().asking()))
+    return;
   JNIEnv* env = present_env(s);
   if (env == nullptr)
     return;
@@ -5799,6 +5803,11 @@ void attach_view_to_gl_session(JNIEnv* env,
 // window's, as in a run that starts with one. Given the offscreen device's, it
 // has a config of that display, and no window surface can be made with it.
 void JNICALL PresentDriver_nWindowComing(JNIEnv*, jclass, jboolean coming) {
+  // A dialog about the app waits for the window, to be attached to it.
+  if (coming == JNI_TRUE)
+    wm::shown_window().expect();
+  else
+    wm::shown_window().not_expected();
 #if ACL_HAVE_GL
   {
     std::lock_guard<std::mutex> lk(g_gl_session.mtx);
@@ -5807,8 +5816,6 @@ void JNICALL PresentDriver_nWindowComing(JNIEnv*, jclass, jboolean coming) {
     g_gl_session.no_gl_session = coming == JNI_FALSE;
   }
   g_gl_session.cv.notify_all();
-#else
-  (void)coming;
 #endif
 }
 
