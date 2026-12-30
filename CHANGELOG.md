@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app that asks what the device has is told of its location, microphone, sensors and both
+  screen orientations. None were reported, though the managers gave them.
 - The desktop's Previous button goes back to the start of the track for an app that only skips
   forward, by a seek or the replay button of the app's notification.
 - An app that exits takes down the notifications of its foreground Services and its player.

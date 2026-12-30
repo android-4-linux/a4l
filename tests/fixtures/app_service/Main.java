@@ -688,6 +688,39 @@ public class Main extends Activity {
                 + radio + ")");
         expect("wifi true bluetooth true le true nfc false none false".equals(has),
                 "hasSystemFeature: " + has);
+        // Location, the sensors, a microphone and the screen's two ways up: as the managers
+        // give them. An app store leaves out the apps that need one the host does not name.
+        final android.location.LocationManager lm =
+                (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
+        final android.hardware.SensorManager sensors =
+                (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
+        final boolean located = !lm.getAllProviders().isEmpty();
+        final java.util.Set<String> listed = new java.util.HashSet<>();
+        for (android.content.pm.FeatureInfo f : features.getSystemAvailableFeatures()) {
+            listed.add(f.name);
+        }
+        String more = "";
+        for (String f : new String[] {
+                android.content.pm.PackageManager.FEATURE_LOCATION,
+                android.content.pm.PackageManager.FEATURE_LOCATION_GPS,
+                android.content.pm.PackageManager.FEATURE_LOCATION_NETWORK}) {
+            if (features.hasSystemFeature(f) != located || listed.contains(f) != located) more += f;
+        }
+        final String accel = android.content.pm.PackageManager.FEATURE_SENSOR_ACCELEROMETER;
+        final boolean tilts = sensors.getDefaultSensor(
+                android.hardware.Sensor.TYPE_ACCELEROMETER) != null;
+        if (features.hasSystemFeature(accel) != tilts || listed.contains(accel) != tilts) {
+            more += accel;
+        }
+        for (String f : new String[] {
+                android.content.pm.PackageManager.FEATURE_MICROPHONE,
+                android.content.pm.PackageManager.FEATURE_SCREEN_PORTRAIT,
+                android.content.pm.PackageManager.FEATURE_SCREEN_LANDSCAPE}) {
+            if (!features.hasSystemFeature(f) || !listed.contains(f)) more += f;
+        }
+        log("features of the managers: located=" + located + " tilts=" + tilts
+                + " wrong=" + more);
+        expect(more.isEmpty(), "features not as the managers give them: " + more);
         // What Play services asks of the system: a Wi-Fi scanner, distances by Wi-Fi, a safety
         // center, a work profile and apps with verified links (none),
         // the metrics daemon (not running), scans with Bluetooth off and tethering (not here),
