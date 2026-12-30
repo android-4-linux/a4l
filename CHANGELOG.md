@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app whose first screen an engine draws (Flutter) shows its picture when it is started from its
+  desktop entry; its window stayed empty.
 - An app that asks for the keystore's ciphers by their provider's name on Android,
   `AndroidKeyStoreBCWorkaround`, gets them; `flutter_secure_storage` failed at every call.
 - An app that asks what the device has is told of its location, microphone, sensors and both

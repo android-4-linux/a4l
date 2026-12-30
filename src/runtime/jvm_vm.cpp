@@ -5793,6 +5793,25 @@ void attach_view_to_gl_session(JNIEnv* env,
 // (the wp_presentation clock, delivered via acl_deliver_vsync). If the engine's
 // on-main-thread GL init already created the session (get_display hook), ADOPT
 // it here instead of opening a second presenter.
+// A run with no window is about to make an Activity and open a window for it,
+// or did not come to it after all. An engine asks for its display while the
+// Activity is made (Flutter's does, in onCreate): from here on it gets the
+// window's, as in a run that starts with one. Given the offscreen device's, it
+// has a config of that display, and no window surface can be made with it.
+void JNICALL PresentDriver_nWindowComing(JNIEnv*, jclass, jboolean coming) {
+#if ACL_HAVE_GL
+  {
+    std::lock_guard<std::mutex> lk(g_gl_session.mtx);
+    if (!g_gl_session.no_window || g_gl_session.ready)
+      return;
+    g_gl_session.no_gl_session = coming == JNI_FALSE;
+  }
+  g_gl_session.cv.notify_all();
+#else
+  (void)coming;
+#endif
+}
+
 jlong JNICALL PresentDriver_nGlOpen(JNIEnv* env,
                                     jclass,
                                     jobject view,
@@ -5948,6 +5967,8 @@ void register_present_driver_natives(JNIEnv* env) {
        const_cast<char*>(
            "(Landroid/view/View;IILjava/lang/String;Ljava/lang/String;)J"),
        reinterpret_cast<void*>(PresentDriver_nGlOpen)},
+      {const_cast<char*>("nWindowComing"), const_cast<char*>("(Z)V"),
+       reinterpret_cast<void*>(PresentDriver_nWindowComing)},
       {const_cast<char*>("nGlAloopFd"), const_cast<char*>("()I"),
        reinterpret_cast<void*>(PresentDriver_nGlAloopFd)},
       {const_cast<char*>("nGlAloopPump"), const_cast<char*>("()V"),

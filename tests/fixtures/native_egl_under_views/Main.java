@@ -12,6 +12,9 @@
 // light band along the bottom from a thread of its own. The test reads the colors off a
 // screenshot.
 //
+// With A4L_TEST_WHOLE set, Main is itself the engine's screen, with no view beside it, and the
+// engine asks for its display while Main is made, as Flutter's does.
+//
 // With A4L_TEST_STALL set, a popup is opened once the engine draws, a view of it is
 // invalidated, and work posted after that turns the banner yellow.
 package com.acl.nativeegl;
@@ -37,6 +40,7 @@ public class Main extends Activity {
 
     static native boolean start(Surface surface, int width, int height);
     static native void stop();
+    static native void early();
 
     static void log(String s) {
         Log.i("acl", "NATIVEEGL: " + s);
@@ -45,6 +49,11 @@ public class Main extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (System.getenv("A4L_TEST_WHOLE") != null) {
+            early();
+            setContentView(new EngineView(this));
+            return;
+        }
         final View plain = new View(this);
         plain.setBackgroundColor(0xFF404040);
         setContentView(plain);
