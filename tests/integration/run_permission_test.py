@@ -18,16 +18,21 @@
 # With "ask" the app is tests/fixtures/permission_ask/Main.java and the stand-in is the
 # desktop's dialog too. The user closes the first one, denies SMS and allows the microphone and the
 # camera, which cannot be opened before that.
+# The app is tapped all along, and gets no touch while a dialog is up.
 # The checks: a dialog for each question the store has no answer to and for no other, none for
 # a permission the manifest does not have, the answer stored and in force at once, and the
 # app's main thread running while the user is asked.
+#
+# "opened" is "ask" with the app started without a window and then shown, as its desktop entry
+# does, under a headless Mutter, which has xdg-foreign: each dialog names the app's window, so
+# that the compositor keeps it over that. Without Mutter it is skipped.
 #
 # With "area" and "before" it is tests/fixtures/permission_location/Main.java. "area": the app
 # may ask for the approximate position only, and gets no other. "before": the app has data from
 # before a4l asked about the camera and the position, so a4l asks at its next start, and only at
 # that one, though the first dialog is closed without an answer.
 #
-# Usage: run_permission_test.py <a4l> <android.jar> <acl-permission-stub> [ask|area|before]
+# Usage: run_permission_test.py <a4l> <android.jar> <acl-permission-stub> [ask|area|before|opened]
 import glob
 import os
 import shutil
@@ -80,6 +85,7 @@ ASK_CHECKS = [line for lines in (
      # The result comes before onResume, as on Android.
      "PERM: from settings 0 READ_SMS=0 rationale false resumed 2 started 2"),
     ("PERM: after camera: Camera initialization failed", "PERM: op 0 scan listener there",
+     "PERM: touches while asked 0", "PERM: touched after the questions true",
      "PERM: PASS")) for line in lines]
 MIC = f"STUB: dialog {ASK_PACKAGE} | Allow Ask Test to use the microphone? | " \
       f"Android app: {ASK_PACKAGE} |  -> "
@@ -115,6 +121,9 @@ CASES = {
     "ask": {"package": ASK_PACKAGE, "fixture": "permission_ask", "label": "Ask Test",
             "permissions": ["RECORD_AUDIO", "CAMERA", "READ_SMS", "RECEIVE_SMS"],
             "answers": "211000", "data": True, "checks": ASK_CHECKS, "seen": ASK_SEEN},
+    "opened": {"package": ASK_PACKAGE, "fixture": "permission_ask", "label": "Ask Test",
+               "permissions": ["RECORD_AUDIO", "CAMERA", "READ_SMS", "RECEIVE_SMS"],
+               "answers": "211000", "data": True, "checks": ASK_CHECKS, "seen": ASK_SEEN},
     "area": {"package": LOCATION_PACKAGE, "fixture": "permission_location",
              "permissions": ["ACCESS_COARSE_LOCATION"], "answers": "0",
              "checks": ["PERM: before fine -1 coarse -1 last refused satellites refused",
@@ -142,11 +151,72 @@ CASES = {
 }
 
 
+def start_mutter(bus_env, runtime_dir, log_path):
+    """A headless Mutter on a private socket. (process, socket name) or (None, reason)."""
+    exe = shutil.which("mutter")
+    if not exe:
+        return None, "no mutter"
+    name = f"a4l-permission-mutter-{os.getpid()}"
+    env = {k: v for k, v in bus_env.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY")}
+    with open(log_path, "wb") as log:
+        proc = subprocess.Popen(
+            [exe, "--headless", "--no-x11", f"--wayland-display={name}",
+             "--virtual-monitor=1024x640"],
+            env=env, stdout=log, stderr=log, start_new_session=True)
+    for _ in range(100):
+        if os.path.exists(os.path.join(runtime_dir, name)):
+            return proc, name
+        if proc.poll() is not None:
+            break
+        time.sleep(0.1)
+    stop(proc)
+    return None, "no headless Mutter could be started"
+
+
+def run_opened(acl, cmd, env, work, package):
+    """The app started without a window, then shown. (exit status, output)."""
+    sock = os.path.join(work, "broker", "s")
+    os.mkdir(os.path.dirname(sock), 0o700)
+    log = os.path.join(work, "app.log")
+    broker = app = None
+    try:
+        with open(os.path.join(work, "broker.log"), "wb") as fh:
+            broker = subprocess.Popen(
+                [acl, "broker", "--socket=" + sock, "--uids=" + os.path.join(work, "uids")],
+                env=env, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+        for _ in range(100):
+            if os.path.exists(sock) or broker.poll() is not None:
+                break
+            time.sleep(0.05)
+        with open(log, "wb") as fh:
+            app = subprocess.Popen(cmd + ["--background"], env=dict(env, ACL_BROKER=sock),
+                                   stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+
+        def said(what):
+            with open(log, errors="replace") as fh:
+                return what in fh.read()
+        end = time.monotonic() + 60
+        while time.monotonic() < end and app.poll() is None \
+                and not said("running in the background"):
+            time.sleep(0.1)
+        while time.monotonic() < end and app.poll() is None and not said("asked to show"):
+            subprocess.run([acl, "open", "--socket=" + sock, package], env=env,
+                           capture_output=True, timeout=20)
+            time.sleep(0.5)
+        while time.monotonic() < end and app.poll() is None and not said("PERM: PASS"):
+            time.sleep(0.1)
+    finally:
+        stop(app)
+        stop(broker)
+    with open(log, errors="replace") as fh:
+        return app.returncode, fh.read()
+
+
 def main():
     name = sys.argv[4] if len(sys.argv) == 5 else "store"
     if len(sys.argv) not in (4, 5) or name not in CASES:
         sys.stderr.write("usage: run_permission_test.py <a4l> <android.jar> "
-                         "<acl-permission-stub> [ask|area|before]\n")
+                         "<acl-permission-stub> [ask|area|before|opened]\n")
         return 2
     case = dict(COMMON, **CASES[name])
     package = case["package"]
@@ -165,9 +235,9 @@ def main():
     zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
     javac = first(os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/javac"),
                   os.path.join(root, "prebuilts/jdk/jdk17/linux-x86/bin/javac"))
-    for name, tool in (("d8", d8), ("zipalign", zipalign), ("javac", javac)):
+    for what, tool in (("d8", d8), ("zipalign", zipalign), ("javac", javac)):
         if not tool or not os.access(tool, os.X_OK):
-            return skip(f"{name} not found")
+            return skip(f"{what} not found")
 
     def run(cmd, **kw):
         subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
@@ -237,7 +307,11 @@ def main():
             time.sleep(0.1)
 
         display = os.environ.get("ACL_TEST_WAYLAND_DISPLAY", "")
-        if not display:
+        if name == "opened":
+            weston, display = start_mutter(bus_env, runtime_dir, os.path.join(work, "mutter.log"))
+            if weston is None:
+                return skip(display)
+        elif not display:
             weston, display = start_weston(runtime_dir, os.path.join(work, "weston.log"))
             if weston is None:
                 return skip(display)
@@ -246,15 +320,21 @@ def main():
                    ACL_PRESENT_GPU="1", ACL_LOCATION_LATLON="10.004,20.004,5",
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=data)
+        # A tap every few frames, the questions among them.
+        if name in ("ask", "opened"):
+            env["ACL_TEST_TAP"] = ";".join(f"300,300,{at}" for at in range(10, 1500, 6))
         # Data the app has had for a while does not make a4l ask in its place.
         if case["data"]:
             os.makedirs(os.path.join(data, "a4l", package, "files"), mode=0o700)
         for start in range(2 if case["before"] else 1):
-            p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off",
-                                "--present"], env=env, capture_output=True, text=True,
-                               timeout=120)
-            out = p.stdout + p.stderr
-            if p.returncode == SKIP:
+            cmd = [os.path.join(src_root, "tools/run-apk.sh"), apk, "--verify=off"]
+            if name == "opened":
+                status, out = run_opened(acl, cmd, env, work, package)
+            else:
+                p = subprocess.run(cmd + ["--present"], env=env, capture_output=True, text=True,
+                                   timeout=120)
+                status, out = p.returncode, p.stdout + p.stderr
+            if status == SKIP:
                 return skip("run-apk.sh (vendored framework not built)", out[-2000:])
             story = "\n".join(ln for ln in out.splitlines()
                               if "PERM: " in ln or "permission" in ln.lower())
@@ -269,7 +349,7 @@ def main():
                 pos = at + len(c)
             # Told when the store's answer changed, at whatever point that reached the app.
             told = "PERM: told of a change true main thread true"
-            if name == "ask" and told not in out:
+            if name in ("ask", "opened") and told not in out:
                 sys.stderr.write(f"FAIL: missing '{told}'\n{story}\n")
                 return 1
         with open(stub_log) as fh:
@@ -278,7 +358,8 @@ def main():
             changed = [ln for ln in seen
                        if not ln.startswith(("STUB: get ", "STUB: parent "))]
             # ACL_TEST_WAYLAND_DISPLAY's compositor may have xdg-foreign. Weston has not.
-            if os.environ.get("ACL_TEST_DIALOG_PARENT") and not all(
+            parents = name == "opened" or os.environ.get("ACL_TEST_DIALOG_PARENT")
+            if parents and not all(
                     ln.startswith('STUB: parent "wayland:') for ln in seen
                     if ln.startswith("STUB: parent ")):
                 sys.stderr.write("FAIL: a dialog without the window\n  "

@@ -8,15 +8,21 @@
 
 #include <stdlib.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "svc/permission/access_dialog.h"
 #include "svc/permission/permission_store.h"
+#include "wm/input_gate.h"
+#include "wm/shown_window.h"
 
 namespace {
 
@@ -420,4 +426,102 @@ TEST_CASE("permission: a change outside the process is seen at once",
   access.changed("com.a");
   CHECK(access.allowed("camera", "com.a"));
   CHECK(calls == 2);
+}
+
+TEST_CASE("questions are asked one at a time, in the order they came") {
+  std::mutex mu;
+  std::vector<std::string> order;
+  std::atomic<int> open{0};
+  std::atomic<bool> overlap{false};
+  std::atomic<bool> hold{true};
+  const acl::permission::Asker asker{
+      [](const std::string&, const std::string&) { return Access::kUnset; },
+      [&](const std::string& device, const std::string&, const std::string&) {
+        if (open.fetch_add(1) != 0)
+          overlap = true;
+        {
+          const std::lock_guard<std::mutex> lock(mu);
+          order.push_back(device);
+        }
+        while (hold)
+          std::this_thread::sleep_for(milliseconds(1));
+        open.fetch_sub(1);
+        return acl::permission::Answer::kNone;
+      },
+      [](const std::string&, const std::string&, bool) { return true; },
+      [](const std::string&, const std::string&) { return false; },
+      [](const std::string&, const std::string&, bool) {}};
+  std::vector<std::string> want;
+  std::vector<std::thread> threads;
+  for (int i = 0; i < 12; ++i) {
+    want.push_back("device" + std::to_string(i));
+    threads.emplace_back([&asker, device = want.back()] {
+      (void)acl::permission::ask(asker, device, "com.example", "Example",
+                                 false);
+    });
+    std::this_thread::sleep_for(milliseconds(15));
+  }
+  hold = false;
+  for (std::thread& t : threads)
+    t.join();
+  CHECK_FALSE(overlap);
+  CHECK(order == want);
+}
+
+TEST_CASE("the app gets no input that begins while the user is asked") {
+  using acl::wm::InputEvent;
+  using acl::wm::KeyInput;
+  using acl::wm::PointerInput;
+  using A = PointerInput::Action;
+  using K = KeyInput::Action;
+  acl::wm::InputGate gate;
+  const auto touch = [&](A a, bool asking) {
+    return gate.pass(InputEvent{PointerInput{a, 1, 1}}, asking);
+  };
+  const auto key = [&](K a, std::uint32_t code, bool asking) {
+    return gate.pass(InputEvent{KeyInput{a, code, 0}}, asking);
+  };
+  CHECK(touch(A::Down, false));
+  CHECK(touch(A::Move, true));  // begun before the question: ends as it would
+  CHECK(touch(A::Up, true));
+  CHECK_FALSE(touch(A::Down, true));
+  CHECK_FALSE(touch(A::Up, false));  // the answer came in the middle
+  CHECK(touch(A::Down, false));
+  CHECK(touch(A::Up, false));
+
+  CHECK(key(K::Down, 30, false));
+  CHECK(key(K::Up, 30, true));
+  CHECK_FALSE(key(K::Down, 30, true));
+  CHECK_FALSE(key(K::Up, 30, false));
+  CHECK(key(K::Down, 30, false));
+  CHECK(key(K::Up, 30, false));
+}
+
+TEST_CASE("a dialog waits for a window that is to come, and for no other") {
+  using clock = std::chrono::steady_clock;
+  acl::wm::ShownWindow w;
+  const auto waited = [&w](milliseconds limit) {
+    const auto from = clock::now();
+    w.await(limit);
+    return clock::now() - from;
+  };
+  CHECK(waited(milliseconds(5000)) < milliseconds(1000));
+  w.expect();
+  CHECK(waited(milliseconds(50)) >= milliseconds(50));
+  std::thread t([&w] {
+    std::this_thread::sleep_for(milliseconds(30));
+    w.shown();
+  });
+  CHECK(waited(milliseconds(5000)) < milliseconds(2000));
+  t.join();
+  w.expect();  // the next window
+  CHECK(waited(milliseconds(50)) >= milliseconds(50));
+  w.not_expected();
+  CHECK(waited(milliseconds(5000)) < milliseconds(1000));
+  CHECK_FALSE(w.asking());
+  {
+    const acl::wm::ShownWindow::Asking a{w};
+    CHECK(w.asking());
+  }
+  CHECK_FALSE(w.asking());
 }

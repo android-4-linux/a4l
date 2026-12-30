@@ -291,6 +291,10 @@ def main() -> int:
             time.sleep(0.5)
         drawn.wait(20)
         out = "".join(lines)
+        # A dialog about the app waits for this.
+        if "the app's own first picture is on screen" not in out:
+            sys.stderr.write(f"FAIL: no word of the engine's first picture\n{out[-5000:]}\n")
+            return 1
         if "NATIVEEGL: 120 frames in" not in out or "NATIVEEGL: asked for the display early" \
                 not in out:
             said = re.search(r"NATIVEEGL: (FAILED .*)", out)

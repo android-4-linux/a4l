@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -270,6 +271,7 @@ Answer show_dialog(const std::string& device,
     }
     // Over the app's window: a dialog from before it would be behind it.
     wm::shown_window().await(std::chrono::seconds(30));
+    const wm::ShownWindow::Asking asking{wm::shown_window()};
     auto conn = sdbus::createSessionBusConnection();
     const sdbus::ServiceName service{backend};
     const sdbus::ObjectPath handle{
@@ -429,8 +431,28 @@ bool ask(const Asker& asker,
          bool refused_only) {
   if (device.empty() || app.empty())
     return false;
-  static std::mutex one;
-  const std::lock_guard<std::mutex> lock(one);
+  // One at a time, in the order they came: a mutex does not keep it.
+  static std::mutex mu;
+  static std::condition_variable turn;
+  static std::uint64_t last = 0;
+  static std::uint64_t serving = 0;
+  struct Turn {
+    Turn() {
+      std::unique_lock<std::mutex> lock(mu);
+      const std::uint64_t mine = last++;
+      turn.wait(lock, [mine] { return serving == mine; });
+    }
+    ~Turn() {
+      {
+        const std::lock_guard<std::mutex> lock(mu);
+        ++serving;
+      }
+      turn.notify_all();
+    }
+    Turn(const Turn&) = delete;
+    Turn& operator=(const Turn&) = delete;
+  };
+  const Turn one;
   // Read again: an earlier question may have been the same one.
   const Access before = asker.query(device, app);
   const bool final_no = before == Access::kNo;
