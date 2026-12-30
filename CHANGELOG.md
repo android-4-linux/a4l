@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app that asks for the keystore's ciphers by their provider's name on Android,
+  `AndroidKeyStoreBCWorkaround`, gets them; `flutter_secure_storage` failed at every call.
 - An app that asks what the device has is told of its location, microphone, sensors and both
   screen orientations. None were reported, though the managers gave them.
 - The desktop's Previous button goes back to the start of the track for an app that only skips

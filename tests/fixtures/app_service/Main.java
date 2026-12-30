@@ -2063,12 +2063,51 @@ public class Main extends Activity {
             line = "size=" + info.getKeySize() + " pkcs1="
                     + java.util.Arrays.asList(info.getEncryptionPaddings()).contains(
                             android.security.keystore.KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1);
+            // The store's ciphers, by the name of the provider Android has them in, as
+            // flutter_secure_storage asks for them: wrap a key with OAEP and with PKCS #1,
+            // seal with it, sign, and refuse what the store has no keys for.
+            final String own = "AndroidKeyStoreBCWorkaround";
+            final java.security.Provider first =
+                    javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").getProvider();
+            final javax.crypto.SecretKey data =
+                    new javax.crypto.spec.SecretKeySpec(new byte[16], "AES");
+            boolean wrapped = !own.equals(first.getName());
+            for (String how : new String[] {"RSA/ECB/OAEPWithSHA-256AndMGF1Padding",
+                    "RSA/ECB/PKCS1Padding"}) {
+                final java.security.spec.AlgorithmParameterSpec spec = !how.contains("OAEP") ? null
+                        : new javax.crypto.spec.OAEPParameterSpec("SHA-256", "MGF1",
+                                java.security.spec.MGF1ParameterSpec.SHA1,
+                                javax.crypto.spec.PSource.PSpecified.DEFAULT);
+                final javax.crypto.Cipher c = javax.crypto.Cipher.getInstance(how, own);
+                c.init(javax.crypto.Cipher.WRAP_MODE, ks.getCertificate(alias).getPublicKey(),
+                        spec);
+                final byte[] kept = c.wrap(data);
+                final javax.crypto.Cipher d = javax.crypto.Cipher.getInstance(how, own);
+                d.init(javax.crypto.Cipher.UNWRAP_MODE, key, spec);
+                wrapped &= own.equals(d.getProvider().getName()) && data.equals(
+                        d.unwrap(kept, "AES", javax.crypto.Cipher.SECRET_KEY));
+            }
+            final javax.crypto.Cipher gcm =
+                    javax.crypto.Cipher.getInstance("AES/GCM/NoPadding", own);
+            gcm.init(javax.crypto.Cipher.ENCRYPT_MODE, data);
+            wrapped &= gcm.doFinal(new byte[5]).length == 21;
+            wrapped &= javax.crypto.Cipher.getInstance("AES/CBC/PKCS7Padding", own) != null
+                    && javax.crypto.Mac.getInstance("HmacSHA256", own) != null
+                    && java.security.Signature.getInstance("SHA256withRSA", own) != null
+                    && java.security.Signature.getInstance("SHA256withECDSA", own) != null;
+            try {
+                javax.crypto.Cipher.getInstance("DESede/CBC/PKCS5Padding", own);
+                wrapped = false;
+            } catch (java.security.NoSuchAlgorithmException none) {
+                // as on Android, where the store makes no such key
+            }
+            line += " wrapped=" + wrapped;
             ks.deleteEntry(alias);
         } catch (Throwable t) {
             line = t.getClass().getSimpleName() + ": " + t.getMessage();
         }
         log("key info " + line);
-        expect(line.equals("size=2048 pkcs1=true"), "key info");
+        expect(line.equals("size=2048 pkcs1=true wrapped=true"), "key info");
         next();
     }
 
