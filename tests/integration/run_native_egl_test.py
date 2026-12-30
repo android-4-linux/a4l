@@ -16,6 +16,11 @@
 # The test starts a headless Weston with its kiosk shell, runs the fixture with --present,
 # and reads a screenshot: the banner over the picture, the right way up and round.
 #
+# Last, an app that runs with no window, as one started from its desktop entry does, and is
+# asked to show: its first Activity is the engine's screen, and the engine asks for its
+# display while the Activity is made. It got the offscreen device's, no window surface could
+# be made with it, and the window stayed empty.
+#
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain and a built bionic, Weston with
 # its kiosk shell and weston-screenshooter, and a render node. Exits 77 (skip) where any of
 # these is missing.
@@ -81,7 +86,7 @@ def main() -> int:
     fixtures = os.path.join(src_root, "tests/fixtures")
     tools = os.path.join(src_root, "tools")
     work = tempfile.mkdtemp(prefix="a4l-nativeegl-")
-    weston = app = None
+    weston = app = broker = None
     try:
         sys.path.insert(0, fixtures)
         from make_axml import build_axml  # noqa: E402
@@ -254,15 +259,63 @@ def main() -> int:
                 sys.stderr.write(f"FAIL: callbacks dropped ({drop}): the banner is {got}, "
                                  f"not {banner}\n{out[-4000:]}\n")
                 return 1
+        os.killpg(app.pid, 15)
+        app.wait(timeout=10)
+        sock = os.path.join(work, "run", "broker.sock")
+        os.mkdir(os.path.dirname(sock), 0o700)
+        with open(os.path.join(work, "broker.log"), "wb") as fh:
+            broker = subprocess.Popen(
+                [acl, "broker", "--socket=" + sock, "--uids=" + os.path.join(work, "uids")],
+                stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+        for _ in range(100):
+            if os.path.exists(sock) or broker.poll() is not None:
+                break
+            time.sleep(0.05)
+        app = subprocess.Popen([os.path.join(tools, "run-apk.sh"), apk,
+                                "--verify=off", "--background"],
+                               env=dict(env, ACL_BROKER=sock, A4L_TEST_WHOLE="1"),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, errors="replace", start_new_session=True)
+        lines = []
+        drawn = threading.Event()
+        threading.Thread(target=read, args=(app, lines, drawn), daemon=True).start()
+        began = time.monotonic()
+        while time.monotonic() - began < 40 and app.poll() is None and not any(
+                "running in the background" in ln for ln in lines):
+            time.sleep(0.1)
+        # Asked again until it is there to be asked: it links to the broker as it starts.
+        while time.monotonic() - began < 60 and app.poll() is None and not any(
+                "asked to show" in ln for ln in lines):
+            subprocess.run([acl, "open", "--socket=" + sock, "com.acl.nativeegl"],
+                           capture_output=True, timeout=20)
+            time.sleep(0.5)
+        drawn.wait(20)
+        out = "".join(lines)
+        if "NATIVEEGL: 120 frames in" not in out or "NATIVEEGL: asked for the display early" \
+                not in out:
+            said = re.search(r"NATIVEEGL: (FAILED .*)", out)
+            sys.stderr.write("FAIL: shown from the background: "
+                             f"{said.group(1) if said else 'nothing drawn'}\n{out[-5000:]}\n")
+            return 1
+        image = shot(display, work)
+        for name in ("left", "right", "bottom left", "bottom right"):
+            (x, y), want = WANT[name]
+            got = None if image is None else tuple(
+                image[2][(y * image[0] + x) * 3:(y * image[0] + x) * 3 + 3])
+            if got is None or any(abs(g - c) > TOLERANCE for g, c in zip(got, want)):
+                sys.stderr.write(f"FAIL: shown from the background: {name} is {got}, "
+                                 f"not {want}\n{out[-4000:]}\n")
+                return 1
         sys.stdout.write("OK: an engine's native EGL picture under the banner, after a pbuffer "
                          f"and nine window surfaces, 120 swaps in {m.group(1)} ms; a thread "
-                         f"dump in {took:.1f} s with the engine's thread in it\n")
+                         f"dump in {took:.1f} s with the engine's thread in it; and in an app "
+                         "shown from the background\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
         return 1
     finally:
-        for proc in (app, weston):
+        for proc in (app, broker, weston):
             if proc is not None and proc.poll() is None:
                 try:
                     os.killpg(proc.pid, 15)

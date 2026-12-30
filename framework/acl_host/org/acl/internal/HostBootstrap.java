@@ -7240,6 +7240,8 @@ public final class HostBootstrap {
         sPendingRequestCode = -1;
         sPendingForward = null;
         sPendingCaller = caller;
+        final boolean opens = sBackground && !PresentDriver.presenting();
+        if (opens) PresentDriver.windowComing(true);
         final boolean launched = launchInternalActivity(intent, from);
         // No new Activity took it: there is none, or one that was there took the Intent.
         if (caller != null && !caller.taken)
@@ -7247,6 +7249,7 @@ public final class HostBootstrap {
         sPendingCaller = null;
         if (!launched) {
             android.util.Log.w("acl", "startRoutedActivity: " + intent + " was not launched");
+            if (opens) PresentDriver.windowComing(false);
             return;
         }
         if (sBackground && !PresentDriver.presenting())

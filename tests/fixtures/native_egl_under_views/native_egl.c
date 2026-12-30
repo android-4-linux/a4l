@@ -130,9 +130,19 @@ static void* idle(void* unused) {
   return 0;
 }
 
+// The display an engine asked for while its Activity was made, before the
+// window was open; 0 where it had not.
+static EGLDisplay g_early;
+
+static void* ask_early(void* unused) {
+  (void)unused;
+  g_early = eglGetDisplay(0);
+  return 0;
+}
+
 static void* render(void* unused) {
   (void)unused;
-  EGLDisplay d = eglGetDisplay(0);
+  EGLDisplay d = g_early != 0 ? g_early : eglGetDisplay(0);
   if (d == 0)
     return failed("eglGetDisplay");
   if (!eglInitialize(d, 0, 0))
@@ -258,6 +268,16 @@ static void* render(void* unused) {
   eglMakeCurrent(d, 0, 0, 0);
   say("render thread ended");
   return 0;
+}
+
+JNIEXPORT void JNICALL Java_com_acl_nativeegl_Main_early(JNIEnv* env,
+                                                         jclass clazz) {
+  (void)env;
+  (void)clazz;
+  pthread_t t;
+  if (pthread_create(&t, 0, ask_early, 0) == 0)
+    pthread_join(t, 0);
+  say(g_early != 0 ? "asked for the display early" : "FAILED at early display");
 }
 
 JNIEXPORT jboolean JNICALL Java_com_acl_nativeegl_Main_start(JNIEnv* env,

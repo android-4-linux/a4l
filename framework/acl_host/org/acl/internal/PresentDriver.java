@@ -190,6 +190,7 @@ public final class PresentDriver {
     // GL present (Flutter / SurfaceView): Mesa renders + commits the toplevel; a4l owns the Looper
     // and clocks the real Choreographer's vsync from a timerfd (armed with wp_presentation feedback).
     private static native long nGlOpen(View decor, int w, int h, String title, String appId);
+    private static native void nWindowComing(boolean coming);
     private static native int nGlVsyncFd(long s);         // vsync timerfd (~60Hz), or -1
     private static native void nGlVsync(long s);          // drain timer, arm feedback, tick Choreographer
     private static native void nGlClose(long s);          // tear down GL device + presenter + refs
@@ -255,7 +256,10 @@ public final class PresentDriver {
      */
     static void presentFromBackground(String pkg) {
         final View decor = HostBootstrap.currentTopDecorView();
-        if (decor == null || sPresenting) return;
+        if (decor == null || sPresenting) {
+            if (!sPresenting) windowComing(false);
+            return;
+        }
         sPresenting = true;
         final android.util.DisplayMetrics dm = decor.getResources().getDisplayMetrics();
         android.util.Log.i("acl.present", "opening a window for " + pkg + " ("
@@ -274,15 +278,29 @@ public final class PresentDriver {
         if (sWindowDone)
             android.util.Log.i("acl.present", "the window of " + pkg
                     + " is closed; it runs on in the background");
-        else
+        else {
+            windowComing(false);
             android.util.Log.w("acl.present", "no window for " + pkg
                     + "; it runs on in the background, the Activity unseen");
+        }
     }
 
     /** Ends the present loop presentFromBackground runs (closeWindow). Never leaves loop(). */
     private static final class WindowDone extends RuntimeException {
         WindowDone() {
             super("the window is done", null, false, false);
+        }
+    }
+
+    /**
+     * A run in the background is about to start an Activity it opens a window for, or did not
+     * come to it: native code that asks for its display meanwhile gets the window's.
+     */
+    static void windowComing(boolean coming) {
+        try {
+            nWindowComing(coming);
+        } catch (UnsatisfiedLinkError older) {
+            // a runtime from before it
         }
     }
 
