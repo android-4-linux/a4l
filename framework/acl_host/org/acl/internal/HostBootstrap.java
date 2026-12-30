@@ -5684,6 +5684,17 @@ public final class HostBootstrap {
             android.content.pm.PackageManager.FEATURE_TELEPHONY_MESSAGING,
             android.content.pm.PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS,
             android.content.pm.PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION,
+            android.content.pm.PackageManager.FEATURE_LOCATION,
+            android.content.pm.PackageManager.FEATURE_LOCATION_GPS,
+            android.content.pm.PackageManager.FEATURE_LOCATION_NETWORK,
+            android.content.pm.PackageManager.FEATURE_MICROPHONE,
+            android.content.pm.PackageManager.FEATURE_SCREEN_PORTRAIT,
+            android.content.pm.PackageManager.FEATURE_SCREEN_LANDSCAPE,
+            android.content.pm.PackageManager.FEATURE_SENSOR_ACCELEROMETER,
+            android.content.pm.PackageManager.FEATURE_SENSOR_COMPASS,
+            android.content.pm.PackageManager.FEATURE_SENSOR_GYROSCOPE,
+            android.content.pm.PackageManager.FEATURE_SENSOR_LIGHT,
+            android.content.pm.PackageManager.FEATURE_SENSOR_PROXIMITY,
         };
         // The libraries <uses-library> can be given here: the jars in ACL_SHARED_LIBS. An empty
         // array for none, as callers pass the answer to Arrays.asList().
@@ -6165,8 +6176,43 @@ public final class HostBootstrap {
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS:
                 case android.content.pm.PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION:
                     return HostTelephony.present();
+                // As LocationManager lists its providers: all of them where the host has a
+                // location source. An app store leaves out an app that needs one otherwise.
+                case android.content.pm.PackageManager.FEATURE_LOCATION:
+                case android.content.pm.PackageManager.FEATURE_LOCATION_GPS:
+                case android.content.pm.PackageManager.FEATURE_LOCATION_NETWORK:
+                    return AclLocationManager.enabled();
+                // AudioRecord opens on every host; one with no microphone records silence.
+                case android.content.pm.PackageManager.FEATURE_MICROPHONE:
+                    return true;
+                // An app gets a window of either shape.
+                case android.content.pm.PackageManager.FEATURE_SCREEN_PORTRAIT:
+                case android.content.pm.PackageManager.FEATURE_SCREEN_LANDSCAPE:
+                    return true;
+                case android.content.pm.PackageManager.FEATURE_SENSOR_ACCELEROMETER:
+                    return hasSensor(android.hardware.Sensor.TYPE_ACCELEROMETER);
+                case android.content.pm.PackageManager.FEATURE_SENSOR_COMPASS:
+                    return hasSensor(android.hardware.Sensor.TYPE_MAGNETIC_FIELD);
+                case android.content.pm.PackageManager.FEATURE_SENSOR_GYROSCOPE:
+                    return hasSensor(android.hardware.Sensor.TYPE_GYROSCOPE);
+                case android.content.pm.PackageManager.FEATURE_SENSOR_LIGHT:
+                    return hasSensor(android.hardware.Sensor.TYPE_LIGHT);
+                case android.content.pm.PackageManager.FEATURE_SENSOR_PROXIMITY:
+                    return hasSensor(android.hardware.Sensor.TYPE_PROXIMITY);
                 default:
                     return false;
+            }
+        }
+        // Whether SensorManager has a sensor of the type to give an app.
+        private static boolean hasSensor(int type) {
+            final AppContext c = sAppContext;
+            if (c == null) return false;
+            try {
+                final android.hardware.SensorManager sm =
+                        (android.hardware.SensorManager) c.getSystemService("sensor");
+                return sm != null && sm.getDefaultSensor(type) != null;
+            } catch (Throwable t) {
+                return false;  // natives absent
             }
         }
         private static volatile boolean sWifiFeature;
