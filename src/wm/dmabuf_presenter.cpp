@@ -932,10 +932,13 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       // on an ENABLED text_input, so only push state here when already entered
       // — otherwise OnEnter pushes it. (Pushing before enable is a protocol
       // violation the compositor rejects, which is why mutter never showed the
-      // OSK.)
+      // OSK.) Version 2 has a request for the on-screen keyboard as well, and
+      // KWin (6.7) keeps it hidden without one.
       ti_.Activate();
-      if (ime_entered_)
+      if (ime_entered_) {
+        ti_.ShowPanel();
         push_ime_state();
+      }
     } else if (size_due() || events_waiting()) {
       // KWin (5.27) makes the window smaller for its keyboard, and larger
       // again when the text input is disabled, if it is smaller by then. An
@@ -2651,6 +2654,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     log::i("acl.wm.dmabuf", "IME enter (surface focused){}",
            ime_visible_ ? " — pushing state" : "");
     if (ime_visible_) {
+      ti_.ShowPanel();
       push_ime_state();
       while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
       }

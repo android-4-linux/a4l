@@ -41,6 +41,9 @@ bool g_mapped = false;  // a buffer was committed
 bool g_entered = false;
 int g_height = 0;  // of the window's last buffer
 bool g_enable = false, g_disable = false;
+#ifdef ZWP_TEXT_INPUT_V3_SHOW_INPUT_PANEL_SINCE_VERSION
+bool g_panel = false;  // the on-screen keyboard was asked for
+#endif
 int g_times_up = 0;  // the third time, the window stays small after
 
 void say(const char* what, int height) {
@@ -336,8 +339,20 @@ void ti_type(wl_client*, wl_resource*, uint32_t, uint32_t purpose) {
   say("purpose", static_cast<int>(purpose));
 }
 void ti_rect(wl_client*, wl_resource*, int32_t, int32_t, int32_t, int32_t) {}
+#ifdef ZWP_TEXT_INPUT_V3_SHOW_INPUT_PANEL_SINCE_VERSION
+void ti_actions(wl_client*, wl_resource*, wl_array*) {}
+void ti_show(wl_client*, wl_resource*) {
+  g_panel = true;
+}
+void ti_hide(wl_client*, wl_resource*) {}
+#endif
 void ti_commit(wl_client*, wl_resource*) {
   if (g_enable) {
+#ifdef ZWP_TEXT_INPUT_V3_SHOW_INPUT_PANEL_SINCE_VERSION
+    say(g_panel ? "panel asked for, version" : "panel not asked for, version",
+        wl_resource_get_version(g_text_input));
+    g_panel = false;
+#endif
     say("keyboard up, window", g_height);
     ++g_times_up;
     wl_event_source_timer_update(g_shrink_timer, 40);
@@ -350,8 +365,12 @@ void ti_commit(wl_client*, wl_resource*) {
   g_enable = g_disable = false;
 }
 const struct zwp_text_input_v3_interface ti_impl = {
-    destroy,  ti_enable, ti_disable, ti_text,
-    ti_cause, ti_type,   ti_rect,    ti_commit};
+    destroy,    ti_enable, ti_disable, ti_text,
+    ti_cause,   ti_type,   ti_rect,    ti_commit,
+#ifdef ZWP_TEXT_INPUT_V3_SHOW_INPUT_PANEL_SINCE_VERSION
+    ti_actions, ti_show,   ti_hide,
+#endif
+};
 void ti_gone(wl_resource*) {
   g_text_input = nullptr;
 }
@@ -401,7 +420,8 @@ int main(int argc, char** argv) {
   wl_global_create(g_display, &zwp_linux_dmabuf_v1_interface, 3, nullptr,
                    bind_dmabuf);
   wl_global_create(
-      g_display, &zwp_text_input_manager_v3_interface, 1, nullptr,
+      g_display, &zwp_text_input_manager_v3_interface,
+      zwp_text_input_manager_v3_interface.version, nullptr,
       bind<&zwp_text_input_manager_v3_interface, &ti_manager_impl>);
   wl_event_loop* loop = wl_display_get_event_loop(g_display);
   g_shrink_timer = wl_event_loop_add_timer(loop, on_shrink, nullptr);

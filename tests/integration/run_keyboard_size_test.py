@@ -135,6 +135,9 @@ def main() -> int:
         full = views["before"]
         if int(views["up"]) >= int(full) or seen.count("configure 350") != 3:
             return fail("the window did not get smaller for the keyboard: the test is off")
+        # A compositor with version 2 of the protocol has a request for the panel too.
+        if "panel not asked for" in seen:
+            return fail("a field wanted the keyboard, and its panel was not asked for")
         if views["away"] != full:
             return fail("the window stayed small after the keyboard")
         if views["after busy"] != full:
