@@ -23,6 +23,7 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -247,6 +248,53 @@ jlong now_ns() {
 void JNICALL IR_nativeClassInit(JNIEnv*, jclass) {
 }  // ids are cached at register time
 
+// Queues the frames an engine swapped (image_reader_window_queue). A thread of
+// its own: a queue tells its reader through Java, and the engine's thread is
+// on the GL library's thread pointer in a swap. Started with the first reader,
+// and there for the life of the process.
+struct Poster {
+  struct Frame {
+    const void* window;
+    ::AHardwareBuffer* ahb;
+    std::function<void()> on_done;
+  };
+  std::mutex mu;
+  std::condition_variable cv;
+  std::deque<Frame> frames;  // no more than the engines' windows have buffers
+
+  Poster() {
+    std::thread([this] { run(); }).detach();
+  }
+  [[noreturn]] void run() {
+    for (;;) {
+      std::unique_lock<std::mutex> lk(mu);
+      cv.wait(lk, [this] { return !frames.empty(); });
+      Frame f = std::move(frames.front());
+      frames.pop_front();
+      lk.unlock();
+      // Held over the call, so that the reader is not closed meanwhile. It
+      // posts to the listener's Handler and runs no code of the app's.
+      std::unique_lock<std::mutex> readers(g_readers_mu);
+      auto it = std::find_if(g_readers.begin(), g_readers.end(),
+                             [&](ReaderCtx* c) { return c == f.window; });
+      if (it != g_readers.end() && (*it)->queue) {
+        // What it was made for, as a buffer of the reader's own says: Bitmap
+        // asks for USAGE_GPU_SAMPLED_IMAGE.
+        f.ahb->desc.usage = static_cast<std::uint64_t>((*it)->usage);
+        (*it)->queue->queue_imported(f.ahb, std::move(f.on_done));
+        continue;
+      }
+      readers.unlock();
+      gfx::ahb_release(f.ahb);
+      f.on_done();
+    }
+  }
+};
+Poster& poster() {
+  static auto* const p = new Poster();
+  return *p;
+}
+
 void JNICALL IR_nativeInit(JNIEnv* env,
                            jobject thiz,
                            jobject weakSelf,
@@ -268,6 +316,7 @@ void JNICALL IR_nativeInit(JNIEnv* env,
     log::w(kTag, "nativeInit {}x{} failed: {}", w, h, err);
     return;
   }
+  poster();
   auto* ctx = new ReaderCtx();
   ctx->queue = std::move(q);
   ctx->format = hbFormat;
@@ -1117,6 +1166,20 @@ bool image_reader_window_size(const void* window, int* w, int* h) {
     return true;
   }
   return false;
+}
+
+bool image_reader_window_queue(const void* window,
+                               ::AHardwareBuffer* frame,
+                               std::function<void()> on_done) {
+  if (!image_reader_window_size(window, nullptr, nullptr))
+    return false;
+  Poster& p = poster();
+  {
+    std::lock_guard<std::mutex> lk(p.mu);
+    p.frames.push_back({window, frame, std::move(on_done)});
+  }
+  p.cv.notify_one();
+  return true;
 }
 
 bool image_reader_queue_wants_rgb(const gfx::BufferQueue* queue) {

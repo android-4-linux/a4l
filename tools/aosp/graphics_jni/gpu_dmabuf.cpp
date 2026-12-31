@@ -2216,7 +2216,8 @@ sk_sp<SkImage> wrap_import(GrDirectContext* ctx,
                            uint32_t width,
                            uint32_t height,
                            const GrVkYcbcrConversionInfo& ycbcr,
-                           std::shared_ptr<void> keep) {
+                           std::shared_ptr<void> keep,
+                           bool alpha = false) {
   GrVkImageInfo info{};
   info.fImage = imp->image;
   info.fAlloc.fMemory = imp->memory;
@@ -2240,8 +2241,11 @@ sk_sp<SkImage> wrap_import(GrDirectContext* ctx,
                             info);
   // A null image has already called the release proc.
   return SkImage::MakeFromTexture(
-      ctx, bt, kTopLeft_GrSurfaceOrigin, kRGB_888x_SkColorType,
-      kOpaque_SkAlphaType, nullptr,
+      ctx, bt, kTopLeft_GrSurfaceOrigin,
+      info.fFormat == VK_FORMAT_B8G8R8A8_UNORM ? kBGRA_8888_SkColorType
+      : alpha                                  ? kRGBA_8888_SkColorType
+                                               : kRGB_888x_SkColorType,
+      alpha ? kPremul_SkAlphaType : kOpaque_SkAlphaType, nullptr,
       [](SkImage::ReleaseContext p) {
         auto* h = static_cast<Held*>(p);
         {
@@ -2335,16 +2339,20 @@ sk_sp<SkImage> acl_gpu_import_frame(GrDirectContext* ctx,
                                     uint32_t offset,
                                     uint32_t drm_format,
                                     uint64_t modifier,
-                                    std::shared_ptr<void> keep) {
+                                    std::shared_ptr<void> keep,
+                                    bool alpha) {
   if (ctx == nullptr || ctx != g.gr.get() || fd < 0 || width == 0 ||
       height == 0)
     return nullptr;
-  // Byte order R, G, B, X in memory either way; the fourth byte is unused.
-  if (drm_format != DRM_FORMAT_XBGR8888 && drm_format != DRM_FORMAT_ABGR8888)
+  // The fourth byte is unused unless the caller says it is alpha.
+  const bool bgr =
+      drm_format == DRM_FORMAT_XRGB8888 || drm_format == DRM_FORMAT_ARGB8888;
+  if (!bgr && drm_format != DRM_FORMAT_XBGR8888 &&
+      drm_format != DRM_FORMAT_ABGR8888)
     return nullptr;
   if (g_gl)
     return acl_gl::import_frame(ctx, fd, width, height, stride, offset,
-                                drm_format, modifier, std::move(keep));
+                                drm_format, modifier, std::move(keep), alpha);
   if (g.device == VK_NULL_HANDLE)
     return nullptr;
   struct stat st{};
@@ -2353,7 +2361,7 @@ sk_sp<SkImage> acl_gpu_import_frame(GrDirectContext* ctx,
   ImportKey key;
   key.dev = st.st_dev;
   key.ino = st.st_ino;
-  key.format = VK_FORMAT_R8G8B8A8_UNORM;
+  key.format = bgr ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
   key.width = width;
   key.height = height;
   key.plane_count = 1;
@@ -2364,7 +2372,7 @@ sk_sp<SkImage> acl_gpu_import_frame(GrDirectContext* ctx,
   if (!imp)
     return nullptr;
   return wrap_import(ctx, std::move(imp), width, height,
-                     GrVkYcbcrConversionInfo{}, std::move(keep));
+                     GrVkYcbcrConversionInfo{}, std::move(keep), alpha);
 }
 
 // A decoder's frame as it is, drawn by the present device: its NV12 dma-buf

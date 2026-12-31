@@ -220,6 +220,11 @@ struct GlPresentSession {
   // A run with no window (run_background), for which no_gl_session is set from
   // its start. It may come to show an Activity, and that one may be GL's.
   bool no_window = false;
+  // The app's engine is Flutter's, which shows other views among its own
+  // picture (a web page, a map): they are drawn by the View-tree present only,
+  // and its display cannot be changed for that one's later. So there is never
+  // a GL session. Set as its library is loaded, before it asks for a display.
+  bool views_with_engine = false;
   // Whoever publishes a session, with the lock held.
   void published() {
     if (no_window)
@@ -676,18 +681,106 @@ void gl_plane_surface_destroyed(void* egl_surface) {
     w->surrender_egl_surface();
 }
 
-// The windows of an engine's surfaces on ImageReaders. Each goes when its
-// surface has been destroyed and the next is made. Under g_gl_session.mtx.
-std::vector<std::unique_ptr<gfx::GlWindow>> g_reader_windows;
+// The windows of an engine's surfaces on ImageReaders. What is drawn into one
+// goes to its reader as it is; the buffer is the engine's again when the
+// reader's Image is closed. Each window goes when its surface has been
+// destroyed and the next is made.
+struct ReaderWindow {
+  // The buffers the reader is done with. Shared with the frames it holds,
+  // which may outlive the window.
+  struct Done {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::vector<int> buffers;
+  };
+  std::unique_ptr<gfx::GlWindow> window;
+  const void* reader = nullptr;  // for image_reader_window_queue
+  std::shared_ptr<Done> done = std::make_shared<Done>();
+  bool told = false;
+
+  void take_back() {
+    std::vector<int> buffers;
+    {
+      std::lock_guard<std::mutex> lk(done->mu);
+      buffers.swap(done->buffers);
+    }
+    for (const int i : buffers)
+      window->release_buffer(i);
+  }
+};
+std::mutex g_reader_windows_mu;
+std::vector<std::shared_ptr<ReaderWindow>> g_reader_windows;
+
+std::shared_ptr<ReaderWindow> reader_window_of(const void* egl_surface) {
+  std::lock_guard<std::mutex> lk(g_reader_windows_mu);
+  for (const auto& w : g_reader_windows)
+    if (egl_surface != nullptr && w->window->egl_surface() == egl_surface)
+      return w;
+  return nullptr;
+}
+
+void reader_window_destroyed(void* egl_surface) {
+  if (const auto w = reader_window_of(egl_surface))
+    w->window->surrender_egl_surface();
+}
+
+// eglSwapBuffers on such a surface, with its context current. False for any
+// other.
+bool reader_window_swap(void* egl_surface) {
+  const std::shared_ptr<ReaderWindow> w = reader_window_of(egl_surface);
+  if (w == nullptr)
+    return false;
+  w->take_back();
+  gfx::DmabufFrame frame;
+  std::string err;
+  if (!w->window->swap(&frame, &err)) {
+    if (!std::exchange(w->told, true))
+      log::w(kTag, "a swap for an ImageReader failed: {}", err);
+    return true;
+  }
+  if (frame.fd < 0)
+    return true;  // a window of the session's own display; see make_window
+  // An engine's layer over a web page is clear where the page is to be seen.
+  if (w->window->has_alpha()) {
+    static constexpr std::uint32_t kXrgb = 0x34325258, kArgb = 0x34325241,
+                                   kXbgr = 0x34324258, kAbgr = 0x34324241;
+    if (frame.drm_format == kXrgb)
+      frame.drm_format = kArgb;
+    else if (frame.drm_format == kXbgr)
+      frame.drm_format = kAbgr;
+  }
+  const int index = frame.buffer_index;
+  ::AHardwareBuffer* ahb = gfx::ahb_import(frame);
+  if (ahb == nullptr ||
+      !image_reader_window_queue(w->reader, ahb, [done = w->done, index] {
+        {
+          std::lock_guard<std::mutex> lk(done->mu);
+          done->buffers.push_back(index);
+        }
+        done->cv.notify_all();
+      })) {
+    if (ahb != nullptr)
+      gfx::ahb_release(ahb);
+    w->window->release_buffer(index);
+  }
+  // The next frame needs a buffer. Bounded: the app may be hidden, and take
+  // no more images.
+  const auto until =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+  for (w->take_back(); !w->window->has_free_buffer(); w->take_back()) {
+    std::unique_lock<std::mutex> lk(w->done->mu);
+    if (!w->done->cv.wait_until(lk, until,
+                                [&] { return !w->done->buffers.empty(); }))
+      break;
+  }
+  return true;
+}
 
 // The same for the GL present session's window, on the toplevel. An engine that
 // destroyed it and made another surface before its next window lost that one:
 // a Flutter app ended with EGL_BAD_SURFACE as it opened a web page.
 void gl_session_surface_destroyed(void* egl_surface) {
   std::lock_guard<std::mutex> lk(g_gl_session.mtx);
-  for (const auto& w : g_reader_windows)
-    if (egl_surface != nullptr && w->egl_surface() == egl_surface)
-      w->surrender_egl_surface();
   if (egl_surface != nullptr && g_gl_session.window != nullptr &&
       g_gl_session.window->egl_surface() == egl_surface)
     g_gl_session.window->surrender_egl_surface();
@@ -1514,6 +1607,15 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
         env->ExceptionClear();
       return nullptr;
     }
+#if ACL_HAVE_GL
+    if (path.ends_with("/libflutter.so")) {
+      const char* mode = std::getenv("ACL_SURFACEVIEW");
+      std::lock_guard<std::mutex> lk(g_gl_session.mtx);
+      if (!g_gl_session.ready &&
+          !(mode != nullptr && std::strcmp(mode, "gl") == 0))
+        g_gl_session.views_with_engine = g_gl_session.no_gl_session = true;
+    }
+#endif
     h = rt->load_library(path.c_str(), g_ndk_vm, env, &why);
     if (h == nullptr) {
       loaded_libs().end(env, path, loader, nullptr, false);
@@ -5830,9 +5932,19 @@ void JNICALL PresentDriver_nWindowComing(JNIEnv*, jclass, jboolean coming) {
     std::lock_guard<std::mutex> lk(g_gl_session.mtx);
     if (!g_gl_session.no_window || g_gl_session.ready)
       return;
-    g_gl_session.no_gl_session = coming == JNI_FALSE;
+    g_gl_session.no_gl_session =
+        coming == JNI_FALSE || g_gl_session.views_with_engine;
   }
   g_gl_session.cv.notify_all();
+#endif
+}
+
+jboolean JNICALL PresentDriver_nViewsWithEngine(JNIEnv*, jclass) {
+#if ACL_HAVE_GL
+  std::lock_guard<std::mutex> lk(g_gl_session.mtx);
+  return g_gl_session.views_with_engine ? JNI_TRUE : JNI_FALSE;
+#else
+  return JNI_FALSE;
 #endif
 }
 
@@ -5993,6 +6105,8 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nGlOpen)},
       {const_cast<char*>("nWindowComing"), const_cast<char*>("(Z)V"),
        reinterpret_cast<void*>(PresentDriver_nWindowComing)},
+      {const_cast<char*>("nViewsWithEngine"), const_cast<char*>("()Z"),
+       reinterpret_cast<void*>(PresentDriver_nViewsWithEngine)},
       {const_cast<char*>("nGlAloopFd"), const_cast<char*>("()I"),
        reinterpret_cast<void*>(PresentDriver_nGlAloopFd)},
       {const_cast<char*>("nGlAloopPump"), const_cast<char*>("()V"),
@@ -10733,6 +10847,7 @@ class ArtVm final : public JniVm {
     // engine that sets up offscreen first), or a --split child's device.
     hooks.surface_destroyed = [](void* egl_surface, void*) {
       gl_session_surface_destroyed(egl_surface);
+      reader_window_destroyed(egl_surface);
       gl_plane_surface_destroyed(egl_surface);
       remote_surface_egl_destroyed(egl_surface);
       st_surface_destroyed(egl_surface);
@@ -10864,9 +10979,12 @@ class ArtVm final : public JniVm {
         gfx::GlDevice* dev = g_gl_session.device != nullptr
                                  ? g_gl_session.device.get()
                                  : acl_fallback_gbm_device();
+        // Linear, which whoever is given the pictures can import or read. The
+        // driver's own choice may keep one in two planes (AMD's DCC), or have
+        // no name.
         std::string err;
         auto win = dev != nullptr
-                       ? dev->make_window(w, h, nullptr, {}, &err,
+                       ? dev->make_window(w, h, nullptr, {0}, &err,
                                           static_cast<EGLConfig>(cfg))
                        : nullptr;
         if (!win) {
@@ -10878,12 +10996,19 @@ class ArtVm final : public JniVm {
         void* egl = static_cast<void*>(win->egl_surface());
         log::i(kTag,
                "native egl: eglCreateWindowSurface on an ImageReader's {}x{} "
-               "Surface -> an offscreen window, not shown",
+               "Surface -> a window of its own",
                w, h);
+        // The session's own display is the compositor's, whose windows give
+        // no buffer to hand on; that present shows none of the app's views.
+        win->set_hold_buffers(true);
+        auto reader = std::make_shared<ReaderWindow>();
+        reader->window = std::move(win);
+        reader->reader = window;
+        std::lock_guard<std::mutex> rlk(g_reader_windows_mu);
         std::erase_if(g_reader_windows, [](const auto& old) {
-          return old->egl_surface() == nullptr;
+          return old->window->egl_surface() == nullptr;
         });
-        g_reader_windows.push_back(std::move(win));
+        g_reader_windows.push_back(std::move(reader));
         return egl;
       }
       if (g_gl_session.device == nullptr ||
@@ -10957,6 +11082,7 @@ class ArtVm final : public JniVm {
       return split_gl_swap(egl_surface) ||
              gl_plane_swap(egl_surface, /*on_donor=*/true) ||
              remote_surface_swap(egl_surface, nullptr) ||
+             reader_window_swap(egl_surface) ||
              st_readback_and_swap(egl_surface);
     };
     // A --split child renders on Mesa's gbm platform, which has window
@@ -10971,6 +11097,7 @@ class ArtVm final : public JniVm {
     };
     nhooks.surface_destroyed = [](void* egl_surface, void*) {
       gl_session_surface_destroyed(egl_surface);
+      reader_window_destroyed(egl_surface);
       gl_plane_surface_destroyed(egl_surface);
       remote_surface_egl_destroyed(egl_surface);
       st_surface_destroyed(egl_surface);

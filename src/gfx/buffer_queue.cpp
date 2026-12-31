@@ -57,9 +57,12 @@ AHardwareBuffer* BufferQueue::allocate() const {
 }
 
 BufferQueue::~BufferQueue() {
-  for (auto& s : slots_)
+  for (auto& s : slots_) {
     if (s.buf != nullptr)
       ahb_release(s.buf);
+    if (s.on_done)
+      s.on_done();
+  }
 }
 
 AHardwareBuffer* BufferQueue::dequeue() {
@@ -106,22 +109,61 @@ void BufferQueue::queue(AHardwareBuffer* buffer) {
            // thread
 }
 
-void BufferQueue::queue_imported(AHardwareBuffer* imported) {
+void BufferQueue::queue_imported(AHardwareBuffer* imported,
+                                 std::function<void()> on_done) {
   if (imported == nullptr)
     return;
   std::function<void()> cb;
+  std::vector<Slot> dropped;
   {
     std::lock_guard<std::mutex> lk(mtx_);
+    if (on_done)
+      drop_ready(&dropped, /*with_on_done=*/true);
     slots_.push_back(Slot{imported, State::Ready, next_seq_++,
-                          /*imported=*/true});  // takes the ref
+                          /*imported=*/true,
+                          std::move(on_done)});  // takes the ref
     cb = on_frame_available_;
   }
+  finish(dropped);
   if (cb)
     cb();  // outside the lock: the listener may re-enter (acquire) on another
            // thread
 }
 
+void BufferQueue::drop_ready(std::vector<Slot>* out, bool with_on_done) {
+  for (auto& s : slots_) {
+    if (s.state != State::Ready || (with_on_done && !s.on_done))
+      continue;
+    if (s.imported) {
+      out->push_back(std::move(s));
+      s.buf = nullptr;
+    } else {
+      s.state = State::Free;
+    }
+  }
+  std::erase_if(slots_, [](const Slot& s) {
+    // An emptied imported slot, not a pooled one whose buffer is not
+    // allocated yet.
+    return s.imported && s.buf == nullptr;
+  });
+}
+
+void BufferQueue::finish(std::vector<Slot>& dropped) {
+  for (Slot& s : dropped) {
+    ahb_release(s.buf);
+    if (s.on_done)
+      s.on_done();
+  }
+}
+
 AHardwareBuffer* BufferQueue::acquire_latest() {
+  std::vector<Slot> dropped;
+  AHardwareBuffer* result = take_latest(&dropped);
+  finish(dropped);
+  return result;
+}
+
+AHardwareBuffer* BufferQueue::take_latest(std::vector<Slot>* dropped) {
   std::lock_guard<std::mutex> lk(mtx_);
   Slot* latest = nullptr;
   for (auto& s : slots_)
@@ -134,42 +176,32 @@ AHardwareBuffer* BufferQueue::acquire_latest() {
   // Recycle older READY buffers (acquireLatestImage drops the backlog): a
   // pooled buffer returns to FREE; an imported (decoder) buffer is transient,
   // so drop the queue's ref and empty its slot.
-  for (auto& s : slots_) {
-    if (s.state == State::Ready) {  // latest is now Acquired, so excluded
-      if (s.imported) {
-        ahb_release(s.buf);
-        s.buf = nullptr;
-      } else
-        s.state = State::Free;
-    }
-  }
-  slots_.erase(std::remove_if(slots_.begin(), slots_.end(),
-                              [](const Slot& s) {
-                                // An emptied imported slot, not a pooled one
-                                // whose buffer is not allocated yet.
-                                return s.imported && s.buf == nullptr;
-                              }),
-               slots_.end());
+  drop_ready(dropped,
+             /*with_on_done=*/false);  // latest is Acquired, so excluded
   return result;
 }
 
 void BufferQueue::release(AHardwareBuffer* buffer) {
   if (buffer == nullptr)
     return;
-  std::lock_guard<std::mutex> lk(mtx_);
-  for (auto it = slots_.begin(); it != slots_.end(); ++it) {
-    if (it->buf == buffer && it->state == State::Acquired) {
-      if (it->imported) {
-        ahb_release(it->buf);  // drop the queue's ref (any consumer
-                               // HardwareBuffer keeps its own)
-        slots_.erase(it);      // imported buffers aren't reused
-      } else {
-        it->state = State::Free;
-        it->seq = 0;
+  std::vector<Slot> dropped;
+  {
+    std::lock_guard<std::mutex> lk(mtx_);
+    for (auto it = slots_.begin(); it != slots_.end(); ++it) {
+      if (it->buf == buffer && it->state == State::Acquired) {
+        if (it->imported) {
+          dropped.push_back(std::move(*it));  // the queue's ref (any consumer
+                                              // HardwareBuffer keeps its own)
+          slots_.erase(it);                   // imported buffers aren't reused
+        } else {
+          it->state = State::Free;
+          it->seq = 0;
+        }
+        break;
       }
-      return;
     }
   }
+  finish(dropped);
 }
 
 void BufferQueue::set_on_frame_available(std::function<void()> cb) {

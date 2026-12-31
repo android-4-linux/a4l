@@ -68,7 +68,15 @@ class BufferQueue {
   // callback. This is how MediaCodec setVideoSurface feeds decoded frames — the
   // decoder owns the buffer pool, a4l just routes each frame's dma-buf to the
   // consumer with no copy.
-  void queue_imported(AHardwareBuffer* imported);
+  //
+  // `on_done`, where given, is called once, when the consumer is done with the
+  // frame: its Image was closed, or a newer frame took its place. The producer
+  // may draw into the buffer again then, whoever still has a reference to it (a
+  // Bitmap made of it, until Java frees that). Such a producer has few buffers:
+  // a frame of its own that no one took is dropped as the next is queued.
+  // Called with no lock held; it must not call into the queue.
+  void queue_imported(AHardwareBuffer* imported,
+                      std::function<void()> on_done = {});
 
   // Consumer: take the most-recently-queued buffer
   // (ImageReader.acquireLatestImage) — older READY buffers are recycled to
@@ -94,7 +102,14 @@ class BufferQueue {
     std::uint64_t seq = 0;  // queue order, to find the latest READY
     bool imported = false;  // queue_imported: a transient decoder buffer,
                             // dropped (not pooled) after use
+    std::function<void()> on_done;  // of an imported one
   };
+
+  // Take the READY buffers out: a pooled one is FREE again, an imported one is
+  // moved to `out`, to be finished with no lock held. Under mtx_.
+  void drop_ready(std::vector<Slot>* out, bool with_on_done);
+  static void finish(std::vector<Slot>& dropped);
+  AHardwareBuffer* take_latest(std::vector<Slot>* dropped);
 
   std::uint64_t usage_ = 0;  // what a buffer allocated later is made with
   std::mutex mtx_;

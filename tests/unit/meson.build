@@ -67,6 +67,7 @@ unit_test_sources = files(
   'manifest_test.cpp',
   'dex_test.cpp',
   'ahardware_buffer_test.cpp',
+  'buffer_queue_test.cpp',
   'gfx_test.cpp',
   'dmabuf_frame_test.cpp',
   'sw_frame_pool_test.cpp',

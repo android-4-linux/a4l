@@ -295,6 +295,49 @@ void ahb_native_finalize(void* ptr) {
 }
 #endif
 
+// Bitmap.wrapHardwareBuffer. The host's returns null. Flutter's
+// FlutterImageView draws the engine's picture this way while a platform view is
+// up. Null where the graphics library is not a4l's.
+jobject JNICALL Bitmap_wrap_hardware_buffer(JNIEnv* env,
+                                            jclass,
+                                            jobject hardware_buffer,
+                                            jlong /*color space*/) {
+#if ACL_HAVE_GL
+  // As graphics_jni declares it (st_frame.h): one plane.
+  struct AclStFrame {
+    int fd;
+    std::uint32_t width, height, stride, offset, drm_format;
+    std::uint64_t modifier;
+  };
+  using WrapFn =
+      jobject (*)(JNIEnv*, const AclStFrame*, void (*)(void*), void*);
+  static const auto wrap = reinterpret_cast<WrapFn>(
+      ::dlsym(RTLD_DEFAULT, "acl_graphics_wrap_frame"));
+  if (wrap == nullptr || hardware_buffer == nullptr)
+    return nullptr;
+  jclass cls = env->GetObjectClass(hardware_buffer);
+  jfieldID held = env->GetFieldID(cls, "mNativeObject", "J");
+  env->DeleteLocalRef(cls);
+  if (held == nullptr)
+    return nullptr;  // with its exception
+  auto* ahb = reinterpret_cast<::AHardwareBuffer*>(
+      env->GetLongField(hardware_buffer, held));
+  if (ahb == nullptr || !ahb->buffer)
+    return nullptr;
+  const gfx::DmabufFrame& f = ahb->buffer->frame();
+  if (f.fd < 0 || f.plane_count != 1 || f.crop_x != 0 || f.crop_y != 0)
+    return nullptr;
+  const AclStFrame frame{f.fd,       f.width,      f.height,  f.stride(),
+                         f.offset(), f.drm_format, f.modifier};
+  gfx::ahb_acquire(ahb);
+  return wrap(env, &frame, &ahb_native_finalize, ahb);
+#else
+  (void)env;
+  (void)hardware_buffer;
+  return nullptr;
+#endif
+}
+
 jlong JNICALL HardwareBuffer_nCreateHardwareBuffer(JNIEnv*,
                                                    jclass,
                                                    jint w,
@@ -662,6 +705,12 @@ void register_acl_supplemental_natives(JNIEnv* env) {
              ok ? "acl supplemental natives bound: HardwareBuffer (12)"
                 : "HardwareBuffer native bind failed (class absent or "
                   "signature mismatch)");
+  const JNINativeMethod wrap_m[] = {
+      {const_cast<char*>("nativeWrapHardwareBufferBitmap"),
+       const_cast<char*>(
+           "(Landroid/hardware/HardwareBuffer;J)Landroid/graphics/Bitmap;"),
+       reinterpret_cast<void*>(&Bitmap_wrap_hardware_buffer)}};
+  (void)bind(env, "android/graphics/Bitmap", wrap_m, 1);
   const JNINativeMethod sf_m[] = {
       {const_cast<char*>("nGetDestructor"), const_cast<char*>("()J"),
        reinterpret_cast<void*>(&SyncFence_nGetDestructor)},

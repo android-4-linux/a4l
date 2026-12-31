@@ -19,6 +19,7 @@
 #include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstdint>
@@ -107,16 +108,31 @@
 
 namespace {
 
+struct AclFrame;  // a picture in a dma-buf; see draw_frame
+
 // The Bitmap native handle: an SkBitmap + the mutability the framework tracks.
 struct AclBitmap {
   SkBitmap bitmap;
   bool immutable = false;
+  // Bitmap.wrapHardwareBuffer: the picture is this one, and `bitmap` has its
+  // size and no pixels.
+  std::shared_ptr<AclFrame> frame;
   // A mutable bitmap's last image (image_of): a copy of its pixels, and the
   // pixels' generation ID when copied.
   std::mutex image_mu;
   sk_sp<SkImage> image;
   std::uint32_t image_gen = 0;
 };
+
+// Draw `frame` into `dst`; `src` is the part of it that is drawn.
+void draw_frame(SkCanvas* c,
+                const std::shared_ptr<AclFrame>& frame,
+                const SkRect& src,
+                const SkRect& dst,
+                const SkSamplingOptions& sampling,
+                const SkPaint* paint);
+// Copy `frame` out into `dst`. False where its memory cannot be read.
+bool read_frame(const AclFrame& frame, const SkPixmap& dst);
 
 // The Paint native handle. Android's Paint carries both draw state
 // (color/style/stroke → SkPaint) AND text state (typeface/size → SkFont, which
@@ -1401,7 +1417,8 @@ jobject copy_bitmap(JNIEnv* env,
     delete w;
     return nullptr;
   }
-  if (!src->bitmap.readPixels(w->bitmap.pixmap(), 0, 0))
+  if (!(src->frame ? read_frame(*src->frame, w->bitmap.pixmap())
+                   : src->bitmap.readPixels(w->bitmap.pixmap(), 0, 0)))
     w->bitmap.eraseColor(SK_ColorTRANSPARENT);  // unsupported conversion ->
                                                 // transparent, not a crash
   w->immutable = !is_mutable;
@@ -1685,6 +1702,8 @@ jint Bitmap_nativeConfig(JNIEnv*, jclass, jlong ptr) {
   auto* w = reinterpret_cast<AclBitmap*>(ptr);
   if (w == nullptr)
     return 0;
+  if (w->frame)
+    return 7;  // HARDWARE
   switch (w->bitmap.colorType()) {
     case kAlpha_8_SkColorType:
       return 1;
@@ -1731,6 +1750,7 @@ void Bitmap_nativeSetColorSpace(JNIEnv*, jclass, jlong, jlong) {}
 void Bitmap_nativeRecycle(JNIEnv*, jclass, jlong ptr) {
   if (auto* w = reinterpret_cast<AclBitmap*>(ptr)) {
     w->bitmap.reset();
+    w->frame.reset();
     drop_image(*w);
   }
 }
@@ -2266,6 +2286,12 @@ void Canvas_nDrawBitmap(JNIEnv*,
   if (c == nullptr || b == nullptr)
     return;
   auto* ap = reinterpret_cast<AclPaint*>(paint);
+  if (b->frame) {
+    const SkRect all = SkRect::Make(b->bitmap.bounds());
+    draw_frame(c, b->frame, all, all.makeOffset(left, top), bitmap_sampling(ap),
+               ap != nullptr ? &ap->paint : nullptr);
+    return;
+  }
   if (sk_sp<SkImage> img = image_of(*b))
     c->drawImage(img.get(), left, top, bitmap_sampling(ap),
                  ap != nullptr ? &ap->paint : nullptr);
@@ -2294,6 +2320,12 @@ void Canvas_nDrawBitmapRect(JNIEnv*,
   if (c == nullptr || b == nullptr)
     return;
   auto* ap = reinterpret_cast<AclPaint*>(paint);
+  if (b->frame) {
+    draw_frame(c, b->frame, SkRect::MakeLTRB(sl, st, sr, sb),
+               SkRect::MakeLTRB(dl, dt, dr, db), bitmap_sampling(ap),
+               ap != nullptr ? &ap->paint : nullptr);
+    return;
+  }
   if (sk_sp<SkImage> img = image_of(*b))
     c->drawImageRect(img.get(), SkRect::MakeLTRB(sl, st, sr, sb),
                      SkRect::MakeLTRB(dl, dt, dr, db), bitmap_sampling(ap),
@@ -2322,6 +2354,15 @@ void Canvas_nDrawBitmapMatrix(JNIEnv*,
     return;
   auto* ap = reinterpret_cast<AclPaint*>(paint);
   auto* mat = reinterpret_cast<SkMatrix*>(matrixHandle);
+  if (b->frame) {
+    SkAutoCanvasRestore restore(c, true);
+    if (mat != nullptr)
+      c->concat(*mat);
+    const SkRect all = SkRect::Make(b->bitmap.bounds());
+    draw_frame(c, b->frame, all, all, bitmap_sampling(ap),
+               ap != nullptr ? &ap->paint : nullptr);
+    return;
+  }
   sk_sp<SkImage> img = image_of(*b);
   if (img == nullptr)
     return;
@@ -9322,7 +9363,8 @@ sk_sp<SkImage> acl_gpu_import_frame(GrDirectContext* ctx,
                                     uint32_t offset,
                                     uint32_t drm_format,
                                     uint64_t modifier,
-                                    std::shared_ptr<void> keep);
+                                    std::shared_ptr<void> keep,
+                                    bool alpha = false);
 // Hand a frame's texture back for the converter's next frame (gpu_dmabuf.cpp).
 void acl_gpu_release_frame(GrDirectContext* ctx, const sk_sp<SkImage>& img);
 // A decoder's frame as it is, drawn by the present device (gpu_dmabuf.cpp).
@@ -9335,10 +9377,20 @@ sk_sp<SkImage> acl_gpu_import_yuv(GrDirectContext* ctx,
                                   std::shared_ptr<void> keep);
 namespace {
 
+// DRM_FORMAT_XRGB8888 and ARGB8888: blue first in memory.
+bool frame_is_bgr(uint32_t drm_format) {
+  return drm_format == 0x34325258 || drm_format == 0x34325241;
+}
+// DRM_FORMAT_ARGB8888 and ABGR8888.
+bool frame_has_alpha(uint32_t drm_format) {
+  return drm_format == 0x34325241 || drm_format == 0x34324241;
+}
+
 // A decoder's frame as pixels: the dma-buf mapped and copied, for a canvas
 // that is not the present device's (software present, or a GPU import the
 // driver refused). Null if it cannot be mapped.
-sk_sp<SkImage> st_frame_raster(const AclStFrame& f) {
+// With `alpha`, a format that has alpha keeps it.
+sk_sp<SkImage> st_frame_raster(const AclStFrame& f, bool alpha = false) {
   // Linear only: the CPU cannot read a tiled layout.
   if (f.modifier != 0 || f.stride < f.width * 4)
     return nullptr;
@@ -9357,7 +9409,10 @@ sk_sp<SkImage> st_frame_raster(const AclStFrame& f) {
   ::ioctl(f.fd, kSync, &sync);
   const SkImageInfo info =
       SkImageInfo::Make(static_cast<int>(f.width), static_cast<int>(f.height),
-                        kRGB_888x_SkColorType, kOpaque_SkAlphaType);
+                        frame_is_bgr(f.drm_format) ? kBGRA_8888_SkColorType
+                        : alpha                    ? kRGBA_8888_SkColorType
+                                                   : kRGB_888x_SkColorType,
+                        alpha ? kPremul_SkAlphaType : kOpaque_SkAlphaType);
   sk_sp<SkImage> img = SkImage::MakeRasterCopy(
       SkPixmap(info, static_cast<const uint8_t*>(map) + f.offset, f.stride));
   sync.flags = kEnd | kRead;
@@ -9470,6 +9525,120 @@ sk_sp<SkImage> st_frame_image(SkCanvas* c,
   acl_gpu_release_frame(e.ctx, e.img);  // the frame this one replaces
   e = StFrameImage{buf, img, made_on, *src};
   return img;
+}
+
+// The picture of a hardware Bitmap (Bitmap.wrapHardwareBuffer), in the memory
+// of the HardwareBuffer. Shared by the Bitmap and the draws recorded of it.
+struct AclFrame {
+  std::shared_ptr<AclStBuffer> buf;
+};
+
+// The texture made of each such picture, for the next draw of it. Present
+// thread only, as g_st_images' are. One goes when its Bitmap and the draws are
+// gone, or when another picture in the same memory is drawn.
+struct FrameTexture {
+  std::weak_ptr<AclFrame> frame;
+  ino_t memory = 0;
+  sk_sp<SkImage> img;
+};
+
+sk_sp<SkImage> frame_image(SkCanvas* c,
+                           const std::shared_ptr<AclFrame>& frame) {
+  const AclStFrame& f = frame->buf->f;
+  const bool alpha = frame_has_alpha(f.drm_format);
+  GrDirectContext* gpu = GrAsDirectContext(c->recordingContext());
+  if (gpu == nullptr)
+    return st_frame_raster(f, alpha);
+  static std::vector<FrameTexture> textures;
+  static GrDirectContext* made_on = nullptr;
+  if (made_on != gpu) {
+    textures.clear();
+    made_on = gpu;
+  }
+  for (const FrameTexture& t : textures)
+    if (t.frame.lock() == frame)
+      return t.img;
+  struct stat st{};
+  if (::fstat(f.fd, &st) != 0)
+    return nullptr;
+  for (auto it = textures.begin(); it != textures.end();) {
+    if (!it->frame.expired() && it->memory != st.st_ino) {
+      ++it;
+      continue;
+    }
+    acl_gpu_release_frame(gpu, it->img);
+    it = textures.erase(it);
+  }
+  sk_sp<SkImage> img =
+      acl_gpu_import_frame(gpu, f.fd, f.width, f.height, f.stride, f.offset,
+                           f.drm_format, f.modifier, frame->buf, alpha);
+  if (img) {
+    textures.push_back({frame, st.st_ino, img});
+    return img;
+  }
+  static bool said = false;
+  if (!std::exchange(said, true))
+    std::fprintf(stderr,
+                 "acl-graphics: a hardware Bitmap (format 0x%x, modifier "
+                 "0x%llx) was not imported on the GPU; its pixels are copied\n",
+                 f.drm_format, static_cast<unsigned long long>(f.modifier));
+  return st_frame_raster(f, alpha);
+}
+
+void draw_frame_immediate(SkCanvas* c,
+                          const std::shared_ptr<AclFrame>& frame,
+                          const SkRect& src,
+                          const SkRect& dst,
+                          const SkSamplingOptions& sampling,
+                          const SkPaint* paint) {
+  if (sk_sp<SkImage> img = frame_image(c, frame))
+    c->drawImageRect(img.get(), src, dst, sampling, paint,
+                     SkCanvas::kStrict_SrcRectConstraint);
+}
+
+// Its texture is made when the picture is replayed, on the present thread.
+class AclFrameDrawable : public SkDrawable {
+ public:
+  AclFrameDrawable(std::shared_ptr<AclFrame> frame,
+                   const SkRect& src,
+                   const SkRect& dst,
+                   const SkSamplingOptions& sampling,
+                   const SkPaint* paint)
+      : frame_(std::move(frame)), src_(src), dst_(dst), sampling_(sampling) {
+    if (paint != nullptr)
+      paint_ = *paint;
+  }
+
+ protected:
+  SkRect onGetBounds() override { return dst_; }
+  void onDraw(SkCanvas* c) override {
+    draw_frame_immediate(c, frame_, src_, dst_, sampling_, &paint_);
+  }
+
+ private:
+  std::shared_ptr<AclFrame> frame_;
+  SkRect src_, dst_;
+  SkSamplingOptions sampling_;
+  SkPaint paint_;
+};
+
+void draw_frame(SkCanvas* c,
+                const std::shared_ptr<AclFrame>& frame,
+                const SkRect& src,
+                const SkRect& dst,
+                const SkSamplingOptions& sampling,
+                const SkPaint* paint) {
+  if (is_recording_canvas(c))
+    c->drawDrawable(
+        sk_make_sp<AclFrameDrawable>(frame, src, dst, sampling, paint).get());
+  else
+    draw_frame_immediate(c, frame, src, dst, sampling, paint);
+}
+
+bool read_frame(const AclFrame& frame, const SkPixmap& dst) {
+  const AclStFrame& f = frame.buf->f;
+  const sk_sp<SkImage> img = st_frame_raster(f, frame_has_alpha(f.drm_format));
+  return img && img->readPixels(nullptr, dst, 0, 0);
 }
 
 // Draw a texture layer's latest frame at the canvas origin, scaled to the
@@ -9604,6 +9773,43 @@ extern "C" void acl_graphics_surfacetexture_set_pixels(jlong st_handle,
   bump_scene();  // a TextureView produced a new frame -> the scene changed
   // -> TextureView.invalidate() -> re-record so the drawable re-snapshots
   post_frame_available(env, weak);
+}
+// Bitmap.wrapHardwareBuffer for a4l: a Bitmap of `f`, which is not copied.
+// `release(release_ctx)` is called exactly once, when the Bitmap and what was
+// drawn of it are gone, or at once on failure (null). Called via dlsym.
+extern "C" jobject acl_graphics_wrap_frame(JNIEnv* env,
+                                           const AclStFrame* f,
+                                           void (*release)(void*),
+                                           void* release_ctx) {
+  auto buf = std::make_shared<AclStBuffer>();
+  buf->release = release;
+  buf->release_ctx = release_ctx;
+  if (f == nullptr || f->fd < 0 || f->width == 0 || f->height == 0)
+    return nullptr;
+  buf->f = *f;
+  buf->f.fd = ::fcntl(f->fd, F_DUPFD_CLOEXEC, 0);
+  if (buf->f.fd < 0)
+    return nullptr;
+  auto* w = new AclBitmap();
+  const int width = static_cast<int>(f->width);
+  const int height = static_cast<int>(f->height);
+  w->bitmap.setInfo(SkImageInfo::Make(width, height, kN32_SkColorType,
+                                      frame_has_alpha(f->drm_format)
+                                          ? kPremul_SkAlphaType
+                                          : kOpaque_SkAlphaType,
+                                      SkColorSpace::MakeSRGB()));
+  w->immutable = true;
+  w->frame = std::make_shared<AclFrame>();
+  w->frame->buf = std::move(buf);
+  jvalue args[7]{};
+  args[0].j = reinterpret_cast<jlong>(w);
+  args[1].i = width;
+  args[2].i = height;
+  args[4].z = JNI_TRUE;  // premultiplied; no density, nine-patch or insets
+  jobject bitmap = env->NewObjectA(g_bitmap_class, g_bitmap_ctor, args);
+  if (bitmap == nullptr)
+    delete w;
+  return bitmap;
 }
 void st_deliver(jlong st_id, std::shared_ptr<AclStBuffer> buf, jlong ts);
 // A decoder's frame for a SurfaceTexture (a MediaCodec configured with

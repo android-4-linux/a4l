@@ -7,9 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A Flutter app shows a web page, a map or another Android view among its own picture. What an
+  engine draws into an `ImageReader` reaches it, and `Bitmap.wrapHardwareBuffer` works. Needs
+  `libacl_graphics_jni` built again.
 - An app drawn by an engine of its own no longer ends with EGL_BAD_SURFACE when the engine makes
-  its window surface again after another surface, as Flutter does to show a web page. What it
-  draws into an `ImageReader` meanwhile has a surface of its own, but is not shown yet.
+  its window surface again after another surface, as Flutter does to show a web page.
 - A text field in an app that draws with an engine of its own (Flutter) brings up the desktop's
   on-screen keyboard. The app's window had no text input.
 - An app uses Google's WebView where the Play Store has installed it and it is newer than the one
