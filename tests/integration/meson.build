@@ -465,6 +465,17 @@ if py3.found() and have_gl and have_ffmpeg
         timeout : 300,
       )
     endif
+    # A SurfaceView in a container that lays its children out itself, as Jetpack Compose
+    # does: it keeps its surface through a resize. Needs host ART, Weston's kiosk shell and a
+    # render node; SKIPs otherwise, which includes CI.
+    test(
+      'surface-kept',
+      py3,
+      args : [files('run_surface_kept_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 120,
+      is_parallel : false,
+    )
     # A SurfaceView that an engine draws GL into, under the app's other views and in its
     # second Activity: the picture is read off a headless Weston's screen, under a banner
     # view, the right way up, with the render thread held to a swap a refresh. Run a

@@ -13,6 +13,9 @@ Releases are source only. Each is a tag on `main`.
 - An app's sync adapters run when the app asks (`ContentResolver.requestSync`), and once to set
   up a new account; the settings are kept. The calls did nothing. Periodic syncs are kept and not
   run: they would wake the machine.
+- A SurfaceView keeps its surface in a container that lays its views out itself, as Jetpack Compose
+  does. The surface went at the view's first resize and did not come back: Prime Video played with no
+  picture.
 - An app can ask for the shared storage directories before its Application is made. Prime Video did
   not start.
 - `getPackageInfo` lists the app's content providers, and `queryContentProviders` finds them. Prime
