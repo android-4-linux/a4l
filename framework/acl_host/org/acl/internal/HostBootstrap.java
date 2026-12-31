@@ -12755,7 +12755,8 @@ public final class HostBootstrap {
     // picture is not seen doing it: Zwift edits text in an EditText it lays over the game,
     // and what is typed shows only once the field is left. ACL_SURFACEVIEW=plane keeps such
     // an app on the View-tree present, with its GL on the plane under the views
-    // (maybeInjectGlPlane), as for a GL view in an Activity after the first.
+    // (maybeInjectGlPlane), as for a GL view in an Activity after the first. A Flutter app
+    // is kept there too: it shows a web page or a map as a view among its own picture.
     public static boolean hasGlSurfaceView(android.view.View v) {
         // A window that takes its own surface (NativeActivity) is all native GL.
         if (NativeActivityHost.takenSurface(v) != null) {
@@ -12765,7 +12766,7 @@ public final class HostBootstrap {
         android.view.SurfaceView sv = findSurfaceView(v);
         if (sv == null) return false;
         boolean gl = isGlSurfaceView(sv);
-        boolean present = gl && !glOnPlane();
+        boolean present = gl && !glOnPlane() && !PresentDriver.viewsWithEngine();
         android.util.Log.i("acl", "SurfaceView at launch: " + sv.getClass().getName()
                 + (present ? " -> GL present"
                         : gl ? " -> GL on the plane under the View-tree present"

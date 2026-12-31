@@ -119,6 +119,11 @@ void install_ndk_image_readers(JavaVM* vm);
 // Whether `window`, an ANativeWindow native code has, is an open reader's, and
 // its size. Any pointer may be asked about.
 bool image_reader_window_size(const void* window, int* w, int* h);
+// Queue `frame` to the reader that window is of, soon, with BufferQueue's
+// `on_done`. Takes the reference. False, with nothing called, for any other.
+bool image_reader_window_queue(const void* window,
+                               ::AHardwareBuffer* frame,
+                               std::function<void()> on_done);
 
 // Whether the reader that owns `queue` takes a decoder's frames as RGBA and
 // not as the decoder made them. An NDK reader does: its consumer imports the

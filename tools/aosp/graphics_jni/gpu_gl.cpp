@@ -405,7 +405,8 @@ sk_sp<SkImage> import_frame(GrDirectContext* gr,
                             uint32_t offset,
                             uint32_t drm_format,
                             uint64_t modifier,
-                            std::shared_ptr<void> keep) {
+                            std::shared_ptr<void> keep,
+                            bool alpha) {
   struct stat st{};
   if (gr == nullptr || ::fstat(fd, &st) != 0)
     return nullptr;
@@ -484,8 +485,9 @@ sk_sp<SkImage> import_frame(GrDirectContext* gr,
   // A null image has called the release proc, which takes the lock.
   lk.unlock();
   return SkImage::MakeFromTexture(
-      gr, bt, kTopLeft_GrSurfaceOrigin, kRGB_888x_SkColorType,
-      kOpaque_SkAlphaType, nullptr,
+      gr, bt, kTopLeft_GrSurfaceOrigin,
+      alpha ? kRGBA_8888_SkColorType : kRGB_888x_SkColorType,
+      alpha ? kPremul_SkAlphaType : kOpaque_SkAlphaType, nullptr,
       [](SkImage::ReleaseContext p) {
         auto* h = static_cast<Held*>(p);
         {

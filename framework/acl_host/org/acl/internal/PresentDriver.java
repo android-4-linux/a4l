@@ -191,6 +191,7 @@ public final class PresentDriver {
     // and clocks the real Choreographer's vsync from a timerfd (armed with wp_presentation feedback).
     private static native long nGlOpen(View decor, int w, int h, String title, String appId);
     private static native void nWindowComing(boolean coming);
+    private static native boolean nViewsWithEngine();
     private static native int nGlVsyncFd(long s);         // vsync timerfd (~60Hz), or -1
     private static native void nGlVsync(long s);          // drain timer, arm feedback, tick Choreographer
     private static native void nGlClose(long s);          // tear down GL device + presenter + refs
@@ -301,6 +302,15 @@ public final class PresentDriver {
             nWindowComing(coming);
         } catch (UnsatisfiedLinkError older) {
             // a runtime from before it
+        }
+    }
+
+    /** Whether the app's engine is one whose window the app's other views are drawn in too. */
+    static boolean viewsWithEngine() {
+        try {
+            return nViewsWithEngine();
+        } catch (UnsatisfiedLinkError older) {
+            return false;
         }
     }
 

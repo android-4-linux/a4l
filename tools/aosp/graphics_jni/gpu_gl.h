@@ -67,7 +67,8 @@ sk_sp<SkImage> import_frame(GrDirectContext* gr,
                             uint32_t offset,
                             uint32_t drm_format,
                             uint64_t modifier,
-                            std::shared_ptr<void> keep);
+                            std::shared_ptr<void> keep,
+                            bool alpha = false);
 
 }  // namespace acl_gl
 
