@@ -2310,6 +2310,16 @@ if py3.found() and have_jni
       timeout : 300,
     )
 
+    # An app's directory is /, wherever a4l is started: user.dir and what File makes of
+    # relative names. Needs a host ART build; SKIPs otherwise, which includes CI.
+    test(
+      'user-dir',
+      py3,
+      args : [files('run_user_dir_test.py'), acl_exe, meson.project_source_root()],
+      depends : [acl_exe],
+      timeout : 90,
+    )
+
     # ADR-0002: the same app with NO --framework must load android.* off the staged
     # default boot classpath baked into the binary (build/framework/classes).
     test(
