@@ -44,35 +44,7 @@ INT="$AOSP/out/soong/.intermediates"
 
 # ACL_BIONIC_ARCH=arm64: the runtime for an arm64 host, from the tree's linux_bionic_arm64
 # outputs (bionic built for a Linux arm64 host; the tree has no Android arm64 target built).
-# a4l's shim libraries are built for it too, and libstdc++ comes from an NDK as on x86-64.
-# libdl_android and ICU are not staged.
-# libstdc++.so is NOT in the AOSP tree (AOSP builds libc++_shared.so; the legacy gnustl-era
-# libstdc++.so lives only in the NDK sysroot). A few old-toolchain apps (libGDX games) still
-# DT_NEEDED it purely for the 5 C++ ABI symbols (__cxa_guard_*/__cxa_pure_virtual/std::nothrow).
-# Best-effort: take the real bionic libstdc++.so from an NDK if one is present, else skip.
-# ACL_NDK_LIBSTDCXX overrides the path outright; ACL_NDK points at an NDK root to search.
-find_ndk_libstdcxx() {  # $1 = the NDK's triple directory for the architecture staged
-  local ndk libdir cand
-  if [ -n "${ACL_NDK_LIBSTDCXX:-}" ]; then printf '%s\n' "$ACL_NDK_LIBSTDCXX"; return; fi
-  for ndk in "${ACL_NDK:-}" "$HOME"/Android/Sdk/ndk/* /opt/android-ndk-*; do
-    [ -n "$ndk" ] && [ -d "$ndk" ] || continue
-    libdir="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$1"
-    [ -d "$libdir" ] || continue
-    # any api level ships the same 5 C++ ABI symbols; take the lowest (widest compat)
-    cand="$(ls -1v "$libdir"/*/libstdc++.so 2>/dev/null | head -1)"
-    [ -n "$cand" ] && { printf '%s\n' "$cand"; return; }
-  done
-}
-stage_libstdcxx() {  # $1 = the triple directory, $2 = where the staged libraries are
-  local from
-  from="$(find_ndk_libstdcxx "$1")"
-  if [ -n "$from" ] && [ -e "$from" ]; then
-    cp -f "$from" "$2/libstdc++.so"   # NDK gnustl-era C++ ABI stub; old libGDX games NEED it
-    say "   libstdc++.so <- $from"
-  else
-    say "   libstdc++.so: no NDK found (set ACL_NDK or ACL_NDK_LIBSTDCXX) — libGDX apps stay blocked"
-  fi
-}
+# a4l's shim libraries are built for it too. libdl_android and ICU are not staged.
 
 # libvulkan.so: that of a device with no Vulkan driver (acl_libvulkan.c), so a library linked to it
 # loads and draws with GL. In WebView Vulkan-functor mode (ACL_WEBVIEW_VULKAN) the Vulkan analog of
@@ -131,6 +103,7 @@ if [ "${ACL_BIONIC_ARCH:-x86_64}" = "arm64" ]; then
       "libaaudio.so:acl_libaaudio.c:$SYS/libandroid.so" \
       "libbinder_ndk.so:acl_libbinder_ndk.c:--target=aarch64-linux-android33 -fvisibility=hidden -I$AOSP/frameworks/native/libs/binder/ndk/include_ndk $SYS/liblog.so -Wl,--version-script=$HERE/../src/ndk/bionic/acl_libbinder_ndk.map" \
       "libsync.so:acl_libsync.c:" \
+      "libstdc++.so:acl_libstdcxx.c:$SYS/liblog.so -Wl,--version-script=$HERE/../src/ndk/bionic/acl_libstdcxx.map" \
       "libwebviewchromium_plat_support.so:acl_libwebviewchromium_plat_support.c:" \
       "libOpenSLES.so:acl_libopensles.c:-fvisibility=hidden $SYS/libandroid.so -Wl,--version-script=$HERE/../src/ndk/bionic/acl_libopensles.map" \
       "libacl_sysprops.so:acl_system_properties.c:-fvisibility=hidden $HERE/../src/ndk/bionic/acl_system_libs.c $SYS/ld-android.so -Wl,-z,global"; do
@@ -141,7 +114,6 @@ if [ "${ACL_BIONIC_ARCH:-x86_64}" = "arm64" ]; then
       -mno-outline-atomics -O2 -Wl,-soname,"$so" -Wl,-z,now "${A_INC[@]}" -o "$SYS/$so" \
       "$A_CRTB_SO" "$HERE/../src/ndk/bionic/$src" "$A_CRTE_SO" "$SYS/libc.so" $extra -fuse-ld=lld
   done
-  stage_libstdcxx aarch64-linux-android "$SYS"
   if [ "$PRINT_ENV" = 1 ]; then
     echo "export ACL_BIONIC_LINKER=$OUT/linker64"
     echo "export ACL_BIONIC_SYSROOT=$SYS"
@@ -205,7 +177,6 @@ ICUDIR="$AOSP/out/target/product/generic_x86_64/apex/com.android.i18n/lib64"
 for icu in libandroidicu.so libicuuc.so libicui18n.so; do
   [ -f "$ICUDIR/$icu" ] && cp -f "$ICUDIR/$icu" "$SYS/$icu"
 done
-stage_libstdcxx x86_64-linux-android "$SYS"
 
 # 2b. a4l's libandroid.so. AOSP's is a device library (Binder, SurfaceFlinger, logd); on a host the
 # NDK API belongs to a4l, so this one is ours — compiled for bionic here rather than by meson,
@@ -267,6 +238,7 @@ for pair in "libEGL.so:acl_egl_fwd.c:" "libGLESv2.so:acl_gles_fwd.c:$SYS/libEGL.
             "libaaudio.so:acl_libaaudio.c:$SYS/libandroid.so" \
             "libbinder_ndk.so:acl_libbinder_ndk.c:--target=x86_64-linux-android33 -fvisibility=hidden -I$AOSP/frameworks/native/libs/binder/ndk/include_ndk $SYS/liblog.so -Wl,--version-script=$HERE/../src/ndk/bionic/acl_libbinder_ndk.map" \
             "libsync.so:acl_libsync.c:" \
+            "libstdc++.so:acl_libstdcxx.c:$SYS/liblog.so -Wl,--version-script=$HERE/../src/ndk/bionic/acl_libstdcxx.map" \
             "libwebviewchromium_plat_support.so:acl_libwebviewchromium_plat_support.c:" \
             "$VK_LIB"; do
   gso="${pair%%:*}"; rest="${pair#*:}"; gsrc="${rest%%:*}"; gextra="${rest#*:}"

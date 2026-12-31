@@ -21,6 +21,9 @@
 # crashed on the first of them, as a4l had none. --window: the function pointers in the window
 # itself, which the same renderer calls.
 #
+# --libstdcxx: a library that takes operator new and the guards of static objects from
+# libstdc++.so, as Prime Video's do. The NDK's copy, once staged, has empty functions.
+#
 # Needs a staged bionic runtime + the repro .so ($AOSP). SKIPs (exit 77) when absent.
 #
 # Usage: run_ndk_libandroid_test.py <acl-ndk-probe> <source_root>
@@ -74,13 +77,14 @@ def main() -> int:
             "ACL_BIONIC_STUB": os.path.join(stage, "stub"),
         })
         runs = {}
-        for mode in ("--looper", "--sensor", "--perfhint", "--window", "--config"):
+        for mode in ("--looper", "--sensor", "--perfhint", "--window", "--libstdcxx", "--config"):
             # --config: the host locale, as glibc reads it, is what AConfiguration carries.
             menv = dict(env, LANG="de_AT.UTF-8") if mode == "--config" else env
             if mode == "--config":
                 menv.pop("LC_ALL", None)
                 menv.pop("LC_MESSAGES", None)
-            p = subprocess.run(wrapper + [probe, os.path.join(so_dir, "libndktest.so"), mode],
+            lib = "libcxxtest.so" if mode == "--libstdcxx" else "libndktest.so"
+            p = subprocess.run(wrapper + [probe, os.path.join(so_dir, lib), mode],
                                env=menv, capture_output=True, text=True, timeout=120)
             runs[mode] = (p.returncode, p.stdout + p.stderr)
     finally:

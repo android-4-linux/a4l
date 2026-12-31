@@ -365,8 +365,6 @@ ACL_BIONIC_ARCH="$BARCH" "$A4L/tools/stage-bionic-runtime.sh" "$R/bionic" > "$W/
   die "tools/stage-bionic-runtime.sh failed"
 }
 [ -x "$R/bionic/linker64" ] || die "no bionic/linker64 was staged"
-[ -f "$R/bionic/bionic/libstdc++.so" ] ||
-  echo "  NOTE: no libstdc++.so in bionic/ (old-toolchain apps such as libGDX games need it; ACL_NDK)"
 # The layout of the bionic just staged, which a4l is compiled with (-Dbionic_offsets). It
 # goes beside the directory, not in it: it is an input of a4l's build, not of a run.
 "$A4L/tools/gen-bionic-offsets.sh" --require "$W/bionic-offsets.h" "$ARCH" > "$W/offsets.log" 2>&1 || {
