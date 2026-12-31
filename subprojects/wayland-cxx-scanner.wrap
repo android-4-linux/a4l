@@ -2,10 +2,11 @@
 # wayland-cxx-scanner (wcs, MIT, Joel Winarske) - the CRTP Wayland bindings wm/ is built on:
 # a scanner tool that generates C++ protocol headers, plus the header-only wl/ framework.
 # plan.md Addendum A02. Pinned to a commit, never floated: a sha here, never a branch or tag
-# name. A tag would also be wrong mechanically, since v1.0.1 is annotated and a shallow clone
+# name. A tag would also be wrong mechanically, since a release's is annotated and a shallow clone
 # of one makes git warn that the ref "is not a commit".
 #
-# This is v1.0.1 plus the Skia pin fix (wcs #133) and the install_headers option (wcs #134),
+# This is v1.1.0 plus the on-screen keyboard's requests of text-input-v3 (wcs #137). It has the
+# Skia pin fix (wcs #133) and the install_headers option (wcs #134),
 # which lets a4l install nothing of wcs. acl reads SKIA_REF out of this commit's
 # scripts/build-skia.sh to key its Skia cache, so the wcs pin and the Skia pin move together
 # by construction, and CI fails if that value and third_party/skia/METADATA disagree.
@@ -16,5 +17,5 @@
 [wrap-git]
 directory = wayland-cxx-scanner
 url = https://github.com/jwinarske/wayland-cxx-scanner.git
-revision = 1f2048ebc810cfad156bde42f0150f6361499e05
+revision = d3d4edc5a76cd0ad1c2ba2d02f4953ccaae7853e
 depth = 1
