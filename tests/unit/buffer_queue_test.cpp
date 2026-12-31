@@ -12,6 +12,7 @@
 #include "gfx/buffer_queue.h"
 
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include <array>
 #include <memory>
@@ -37,7 +38,10 @@ AHardwareBuffer* frame() {
   return ahb;
 }
 
+// The queue's own buffers come from the GPU; a CI machine has none.
 std::unique_ptr<BufferQueue> queue() {
+  if (::access("/dev/dri/renderD128", R_OK | W_OK) != 0)
+    SKIP("no GPU to allocate from here");
   std::string error;
   auto q = BufferQueue::create(64, 48, /*R8G8B8A8_UNORM*/ 1, 0x300, 3, &error);
   REQUIRE(q != nullptr);
