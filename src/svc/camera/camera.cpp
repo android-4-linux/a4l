@@ -16,139 +16,56 @@
 #include <set>
 #include <utility>
 
-#include "acl_config.h"
 #include "log/log.h"
 #include "svc/camera/focus.h"
-
-#if ACL_HAVE_LIBCAMERA
-#include <libcamera/camera.h>
-#include <libcamera/camera_manager.h>
-#include <libcamera/control_ids.h>
-#include <libcamera/formats.h>
-#include <libcamera/property_ids.h>
-#include <libcamera/stream.h>
-#include <libcamera/version.h>
-#endif
+#include "svc/camera/source.h"
 
 namespace acl::svc::camera {
 namespace {
 
 constexpr const char* kTag = "acl.svc.camera";
 
-#if ACL_HAVE_LIBCAMERA
-// 0.8 dropped the "Camera" from these names.
-#if LIBCAMERA_VERSION_MAJOR > 0 || LIBCAMERA_VERSION_MINOR >= 8
-constexpr auto kLocationBack = libcamera::properties::LocationBack;
-constexpr auto kLocationExternal = libcamera::properties::LocationExternal;
-#else
-constexpr auto kLocationBack = libcamera::properties::CameraLocationBack;
-constexpr auto kLocationExternal =
-    libcamera::properties::CameraLocationExternal;
-#endif
-#endif
-
 struct List {
   std::vector<CameraDesc> cameras;
   std::string source;
 };
 
-#if ACL_HAVE_LIBCAMERA
-// The process's CameraManager, started for the first to ask and stopped when
-// the last lets go. While it runs it holds the camera devices open, and some
-// draw power for that alone (the lens motor of a PinePhone Pro does): an app
-// that only asks which cameras there are must not keep it.
-struct Shared {
-  std::mutex mutex;
-  std::condition_variable gone;
-  std::weak_ptr<libcamera::CameraManager> current;
-  bool alive = false;  // from its start until it is deleted
-};
-
-Shared& shared() {
-  static Shared& s = *new Shared();
-  return s;
-}
-
-// nullptr and *error where libcamera does not start.
-std::shared_ptr<libcamera::CameraManager> manager(int* error) {
-  Shared& s = shared();
-  std::unique_lock<std::mutex> lock(s.mutex);
-  *error = 0;
-  // libcamera aborts on a second CameraManager: one being let go is waited for.
-  for (;;) {
-    if (auto m = s.current.lock())
-      return m;
-    if (!s.alive)
-      break;
-    s.gone.wait(lock);
-  }
-  auto m = std::make_unique<libcamera::CameraManager>();
-  *error = m->start();
-  if (*error != 0)
+// The camera `id`, let go with the last copy. nullptr and *error as
+// acl_camera_module::open has it.
+std::shared_ptr<acl_camera> camera_of(const std::string& id,
+                                      bool acquire,
+                                      int* error) {
+  *error = -ENODEV;
+  const acl_camera_module* const m = module(nullptr);
+  if (m == nullptr)
     return nullptr;
-  s.alive = true;
-  std::shared_ptr<libcamera::CameraManager> out(
-      m.release(), [](libcamera::CameraManager* last) {
-        last->stop();
-        delete last;
-        Shared& s = shared();
-        const std::lock_guard<std::mutex> lock(s.mutex);
-        s.alive = false;
-        s.gone.notify_all();
-      });
-  s.current = out;
-  return out;
-}
-
-// The camera with libcamera's id `id`, with its manager held for as long as the
-// camera is: a camera let go after its manager posts to a thread that is gone.
-std::shared_ptr<libcamera::Camera> camera_of(const std::string& id) {
-  int rc = 0;
-  std::shared_ptr<libcamera::CameraManager> m = manager(&rc);
-  if (!m)
+  acl_camera* const c = m->open(id.c_str(), acquire ? 1 : 0, error);
+  if (c == nullptr)
     return nullptr;
-  std::shared_ptr<libcamera::Camera> cam = m->get(id);
-  if (!cam)
-    return nullptr;
-  libcamera::Camera* const raw = cam.get();
-  return {raw, [m = std::move(m),
-                cam = std::move(cam)](libcamera::Camera* /*gone*/) mutable {
-            cam.reset();
-            m.reset();
-          }};
+  return {c, m->close};
 }
-#endif
 
 List find() {
   List out;
-#if ACL_HAVE_LIBCAMERA
-  int rc = 0;
-  const std::shared_ptr<libcamera::CameraManager> found = manager(&rc);
-  if (!found) {
-    out.source = "libcamera did not start (" + std::to_string(rc) + ")";
+  std::string why;
+  const acl_camera_module* const m = module(&why);
+  if (m == nullptr) {
+    out.source = "no module (" + why + ")";
     return out;
   }
-  out.source = "libcamera " + found->version();
-  for (const auto& cam : found->cameras()) {
+  const int rc = m->list(&out.cameras, [](void* to, const acl_camera_desc* c) {
     CameraDesc d;
-    d.id = cam->id();
-    const libcamera::ControlList& p = cam->properties();
-    if (const auto model = p.get(libcamera::properties::Model))
-      d.model = *model;
-    if (const auto loc = p.get(libcamera::properties::Location)) {
-      d.facing = *loc == kLocationBack ? kFacingBack : kFacingFront;
-      d.external = *loc == kLocationExternal;
-    } else {
-      d.external = true;
-    }
-    if (const auto rot = p.get(libcamera::properties::Rotation))
-      // Counterclockwise in libcamera, clockwise in CameraInfo.
-      d.orientation = ((-*rot % 360) + 360) % 360;
-    out.cameras.push_back(std::move(d));
-  }
-#else
-  out.source = "built without libcamera";
-#endif
+    d.id = c->id;
+    d.model = c->model;
+    d.facing = c->location == ACL_CAMERA_BACK ? kFacingBack : kFacingFront;
+    d.external =
+        c->location == ACL_CAMERA_EXTERNAL || c->location == ACL_CAMERA_UNKNOWN;
+    // Counterclockwise in libcamera, clockwise in CameraInfo.
+    d.orientation = ((-c->rotation % 360) + 360) % 360;
+    static_cast<std::vector<CameraDesc>*>(to)->push_back(std::move(d));
+  });
+  out.source = rc == 0 ? "libcamera " + std::string(m->version())
+                       : "libcamera did not start (" + std::to_string(rc) + ")";
   return out;
 }
 
@@ -246,7 +163,6 @@ PreviewConfig photo_config(const std::map<std::string, std::string>& params) {
   return c;
 }
 
-#if ACL_HAVE_LIBCAMERA
 // What a camera opened through libcamera says it can do; nothing without it.
 namespace {
 
@@ -372,37 +288,33 @@ std::map<std::string, std::string> defaults(const Caps& c) {
 }
 
 // What `cam` can do. It need not be held for this.
-Caps caps_of(libcamera::Camera& cam) {
+Caps caps_of(acl_camera* cam) {
+  const acl_camera_module& m = *module(nullptr);
   Caps caps;
   // The sizes of the formats a4l reads, the largest first.
-  const auto sizes_for = [&cam](libcamera::StreamRole role, unsigned max_w,
-                                unsigned max_h) {
+  struct Sizes {
+    unsigned max_w, max_h;
     std::set<std::pair<unsigned, unsigned>> seen;
-    if (auto config = cam.generateConfiguration({role})) {
-      const libcamera::StreamFormats& formats = config->at(0).formats();
-      for (const libcamera::PixelFormat& pf : formats.pixelformats()) {
-        if (pf != libcamera::formats::YUYV && pf != libcamera::formats::NV12)
-          continue;
-        for (const libcamera::Size& sz : formats.sizes(pf))
-          if (sz.width <= max_w && sz.height <= max_h)
-            seen.insert({sz.width, sz.height});
-      }
-    }
-    std::vector<std::pair<unsigned, unsigned>> v(seen.begin(), seen.end());
+  };
+  const auto sizes_for = [&](bool still, unsigned max_w, unsigned max_h) {
+    Sizes s{max_w, max_h, {}};
+    m.sizes(cam, still ? 1 : 0, &s,
+            [](void* to, std::uint32_t w, std::uint32_t h) {
+              auto& s = *static_cast<Sizes*>(to);
+              if (w <= s.max_w && h <= s.max_h)
+                s.seen.insert({w, h});
+            });
+    std::vector<std::pair<unsigned, unsigned>> v(s.seen.begin(), s.seen.end());
     std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
       return a.first * a.second > b.first * b.second;
     });
     return v;
   };
-  caps.sizes =
-      sizes_for(libcamera::StreamRole::Viewfinder, kMaxPreviewW, kMaxPreviewH);
-  caps.pictures =
-      sizes_for(libcamera::StreamRole::StillCapture, kMaxPicture, kMaxPicture);
-  const auto& controls = cam.controls();
-  if (auto it = controls.find(&libcamera::controls::FrameDurationLimits);
-      it != controls.end()) {
-    const int64_t shortest = it->second.min().get<int64_t>();
-    const int64_t longest = it->second.max().get<int64_t>();
+  caps.sizes = sizes_for(false, kMaxPreviewW, kMaxPreviewH);
+  caps.pictures = sizes_for(true, kMaxPicture, kMaxPicture);
+  std::int64_t shortest = 0;
+  std::int64_t longest = 0;
+  if (m.frame_times(cam, &shortest, &longest) != 0) {
     if (shortest > 0)
       caps.max_fps = static_cast<int>(1000000 / shortest);
     if (longest > 0)
@@ -413,10 +325,12 @@ Caps caps_of(libcamera::Camera& cam) {
 }
 
 // Its focus motor; null where the focus is fixed, or libcamera's to move.
-std::unique_ptr<Lens> lens_of(const libcamera::Camera& cam) {
-  const auto devices =
-      cam.properties().get(libcamera::properties::SystemDevices);
-  return devices ? Lens::find({devices->begin(), devices->end()}) : nullptr;
+std::unique_ptr<Lens> lens_of(acl_camera* cam) {
+  std::vector<std::int64_t> devices;
+  module(nullptr)->devices(cam, &devices, [](void* to, std::int64_t d) {
+    static_cast<std::vector<std::int64_t>*>(to)->push_back(d);
+  });
+  return devices.empty() ? nullptr : Lens::find(devices);
 }
 
 void set_focus_modes(std::map<std::string, std::string>* params) {
@@ -426,12 +340,9 @@ void set_focus_modes(std::map<std::string, std::string>* params) {
 }
 
 }  // namespace
-#endif  // ACL_HAVE_LIBCAMERA
 
 struct Session::Impl {
-#if ACL_HAVE_LIBCAMERA
-  std::shared_ptr<libcamera::Camera> camera;
-#endif
+  std::shared_ptr<acl_camera> camera;
   std::map<std::string, std::string> params;
   std::set<std::string> sizes;     // preview-size-values, for setParameters
   std::set<std::string> pictures;  // picture-size-values
@@ -465,10 +376,6 @@ Session::Session() : d_(std::make_unique<Impl>()) {}
 Session::~Session() {
   d_->stop();
   d_->photo.reset();
-#if ACL_HAVE_LIBCAMERA
-  if (d_->camera)
-    d_->camera->release();
-#endif
 }
 
 std::unique_ptr<Session> Session::open(int index, int* error) {
@@ -476,23 +383,20 @@ std::unique_ptr<Session> Session::open(int index, int* error) {
   const List& l = list();
   if (index < 0 || static_cast<std::size_t>(index) >= l.cameras.size())
     return nullptr;
-#if ACL_HAVE_LIBCAMERA
-  std::shared_ptr<libcamera::Camera> cam =
-      camera_of(l.cameras[static_cast<std::size_t>(index)].id);
-  if (!cam)
-    return nullptr;
-  if (cam->acquire() != 0) {
-    *error = -EBUSY;
-    log::w(kTag, "camera {} is in use", index);
+  std::shared_ptr<acl_camera> cam =
+      camera_of(l.cameras[static_cast<std::size_t>(index)].id, true, error);
+  if (!cam) {
+    if (*error == -EBUSY)
+      log::w(kTag, "camera {} is in use", index);
     return nullptr;
   }
   std::unique_ptr<Session> s(new Session());
   s->d_->camera = cam;
   s->d_->mirror =
       l.cameras[static_cast<std::size_t>(index)].facing == kFacingFront;
-  const Caps caps = caps_of(*cam);
+  const Caps caps = caps_of(cam.get());
   s->d_->params = defaults(caps);
-  if (std::shared_ptr<Lens> lens = lens_of(*cam)) {
+  if (std::shared_ptr<Lens> lens = lens_of(cam.get())) {
     s->d_->focus = std::make_shared<Focuser>(
         lens->min(), lens->max(), [lens](int at) { return lens->move(at); });
     set_focus_modes(&s->d_->params);
@@ -505,13 +409,9 @@ std::unique_ptr<Session> Session::open(int index, int* error) {
          caps.sizes.size(), caps.min_fps, caps.max_fps);
   *error = 0;
   return s;
-#else
-  return nullptr;
-#endif
 }
 
 std::string describe(int index) {
-#if ACL_HAVE_LIBCAMERA
   const List& l = list();
   if (index < 0 || static_cast<std::size_t>(index) >= l.cameras.size())
     return {};
@@ -521,18 +421,15 @@ std::string describe(int index) {
   const std::lock_guard<std::mutex> lock(mutex);
   if (const auto it = known.find(index); it != known.end())
     return it->second;
-  const std::shared_ptr<libcamera::Camera> cam =
-      camera_of(l.cameras[static_cast<std::size_t>(index)].id);
+  int error = 0;
+  const std::shared_ptr<acl_camera> cam =
+      camera_of(l.cameras[static_cast<std::size_t>(index)].id, false, &error);
   if (!cam)
     return {};
-  auto params = defaults(caps_of(*cam));
-  if (lens_of(*cam))
+  auto params = defaults(caps_of(cam.get()));
+  if (lens_of(cam.get()))
     set_focus_modes(&params);
   return known[index] = flatten(params);
-#else
-  (void)index;
-  return {};
-#endif
 }
 
 std::string Session::parameters() const {
@@ -544,12 +441,8 @@ bool Session::start_preview(PreviewClient client) {
     return true;
   d_->photo.reset();
   client.focus = d_->focus;
-#if ACL_HAVE_LIBCAMERA
   d_->preview =
       Preview::start(d_->camera, preview_config(d_->params), std::move(client));
-#else
-  (void)client;
-#endif
   if (!d_->preview)
     return false;
   d_->preview->set_turn(d_->turn, d_->mirror);
@@ -562,12 +455,8 @@ bool Session::start_preview(PreviewClient client) {
 bool Session::take_picture(PreviewClient client) {
   d_->stop();
   d_->photo.reset();
-#if ACL_HAVE_LIBCAMERA
   d_->photo =
       Preview::start(d_->camera, photo_config(d_->params), std::move(client));
-#else
-  (void)client;
-#endif
   return d_->photo != nullptr;
 }
 

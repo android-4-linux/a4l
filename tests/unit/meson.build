@@ -73,6 +73,7 @@ unit_test_sources = files(
   'sw_frame_pool_test.cpp',
   'st_transform_test.cpp',
   'camera_focus_test.cpp',
+  'camera_module_test.cpp',
   'camera_picture_test.cpp',
   'h264_color_test.cpp',
   'ff_open_test.cpp',

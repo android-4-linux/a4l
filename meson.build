@@ -107,7 +107,8 @@ have_pipewire = pw_dep.found()
 alsa_dep = dependency('alsa', required : get_option('alsa'))
 have_alsa = alsa_dep.found()
 # libcamera: the host's cameras behind android.hardware.Camera (svc/camera). LGPL-2.1, linked
-# dynamically. Without it a4l reports no camera.
+# dynamically, by the camera module alone (libacl-camera.so), which a4l loads when an app asks
+# for a camera. Without the module, or its libcamera, a4l reports no camera.
 libcamera_dep = dependency('libcamera', required : get_option('libcamera'))
 have_libcamera = libcamera_dep.found()
 
@@ -432,7 +433,7 @@ conf.set10('ACL_PROFILE_AUTOMOTIVE', profile_automotive)
 conf.set10('ACL_HAVE_JNI', have_jni)
 conf.set10('ACL_HAVE_PIPEWIRE', have_pipewire)
 conf.set10('ACL_HAVE_ALSA', have_alsa)
-conf.set10('ACL_HAVE_LIBCAMERA', have_libcamera)
+conf.set_quoted('ACL_MODULE_DIR', get_option('prefix') / get_option('libdir') / 'a4l')
 conf.set10('ACL_HAVE_DRM_CXX', have_drm_cxx)
 conf.set10('ACL_HAVE_FFMPEG', have_ffmpeg)
 conf.set10('ACL_HAVE_GST', have_gst)

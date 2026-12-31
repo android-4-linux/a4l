@@ -77,8 +77,10 @@ tools/stage-runtime.sh --arch aarch64 --out rt --prefix /home/alarm/a4l/rt \
 Copy to `~/a4l` on the phone:
 
 - `a4l`, `rt`, and `android-id.py` and `wallet-unlock.py` from `tools/`
-- `a4l-lib`, beside `a4l`: the libraries this image lacks. They are libc++, libc++abi, libunwind,
-  sdbus-c++ 2, and libcamera and libcamera-base 0.8.
+- `a4l-lib`, beside `a4l`: the libraries this image lacks (libc++, libc++abi, libunwind and
+  sdbus-c++ 2), and the camera module, `libacl-camera.so`, for the libcamera it has. Build that
+  with [`tools/build-camera-module.sh`](../tools/build-camera-module.sh) and a copy of the phone's
+  libcamera headers and libraries. Without it a4l runs and has no camera.
 
 The image has no rsync. This took a minute over Wi-Fi:
 
@@ -213,15 +215,7 @@ Do this before signing in to an app: many show their sign-in page in it.
 
 ## What does not work yet
 
-- **The on-screen keyboard stays hidden** in an app's text field, though KDE has it as active. This shows
-  it for the field that has the focus:
-
-  ```sh
-  busctl --user call org.kde.KWin /VirtualKeyboard org.kde.kwin.VirtualKeyboard forceActivate
-  ```
-
 - **The Store's search field gets no keyboard at all.** Open an app's page as in step 7, with the ID from
   its address on play.google.com.
-- **Sign in with Apple** ends at a page that says "Not Found". An email login in the same app worked.
 
 Not tried on this system: calls, texts and the camera in an Android app.

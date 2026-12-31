@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 
-from run_camera_preview_test import CAMERA
+from run_camera_preview_test import CAMERA, no_module
 from run_texture_view_test import first, skip, start_weston
 
 SKIP = 77
@@ -142,9 +142,12 @@ def main() -> int:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         if "bwrap:" in out and not steps:
             return skip("bubblewrap could not start", out[-2000:])
-        if "built without libcamera" in out or " 0 camera(s) from" in out:
+        if no_module(out):
+            sys.stderr.write(f"FAIL: the camera module did not load\n{out[-4000:]}\n")
+            return 1
+        if " 0 camera(s) from" in out:
             return skip("no libcamera with a simulated camera", out[-2000:])
-        if "preview: no capture buffers" in out:
+        if "no capture buffers" in out:
             return skip("no device to take the simulated camera's buffers from", out[-2000:])
         if level() != 40:
             wrong.append(f"after the exit: {level()}, not 40")
