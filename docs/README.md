@@ -30,6 +30,7 @@ a status claim in it.
 | [pi-location.md](pi-location.md) | Location from a GNSS receiver |
 | [device-checks.md](device-checks.md) | Checks by hand on a device: calls, texts, modem, GPS |
 | [pi-network.md](pi-network.md) | Networking on a wired link |
+| [danctnix.md](danctnix.md) | Getting started on DanctNIX on a PinePhone Pro, with Google Play |
 | [pinephone-pro.md](pinephone-pro.md) | Settings on a PinePhone Pro: sound, microphone, CPU, sleep |
 | [quiet-notifications.md](quiet-notifications.md) | Listing quiet notifications without a popup on Plasma Mobile |
 | [pi-plan.md](pi-plan.md) | The Raspberry Pi and RK3588 bring-up plan |
