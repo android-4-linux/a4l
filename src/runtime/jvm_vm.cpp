@@ -5638,7 +5638,7 @@ PresentSession* create_gl_session_core(JavaVM* vm,
   };
   s->presenter = wm::presenter_open(w, h, title.empty() ? "acl" : title,
                                     appId.empty() ? "org.acl.app" : appId,
-                                    input, /*want_ime=*/false);
+                                    input, /*want_ime=*/true);
   if (!s->presenter) {
     log::w(kTag, "GL session: presenter_open failed");
     delete s;

@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A text field in an app that draws with an engine of its own (Flutter) brings up the desktop's
+  on-screen keyboard. The app's window had no text input.
 - An app uses Google's WebView where the Play Store has installed it and it is newer than the one
   a4l was given. `ACL_WEBVIEW=builtin` keeps to the one given.
 - A WebView whose engine is stored uncompressed in its APK, as Google's is, is loaded from there.

@@ -38,6 +38,8 @@ import tempfile
 import threading
 
 from run_gl_surfaceview_test import H, TOLERANCE, W, WANT, first, shot, start_weston
+from run_notify_test import start_bus
+from run_permission_test import start_mutter
 from run_video_plane_test import skip
 
 
@@ -86,7 +88,7 @@ def main() -> int:
     fixtures = os.path.join(src_root, "tests/fixtures")
     tools = os.path.join(src_root, "tools")
     work = tempfile.mkdtemp(prefix="a4l-nativeegl-")
-    weston = app = broker = None
+    weston = app = broker = bus = mutter = None
     try:
         sys.path.insert(0, fixtures)
         from make_axml import build_axml  # noqa: E402
@@ -271,26 +273,31 @@ def main() -> int:
             if os.path.exists(sock) or broker.poll() is not None:
                 break
             time.sleep(0.05)
-        app = subprocess.Popen([os.path.join(tools, "run-apk.sh"), apk,
-                                "--verify=off", "--background"],
-                               env=dict(env, ACL_BROKER=sock, A4L_TEST_WHOLE="1"),
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, errors="replace", start_new_session=True)
-        lines = []
-        drawn = threading.Event()
-        threading.Thread(target=read, args=(app, lines, drawn), daemon=True).start()
-        began = time.monotonic()
-        while time.monotonic() - began < 40 and app.poll() is None and not any(
-                "running in the background" in ln for ln in lines):
-            time.sleep(0.1)
-        # Asked again until it is there to be asked: it links to the broker as it starts.
-        while time.monotonic() - began < 60 and app.poll() is None and not any(
-                "asked to show" in ln for ln in lines):
-            subprocess.run([acl, "open", "--socket=" + sock, "com.acl.nativeegl"],
-                           capture_output=True, timeout=20)
-            time.sleep(0.5)
-        drawn.wait(20)
-        out = "".join(lines)
+        def show(env):
+            """The app started with no window and then asked to show: (process, its log)."""
+            app = subprocess.Popen([os.path.join(tools, "run-apk.sh"), apk,
+                                    "--verify=off", "--background"],
+                                   env=dict(env, ACL_BROKER=sock, A4L_TEST_WHOLE="1"),
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, errors="replace", start_new_session=True)
+            lines = []
+            drawn = threading.Event()
+            threading.Thread(target=read, args=(app, lines, drawn), daemon=True).start()
+            began = time.monotonic()
+            while time.monotonic() - began < 40 and app.poll() is None and not any(
+                    "running in the background" in ln for ln in lines):
+                time.sleep(0.1)
+            # Asked again until it is there to be asked: it links to the broker as it starts.
+            while time.monotonic() - began < 60 and app.poll() is None and not any(
+                    "asked to show" in ln for ln in lines):
+                subprocess.run([acl, "open", "--socket=" + sock, "com.acl.nativeegl"],
+                               capture_output=True, timeout=20)
+                time.sleep(0.5)
+            drawn.wait(20)
+            out = "".join(lines)
+            return app, out
+
+        app, out = show(env)
         # A dialog about the app waits for this.
         if "the app's own first picture is on screen" not in out:
             sys.stderr.write(f"FAIL: no word of the engine's first picture\n{out[-5000:]}\n")
@@ -310,16 +317,32 @@ def main() -> int:
                 sys.stderr.write(f"FAIL: shown from the background: {name} is {got}, "
                                  f"not {want}\n{out[-4000:]}\n")
                 return 1
+        # The engine's window has the compositor's text input, for the on-screen keyboard: a
+        # login field of a Flutter app brought none up. Weston's is another protocol.
+        os.killpg(app.pid, 15)
+        app.wait(timeout=10)
+        bus, address = start_bus(work)
+        mutter, name = (None, address) if bus is None else start_mutter(
+            dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address), runtime_dir,
+            os.path.join(work, "mutter.log"))
+        keyboard = f"; the keyboard not tested: {name}"
+        if mutter is not None:
+            app, out = show(dict(env, WAYLAND_DISPLAY=name))
+            if "NATIVEEGL: 120 frames in" not in out or "text-input-v3 bound" not in out:
+                sys.stderr.write("FAIL: an engine's window has no text input\n"
+                                 f"{out[-5000:]}\n")
+                return 1
+            keyboard = ", with text input"
         sys.stdout.write("OK: an engine's native EGL picture under the banner, after a pbuffer "
                          f"and nine window surfaces, 120 swaps in {m.group(1)} ms; a thread "
                          f"dump in {took:.1f} s with the engine's thread in it; and in an app "
-                         "shown from the background\n")
+                         f"shown from the background{keyboard}\n")
         return 0
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
         return 1
     finally:
-        for proc in (app, broker, weston):
+        for proc in (app, broker, weston, mutter, bus):
             if proc is not None and proc.poll() is None:
                 try:
                     os.killpg(proc.pid, 15)
