@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A guide to a4l with Google Play on DanctNIX, `docs/danctnix.md`. `tools/android-id.py` prints the
+  ID to register the device with, and `tools/wallet-unlock.py` opens the desktop's wallet at login.
 - An app hears that it is not kept from the network, after the network's capabilities and link
   properties. A Play Store with a newer WorkManager stopped each download after a second without it.
 - Selecting text in a web page no longer ends the app: the toolbar's animated arrow could not be
