@@ -191,6 +191,9 @@ def main() -> int:
         main_name = f"app process={PACKAGE} argv0={PACKAGE} info={PACKAGE} cmdline={PACKAGE}"
         if main_name not in lines:
             return fail(f"the main run did not report \"{main_name}\"", out)
+        # The shared directories are there before the app's Application is.
+        if "shared directory, early: true" not in lines:
+            return fail("no shared directory while the Application's class was set up", out)
         # Process.getGidForName and getUidForName have Android's numbers, not the host's.
         if "ids inet=3003 app=10007 none=-1" not in lines:
             return fail("the names of Android's users and groups have other numbers", out)

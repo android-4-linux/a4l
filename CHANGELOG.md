@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app can ask for the shared storage directories before its Application is made. Prime Video did
+  not start.
+- `queryBroadcastReceivers` gives the filter that matched, where it is asked for. A receiver in
+  Gmail that hears of new accounts threw without it.
 - Listeners on a window hear when it gains and loses the focus. Text fields made with a recent
   Jetpack Compose wait for that: the keyboard did not come up in the Play Store's search field.
 - Bluetooth: an app can ask to have it turned on (`ACTION_REQUEST_ENABLE`). The desktop's
