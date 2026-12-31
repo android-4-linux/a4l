@@ -945,6 +945,8 @@ ACL_EXPORT void* acl_anw_from_hook =
     0;  // void* (*)(void* surface) -> ctx or NULL
 ACL_EXPORT void* acl_anw_lock_hook = 0;  // int (*)(void* anw, AclAnwBuf* out)
 ACL_EXPORT void* acl_anw_unlock_post_hook = 0;  // int (*)(void* anw)
+// int (*)(void* anw, int w, int h, int format)
+ACL_EXPORT void* acl_anw_geometry_hook = 0;
 ACL_EXPORT void* acl_anw_size_hook =
     0;  // void (*)(void* user, int* w, int* h), set by a4l
 ACL_EXPORT void* acl_anw_size_user = 0;
@@ -1131,16 +1133,13 @@ ACL_EXPORT int32_t ANativeWindow_lock(ANativeWindow* w,
   (void)dirty;
   if (w == NULL || b == NULL)
     return -EINVAL;
-  if (w == &g_anw_token || acl_anw_lock_hook == 0) {
-    ACL_TODO(
-        "ANativeWindow_lock (non-ImageReader window)");  // GL-window path has
-                                                         // no CPU producer
+  if (acl_anw_lock_hook == 0)
     return -EINVAL;
-  }
   AclAnwBuf ab;
   memset(&ab, 0, sizeof(ab));
+  // The token stands for the view the app draws in, which the runtime knows.
   int rc = ((int (*)(void*, void*))acl_anw_lock_hook)(
-      w, &ab);  // dequeue + CPU-map the next buffer
+      w == &g_anw_token ? NULL : (void*)w, &ab);
   if (rc != 0)
     return rc;
   b->width = ab.width;
@@ -1153,12 +1152,12 @@ ACL_EXPORT int32_t ANativeWindow_lock(ANativeWindow* w,
 ACL_EXPORT int32_t ANativeWindow_unlockAndPost(ANativeWindow* w) {
   if (w == NULL)
     return -EINVAL;
-  if (w == &g_anw_token || acl_anw_unlock_post_hook == 0) {
-    ACL_TODO("ANativeWindow_unlockAndPost (non-ImageReader window)");
+  if (acl_anw_unlock_post_hook == 0)
     return -EINVAL;
-  }
   return ((int (*)(void*))acl_anw_unlock_post_hook)(
-      w);  // queue -> onImageAvailable -> engine composites
+      w == &g_anw_token
+          ? NULL
+          : (void*)w);  // queue -> onImageAvailable -> engine composites
 }
 
 // ── AAssetManager (NDK)
@@ -2151,11 +2150,12 @@ ACL_EXPORT int32_t ANativeWindow_setBuffersGeometry(ANativeWindow* w,
                                                     int32_t width,
                                                     int32_t height,
                                                     int32_t format) {
-  (void)w;
-  (void)width;
-  (void)height;
-  (void)format;
-  return 0;
+  if (w == NULL)
+    return -EINVAL;
+  if (acl_anw_geometry_hook == 0)
+    return 0;
+  return ((int (*)(void*, int, int, int))acl_anw_geometry_hook)(
+      w == &g_anw_token ? NULL : (void*)w, width, height, format);
 }
 ACL_EXPORT int32_t ANativeWindow_setBuffersDataSpace(ANativeWindow* w,
                                                      int32_t dataSpace) {

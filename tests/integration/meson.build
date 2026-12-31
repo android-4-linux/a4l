@@ -465,6 +465,18 @@ if py3.found() and have_gl and have_ffmpeg
         timeout : 300,
       )
     endif
+    # A SurfaceView whose pictures the app writes with the CPU (ANativeWindow_lock), read off
+    # a headless Weston's screen. Needs what native-egl-under-views needs; SKIPs otherwise,
+    # which includes CI. is_parallel off: it reads the screen.
+    test(
+      'cpu-window',
+      py3,
+      args : [files('run_cpu_window_test.py'), acl_exe, meson.project_source_root(),
+              framework_android_jar],
+      depends : [acl_exe],
+      timeout : 150,
+      is_parallel : false,
+    )
     # A SurfaceView in a container that lays its children out itself, as Jetpack Compose
     # does: it keeps its surface through a resize. Needs host ART, Weston's kiosk shell and a
     # render node; SKIPs otherwise, which includes CI.

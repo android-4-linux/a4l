@@ -13,6 +13,11 @@ Releases are source only. Each is a tag on `main`.
 - An app's sync adapters run when the app asks (`ContentResolver.requestSync`), and once to set
   up a new account; the settings are kept. The calls did nothing. Periodic syncs are kept and not
   run: they would wake the machine.
+- An app can write pictures into its SurfaceView's window with the CPU (`ANativeWindow_lock`), at
+  the size and in the format it sets: RGBA_8888, RGBX_8888 or RGB_565. The lock was refused. Prime
+  Video's player draws this way.
+- A process that draws into another app's video view is told when the view is taken out of its
+  window.
 - A SurfaceView keeps its surface in a container that lays its views out itself, as Jetpack Compose
   does. The surface went at the view's first resize and did not come back: Prime Video played with no
   picture.

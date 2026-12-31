@@ -6472,6 +6472,19 @@ int acl_anw_lock_tramp(void* anw, void* out) {
   ndk_set_fs(bionic_fs);
   return r;
 }
+int (*g_anw_geometry_fn)(void*, int, int, int) = nullptr;
+int acl_anw_geometry_tramp(void* anw, int w, int h, int format) {
+  if (g_anw_geometry_fn == nullptr)
+    return 0;
+  const std::uintptr_t bionic_fs = ndk_get_fs();
+  const std::uintptr_t glibc_fs = ensure_paired_glibc_fs();
+  if (glibc_fs == 0)
+    return -EINVAL;
+  ndk_set_fs(glibc_fs);
+  const int r = g_anw_geometry_fn(anw, w, h, format);
+  ndk_set_fs(bionic_fs);
+  return r;
+}
 int acl_anw_unlock_post_tramp(void* anw) {
   if (g_anw_unlock_fn == nullptr)
     return -EINVAL;
@@ -6773,10 +6786,12 @@ void set_ahb_dmabuf_op(bool (*dmabuf)(const void*, AhbDmabuf*)) {
 
 void set_anw_ops(void* (*from_native_obj)(void*),
                  int (*lock)(void*, AnwBuffer*),
-                 int (*unlock_post)(void*)) {
+                 int (*unlock_post)(void*),
+                 int (*geometry)(void*, int, int, int)) {
   g_anw_from_fn = from_native_obj;
   g_anw_lock_fn = lock;
   g_anw_unlock_fn = unlock_post;
+  g_anw_geometry_fn = geometry;
 }
 
 // ── ALooper <-> Java Looper bridge
@@ -7010,6 +7025,9 @@ void* BionicRuntime::load_library(const char* abs_path,
           if (void** ap =
                   static_cast<void**>(symbol(la, "acl_anw_unlock_post_hook")))
             *ap = reinterpret_cast<void*>(&acl_anw_unlock_post_tramp);
+          if (void** ag =
+                  static_cast<void**>(symbol(la, "acl_anw_geometry_hook")))
+            *ag = reinterpret_cast<void*>(&acl_anw_geometry_tramp);
         }
       }
     }

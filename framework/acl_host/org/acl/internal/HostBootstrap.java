@@ -13495,13 +13495,10 @@ public final class HostBootstrap {
         if (sv == null) return;
         // First: another process that draws into it is told now, and the callbacks below may
         // wait for that process to stop.
-        try {
-            final Object surf = getField(android.view.SurfaceView.class, sv, "mSurface");
-            final Object held = getField(android.view.Surface.class, surf, "mNativeObject");
-            if (held instanceof Long) PresentDriver.planeSurfaceGone((Long) held);
-        } catch (Exception e) {
-            android.util.Log.w("acl", "releaseVideoSurface: " + e);
-        }
+        // The handle is the one the view was given: a view taken out of its window has
+        // cleared its Surface by now.
+        final long[] had = sVideoHandles.get(sv);
+        if (had != null) PresentDriver.planeSurfaceGone(had[0]);
         try {
             Class<?> c = android.view.SurfaceView.class;
             android.view.SurfaceHolder holder = sv.getHolder();
