@@ -114,8 +114,24 @@ public class Main extends Activity {
         }
     }
 
+    // The app's own providers, as a library asks for them that looks for one it brought along.
+    static String listed(PackageManager pm, String pkg) {
+        try {
+            final java.util.TreeSet<String> a = new java.util.TreeSet<>();
+            final java.util.TreeSet<String> b = new java.util.TreeSet<>();
+            for (ProviderInfo p : pm.getPackageInfo(pkg, PackageManager.GET_PROVIDERS).providers)
+                a.add(p.authority + (p.applicationInfo != null && p.enabled ? "" : " (off)"));
+            for (ProviderInfo p : pm.queryContentProviders(null, 0, 0)) b.add(p.authority);
+            return a + " same=" + a.equals(b) + " unasked="
+                    + (pm.getPackageInfo(pkg, 0).providers == null);
+        } catch (Exception e) {
+            return e.toString();
+        }
+    }
+
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        Log.i("acl", "PROVIDERS: " + listed(getPackageManager(), getPackageName()));
         final String authority = getString(R.string.authority);
         final String type = getContentResolver().getType(
                 Uri.parse("content://" + authority + "/x"));

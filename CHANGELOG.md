@@ -9,6 +9,8 @@ Releases are source only. Each is a tag on `main`.
 
 - An app can ask for the shared storage directories before its Application is made. Prime Video did
   not start.
+- `getPackageInfo` lists the app's content providers, and `queryContentProviders` finds them. Prime
+  Video could not make its device ID and stopped at an error.
 - `queryBroadcastReceivers` gives the filter that matched, where it is asked for. A receiver in
   Gmail that hears of new accounts threw without it.
 - Listeners on a window hear when it gains and loses the focus. Text fields made with a recent

@@ -31,6 +31,7 @@ SKIP = 77
 WANT = ("AUTHORITY: com.acl.authres.files type=text/x-fixture documents root=fixture"
         " files app=true title=Fixture title")
 PATHS = "PATHS: Files exported=false shared"
+OWN = "PROVIDERS: [com.acl.authres.docs, com.acl.authres.files] same=true unasked=true"
 LISTED = "files: com.acl.authres.docs, depth 1: 2 entries"
 
 
@@ -106,10 +107,12 @@ def main():
         if p.returncode == SKIP:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         story = "\n".join(ln for ln in out.splitlines()
-                          if "AUTHORITY: " in ln or "PATHS: " in ln or "ContentProvider" in ln or "files: " in ln)
-        if WANT not in out or PATHS not in out or LISTED not in out or p.returncode != 0:
+                          if "AUTHORITY: " in ln or "PATHS: " in ln or "ContentProvider" in ln or "files: " in ln
+                          or "PROVIDERS: " in ln)
+        if WANT not in out or PATHS not in out or LISTED not in out or OWN not in out \
+                or p.returncode != 0:
             sys.stderr.write(f"FAIL: exit {p.returncode}; wanted '{WANT}', '{PATHS}' "
-                             f"and '{LISTED}'\n"
+                             f"and '{LISTED}' and '{OWN}'\n"
                              f"{story}\n")
             return 1
     except subprocess.CalledProcessError as e:

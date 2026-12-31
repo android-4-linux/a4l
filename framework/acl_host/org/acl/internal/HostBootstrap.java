@@ -5131,15 +5131,46 @@ public final class HostBootstrap {
                 android.content.Intent intent, android.content.pm.PackageManager.ResolveInfoFlags flags) {
             return queryIntentActivities(intent, 0);
         }
-        // GET_SERVICES and GET_RECEIVERS: the ones the manifest declares and that are enabled
-        // (all with MATCH_DISABLED_COMPONENTS), or null for none. Firefox counts the services
-        // its tabs can run in from this list.
+        // The providers the manifest declares, each once: sProviderInfo has one for each of its
+        // authorities.
+        private java.util.List<android.content.pm.ProviderInfo> ownProviders(String process) {
+            final java.util.Set<String> names = new java.util.HashSet<>();
+            final java.util.List<android.content.pm.ProviderInfo> out =
+                    new java.util.ArrayList<>();
+            for (android.content.pm.ProviderInfo pi : sProviderInfo.values()) {
+                if (pkg.equals(pi.packageName)
+                        && (process == null || process.equals(pi.processName))
+                        && names.add(pi.name))
+                    out.add(new android.content.pm.ProviderInfo(pi));
+            }
+            return out;
+        }
+        // The app's own: the providers of other apps are found one by one (resolveContentProvider).
+        @Override public java.util.List queryContentProviders(String process, int uid,
+                int flags) {
+            return process != null && uid != android.os.Process.myUid()
+                    ? java.util.Collections.emptyList() : ownProviders(process);
+        }
+        @Override public java.util.List<android.content.pm.ProviderInfo> queryContentProviders(
+                String process, int uid,
+                android.content.pm.PackageManager.ComponentInfoFlags flags) {
+            return queryContentProviders(process, uid, 0);
+        }
+        // GET_SERVICES, GET_RECEIVERS and GET_PROVIDERS: the ones the manifest declares and that
+        // are enabled (all with MATCH_DISABLED_COMPONENTS), or null for none. Firefox counts the
+        // services its tabs can run in from this list. Amazon's sign-in library looks for a
+        // provider of its own among the app's, and has no device ID without it.
         private android.content.pm.PackageInfo withComponents(
                 android.content.pm.PackageInfo info, int flags) {
             final boolean services =
                     (flags & android.content.pm.PackageManager.GET_SERVICES) != 0;
             final boolean receivers =
                     (flags & android.content.pm.PackageManager.GET_RECEIVERS) != 0;
+            if ((flags & android.content.pm.PackageManager.GET_PROVIDERS) != 0) {
+                final java.util.List<android.content.pm.ProviderInfo> p = ownProviders(null);
+                if (!p.isEmpty())
+                    info.providers = p.toArray(new android.content.pm.ProviderInfo[0]);
+            }
             if (!services && !receivers) return info;
             final boolean all =
                     (flags & android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS) != 0;
