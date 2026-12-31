@@ -66,6 +66,11 @@ void plane_surface_end(std::int64_t handle);
 // The producer's end for the Surface that holds `handle`, for the caller to
 // send and close. -1 if that is not the plane's, or too many are open.
 int plane_surface_export(std::int64_t handle);
+// For a producer in this process that draws with the CPU (cpu_window.h). The
+// size of the view whose Surface holds `handle`; false if the plane is not its.
+bool plane_surface_size(std::int64_t handle, int* w, int* h);
+// Shows `frame` there. False if the plane is not that view's any more.
+bool plane_surface_show(std::int64_t handle, const gfx::DmabufFrame& frame);
 
 // A producer's end for a SurfaceTexture, for the caller to send and close; -1
 // if too many are open. `show` gets each frame and its timestamp on a thread

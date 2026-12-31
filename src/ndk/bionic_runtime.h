@@ -162,7 +162,8 @@ struct AnwBuffer {
 };
 void set_anw_ops(void* (*from_native_obj)(void* native_obj),
                  int (*lock)(void* anw, AnwBuffer* out),
-                 int (*unlock_post)(void* anw));
+                 int (*unlock_post)(void* anw),
+                 int (*geometry)(void* anw, int w, int h, int format));
 
 void set_asset_provider(
     int (*open_cb)(void* user, const char* name, void** out_buf, long* out_len),

@@ -34,11 +34,14 @@
 #include "gfx/buffer_queue.h"
 #include "log/log.h"
 #include "ndk/bionic_runtime.h"
+#include "runtime/cpu_window.h"
 #include "runtime/remote_surface.h"
 
 namespace acl::runtime {
 namespace {
 constexpr const char* kTag = "acl.media.imagereader";
+// HostBootstrap.GL_PLANE_SURFACE, what the Surface of an engine's view holds.
+constexpr std::int64_t kGlPlaneSurface = 1;
 
 // Cached ids (resolved once in register_image_reader_natives; classes are
 // boot-classpath, stable).
@@ -92,6 +95,7 @@ struct ReaderCtx {
   // The SurfaceTexture this producer was made from (new
   // Surface(SurfaceTexture)): its id in graphics_jni, 0 otherwise.
   jlong surface_texture_id = 0;
+  bool of_view = false;  // made for a video SurfaceView
   // An NDK reader (AImageReader): no Java ImageReader. Its listener's thread
   // waits here for frames.
   bool ndk = false;
@@ -177,10 +181,24 @@ void* anw_from_surface(void* jsurface) {
 // momentarily full (all buffers outstanding) so the producer retries; -EBUSY if
 // a prior lock wasn't posted; -EINVAL on a dead reader / map failure. On 0,
 // *out describes the mapped buffer and it stays "pending" until post.
+//
+// A window with no context is the one libandroid gives for a Surface that is no
+// reader's: the view an engine draws in, where the plane is that view's. It and
+// a video view's are drawn into through cpu_window.
+std::int64_t view_window(void* anw) {
+  return anw == nullptr ? kGlPlaneSurface : reinterpret_cast<std::int64_t>(anw);
+}
 int anw_lock(void* anw, ndk::AnwBuffer* out) {
   auto* ctx = reinterpret_cast<ReaderCtx*>(anw);
+  if (out != nullptr) {
+    const int rc = cpu_window_lock(view_window(anw), out);
+    if (rc != -ENODEV || anw == nullptr)
+      return rc;
+  }
   if (!reader_live(ctx) || out == nullptr || !ctx->queue)
     return -EINVAL;
+  if (ctx->of_view)
+    return -ENODEV;  // and the view has no surface any more
   if (ctx->anw_pending != nullptr)
     return -EBUSY;
   ::AHardwareBuffer* b = ctx->queue->dequeue();
@@ -206,6 +224,9 @@ int anw_lock(void* anw, ndk::AnwBuffer* out) {
 // the engine composites.
 int anw_unlock_post(void* anw) {
   auto* ctx = reinterpret_cast<ReaderCtx*>(anw);
+  // A reader's own pending buffer was locked before the plane was the view's.
+  if (!reader_live(ctx) || ctx->anw_pending == nullptr)
+    return cpu_window_post(view_window(anw));
   if (!reader_live(ctx))
     return -EINVAL;
   if (ctx->anw_pending == nullptr)
@@ -215,6 +236,13 @@ int anw_unlock_post(void* anw) {
   gfx::ahb_unlock(b);
   ctx->queue->queue(b);
   return 0;
+}
+
+// Taken for every window, as Android does; it has an effect where the app draws
+// with the CPU. A reader's buffers have the size it was made with.
+int anw_geometry(void* anw, int w, int h, int format) {
+  const int rc = cpu_window_geometry(view_window(anw), w, h, format);
+  return rc == -EINVAL ? rc : 0;
 }
 
 // A recognizable animated ARGB color from a frame counter (~3s R/G/B cycle).
@@ -669,7 +697,8 @@ void install_surface_windows(JNIEnv* env) {
   // BufferQueues. Setting the host ops is enough; the loader points
   // ANativeWindow_fromSurface/lock/unlockAndPost at %fs-aware trampolines that
   // call them (bionic_runtime), and the trampolines self-guard until this runs.
-  ndk::set_anw_ops(&anw_from_surface, &anw_lock, &anw_unlock_post);
+  ndk::set_anw_ops(&anw_from_surface, &anw_lock, &anw_unlock_post,
+                   &anw_geometry);
 }
 
 void register_image_reader_natives(JNIEnv* env) {
@@ -1013,6 +1042,7 @@ jlong image_reader_make_producer(JNIEnv* env,
   auto* ctx = new ReaderCtx();
   ctx->queue = std::move(q);
   ctx->surface_texture_id = surface_texture_id;
+  ctx->of_view = surface_texture_id == 0;
   env->GetJavaVM(&ctx->vm);
   {
     std::lock_guard<std::mutex> lk(g_readers_mu);

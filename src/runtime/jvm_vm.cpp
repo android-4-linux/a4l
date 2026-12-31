@@ -10195,6 +10195,8 @@ class ArtVm final : public JniVm {
 #if ACL_HAVE_GL
     // What the staged libmediandk.so's AImageReader reads from.
     install_ndk_image_readers(g_ndk_vm);
+    // An app may draw into a view's window and load no media library.
+    install_surface_windows(env);
 #endif
     if (jclass c = env->FindClass("java/lang/Runtime")) {
       JNINativeMethod m[] = {

@@ -50,6 +50,9 @@ public final class HostBootstrap {
             // can have appeared.
             dropSurfaceViewPreDraw(root, observer);
             observer.dispatchOnGlobalLayout();
+        } else {
+            // One put in by a container that lays its children out itself asks for none.
+            keepSurfaces();
         }
         if (observer.dispatchOnPreDraw()) return true;
         startLayoutTransitions(root);
@@ -118,25 +121,50 @@ public final class HostBootstrap {
     // finds no window surface behind a4l's stand-in ViewRootImpl and tells the app its surface
     // was destroyed. Take that listener off the observer.
     private static java.lang.reflect.Field sSurfaceViewDrawListener;
+    private static java.lang.reflect.Field sSurfaceViewHaveFrame;
     private static void dropSurfaceViewPreDraw(android.view.View v,
             android.view.ViewTreeObserver observer) {
         if (v instanceof android.view.SurfaceView) {
-            try {
-                if (sSurfaceViewDrawListener == null) {
-                    java.lang.reflect.Field f =
-                            android.view.SurfaceView.class.getDeclaredField("mDrawListener");
-                    f.setAccessible(true);
-                    sSurfaceViewDrawListener = f;
-                }
-                observer.removeOnPreDrawListener((android.view.ViewTreeObserver.OnPreDrawListener)
-                        sSurfaceViewDrawListener.get(v));
-            } catch (Throwable t) {
-                android.util.Log.w("acl", "SurfaceView pre-draw listener: " + t);
-            }
+            keepSurface((android.view.SurfaceView) v, observer);
         } else if (v instanceof android.view.ViewGroup) {
             final android.view.ViewGroup g = (android.view.ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++)
                 dropSurfaceViewPreDraw(g.getChildAt(i), observer);
+        }
+    }
+
+    // Takes the listener of one view off, and mHaveFrame back, which the listener sets when it
+    // has run: with it set, every later layout of the view runs updateSurface() as well.
+    private static void keepSurface(android.view.SurfaceView sv,
+            android.view.ViewTreeObserver observer) {
+        try {
+            if (sSurfaceViewDrawListener == null) {
+                java.lang.reflect.Field f =
+                        android.view.SurfaceView.class.getDeclaredField("mDrawListener");
+                f.setAccessible(true);
+                sSurfaceViewHaveFrame =
+                        android.view.SurfaceView.class.getDeclaredField("mHaveFrame");
+                sSurfaceViewHaveFrame.setAccessible(true);
+                sSurfaceViewDrawListener = f;
+            }
+            observer.removeOnPreDrawListener((android.view.ViewTreeObserver.OnPreDrawListener)
+                    sSurfaceViewDrawListener.get(sv));
+            sSurfaceViewHaveFrame.setBoolean(sv, false);
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "SurfaceView pre-draw listener: " + t);
+        }
+    }
+
+    // The same for the views that have a surface from a4l. Jetpack Compose lays the views it
+    // hosts out itself, while it draws, and the window is not laid out for them: their
+    // listener was still there at the next frame, and the surface went at the next resize.
+    private static void keepSurfaces() {
+        final android.view.SurfaceView video = sVideoSv != null ? sVideoSv.get() : null;
+        if (video != null) keepSurface(video, video.getViewTreeObserver());
+        final android.view.SurfaceView gl = sGlPlaneSv != null ? sGlPlaneSv.get() : null;
+        if (gl != null) keepSurface(gl, gl.getViewTreeObserver());
+        for (android.view.SurfaceView sv : sInTree.keySet()) {
+            keepSurface(sv, sv.getViewTreeObserver());
         }
     }
 
@@ -13467,13 +13495,10 @@ public final class HostBootstrap {
         if (sv == null) return;
         // First: another process that draws into it is told now, and the callbacks below may
         // wait for that process to stop.
-        try {
-            final Object surf = getField(android.view.SurfaceView.class, sv, "mSurface");
-            final Object held = getField(android.view.Surface.class, surf, "mNativeObject");
-            if (held instanceof Long) PresentDriver.planeSurfaceGone((Long) held);
-        } catch (Exception e) {
-            android.util.Log.w("acl", "releaseVideoSurface: " + e);
-        }
+        // The handle is the one the view was given: a view taken out of its window has
+        // cleared its Surface by now.
+        final long[] had = sVideoHandles.get(sv);
+        if (had != null) PresentDriver.planeSurfaceGone(had[0]);
         try {
             Class<?> c = android.view.SurfaceView.class;
             android.view.SurfaceHolder holder = sv.getHolder();

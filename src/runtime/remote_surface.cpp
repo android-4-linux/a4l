@@ -83,6 +83,7 @@ struct Plane {
   // a crash an app sends its Surface to a new process while the old one's
   // socket may still be open.
   std::uint64_t writer = 0;
+  bool drawn = false;  // plane_surface_show put a frame there
 };
 // Not destroyed: producers' threads run until the process ends.
 Plane& plane() {
@@ -322,10 +323,11 @@ void end_locked(Plane& p) {
   for (const auto& e : p.exports)
     if (!e->video)
       e->end();
-  if (p.live && p.writer != 0)
+  if (p.live && (p.writer != 0 || p.drawn))
     p.sink.hide();
   p.live = false;
   p.writer = 0;
+  p.drawn = false;
   p.sink = {};
 }
 
@@ -534,6 +536,26 @@ int plane_surface_export(std::int64_t handle) {
   if (!p.live || handle != p.handle || handle == 0)
     return -1;
   return open_export(p, {});
+}
+
+bool plane_surface_size(std::int64_t handle, int* w, int* h) {
+  Plane& p = plane();
+  std::lock_guard<std::mutex> lk(p.mu);
+  if (!p.live || handle != p.handle || handle == 0)
+    return false;
+  *w = p.w;
+  *h = p.h;
+  return true;
+}
+
+bool plane_surface_show(std::int64_t handle, const gfx::DmabufFrame& frame) {
+  Plane& p = plane();
+  std::lock_guard<std::mutex> lk(p.mu);
+  if (!p.live || handle != p.handle || handle == 0)
+    return false;
+  p.drawn = true;
+  p.sink.show(frame);
+  return true;
 }
 
 int texture_surface_export(VideoSink show) {

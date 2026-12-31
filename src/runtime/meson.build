@@ -68,6 +68,8 @@ if have_jni
     runtime_sources += files('image_reader_jni.cpp')
     # A Surface another process draws into.
     runtime_sources += files('remote_surface.cpp')
+    # A SurfaceView an app draws into with the CPU (ANativeWindow_lock).
+    runtime_sources += files('cpu_window.cpp')
     # android.media.MediaCodec native underside over media::CodecDecoder (zero-copy video decode).
     # Compiled whenever the GL path is, and guarded internally: the real body needs CodecDecoder,
     # which exists only with FFmpeg, and the file supplies a no-op registration otherwise. It must
