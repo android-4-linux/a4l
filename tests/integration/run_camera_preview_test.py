@@ -75,6 +75,11 @@ def on_screen(path, turned):
     return max(out.split(), key=len, default="")
 
 
+def no_module(out: str) -> bool:
+    """The build made a camera module, and a4l did not find or load it."""
+    return " camera(s) from no module" in out and os.environ.get("ACL_TEST_CAMERA_MODULE") == "1"
+
+
 def main() -> int:
     if len(sys.argv) != 4 or sys.argv[3] not in ("view", "turned", "gl", "surface", "photo",
                                                 "camera2"):
@@ -177,9 +182,12 @@ def main() -> int:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         if "bwrap:" in out and "CAMERA" not in out:
             return skip("bubblewrap could not start", out[-2000:])
-        if "built without libcamera" in out or " 0 camera(s) from" in out:
+        if no_module(out):
+            sys.stderr.write(f"FAIL: the camera module did not load\n{out[-4000:]}\n")
+            return 1
+        if " 0 camera(s) from" in out:
             return skip("no libcamera with a simulated camera", out[-2000:])
-        if "preview: no capture buffers" in out:
+        if "no capture buffers" in out:
             return skip("no device to take the simulated camera's buffers from", out[-2000:])
         if "UnsatisfiedLinkError" in out:
             return fail("a native method is missing")

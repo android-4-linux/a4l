@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from run_camera_preview_test import CAMERA, skip
+from run_camera_preview_test import CAMERA, no_module, skip
 
 
 def main() -> int:
@@ -37,6 +37,9 @@ def main() -> int:
                            env=dict(os.environ, LIBCAMERA_PIPELINES_MATCH_LIST="virtual"),
                            capture_output=True, text=True, timeout=60)
     out = p.stdout + p.stderr
+    if no_module(out):
+        sys.stderr.write(f"FAIL: the camera module did not load\n{out[-4000:]}\n")
+        return 1
     if "hold: no camera" in out:
         return skip("no libcamera with a simulated camera", out[-2000:])
     if "bwrap:" in out and "hold:" not in out:

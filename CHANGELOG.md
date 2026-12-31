@@ -13,6 +13,8 @@ Releases are source only. Each is a tag on `main`.
   Video could not make its device ID and stopped at an error.
 - `queryBroadcastReceivers` gives the filter that matched, where it is asked for. A receiver in
   Gmail that hears of new accounts threw without it.
+- a4l starts without libcamera, and uses the one the system has: only a module loaded for a camera
+  is linked with it. A copy of a4l did not start where libcamera was another version.
 - Listeners on a window hear when it gains and loses the focus. Text fields made with a recent
   Jetpack Compose wait for that: the keyboard did not come up in the Play Store's search field.
 - Bluetooth: an app can ask to have it turned on (`ACTION_REQUEST_ENABLE`). The desktop's

@@ -1322,6 +1322,9 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # A camera module that was built has to load: without this, the tests below would SKIP for a
+    # machine without a camera.
+    camera_test_env = {'ACL_TEST_CAMERA_MODULE' : have_libcamera ? '1' : '0'}
     # android.hardware.Camera's preview, from libcamera's simulated camera: on a TextureView with
     # the bytes to a PreviewCallback, turned, in the app's own GL,
     # and on a SurfaceView, and takePicture. Needs host ART, a libcamera
@@ -1331,7 +1334,8 @@ if py3.found() and have_gl and have_ffmpeg
         'camera-preview-' + mode,
         py3,
         args : [files('run_camera_preview_test.py'), acl_exe, framework_android_jar, mode],
-        depends : [acl_exe],
+        depends : [acl_exe, acl_camera_module],
+        env : camera_test_env,
         timeout : 300,
         is_parallel : false,
       )
@@ -1342,7 +1346,8 @@ if py3.found() and have_gl and have_ffmpeg
       'camera-hold',
       py3,
       args : [files('run_camera_hold_test.py'), acl_camera_probe],
-      depends : [acl_camera_probe],
+      depends : [acl_camera_probe, acl_camera_module],
+      env : camera_test_env,
       timeout : 90,
     )
     # The brightness an app's window asks for and a camera's preview raises, on a pretend
@@ -1351,7 +1356,8 @@ if py3.found() and have_gl and have_ffmpeg
       'brightness',
       py3,
       args : [files('run_brightness_test.py'), acl_exe, framework_android_jar],
-      depends : [acl_exe],
+      depends : [acl_exe, acl_camera_module],
+      env : camera_test_env,
       timeout : 300,
       is_parallel : false,
     )

@@ -7,14 +7,7 @@
 
 #include "acl_config.h"
 
-#if ACL_HAVE_LIBCAMERA
-
-#include <libcamera/camera.h>
-#include <libcamera/control_ids.h>
-#include <libcamera/formats.h>
-#include <libcamera/framebuffer_allocator.h>
-#include <libcamera/request.h>
-#include <libcamera/stream.h>
+#include <fcntl.h>
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -29,12 +22,14 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
 
 #include "log/log.h"
 #include "svc/camera/picture.h"
+#include "svc/camera/source.h"
 #if ACL_HAVE_GL
 #include "gfx/sw_frame_pool.h"
 #endif
@@ -43,6 +38,9 @@ namespace acl::svc::camera {
 namespace {
 
 constexpr const char* kTag = "acl.svc.camera";
+
+// DRM_FORMAT_NV12, without libdrm for one number.
+constexpr std::uint32_t kNv12 = 'N' | 'V' << 8 | '1' << 16 | '2' << 24;
 
 // Buffers the camera captures into. A surface keeps the frame it shows and
 // may have the next in flight; the camera needs two or three to run in.
@@ -73,12 +71,11 @@ class Mapping {
   Mapping& operator=(const Mapping&) = delete;
 
   // The planes' addresses; false when one cannot be mapped.
-  bool open(const libcamera::FrameBuffer& fb,
+  bool open(const std::vector<acl_camera_plane>& ps,
             std::array<const std::uint8_t*, 2>* planes) {
-    const auto& ps = fb.planes();
     std::map<int, std::size_t> ends;
     for (const auto& p : ps) {
-      std::size_t& end = ends[p.fd.get()];
+      std::size_t& end = ends[p.fd];
       end = std::max(end, std::size_t{p.offset} + p.length);
     }
     for (const auto& [fd, end] : ends) {
@@ -90,9 +87,8 @@ class Mapping {
       maps_[fd] = {at, end};
     }
     for (std::size_t i = 0; i < planes->size() && i < ps.size(); ++i)
-      (*planes)[i] =
-          static_cast<const std::uint8_t*>(maps_[ps[i].fd.get()].first) +
-          ps[i].offset;
+      (*planes)[i] = static_cast<const std::uint8_t*>(maps_[ps[i].fd].first) +
+                     ps[i].offset;
     return true;
   }
 
@@ -108,17 +104,45 @@ class Mapping {
   std::map<int, std::pair<void*, std::size_t>> maps_;
 };
 
+// One buffer of the camera's: its planes, at descriptors of a4l's own, so that
+// a frame that is still shown keeps the memory and not the camera.
+struct Buffer {
+  std::vector<acl_camera_plane> planes;
+  Buffer() = default;
+  ~Buffer() {
+    for (const int fd : own_)
+      ::close(fd);
+  }
+  Buffer(const Buffer&) = delete;
+  Buffer& operator=(const Buffer&) = delete;
+  // `own`: the descriptor is this one's to close, and not a plane's before it.
+  void add(const acl_camera_plane& p, bool own) {
+    if (own)
+      own_.push_back(p.fd);
+    planes.push_back(p);
+  }
+  int shared_fd(unsigned plane) const { return planes[plane].fd; }
+
+ private:
+  std::vector<int> own_;
+};
+
 }  // namespace
 
 // The Preview's. A frame held somewhere keeps its buffer's memory and not this,
 // which has the camera, and with it libcamera's manager and all its devices: a
 // view keeps the last frame it was given for as long as it is there.
 struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
-  std::shared_ptr<libcamera::Camera> camera;
-  std::unique_ptr<libcamera::FrameBufferAllocator> allocator;
-  libcamera::Stream* stream = nullptr;
-  std::vector<std::unique_ptr<libcamera::Request>> requests;
-  std::map<const libcamera::Request*, Mapping> mappings;  // the worker's
+  const acl_camera_module* m = nullptr;
+  std::shared_ptr<acl_camera> camera;
+  acl_camera_stream* stream = nullptr;
+  std::vector<std::shared_ptr<Buffer>> buffers;
+  std::map<unsigned, Mapping> mappings;  // the worker's, by buffer
+
+  ~Impl() {
+    if (stream != nullptr)
+      m->release(stream);
+  }
 
   // The frames' layout. Set before the camera starts.
   unsigned width = 0, height = 0;
@@ -133,11 +157,11 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
 
   std::mutex mu;
   std::condition_variable cv;
-  bool running = false;                // guarded by mu
-  libcamera::Request* next = nullptr;  // the newest frame; guarded by mu
-  Feed feed;                           // guarded by mu
-  std::uint16_t turn = 0;              // guarded by mu
-  bool mirror = false;                 // guarded by mu
+  bool running = false;                  // guarded by mu
+  std::optional<acl_camera_frame> next;  // the newest frame; guarded by mu
+  Feed feed;                             // guarded by mu
+  std::uint16_t turn = 0;                // guarded by mu
+  bool mirror = false;                   // guarded by mu
   std::thread worker;
 
   // The worker's.
@@ -154,59 +178,57 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
 
   // libcamera's thread: a frame is there. It is handed to the worker, in
   // place of one the worker has not come to.
-  void completed(libcamera::Request* r) {
+  void completed(const acl_camera_frame& f) {
     std::lock_guard<std::mutex> lk(mu);
-    if (!running || r->status() == libcamera::Request::RequestCancelled)
+    if (!running)
       return;
-    const auto& meta = r->buffers().begin()->second->metadata();
-    if (meta.status != libcamera::FrameMetadata::FrameSuccess) {
-      queue_again(r);
+    if (f.ok == 0) {
+      queue_again(f.buffer);
       return;
     }
-    if (next != nullptr)
-      queue_again(next);
-    next = r;
+    if (next)
+      queue_again(next->buffer);
+    next = f;
     cv.notify_one();
   }
 
   // Under mu.
-  void queue_again(libcamera::Request* r) {
-    r->reuse(libcamera::Request::ReuseBuffers);
-    if (const int rc = camera->queueRequest(r); rc != 0)
+  void queue_again(unsigned buffer) {
+    if (const int rc = m->queue(stream, buffer); rc != 0)
       log::w(kTag, "preview: a buffer was not queued ({})", rc);
   }
 
   // The last holder of a frame has let it go. Any thread.
-  void give_back(libcamera::Request* r) {
+  void give_back(unsigned buffer) {
     std::lock_guard<std::mutex> lk(mu);
     if (running)
-      queue_again(r);
+      queue_again(buffer);
   }
 
   void run() {
     if (client.thread_begin)
       client.thread_begin();
     for (;;) {
-      libcamera::Request* r = nullptr;
+      acl_camera_frame r{};
       Feed to;
       gfx::DmabufFrame frame{};
       {
         std::unique_lock<std::mutex> lk(mu);
-        const auto ready = [this] { return !running || next != nullptr; };
+        const auto ready = [this] { return !running || next.has_value(); };
         if (!still)
           cv.wait(lk, ready);
         else if (!cv.wait_for(lk, kStillWait, ready))
           running = false;  // the camera gives nothing
         if (!running)
           break;
-        r = std::exchange(next, nullptr);
+        r = *std::exchange(next, std::nullopt);
         to = feed;
         frame.turn = turn;
         frame.mirror = mirror;
       }
       if (still) {
-        if (!settled(*r)) {
-          give_back(r);
+        if (!settled(r)) {
+          give_back(r.buffer);
           continue;
         }
         {
@@ -214,13 +236,13 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
           running = false;
         }
         // Read before the camera stops: `r` is its last frame.
-        picture_taken = take(r);
+        picture_taken = take(r.buffer);
         break;
       }
       deliver(r, to, std::move(frame));
     }
     if (still && !closing) {
-      camera->stop();  // ~Preview does it again, to no effect
+      m->stop(stream);  // ~Preview does it again, to no effect
       if (picture_taken) {
         const Picture pic = picture(
             {packed.data(), packed.data() + std::size_t{stride} * height});
@@ -235,23 +257,22 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
 
   // Whether the exposure has settled by frame `r`: as the camera says it, or
   // after as long as one that does not say is given.
-  bool settled(const libcamera::Request& r) {
+  bool settled(const acl_camera_frame& r) {
     const auto now = std::chrono::steady_clock::now();
     if (frames++ == 0)
       first_frame = now;
     if (now - first_frame >= kSettle)
       return true;
     // The first frames may carry the state of before.
-    const auto ae = r.metadata().get(libcamera::controls::AeState);
-    return frames > 4 && ae && *ae == libcamera::controls::AeStateConverged;
+    return frames > 4 && r.settled != 0;
   }
 
-  // Copies the photo out of `r`. A camera's memory may not be cached, and is
-  // then read many times faster whole than a byte at a time.
-  bool take(libcamera::Request* r) {
+  // Copies the photo out of a buffer. A camera's memory may not be cached, and
+  // is then read many times faster whole than a byte at a time.
+  bool take(unsigned buffer) {
     std::array<const std::uint8_t*, 2> at{};
-    Mapping& m = mappings[r];
-    if (!m.open(*r->buffers().begin()->second, &at)) {
+    Mapping& map = mappings[buffer];
+    if (!map.open(buffers[buffer]->planes, &at)) {
       log::w(kTag, "photo: the camera's buffers cannot be read");
       return false;
     }
@@ -259,11 +280,11 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
     const std::size_t chroma =
         yuyv ? 0 : std::size_t{stride} * ((height + 1) / 2);
     packed.resize(luma + chroma);
-    m.sync(DMA_BUF_SYNC_START);
+    map.sync(DMA_BUF_SYNC_START);
     std::memcpy(packed.data(), at[0], luma);
     if (chroma != 0)
       std::memcpy(packed.data() + luma, at[1], chroma);
-    m.sync(DMA_BUF_SYNC_END);
+    map.sync(DMA_BUF_SYNC_END);
     return true;
   }
 
@@ -280,39 +301,39 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
     return pic;
   }
 
-  void deliver(libcamera::Request* r, const Feed& to, gfx::DmabufFrame frame) {
-    const libcamera::FrameBuffer& fb = *r->buffers().begin()->second;
+  void deliver(const acl_camera_frame& r,
+               const Feed& to,
+               gfx::DmabufFrame frame) {
+    const std::shared_ptr<Buffer>& buffer = buffers[r.buffer];
     // The buffer is the camera's again once this and every copy is gone, if the
     // preview still runs then. Its memory is there until then, by its fds.
-    std::vector<libcamera::SharedFD> fds;
-    for (const auto& p : fb.planes())
-      fds.push_back(p.fd);
     frame.hold = std::shared_ptr<void>(
-        r, [preview = weak_from_this(), r, fds = std::move(fds)](void*) {
+        buffer.get(),
+        [preview = weak_from_this(), buffer, n = r.buffer](void*) {
           if (const auto self = preview.lock())
-            self->give_back(r);
+            self->give_back(n);
         });
-    const auto ts = static_cast<std::int64_t>(fb.metadata().timestamp);
+    const std::int64_t ts = r.timestamp;
     const bool bytes = client.wants_bytes && client.wants_bytes();
     const bool focus = client.focus && client.focus->wants_frame();
     const bool whole = client.frame && client.frame(ts) && client.picture;
     if (bytes || focus || whole || (to && copy)) {
-      Mapping& m = mappings[r];
+      Mapping& map = mappings[r.buffer];
       std::array<const std::uint8_t*, 2> at{};
-      if (!m.open(fb, &at)) {
+      if (!map.open(buffer->planes, &at)) {
         if (!std::exchange(said_unmapped, true))
           log::w(kTag, "preview: the camera's buffers cannot be read");
         return;
       }
       const Picture pic = picture(at);
-      m.sync(DMA_BUF_SYNC_START);
+      map.sync(DMA_BUF_SYNC_START);
       if (bytes)
         to_preview_bytes(pic, yv12, &packed);
       const double sharp = focus ? sharpness(pic) : 0;
       if (whole)
         client.picture(pic, ts);
       const bool copied = to && copy && copy_frame(pic, &frame);
-      m.sync(DMA_BUF_SYNC_END);
+      map.sync(DMA_BUF_SYNC_END);
       if (focus)
         client.focus->frame(sharp);
       if (bytes)
@@ -325,14 +346,14 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
     }
     if (!to)
       return;
-    const auto& ps = fb.planes();
-    frame.fd = ps[0].fd.get();
+    const auto& ps = buffer->planes;
+    frame.fd = ps[0].fd;
     frame.plane_count = 2;
     for (int i = 0; i < 2; ++i) {
       const auto& p = ps[static_cast<std::size_t>(i)];
-      frame.planes[i] = {p.offset, stride, p.fd.get()};
+      frame.planes[i] = {p.offset, stride, p.fd};
     }
-    frame.drm_format = libcamera::formats::NV12.fourcc();
+    frame.drm_format = kNv12;
     show(to, std::move(frame), ts);
   }
 
@@ -383,119 +404,77 @@ struct Preview::Impl : std::enable_shared_from_this<Preview::Impl> {
 
 Preview::Preview(std::shared_ptr<Impl> d) : d_(std::move(d)) {}
 
-std::unique_ptr<Preview> Preview::start(
-    std::shared_ptr<libcamera::Camera> camera,
-    const PreviewConfig& want,
-    PreviewClient client) {
-  namespace lc = libcamera;
-  auto config = camera->generateConfiguration(
-      {want.still ? lc::StreamRole::StillCapture : lc::StreamRole::Viewfinder});
-  if (!config || config->empty())
+std::unique_ptr<Preview> Preview::start(std::shared_ptr<acl_camera> camera,
+                                        const PreviewConfig& want,
+                                        PreviewClient client) {
+  const acl_camera_module* const m = module(nullptr);
+  if (m == nullptr || !camera)
     return nullptr;
-  lc::StreamConfiguration& sc = config->at(0);
-  const auto formats = sc.formats().pixelformats();
-  const bool nv12 = std::find(formats.begin(), formats.end(),
-                              lc::formats::NV12) != formats.end();
-  sc.pixelFormat = nv12 ? lc::formats::NV12 : lc::formats::YUYV;
-  sc.size = lc::Size(want.width, want.height);
-  sc.bufferCount = kBuffers;
-  const lc::PixelFormat format = sc.pixelFormat;
-  // The camera may adjust what it is asked for; the size and the format are
-  // the app's and a4l's, and must stand.
-  if (config->validate() == lc::CameraConfiguration::Invalid ||
-      sc.size != lc::Size(want.width, want.height) ||
-      sc.pixelFormat != format) {
-    log::w(kTag, "preview: the camera does not take {}x{} (it offers {})",
-           want.width, want.height, sc.toString());
-    return nullptr;
-  }
-  if (const int rc = camera->configure(config.get()); rc != 0) {
-    log::w(kTag, "preview: configure failed ({})", rc);
-    return nullptr;
-  }
-
   auto d = std::make_shared<Impl>();
-  d->camera = camera;
+  d->m = m;
+  d->camera = std::move(camera);
+  const acl_camera_want ask{want.width,         want.height,  kBuffers,
+                            want.still ? 1 : 0, want.min_fps, want.max_fps};
+  acl_camera_layout got{};
+  std::array<char, 256> why{};
+  d->stream = m->configure(d->camera.get(), &ask, &got, why.data(), why.size());
+  if (d->stream == nullptr) {
+    log::w(kTag, "preview: the camera was not set up: {}", why.data());
+    return nullptr;
+  }
   d->client = std::move(client);
-  d->stream = sc.stream();
   d->width = want.width;
   d->height = want.height;
-  d->stride = sc.stride;
-  d->yuyv = !nv12;
+  d->stride = got.stride;
+  d->yuyv = got.fourcc != kNv12;
   d->yv12 = want.yv12;
   d->still = want.still;
+  d->matrix = static_cast<std::uint8_t>(got.matrix);
+  d->full_range = got.full_range != 0;
   // ACL_CAMERA_COPY: copy every frame, to try that path on a camera whose
   // buffers the GPU takes.
   d->copy = d->yuyv || d->stride % kImportStride != 0 ||
             std::getenv("ACL_CAMERA_COPY") != nullptr;
-  if (sc.colorSpace) {
-    switch (sc.colorSpace->ycbcrEncoding) {
-      case lc::ColorSpace::YcbcrEncoding::Rec601:
-        d->matrix = 6;
-        break;
-      case lc::ColorSpace::YcbcrEncoding::Rec709:
-        d->matrix = 1;
-        break;
-      case lc::ColorSpace::YcbcrEncoding::Rec2020:
-        d->matrix = 9;
-        break;
-      case lc::ColorSpace::YcbcrEncoding::None:
-        break;
+  for (unsigned i = 0; i < got.buffers; ++i) {
+    std::array<acl_camera_plane, 4> ps{};
+    const unsigned n = std::min<unsigned>(
+        m->planes(d->stream, i, ps.data(), ps.size()), ps.size());
+    auto b = std::make_shared<Buffer>();
+    for (unsigned k = 0; k < n; ++k) {
+      // One descriptor for the planes that share one, as they are mapped once.
+      int fd = -1;
+      for (unsigned j = 0; j < k && fd < 0; ++j)
+        if (ps[j].fd == ps[k].fd)
+          fd = b->shared_fd(j);
+      const bool own = fd < 0;
+      if (own)
+        fd = ::fcntl(ps[k].fd, F_DUPFD_CLOEXEC, 0);
+      if (fd < 0) {
+        log::w(kTag, "preview: no descriptor for a capture buffer");
+        return nullptr;
+      }
+      b->add({fd, ps[k].offset, ps[k].length}, own);
     }
-    d->full_range = sc.colorSpace->range == lc::ColorSpace::Range::Full;
+    d->buffers.push_back(std::move(b));
   }
 
-  d->allocator = std::make_unique<lc::FrameBufferAllocator>(camera);
-  if (const int n = d->allocator->allocate(d->stream); n <= 0) {
-    log::w(kTag, "preview: no capture buffers ({})", n);
-    return nullptr;
-  }
-  for (const auto& fb : d->allocator->buffers(d->stream)) {
-    if (fb->planes().size() < (nv12 ? 2U : 1U)) {
-      log::w(kTag, "preview: a capture buffer has too few planes");
-      return nullptr;
-    }
-    std::unique_ptr<lc::Request> r = camera->createRequest();
-    if (!r || r->addBuffer(d->stream, fb.get()) != 0)
-      return nullptr;
-    d->requests.push_back(std::move(r));
-  }
-
-  lc::ControlList controls(camera->controls());
-  if (auto it = camera->controls().find(&lc::controls::FrameDurationLimits);
-      it != camera->controls().end()) {
-    // Without limits some cameras expose for as long as the sensor can, a
-    // second or more in a dark room.
-    const auto lo = it->second.min().get<std::int64_t>();
-    const auto hi = std::max(lo, it->second.max().get<std::int64_t>());
-    const auto us = [&](double fps) {
-      return std::clamp(static_cast<std::int64_t>(1e6 / std::max(fps, 0.1)), lo,
-                        hi);
-    };
-    const std::array<std::int64_t, 2> limits{us(want.max_fps),
-                                             us(want.min_fps)};
-    controls.set(lc::controls::FrameDurationLimits, limits);
-    // And with the first request: some pipelines, rkisp1's among them, do not
-    // read what start() is given, and then expose for as long as they like.
-    d->requests.front()->controls().set(lc::controls::FrameDurationLimits,
-                                        limits);
-  }
-
-  camera->requestCompleted.connect(d.get(), &Impl::completed);
   d->running = true;
   std::unique_ptr<Preview> p(new Preview(d));
-  if (const int rc = camera->start(&controls); rc != 0) {
+  if (const int rc = m->start(d->stream, d.get(),
+                              [](void* to, const acl_camera_frame* f) {
+                                static_cast<Impl*>(to)->completed(*f);
+                              });
+      rc != 0) {
     log::w(kTag, "preview: the camera did not start ({})", rc);
     return nullptr;  // ~Preview undoes the rest
   }
   d->worker = std::thread([raw = d.get()] { raw->run(); });
   {
     std::lock_guard<std::mutex> lk(d->mu);
-    for (const auto& r : d->requests)
-      if (const int rc = camera->queueRequest(r.get()); rc != 0)
-        log::w(kTag, "preview: a buffer was not queued ({})", rc);
+    for (unsigned i = 0; i < got.buffers; ++i)
+      d->queue_again(i);
   }
-  log::i(kTag, "preview: {}, {} buffers, {}", sc.toString(), d->requests.size(),
+  log::i(kTag, "preview: {}, {} buffers, {}", got.text, got.buffers,
          d->copy ? "copied" : "shown as captured");
   return p;
 }
@@ -509,8 +488,7 @@ Preview::~Preview() {
   d_->cv.notify_all();
   if (d_->worker.joinable())
     d_->worker.join();
-  d_->camera->stop();
-  d_->camera->requestCompleted.disconnect(d_.get());
+  d_->m->stop(d_->stream);
 }
 
 void Preview::show_on(Feed feed) {
@@ -525,20 +503,3 @@ void Preview::set_turn(int degrees, bool mirror) {
 }
 
 }  // namespace acl::svc::camera
-
-#else  // !ACL_HAVE_LIBCAMERA
-
-namespace acl::svc::camera {
-struct Preview::Impl {};
-Preview::Preview(std::shared_ptr<Impl> d) : d_(std::move(d)) {}
-std::unique_ptr<Preview> Preview::start(std::shared_ptr<libcamera::Camera>,
-                                        const PreviewConfig&,
-                                        PreviewClient) {
-  return nullptr;
-}
-Preview::~Preview() = default;
-void Preview::show_on(Feed) {}
-void Preview::set_turn(int, bool) {}
-}  // namespace acl::svc::camera
-
-#endif

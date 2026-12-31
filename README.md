@@ -183,6 +183,10 @@ Each optional part has a Meson feature option of its name: `wayland`, `skia`, `v
 `enabled` makes a missing dependency a configure error, and `disabled` leaves the part out
 whatever is installed. `meson configure build` lists them.
 
+libcamera is used by one file of its own, `<libdir>/a4l/libacl-camera.so`, which a4l loads when an
+app asks for a camera. It has to be built for the libcamera of the system it runs on, and can be
+packaged apart from a4l. `tools/build-camera-module.sh` builds it alone.
+
 `jni.h` is required. It comes from the JDK whose `java` is on `PATH`, and a4l records that
 JDK's `javac` and `libjvm.so` paths for `--vm=jvm`. A build with no JDK, or one whose
 build machine is not where a4l will run, gives the headers and the paths itself, and can

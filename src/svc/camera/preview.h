@@ -18,9 +18,7 @@
 #include "svc/camera/focus.h"
 #include "svc/camera/picture.h"
 
-namespace libcamera {
-class Camera;
-}
+struct acl_camera;
 
 namespace acl::svc::camera {
 
@@ -63,10 +61,9 @@ class Preview {
  public:
   // Starts `camera`, which the caller has acquired. nullptr, logged, when it
   // cannot be started so.
-  static std::unique_ptr<Preview> start(
-      std::shared_ptr<libcamera::Camera> camera,
-      const PreviewConfig& config,
-      PreviewClient client);
+  static std::unique_ptr<Preview> start(std::shared_ptr<acl_camera> camera,
+                                        const PreviewConfig& config,
+                                        PreviewClient client);
   // Stops the camera and waits for the last frame to have been handed on. A
   // frame still on screen keeps its buffer.
   ~Preview();

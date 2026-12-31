@@ -24,6 +24,7 @@
 
 #include "svc/camera/camera.h"
 #include "svc/camera/preview.h"
+#include "svc/camera/source.h"
 
 namespace {
 
@@ -49,6 +50,9 @@ Held now() {
 
 int hold() {
   namespace cam = acl::svc::camera;
+  // The libraries under libcamera may start threads of their own as they are
+  // loaded (LTTng's do), and keep them.
+  cam::module(nullptr);
   const Held before = now();
   if (cam::cameras().empty()) {
     std::printf("hold: no camera\n");
