@@ -7,6 +7,11 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app drawn by an engine of its own no longer ends with EGL_BAD_SURFACE when the engine makes
+  its window surface again after another surface, as Flutter does to show a web page. What it
+  draws into an `ImageReader` meanwhile has a surface of its own, but is not shown yet.
+- A text field in an app that draws with an engine of its own (Flutter) brings up the desktop's
+  on-screen keyboard. The app's window had no text input.
 - An app uses Google's WebView where the Play Store has installed it and it is newer than the one
   a4l was given. `ACL_WEBVIEW=builtin` keeps to the one given.
 - A WebView whose engine is stored uncompressed in its APK, as Google's is, is loaded from there.

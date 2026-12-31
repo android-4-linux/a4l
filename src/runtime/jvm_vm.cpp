@@ -676,6 +676,23 @@ void gl_plane_surface_destroyed(void* egl_surface) {
     w->surrender_egl_surface();
 }
 
+// The windows of an engine's surfaces on ImageReaders. Each goes when its
+// surface has been destroyed and the next is made. Under g_gl_session.mtx.
+std::vector<std::unique_ptr<gfx::GlWindow>> g_reader_windows;
+
+// The same for the GL present session's window, on the toplevel. An engine that
+// destroyed it and made another surface before its next window lost that one:
+// a Flutter app ended with EGL_BAD_SURFACE as it opened a web page.
+void gl_session_surface_destroyed(void* egl_surface) {
+  std::lock_guard<std::mutex> lk(g_gl_session.mtx);
+  for (const auto& w : g_reader_windows)
+    if (egl_surface != nullptr && w->egl_surface() == egl_surface)
+      w->surrender_egl_surface();
+  if (egl_surface != nullptr && g_gl_session.window != nullptr &&
+      g_gl_session.window->egl_surface() == egl_surface)
+    g_gl_session.window->surrender_egl_surface();
+}
+
 // The GL present session's window (a GLSurfaceView's, on the toplevel) in an
 // app whose native code has the bionic GL forwarders: Java's EGL makes the
 // context current there and the app's native code draws with it (Zwift asks
@@ -5638,7 +5655,7 @@ PresentSession* create_gl_session_core(JavaVM* vm,
   };
   s->presenter = wm::presenter_open(w, h, title.empty() ? "acl" : title,
                                     appId.empty() ? "org.acl.app" : appId,
-                                    input, /*want_ime=*/false);
+                                    input, /*want_ime=*/true);
   if (!s->presenter) {
     log::w(kTag, "GL session: presenter_open failed");
     delete s;
@@ -10715,6 +10732,7 @@ class ArtVm final : public JniVm {
     // is the fallback device for an app with no GLSurfaceView session (an
     // engine that sets up offscreen first), or a --split child's device.
     hooks.surface_destroyed = [](void* egl_surface, void*) {
+      gl_session_surface_destroyed(egl_surface);
       gl_plane_surface_destroyed(egl_surface);
       remote_surface_egl_destroyed(egl_surface);
       st_surface_destroyed(egl_surface);
@@ -10840,6 +10858,34 @@ class ArtVm final : public JniVm {
         return remote_surface_create_egl(window, acl_fallback_gbm_device(),
                                          cfg);
       std::lock_guard<std::mutex> lk(g_gl_session.mtx);
+      // An image reader's window is not the app's: Flutter draws into one while
+      // a platform view is up. It has a surface of its own.
+      if (int w = 0, h = 0; image_reader_window_size(window, &w, &h)) {
+        gfx::GlDevice* dev = g_gl_session.device != nullptr
+                                 ? g_gl_session.device.get()
+                                 : acl_fallback_gbm_device();
+        std::string err;
+        auto win = dev != nullptr
+                       ? dev->make_window(w, h, nullptr, {}, &err,
+                                          static_cast<EGLConfig>(cfg))
+                       : nullptr;
+        if (!win) {
+          log::w(kTag,
+                 "native egl: a {}x{} window for an ImageReader failed: {}", w,
+                 h, err);
+          return nullptr;
+        }
+        void* egl = static_cast<void*>(win->egl_surface());
+        log::i(kTag,
+               "native egl: eglCreateWindowSurface on an ImageReader's {}x{} "
+               "Surface -> an offscreen window, not shown",
+               w, h);
+        std::erase_if(g_reader_windows, [](const auto& old) {
+          return old->egl_surface() == nullptr;
+        });
+        g_reader_windows.push_back(std::move(win));
+        return egl;
+      }
       if (g_gl_session.device == nullptr ||
           (g_gl_session.wl_surface == nullptr && !g_gl_session.split)) {
         // No GL session: the app is on the View-tree present, and the window
@@ -10883,7 +10929,10 @@ class ArtVm final : public JniVm {
       return g_gl_session.no_window;
     };
     nhooks.one_window_size = [](void* win, int* w, int* h) {
-      return remote_surface_size(win, w, h) ? 1 : 0;
+      return remote_surface_size(win, w, h) ||
+                     image_reader_window_size(win, w, h)
+                 ? 1
+                 : 0;
     };
     nhooks.window_size =
         [](void*, int* w,
@@ -10921,6 +10970,7 @@ class ArtVm final : public JniVm {
       return g_gl_session.device == nullptr && g_gl_session.no_gl_session;
     };
     nhooks.surface_destroyed = [](void* egl_surface, void*) {
+      gl_session_surface_destroyed(egl_surface);
       gl_plane_surface_destroyed(egl_surface);
       remote_surface_egl_destroyed(egl_surface);
       st_surface_destroyed(egl_surface);

@@ -1105,6 +1105,20 @@ void install_ndk_image_readers(JavaVM* vm) {
   ndk::set_image_reader_ops(&kNdkReaderOps);
 }
 
+bool image_reader_window_size(const void* window, int* w, int* h) {
+  std::lock_guard<std::mutex> lk(g_readers_mu);
+  for (const ReaderCtx* ctx : g_readers) {
+    if (ctx != window)
+      continue;
+    if (w != nullptr)
+      *w = ctx->width;
+    if (h != nullptr)
+      *h = ctx->height;
+    return true;
+  }
+  return false;
+}
+
 bool image_reader_queue_wants_rgb(const gfx::BufferQueue* queue) {
   std::lock_guard<std::mutex> lk(g_readers_mu);
   for (const ReaderCtx* ctx : g_readers) {
