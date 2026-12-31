@@ -124,7 +124,7 @@ CHECKS = [
     " search=null",
     "SERVICE: components explicit=1 action=.Main$MessengerService"
     " permission=android.permission.BIND_JOB_SERVICE disabled=0/1 other=0/null"
-    " receiver=.Main$TickReceiver/0",
+    " receiver=.Main$TickReceiver/0 filter=unasked/true",
     "SERVICE: undeclared service not found=true declared found=true",
     "SERVICE: getReceiverInfo .Main$TickReceiver missing=true service=true"
     " process=com.acl.svc/com.acl.svc",

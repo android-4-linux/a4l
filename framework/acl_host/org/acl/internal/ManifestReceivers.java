@@ -180,6 +180,15 @@ final class ManifestReceivers {
         return out;
     }
 
+    /** The filter of receiver {@code name} that takes {@code action}, or null. */
+    static IntentFilter filterFor(String name, String action) {
+        for (Declared d : declared()) {
+            if (!d.name.equals(name)) continue;
+            for (IntentFilter f : d.filters) if (f.hasAction(action)) return f;
+        }
+        return null;
+    }
+
     private static boolean enabled(String name) {
         final HostBootstrap.Declared d = HostBootstrap.sDeclared.get(name);
         return d == null || d.enabled();

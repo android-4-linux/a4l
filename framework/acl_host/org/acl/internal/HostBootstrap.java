@@ -5131,15 +5131,46 @@ public final class HostBootstrap {
                 android.content.Intent intent, android.content.pm.PackageManager.ResolveInfoFlags flags) {
             return queryIntentActivities(intent, 0);
         }
-        // GET_SERVICES and GET_RECEIVERS: the ones the manifest declares and that are enabled
-        // (all with MATCH_DISABLED_COMPONENTS), or null for none. Firefox counts the services
-        // its tabs can run in from this list.
+        // The providers the manifest declares, each once: sProviderInfo has one for each of its
+        // authorities.
+        private java.util.List<android.content.pm.ProviderInfo> ownProviders(String process) {
+            final java.util.Set<String> names = new java.util.HashSet<>();
+            final java.util.List<android.content.pm.ProviderInfo> out =
+                    new java.util.ArrayList<>();
+            for (android.content.pm.ProviderInfo pi : sProviderInfo.values()) {
+                if (pkg.equals(pi.packageName)
+                        && (process == null || process.equals(pi.processName))
+                        && names.add(pi.name))
+                    out.add(new android.content.pm.ProviderInfo(pi));
+            }
+            return out;
+        }
+        // The app's own: the providers of other apps are found one by one (resolveContentProvider).
+        @Override public java.util.List queryContentProviders(String process, int uid,
+                int flags) {
+            return process != null && uid != android.os.Process.myUid()
+                    ? java.util.Collections.emptyList() : ownProviders(process);
+        }
+        @Override public java.util.List<android.content.pm.ProviderInfo> queryContentProviders(
+                String process, int uid,
+                android.content.pm.PackageManager.ComponentInfoFlags flags) {
+            return queryContentProviders(process, uid, 0);
+        }
+        // GET_SERVICES, GET_RECEIVERS and GET_PROVIDERS: the ones the manifest declares and that
+        // are enabled (all with MATCH_DISABLED_COMPONENTS), or null for none. Firefox counts the
+        // services its tabs can run in from this list. Amazon's sign-in library looks for a
+        // provider of its own among the app's, and has no device ID without it.
         private android.content.pm.PackageInfo withComponents(
                 android.content.pm.PackageInfo info, int flags) {
             final boolean services =
                     (flags & android.content.pm.PackageManager.GET_SERVICES) != 0;
             final boolean receivers =
                     (flags & android.content.pm.PackageManager.GET_RECEIVERS) != 0;
+            if ((flags & android.content.pm.PackageManager.GET_PROVIDERS) != 0) {
+                final java.util.List<android.content.pm.ProviderInfo> p = ownProviders(null);
+                if (!p.isEmpty())
+                    info.providers = p.toArray(new android.content.pm.ProviderInfo[0]);
+            }
             if (!services && !receivers) return info;
             final boolean all =
                     (flags & android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS) != 0;
@@ -6020,7 +6051,13 @@ public final class HostBootstrap {
                     if (cn != null ? !e.getKey().equals(cn.getClassName())
                                    : !d.actions.contains(action)) continue;
                     if (!disabledToo && !d.enabled()) continue;
-                    out.add(resolveInfoFor(e.getKey(), d, flags));
+                    final android.content.pm.ResolveInfo ri = resolveInfoFor(e.getKey(), d, flags);
+                    // Google's account library compares a receiver's filter with the broadcast
+                    // it got, and does not look for null.
+                    if (!service && cn == null && (flags
+                            & android.content.pm.PackageManager.GET_RESOLVED_FILTER) != 0)
+                        ri.filter = ManifestReceivers.filterFor(e.getKey(), action);
+                    out.add(ri);
                 }
             }
             return out;
@@ -12226,6 +12263,19 @@ public final class HostBootstrap {
                 });
     }
 
+    // IPackageManager for a uid's package. The rest has the default answers: the app's
+    // PackageManager (AppContext's) does not go through here.
+    private static Object makePackageHandler(Class<?> iface) {
+        return java.lang.reflect.Proxy.newProxyInstance(
+                iface.getClassLoader(), new Class<?>[]{iface},
+                (p, method, a) -> {
+                    final android.content.Context c = sAppContext;
+                    if (c != null && "getPackagesForUid".equals(method.getName()))
+                        return c.getPackageManager().getPackagesForUid((Integer) a[0]);
+                    return defaultValue(method.getReturnType());
+                });
+    }
+
     // IStorageManager translated to the app's StorageVolume list (svc/storage): getVolumeList →
     // the primary emulated volume (app external root) + host UDisks2 removable media; everything
     // else defaults. getVolumeList's signature is (int userId, String pkg, int flags) across the
@@ -12761,6 +12811,10 @@ public final class HostBootstrap {
         // Build.getSerial. A desktop has no serial an app should see: "unknown", which is
         // Android's answer for a device without one. Play services' check-in asks for it.
         svc.put("device_identifiers", "android.os.IDeviceIdentifiersPolicyService");
+        // The framework's own lookups, which do not go through the app's PackageManager.
+        // Environment's shared directories ask it for the app's name while there is no
+        // Application yet, so in what the Application's class sets up first.
+        svc.put("package", "android.content.pm.IPackageManager");
         Class<?> ism = Class.forName("android.os.IServiceManager");
         Object proxy = java.lang.reflect.Proxy.newProxyInstance(
                 ism.getClassLoader(), new Class<?>[]{ism},
@@ -12809,6 +12863,7 @@ public final class HostBootstrap {
                                 : "telephony.registry".equals(name)
                                         ? HostTelephony.newRegistry(iface)
                                 : "uri_grants".equals(name) ? HostFiles.uriGrants(iface)
+                                : "package".equals(name) ? makePackageHandler(iface)
                                 : "device_identifiers".equals(name)
                                         ? java.lang.reflect.Proxy.newProxyInstance(
                                                 iface.getClassLoader(), new Class<?>[]{iface},

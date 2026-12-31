@@ -3342,6 +3342,15 @@ public class Main extends Activity {
 
     // 8. PackageManager finds the app's own services and receivers, by class and by action, and
     //    nothing of another package. Libraries ask this before they use a component.
+    // GET_RESOLVED_FILTER: the receiver's filter that takes the broadcast.
+    static boolean resolvedFilter(android.content.pm.PackageManager pm) {
+        java.util.List<android.content.pm.ResolveInfo> l = pm.queryBroadcastReceivers(
+                new Intent("com.acl.svc.TICK"),
+                android.content.pm.PackageManager.GET_RESOLVED_FILTER);
+        return l.size() == 1 && l.get(0).filter != null
+                && l.get(0).filter.matchAction("com.acl.svc.TICK");
+    }
+
     void components() {
         android.content.pm.PackageManager pm = getPackageManager();
         int explicit = pm.queryIntentServices(new Intent(this, LocalService.class), 0).size();
@@ -3364,11 +3373,13 @@ public class Main extends Activity {
                 + " other=" + pm.queryIntentServices(other, 0).size() + "/"
                 + pm.resolveService(other, 0)
                 + " receiver=" + (ticks.size() == 1 ? shortName(ticks.get(0).activityInfo) : "?")
-                + "/" + pm.queryBroadcastReceivers(new Intent("com.acl.svc.MESSENGER"), 0).size();
+                + "/" + pm.queryBroadcastReceivers(new Intent("com.acl.svc.MESSENGER"), 0).size()
+                + " filter=" + (ticks.size() == 1 && ticks.get(0).filter == null ? "unasked" : "?")
+                + "/" + resolvedFilter(pm);
         log(line);
         expect(("components explicit=1 action=.Main$MessengerService"
                 + " permission=android.permission.BIND_JOB_SERVICE disabled=0/1 other=0/null"
-                + " receiver=.Main$TickReceiver/0").equals(line), "components");
+                + " receiver=.Main$TickReceiver/0 filter=unasked/true").equals(line), "components");
         // A service the manifest does not have is not found; one it has is.
         boolean undeclared = false;
         boolean declared = false;

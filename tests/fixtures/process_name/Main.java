@@ -58,8 +58,18 @@ public class Main extends Activity {
     }
 
     public static class App extends Application {
+        // Asked for as the class is set up, before there is an Application. Prime Video did
+        // not start where this threw.
+        static final java.io.File EARLY = shared();
+
+        static java.io.File shared() {
+            return android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS);
+        }
+
         @Override public void onCreate() {
             super.onCreate();
+            log("shared directory, early: " + (EARLY != null && EARLY.equals(shared())));
             log("app process=" + Application.getProcessName()
                     + " argv0=" + android.os.Process.myProcessName()
                     + " info=" + getApplicationInfo().processName
