@@ -38,6 +38,7 @@ CHECKS = [
     "WEBVIEW: page finished",
     "WEBVIEW: script ran",
     "WEBVIEW: app's webview drawn in software=true",
+    "WEBVIEW: webview package's code is the one that runs=true",
     "WEBVIEW: activity resources hold the WebView's=true",
     "WEBVIEW: default poster decoded=true",
     "WEBVIEW: PASS",
@@ -190,7 +191,9 @@ def main():
         inside = f"acl WebView: loading {installed}!/{engine}\n"
         # The one given; the installed one, which is newer than the older one given.
         for case, extra, checks, absent in (
-                ("given", {}, [said], "WebView: the installed one"),
+                # Signed; the installed one was packed again, which leaves it without.
+                ("given", {}, [said, "WEBVIEW: webview package has signers=true"],
+                 "WebView: the installed one"),
                 ("installed", {"ACL_WEBVIEW_APK": older, "ACL_PACKAGES_DIR": packages},
                  [said, inside], "\0"),
                 # Updated once the app runs: the engine is the new version's.

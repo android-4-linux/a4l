@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app shows web pages again where Google's WebView is installed from the Play Store. a4l had
+  described that package without its signers, and refused Chromium its own code: "its signers
+  changed".
 - A Flutter app shows a web page, a map or another Android view among its own picture. What an
   engine draws into an `ImageReader` reaches it, and `Bitmap.wrapHardwareBuffer` works. Needs
   `libacl_graphics_jni` built again.
