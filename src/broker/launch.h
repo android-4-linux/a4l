@@ -64,6 +64,10 @@ bool launch_env_inherited(std::string_view name);
 // silent for that.
 void session_sound(const std::vector<std::string>& session, Launch* l);
 
+// The same for an app's own record, where that names no sound output: one
+// made before the session had one. An output it does name stays.
+void recorded_sound(const std::vector<std::string>& session, Launch* l);
+
 // The variables part of that alone, for a record of the package's own that is
 // used with another of its APKs: an installed version, with its own splits.
 void without_own_env(Launch* l);

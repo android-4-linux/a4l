@@ -162,7 +162,8 @@ def main() -> int:
                        ACL_BACKGROUND_IDLE_MS=IDLE_MS,
                        XDG_CACHE_HOME=os.path.join(work, "cache"),
                        XDG_DATA_HOME=os.path.join(work, "data"))
-            for name in ("ACL_PROCESS", "ACL_BROKER", "ACL_BROKER_FD", "ACL_APP_UID"):
+            for name in ("ACL_PROCESS", "ACL_BROKER", "ACL_BROKER_FD", "ACL_APP_UID",
+                         "ACL_AUDIO"):
                 env.pop(name, None)
             env.update(more)
             return env
@@ -234,7 +235,7 @@ def main() -> int:
         files.extend((blog, mlog))
         benv = dict(os.environ, **no_display, XDG_DATA_HOME=os.path.join(work, "broker", "data"),
                     XDG_CACHE_HOME=os.path.join(work, "broker", "cache"),
-                    ACL_NOTIFY_QUIET_ENTRY=QUIET)
+                    ACL_NOTIFY_QUIET_ENTRY=QUIET, ACL_AUDIO="null")
         procs.append(subprocess.Popen(
             [acl, "broker", "--socket=" + sock_path, "--uids=" + os.path.join(work, "uids")],
             stdout=blog, stderr=subprocess.STDOUT, env=benv, start_new_session=True))
@@ -350,8 +351,12 @@ def main() -> int:
             children.append(int(started.group(1)))
             # The main process, which registered, had none: this one is the broker's own.
             with open(f"/proc/{started.group(1)}/environ", "rb") as fh:
-                if f"ACL_NOTIFY_QUIET_ENTRY={QUIET}".encode() not in fh.read().split(b"\0"):
-                    return fail("the app the broker started has no ACL_NOTIFY_QUIET_ENTRY", out)
+                given = fh.read().split(b"\0")
+            if f"ACL_NOTIFY_QUIET_ENTRY={QUIET}".encode() not in given:
+                return fail("the app the broker started has no ACL_NOTIFY_QUIET_ENTRY", out)
+            # Its record names no sound output either: it has the broker's.
+            if b"ACL_AUDIO=null" not in given:
+                return fail("the app the broker started has not the broker's ACL_AUDIO", out)
         if f"process: {PACKAGE}:two" not in out:
             return fail("the broker did not start the :two process with --process", out)
         want = f"processes in {PACKAGE}:two=[{PACKAGE}, {PACKAGE}:two]"
