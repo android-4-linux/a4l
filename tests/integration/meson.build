@@ -676,6 +676,15 @@ if py3.found() and have_gl and have_ffmpeg
         timeout : 300,
         is_parallel : false,
       )
+      test(
+        'keyboard-asked',
+        py3,
+        args : [files('run_keyboard_asked_test.py'), acl_exe, framework_android_jar,
+                keyboard_compositor],
+        depends : [acl_exe, keyboard_compositor],
+        timeout : 300,
+        is_parallel : false,
+      )
     endif
     # A ViewGroup with a LayoutTransition finishes a change, in an Activity and
     # in a Dialog: the window starts the transition when it draws. Needs Weston,

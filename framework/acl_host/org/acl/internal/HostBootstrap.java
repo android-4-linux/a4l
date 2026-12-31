@@ -2255,10 +2255,12 @@ public final class HostBootstrap {
                                     // Shown or hidden, as the app is told: the stub's
                                     // answer is false, which reads as a refusal.
                                     if (mn.startsWith("showSoftInput")) {
+                                        keyboardAsked(true);
                                         PresentDriver.setImeVisible(true);
                                         return true;
                                     }
                                     if (mn.startsWith("hideSoftInput")) {
+                                        keyboardAsked(false);
                                         PresentDriver.setImeVisible(false);
                                         return true;
                                     }
@@ -2268,9 +2270,12 @@ public final class HostBootstrap {
                                         // The field says what it takes; again when an app
                                         // changes that (TextView.setInputType).
                                         for (Object o : a) {
-                                            if (o instanceof android.view.inputmethod.EditorInfo)
-                                                PresentDriver.setImeType(((android.view.inputmethod
-                                                        .EditorInfo) o).inputType);
+                                            if (!(o instanceof android.view.inputmethod.EditorInfo))
+                                                continue;
+                                            final int type = ((android.view.inputmethod
+                                                    .EditorInfo) o).inputType;
+                                            if (type == 0) keyboardAsked(false);
+                                            PresentDriver.setImeType(type);
                                         }
                                         // Input starts or ends for the served view: a Compose
                                         // field took or lost the focus inside its one view,
@@ -9893,9 +9898,13 @@ public final class HostBootstrap {
      * it reads the flag here. From the present thread too (jvm_vm.cpp).
      */
     public static boolean wantsKeyboard(android.view.View focus) {
-        final boolean wants = focus != null && focus.onCheckIsTextEditor()
-                && (!(focus instanceof android.widget.TextView)
-                        || ((android.widget.TextView) focus).getShowSoftInputOnFocus());
+        final java.lang.ref.WeakReference<android.view.View> asked = sKeyboardAsked;
+        final boolean wants = focus != null
+                && ((asked != null && asked.get() == focus)
+                        || (focus.onCheckIsTextEditor()
+                                && (!(focus instanceof android.widget.TextView)
+                                        || ((android.widget.TextView) focus)
+                                                .getShowSoftInputOnFocus())));
         // Each change of the answer, with the view's class: what a report of a keyboard
         // that came or stayed away needs. The class only, never what the view holds.
         final String now = (focus == null ? "no view" : focus.getClass().getName())
@@ -9909,6 +9918,18 @@ public final class HostBootstrap {
     }
 
     private static volatile String sKeyboardSaid;
+
+    // The focused view when the app last asked for the keyboard, until the app hides it or
+    // the view takes no text any more (input type 0). Flutter draws its fields in one view
+    // that does not say it is a text editor, and asks for the keyboard itself: a4l's look
+    // after each touch found no editor and sent the keyboard away again.
+    private static volatile java.lang.ref.WeakReference<android.view.View> sKeyboardAsked;
+
+    private static void keyboardAsked(boolean shown) {
+        final android.view.View root = shown ? textWindow() : null;
+        final android.view.View focus = root == null ? null : root.findFocus();
+        sKeyboardAsked = focus == null ? null : new java.lang.ref.WeakReference<>(focus);
+    }
 
     // ACL_IME_DIAG=1: with no keyboard wanted, say once a second at most what in the windows
     // could take text and why it has not the focus. Classes and flags only.
