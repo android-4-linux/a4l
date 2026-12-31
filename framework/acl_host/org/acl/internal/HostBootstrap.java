@@ -594,6 +594,7 @@ public final class HostBootstrap {
             load0.invoke(Runtime.getRuntime(), factoryCls, enginePath);
             // The provider ctor reads WebViewFactory.getLoadedPackageInfo() (= sPackageInfo), which the
             // bypassed getWebViewContextAndSetProvider() would have set.
+            PackageContext.webViewLoaded(pi, cl);
             sWebViewPackageInfo = pi;  // so AppPackageManager can resolve it
             Class<?> wvf0 = Class.forName("android.webkit.WebViewFactory");
             setStaticField(wvf0, "sPackageInfo", pi);
@@ -1137,7 +1138,8 @@ public final class HostBootstrap {
         @Override public android.content.Context createPackageContext(String packageName, int flags)
                 throws android.content.pm.PackageManager.NameNotFoundException {
             if (pkg.equals(packageName) || "android".equals(packageName)
-                    || "com.android.webview".equals(packageName)) return this;
+                    || ("com.android.webview".equals(packageName) && sWebViewPackageInfo == null))
+                return this;
             return PackageContext.create(this, packageName, flags);
         }
         // A null-base ContextWrapper's getActivityToken() NPEs on mBase. Flutter's WindowManagerImpl.
@@ -5129,11 +5131,27 @@ public final class HostBootstrap {
                 return withComponents(signed(ownPackageInfo(), flags), flags);
             if (WEB_LINK_PACKAGE.equals(p)) return webLinkPackageInfo(flags);
             // The vendored WebView package (chromium queries it during provider init).
-            if (sWebViewPackageInfo != null && sWebViewPackageInfo.packageName.equals(p)) return sWebViewPackageInfo;
+            if (sWebViewPackageInfo != null && sWebViewPackageInfo.packageName.equals(p))
+                return webViewPackageInfo(flags);
             final Other other = otherPackage(p);
             if (other != null) return otherPackageInfo(p, other, flags);
             throw new android.content.pm.PackageManager.NameNotFoundException(p);
         }
+
+        // The WebView's package, with its signers where the flags ask for them. They are read
+        // from the APK once.
+        private static synchronized android.content.pm.PackageInfo webViewPackageInfo(int flags) {
+            final android.content.pm.PackageInfo pi = sWebViewPackageInfo;
+            final int ask = flags & (android.content.pm.PackageManager.GET_SIGNATURES
+                    | android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+            if (ask != 0 && !sWebViewSigningRead) {
+                sWebViewSigningRead = true;
+                sWebViewSigning = readSigning(pi.applicationInfo.sourceDir, pi.packageName);
+            }
+            return ask == 0 ? pi : signed(pi, ask, sWebViewSigning);
+        }
+        private static android.content.pm.SigningDetails sWebViewSigning;
+        private static boolean sWebViewSigningRead;
 
         // Other apps, as the broker knows them (BinderLink.findPackage): a package is
         // installed once it has registered with the broker. Found ones are kept for the run;

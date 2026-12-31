@@ -124,6 +124,23 @@ public class Main extends Activity {
             log("FAIL webview package: " + e);
             System.exit(6);
         }
+        // Chromium asks for its own package's code: it has to get the classes it runs from.
+        // The signers have to be the APK's: a4l gave none.
+        try {
+            final String name = android.webkit.WebView.getCurrentWebViewPackage().packageName;
+            final ClassLoader code = createPackageContext(name,
+                    CONTEXT_INCLUDE_CODE | CONTEXT_IGNORE_SECURITY).getClassLoader();
+            final ClassLoader runs = WebView.class.getMethod("getWebViewProvider").invoke(mWeb)
+                    .getClass().getClassLoader();
+            log("webview package's code is the one that runs=" + (code == runs));
+            final android.content.pm.SigningInfo by = getPackageManager().getPackageInfo(name,
+                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo;
+            log("webview package has signers="
+                    + (by != null && by.getApkContentsSigners().length > 0));
+        } catch (Exception e) {
+            log("FAIL webview package's code: " + e);
+            System.exit(7);
+        }
         // The drawable Chromium decodes for a video with no poster, looked up as Chromium
         // does: through this Activity's Resources.
         final int id = getResources().getIdentifier("ic_play_circle_outline_black_48dp",

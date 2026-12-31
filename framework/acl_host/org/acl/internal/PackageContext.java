@@ -39,10 +39,12 @@ import java.util.zip.ZipFile;
 final class PackageContext extends ContextWrapper {
     /** What is loaded of one package. Kept, with its APK open, for as long as the app runs. */
     private static final class Loaded {
-        final BinderLink.Package pkg;
-        final String apk;  // the open APK, by descriptor
-        final Resources resources;
-        ClassLoader code;  // null until code was asked for; guarded by sLoaded
+        final BinderLink.Package pkg;  // null for the WebView's
+        final String apk;  // the open APK, by descriptor; the WebView's by its path
+        // Guarded by sLoaded.
+        Resources resources;
+        ClassLoader code;  // null until code was asked for
+        String libs;       // where its native libraries are; null: where Loader puts them
 
         Loaded(BinderLink.Package pkg, String apk, Resources resources) {
             this.pkg = pkg;
@@ -119,6 +121,20 @@ final class PackageContext extends ContextWrapper {
     }
 
     /**
+     * The WebView's package, once its classes are loaded. Chromium asks for its own package's
+     * code, and has to be given the classes it runs from, as on Android: a second loader would
+     * have classes that are not the same, and no engine.
+     */
+    static void webViewLoaded(android.content.pm.PackageInfo pi, ClassLoader code) {
+        final Loaded l = new Loaded(null, pi.applicationInfo.sourceDir, null);
+        l.code = code;
+        l.libs = pi.applicationInfo.nativeLibraryDir;
+        synchronized (sLoaded) {
+            sLoaded.put(pi.packageName, l);
+        }
+    }
+
+    /**
      * {@code asking.createPackageContext(name, flags)} for a package that is not its own.
      *
      * @throws NameNotFoundException where no such package is installed
@@ -138,6 +154,7 @@ final class PackageContext extends ContextWrapper {
         final File libs = new File(asking.getCodeCacheDir(), "packages/" + name);
         final Loaded l;
         final ClassLoader loader;
+        final Resources resources;
         synchronized (sLoaded) {
             Loaded had = sLoaded.get(name);
             if (had == null) {
@@ -145,6 +162,10 @@ final class PackageContext extends ContextWrapper {
                 sLoaded.put(name, had);
             }
             l = had;
+            if (l.resources == null) l.resources = HostBootstrap.otherPackageResources(l.apk);
+            if (l.resources == null)
+                throw new NameNotFoundException(name + ": its resources cannot be read");
+            resources = l.resources;
             if (code && l.code == null) {
                 verify(name, l.apk, known.signingInfo);
                 l.code = new Loader(l.apk, libs);
@@ -153,8 +174,8 @@ final class PackageContext extends ContextWrapper {
             loader = code ? l.code : Context.class.getClassLoader();
         }
         info.sourceDir = info.publicSourceDir = l.apk;
-        info.nativeLibraryDir = libs.getPath();
-        return new PackageContext(asking, name, l, l.resources, loader, info);
+        info.nativeLibraryDir = l.libs != null ? l.libs : libs.getPath();
+        return new PackageContext(asking, name, l, resources, loader, info);
     }
 
     private static Loaded open(String name) throws NameNotFoundException {
