@@ -179,6 +179,7 @@ CHECKS = [
     "SERVICE: component factory made the application=true the launcher=true"
     " a started activity=true",
     "SERVICE: webview package before one is made: com.android.webview",
+    "SERVICE: device density 240, the app's 240",
     "SERVICE: key info size=2048 pkcs1=true wrapped=true",
     "SERVICE: cameras described=true past the last refused=true appops=true features=true",
     "SERVICE: window focus first true lost and back true now true",
@@ -315,6 +316,7 @@ def main():
                    ACL_TZ_LOCALTIME_PATH=localtime,
                    ACL_TZ_FILE_PATH=os.path.join(work, "no-timezone"),
                    ACL_NET_WIRED_AS_WIFI="1",
+                   ACL_DENSITY_DPI="240",
                    ACL_ALLOW_DEVICES="camera,location,phone-state,nearby",  # it opens each camera listed
                    XDG_CACHE_HOME=os.path.join(work, "cache"),
                    XDG_DATA_HOME=os.path.join(work, "data"))

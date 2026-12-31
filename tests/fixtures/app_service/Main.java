@@ -163,6 +163,11 @@ public class Main extends Activity {
         log("system resources sized=" + sized);
         expect(sized, "system resources " + sys.widthPixels + "x" + sys.heightPixels
                 + ", app " + app.widthPixels + "x" + app.heightPixels);
+        // The device's own density, which the Play Store picks an app's pictures by, is the
+        // screen's; the test sets it with ACL_DENSITY_DPI.
+        final int device = android.util.DisplayMetrics.DENSITY_DEVICE_STABLE;
+        log("device density " + device + ", the app's " + app.densityDpi);
+        expect(device == app.densityDpi, "device density " + device);
         // Bitmap.setPixel: an opaque color and a translucent one read back as written, and
         // the pixels beside them are untouched.
         final android.graphics.Bitmap dots = android.graphics.Bitmap.createBitmap(

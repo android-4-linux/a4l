@@ -753,7 +753,19 @@ public final class HostBootstrap {
             sKeyboardWindowH = 0;
         }
         if (densityDpi > 0) DISPLAY_DPI = densityDpi;
+        if (!sDeviceDensitySet) {
+            // The device's own density, which DisplayMetrics reads once, as its class loads.
+            // Play reports it as the screen's: with none it was 160, and the Play Store sent
+            // every app the pictures for that (mdpi) on a screen of 320.
+            sDeviceDensitySet = true;
+            android.os.SystemProperties.set("ro.sf.lcd_density", Integer.toString(DISPLAY_DPI));
+            if (android.util.DisplayMetrics.DENSITY_DEVICE_STABLE != DISPLAY_DPI) {
+                android.util.Log.w("acl", "device density "
+                        + android.util.DisplayMetrics.DENSITY_DEVICE_STABLE + ", not " + DISPLAY_DPI);
+            }
+        }
     }
+    private static boolean sDeviceDensitySet;
     // The window's height while the on-screen keyboard has made it lower than the display, 0
     // otherwise. The display and the configuration keep their size then, as on Android.
     private static volatile int sKeyboardWindowH;
