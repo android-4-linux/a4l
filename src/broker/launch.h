@@ -68,6 +68,12 @@ void session_sound(const std::vector<std::string>& session, Launch* l);
 // used with another of its APKs: an installed version, with its own splits.
 void without_own_env(Launch* l);
 
+// The WebView the run was given in place of the installed one it chose, for a
+// record: the next start chooses again, and ACL_WEBVIEW=builtin has the given
+// one to keep to. `given` is null where the run did not choose; empty where it
+// was given none.
+void keep_given_webview(const char* given, Launch* l);
+
 // Adds glibc.pthread.rseq=0 to GLIBC_TUNABLES in `env` (NAME=value), unless it
 // sets that one itself. glibc registers rseq(2) on each thread it starts, and
 // the seccomp filter an Android app puts on its own process need not allow

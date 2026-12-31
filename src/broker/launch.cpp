@@ -195,6 +195,17 @@ void inherit_launch(Launch* l) {
   without_own_env(l);
 }
 
+void keep_given_webview(const char* given, Launch* l) {
+  if (given == nullptr)
+    return;
+  static constexpr std::string_view kName = "ACL_WEBVIEW_APK=";
+  std::erase_if(l->env,
+                [](const std::string& e) { return starts_with(e, kName); });
+  const std::string e = std::string(kName) + given;
+  if (*given != '\0' && clean(e))
+    l->env.push_back(e);
+}
+
 void without_own_env(Launch* l) {
   static constexpr std::array<std::string_view, 6> kOwn = {
       "ACL_SPLIT_APKS=",  "ACL_SPLIT_NAMES=",   "ACL_BIONIC_APP_LIBS=",

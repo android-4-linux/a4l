@@ -276,6 +276,19 @@ TEST_CASE("broker: a record another app is started from", "[broker]") {
   CHECK(own.env == l.env);
 }
 
+TEST_CASE("broker: a record has the WebView the run was given", "[broker]") {
+  // As a run registers that chose the installed one.
+  using Env = std::vector<std::string>;
+  acl::broker::Launch l;
+  l.env = {"LANG=C", "ACL_WEBVIEW_APK=/packages/w/7/base.apk"};
+  acl::broker::keep_given_webview(nullptr, &l);  // it did not choose
+  CHECK(l.env == Env{"LANG=C", "ACL_WEBVIEW_APK=/packages/w/7/base.apk"});
+  acl::broker::keep_given_webview("/given.apk", &l);
+  CHECK(l.env == Env{"LANG=C", "ACL_WEBVIEW_APK=/given.apk"});
+  acl::broker::keep_given_webview("", &l);  // it was given none
+  CHECK(l.env == Env{"LANG=C"});
+}
+
 TEST_CASE("broker: a variable set for one run is not inherited", "[broker]") {
   acl::broker::Launch l;
   l.apk = "/apps/shop.apk";

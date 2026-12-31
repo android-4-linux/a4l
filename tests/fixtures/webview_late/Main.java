@@ -141,6 +141,13 @@ public class Main extends Activity {
             log("FAIL webview package's code: " + e);
             System.exit(7);
         }
+        // The arrow of the text selection toolbar, which a WebView shows for a selection.
+        try {
+            log("toolbar arrow=" + (getDrawable(getResources().getIdentifier(
+                    "ft_avd_toarrow_animation", "drawable", "android")) != null));
+        } catch (RuntimeException e) {
+            log("toolbar arrow=" + e.getCause());
+        }
         // The drawable Chromium decodes for a video with no poster, looked up as Chromium
         // does: through this Activity's Resources.
         final int id = getResources().getIdentifier("ic_play_circle_outline_black_48dp",

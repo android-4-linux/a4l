@@ -39,6 +39,7 @@ CHECKS = [
     "WEBVIEW: script ran",
     "WEBVIEW: app's webview drawn in software=true",
     "WEBVIEW: webview package's code is the one that runs=true",
+    "WEBVIEW: toolbar arrow=true",
     "WEBVIEW: activity resources hold the WebView's=true",
     "WEBVIEW: default poster decoded=true",
     "WEBVIEW: PASS",
