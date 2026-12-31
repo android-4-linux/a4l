@@ -362,6 +362,20 @@ class BionicRuntime {
   // The loader set last, as a local reference of `real_env`, or null.
   jobject app_class_loader(JNIEnv* real_env);
 
+  // While one exists, FindClass on this thread looks in `loader` first: held
+  // around load_library, for JNI_OnLoad. `loader` is a reference that outlives
+  // it, or null for the boot loader's libraries.
+  class LoadingFor {
+   public:
+    explicit LoadingFor(jobject loader);
+    ~LoadingFor();
+    LoadingFor(const LoadingFor&) = delete;
+    LoadingFor& operator=(const LoadingFor&) = delete;
+
+   private:
+    jobject was_ = nullptr;
+  };
+
   // dlsym `sym` in `handle` and wrap it in a down-call trampoline ART can
   // invoke directly. The raw symbol must never be called by ART: it is bionic
   // code expecting bionic %fs + the wrapped JNIEnv, which is exactly what the

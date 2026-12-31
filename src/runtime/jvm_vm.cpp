@@ -1616,7 +1616,10 @@ jstring JNICALL ndk_native_load(JNIEnv* env,
         g_gl_session.views_with_engine = g_gl_session.no_gl_session = true;
     }
 #endif
-    h = rt->load_library(path.c_str(), g_ndk_vm, env, &why);
+    {
+      const acl::ndk::BionicRuntime::LoadingFor loading(loader);
+      h = rt->load_library(path.c_str(), g_ndk_vm, env, &why);
+    }
     if (h == nullptr) {
       loaded_libs().end(env, path, loader, nullptr, false);
       return err("acl-bionic: " + why);

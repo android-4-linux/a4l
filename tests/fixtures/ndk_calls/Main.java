@@ -75,6 +75,23 @@ public class Main extends Activity {
                 : "FAIL " + Nested.seen + " inside its load, " + all + " after"));
     }
 
+    // A library a second package loads finds that package's class as it is loaded, not the app's
+    // of the same name. Chromium keeps the loader of the class it finds, for all of its own.
+    static void ownClasses(Activity a) {
+        String said;
+        try {
+            final ClassLoader two = new dalvik.system.DexClassLoader(a.getPackageCodePath(), null,
+                    a.getApplicationInfo().nativeLibraryDir, Activity.class.getClassLoader());
+            final Class<?> twin = two.loadClass(Twin.class.getName());
+            twin.getMethod("load").invoke(null);
+            final Object found = twin.getMethod("found").invoke(null);
+            said = found == twin ? "ok" : found == Twin.class ? "FAIL the app's" : "FAIL " + found;
+        } catch (Exception | LinkageError e) {
+            said = "FAIL " + e + " " + e.getCause();
+        }
+        Log.i("acl", "NC: own-classes " + said);
+    }
+
     // Calls Google Drive links as it starts.
     static void traffic() {
         String said;
@@ -317,6 +334,7 @@ public class Main extends Activity {
             }
             System.loadLibrary("ndkcalls");
             loadedOnce();
+            ownClasses(this);
             traffic();
             publicApi(this);
             run(png, jpeg, f.getPath());

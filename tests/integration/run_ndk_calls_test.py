@@ -19,7 +19,8 @@
 # inflate). Its rate is in the OK line.
 #
 # And that a library is set up once, however often it is loaded, from inside its own
-# JNI_OnLoad too (Discord), and the TrafficStats calls Google Drive links,
+# JNI_OnLoad too (Discord), that it finds its own package's classes then and not the app's of
+# the same name (the WebView in Gmail), and the TrafficStats calls Google Drive links,
 # and public API of the network and Bluetooth classes a4l has its own of.
 #
 # Needs: a host ART build (ACL_ART_HOME), a built bionic and the AOSP toolchain
@@ -42,7 +43,7 @@ CASES = ["header", "decode", "scale-crop", "orientation", "file", "bad-input", "
          "many-arguments", "missing-type", "signal-stack", "signal-attached",
          "signal-unattached", "sync", "drm", "java-drm",
          "shared-memory", "system-library", "late-paths", "native-inflate", "load-once",
-         "traffic-stats", "public-api"]
+         "own-classes", "traffic-stats", "public-api"]
 
 
 def main() -> int:
@@ -96,21 +97,22 @@ def main() -> int:
         sysroot = os.path.join(stage, "bionic")
         libdir = os.path.join(work, "app/lib/x86_64")
         os.makedirs(libdir)
-        run([clang, "--target=x86_64-linux-android31", "-fPIC", "-shared", "-nostdlib",
-             "-fno-emulated-tls", "-nostdlibinc", "-O1", "-Wall", "-Werror",
-             "-Wl,-soname,libndkcalls.so",
-             "-I" + os.path.join(root, "bionic/libc/include"),
-             "-I" + os.path.join(root, "bionic/libc/kernel/uapi"),
-             "-I" + os.path.join(root, "bionic/libc/kernel/uapi/asm-x86"),
-             "-I" + os.path.join(root, "bionic/libc/kernel/android/uapi"),
-             "-I" + os.path.join(root, "system/logging/liblog/include"),
-             "-I" + os.path.join(root, "out/soong/ndk/sysroot/usr/include"),
-             "-o", os.path.join(libdir, "libndkcalls.so"), crtbegin,
-             os.path.join(fixtures, "ndk_calls/ndkcalls.c"), crtend]
-            + [os.path.join(sysroot, lib) for lib in
-               ("libc.so", "liblog.so", "libandroid.so", "libjnigraphics.so", "libsync.so",
-                "libmediandk.so", "libdl.so", "libz.so")]
-            + ["-fuse-ld=lld"])
+        for name, needs in (("ndkcalls", ("libc.so", "liblog.so", "libandroid.so",
+                                          "libjnigraphics.so", "libsync.so", "libmediandk.so",
+                                          "libdl.so", "libz.so")),
+                            ("twin", ("libc.so",))):
+            run([clang, "--target=x86_64-linux-android31", "-fPIC", "-shared", "-nostdlib",
+                 "-fno-emulated-tls", "-nostdlibinc", "-O1", "-Wall", "-Werror",
+                 f"-Wl,-soname,lib{name}.so",
+                 "-I" + os.path.join(root, "bionic/libc/include"),
+                 "-I" + os.path.join(root, "bionic/libc/kernel/uapi"),
+                 "-I" + os.path.join(root, "bionic/libc/kernel/uapi/asm-x86"),
+                 "-I" + os.path.join(root, "bionic/libc/kernel/android/uapi"),
+                 "-I" + os.path.join(root, "system/logging/liblog/include"),
+                 "-I" + os.path.join(root, "out/soong/ndk/sysroot/usr/include"),
+                 "-o", os.path.join(libdir, f"lib{name}.so"), crtbegin,
+                 os.path.join(fixtures, f"ndk_calls/{name}.c"), crtend]
+                + [os.path.join(sysroot, lib) for lib in needs] + ["-fuse-ld=lld"])
 
         # 2. The fixture APK.
         cls, dexdir, app = (os.path.join(work, d) for d in ("cls", "dex", "app"))
@@ -119,6 +121,7 @@ def main() -> int:
         run([javac, "--release", "8", "-nowarn", "-cp", android_jar, "-d", cls,
              os.path.join(fixtures, "ndk_calls/Main.java"),
              os.path.join(fixtures, "ndk_calls/Nested.java"),
+             os.path.join(fixtures, "ndk_calls/Twin.java"),
              os.path.join(fixtures, "ndk_calls/Gone.java")])
         os.remove(os.path.join(cls, "com/acl/ndkcalls/Gone.class"))
         run([d8, "--min-api", "28", "--lib", android_jar, "--output", dexdir]
@@ -130,7 +133,7 @@ def main() -> int:
         unaligned = os.path.join(work, "u.apk")
         apk = os.path.join(work, "ndk-calls.apk")
         run(["zip", "-X", "-0", "-q", unaligned, "AndroidManifest.xml", "classes.dex",
-             "lib/x86_64/libndkcalls.so"],
+             "lib/x86_64/libndkcalls.so", "lib/x86_64/libtwin.so"],
             cwd=app)
         run([zipalign, "-f", "4", unaligned, apk])
 

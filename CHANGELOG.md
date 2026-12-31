@@ -7,8 +7,6 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
-- The on-screen keyboard stays up in apps that draw their own text fields and ask for the
-  keyboard themselves, as Flutter apps do. It went away at once, or at the next touch.
 - An app the broker starts from its launch record has the broker's sound output (`ACL_AUDIO`)
   where the record names none. An app first run before the session had one stayed silent.
 - The on-screen keyboard stays up in apps that draw their own text fields and ask for the
@@ -16,6 +14,8 @@ Releases are source only. Each is a tag on `main`.
 - The framework's own fragments (`android.app.Fragment`) are started, resumed, paused, stopped and
   destroyed with their Activity, and their loaders run. They were only created: Gmail's setup screen
   listed no account.
+- A native library finds its own package's classes as it is loaded, before the app's of the same
+  name. The WebView took a class of Gmail's for its own, and Gmail closed as it opened the inbox.
 - An app's directory is `/`, as on Android, wherever a4l is started. Nordic's firmware update
   library finds the files of a zip by it, and found none: SRAM AXS could not update a component.
 - The `libstdc++.so` native libraries of apps are given is a4l's own. It was the NDK's, which is for
