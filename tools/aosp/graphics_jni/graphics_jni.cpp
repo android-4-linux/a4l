@@ -5291,8 +5291,12 @@ struct AclPathData {
 // test. AnimatorInflater.canMorph() gates inflation of every animated button
 // drawable (btn_check_material_anim etc.), so a wrong `false` here means no
 // CheckBox / Switch / RadioButton can inflate at all.
+//
+// RawIter gives the verbs as they were parsed. Iter adds a line before a close
+// where the last point is not the first one to the bit, which rounding decides:
+// the text selection toolbar's arrow could not be inflated for it.
 bool skpath_can_morph(const SkPath& a, const SkPath& b) {
-  SkPath::Iter ia(a, /*forceClose=*/false), ib(b, /*forceClose=*/false);
+  SkPath::RawIter ia(a), ib(b);
   SkPoint pa[4], pb[4];
   for (;;) {
     const SkPath::Verb va = ia.next(pa);
@@ -5314,7 +5318,7 @@ bool skpath_interpolate(SkPath* out,
   const auto lerp = [t](SkPoint a, SkPoint b) {
     return SkPoint::Make(a.fX + (b.fX - a.fX) * t, a.fY + (b.fY - a.fY) * t);
   };
-  SkPath::Iter fi(from, false), ti(to, false);
+  SkPath::RawIter fi(from), ti(to);
   SkPoint fp[4], tp[4];
   SkPath r;
   for (;;) {
