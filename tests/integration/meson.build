@@ -1744,6 +1744,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 600,
       is_parallel : false,
     )
+    # An app's sync adapter: run when the app asks, one at a time, cancelled, and its settings kept
+    # between runs. The fixture is built with aapt2. Needs host ART; SKIPs otherwise, which
+    # includes CI.
+    test(
+      'account-sync',
+      py3,
+      args : [files('run_account_sync_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 360,
+      is_parallel : false,
+    )
     # The question whether an app may see them, with a stand-in store and dialog.
     if have_sdbus
       test(

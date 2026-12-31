@@ -15,8 +15,8 @@ import java.util.List;
  * The content service ContentResolver.registerContentObserver and notifyChange talk to, in the
  * app's process: Android's is in system_server, behind Binder, which a4l does not have. Before
  * this a4l gave ContentResolver a stand-in that dropped every observer, so no app heard of any
- * change: neither of its own providers' (notifyChange) nor of a setting a4l changes. Every other
- * call answers its type's default.
+ * change: neither of its own providers' (notifyChange) nor of a setting a4l changes. The calls
+ * about syncs go to AccountSync; every other call answers its type's default.
  */
 public final class ContentObservers {
     private ContentObservers() {}
@@ -64,6 +64,7 @@ public final class ContentObservers {
                             }
                             return null;
                         default:
+                            if (AccountSync.handles(m.getName())) return AccountSync.call(m, a);
                             return HostBootstrap.defaultValue(m.getReturnType());
                     }
                 });

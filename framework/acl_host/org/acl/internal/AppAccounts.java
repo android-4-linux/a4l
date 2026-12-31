@@ -664,6 +664,7 @@ final class AppAccounts {
     private void tellChanged() {
         broadcast(new Intent(AccountManager.ACTION_VISIBLE_ACCOUNTS_CHANGED));
         broadcast(new Intent(AccountManager.LOGIN_ACCOUNTS_CHANGED_ACTION));
+        AccountSync.accountsChanged();
     }
 
     private void broadcast(Intent intent) {
