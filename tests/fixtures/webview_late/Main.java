@@ -104,6 +104,19 @@ public class Main extends Activity {
             log("FAIL webview layer");
             System.exit(5);
         }
+        // The WebView as an installed package: its own name and version, which the test reads
+        // from the APK. a4l once gave a version of its own making.
+        try {
+            final android.content.pm.PackageInfo loaded =
+                    android.webkit.WebView.getCurrentWebViewPackage();
+            final android.content.pm.PackageInfo asked =
+                    getPackageManager().getPackageInfo(loaded.packageName, 0);
+            log("webview package " + loaded.packageName + " " + loaded.versionName + " "
+                    + loaded.getLongVersionCode() + " asked " + asked.versionName);
+        } catch (Exception e) {
+            log("FAIL webview package: " + e);
+            System.exit(6);
+        }
         // The drawable Chromium decodes for a video with no poster, looked up as Chromium
         // does: through this Activity's Resources.
         final int id = getResources().getIdentifier("ic_play_circle_outline_black_48dp",

@@ -406,27 +406,6 @@ public final class HostBootstrap {
     // WebViewFactory.sProviderInstance directly — getProvider() then returns it and never touches the
     // update service. The 96MB libwebviewchromium.so loads through a4l's bionic linker (ACL_BIONIC_LINKER).
     // Opt-in (unset -> no-op), and eager: an app that wants WebView pays the load; others are untouched.
-    // The vendored WebView APK as an installed package; libDir is where its engine was extracted,
-    // null before it is.
-    static android.content.pm.PackageInfo webViewPackageInfo(String apkPath, java.io.File libDir) {
-        android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
-        pi.packageName = "com.android.webview";
-        pi.versionName = "120.0.0.0";
-        try { pi.setLongVersionCode(541412306L); } catch (Throwable ignored) { pi.versionCode = 541412306; }
-        android.content.pm.ApplicationInfo ai = new android.content.pm.ApplicationInfo();
-        ai.packageName = "com.android.webview";
-        // AwBrowserProcess reads className.toLowerCase().contains("monochrome") to pick the WebView
-        // variant; the standalone SystemWebView's Application class (no "monochrome") => standalone.
-        ai.className = "org.chromium.android_webview.nonembedded.WebViewApkApplication";
-        ai.sourceDir = apkPath;
-        ai.publicSourceDir = apkPath;
-        if (libDir != null) ai.nativeLibraryDir = libDir.getAbsolutePath();
-        ai.metaData = new android.os.Bundle();
-        ai.metaData.putString("com.android.webview.WebViewLibrary", "libwebviewchromium.so");
-        pi.applicationInfo = ai;
-        return pi;
-    }
-
     private static boolean sWebViewInstalled;
     static android.content.pm.PackageInfo sWebViewPackageInfo;  // the vendored WebView pkg (AppPackageManager)
     static synchronized void installWebViewProvider() {
@@ -459,7 +438,7 @@ public final class HostBootstrap {
             // OneAuth (Teams' sign-in) took null for "WebView is not installed" and gave up. The
             // full PackageInfo replaces this one when the engine loads.
             setStaticField(Class.forName("android.webkit.WebViewFactory"), "sPackageInfo",
-                    webViewPackageInfo(apkPath, null));
+                    WebViewApk.read(apkPath, null));
             System.err.println("acl WebView: lazy provider armed (chromium loads on first WebView use)");
         } catch (Throwable t) {
             System.err.println("acl WebView: lazy provider arm failed: " + t);
@@ -542,10 +521,12 @@ public final class HostBootstrap {
             }
             java.io.File libDir = new java.io.File(System.getProperty("java.io.tmpdir"), "acl-webview-lib");
             libDir.mkdirs();
+            android.content.pm.PackageInfo pi = WebViewApk.read(apkPath, libDir);
+            final String engine = WebViewApk.library(pi.applicationInfo);
             // Extract the native engine (+ chromium linker/crashpad, best-effort) next to it.
             java.io.File soFile = null;
             try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
-                for (String so : new String[]{"libwebviewchromium.so", "libchromium_android_linker.so",
+                for (String so : new String[]{engine, "libchromium_android_linker.so",
                                               "libcrashpad_handler_trampoline.so"}) {
                     java.util.zip.ZipEntry e = zf.getEntry("lib/" + abi + "/" + so);
                     if (e == null) continue;
@@ -560,11 +541,11 @@ public final class HostBootstrap {
                             while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
                         }
                     }
-                    if (so.equals("libwebviewchromium.so")) soFile = out;
+                    if (so.equals(engine)) soFile = out;
                 }
             }
             if (soFile == null) {
-                System.err.println("acl WebView: lib/" + abi + "/libwebviewchromium.so not in APK");
+                System.err.println("acl WebView: lib/" + abi + "/" + engine + " not in APK");
                 return null;
             }
             // ClassLoader over the WebView APK's classes.dex; parent = the framework (boot) loader so
@@ -593,9 +574,8 @@ public final class HostBootstrap {
             load0.setAccessible(true);
             load0.invoke(Runtime.getRuntime(), factoryCls, soFile.getAbsolutePath());
             // The provider ctor reads WebViewFactory.getLoadedPackageInfo() (= sPackageInfo), which the
-            // bypassed getWebViewContextAndSetProvider() would have set. Build one for the WebView APK.
-            android.content.pm.PackageInfo pi = webViewPackageInfo(apkPath, libDir);
-            sWebViewPackageInfo = pi;  // so AppPackageManager can resolve "com.android.webview"
+            // bypassed getWebViewContextAndSetProvider() would have set.
+            sWebViewPackageInfo = pi;  // so AppPackageManager can resolve it
             Class<?> wvf0 = Class.forName("android.webkit.WebViewFactory");
             setStaticField(wvf0, "sPackageInfo", pi);
             // Add the WebView APK to the app's AssetManager as a shared library so it gets a resource
@@ -5118,7 +5098,7 @@ public final class HostBootstrap {
                 return withComponents(signed(ownPackageInfo(), flags), flags);
             if (WEB_LINK_PACKAGE.equals(p)) return webLinkPackageInfo(flags);
             // The vendored WebView package (chromium queries it during provider init).
-            if (sWebViewPackageInfo != null && "com.android.webview".equals(p)) return sWebViewPackageInfo;
+            if (sWebViewPackageInfo != null && sWebViewPackageInfo.packageName.equals(p)) return sWebViewPackageInfo;
             final Other other = otherPackage(p);
             if (other != null) return otherPackageInfo(p, other, flags);
             throw new android.content.pm.PackageManager.NameNotFoundException(p);
@@ -6065,7 +6045,7 @@ public final class HostBootstrap {
             // it default to Impeller, whose GL context init fails on a4l ("Bad Display" -> raster
             // SIGSEGV); a4l's supported Flutter backend is Skia/GLES, which the app's manifest
             // selects via EnableImpeller=false. Firebase/WorkManager read their config the same way.
-            if (sWebViewPackageInfo != null && "com.android.webview".equals(p))
+            if (sWebViewPackageInfo != null && sWebViewPackageInfo.packageName.equals(p))
                 return sWebViewPackageInfo.applicationInfo;
             final Other other = otherPackage(p);
             if (other != null) return otherApplicationInfo(p, other);

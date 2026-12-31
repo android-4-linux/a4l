@@ -22,6 +22,7 @@
 # Usage: run_webview_late_test.py <a4l> <android.jar>
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -100,7 +101,8 @@ def main():
     zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
     javac = first(os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/javac"),
                   os.path.join(root, "prebuilts/jdk/jdk17/linux-x86/bin/javac"))
-    for name, tool in (("d8", d8), ("zipalign", zipalign), ("javac", javac)):
+    aapt2 = os.path.join(root, "prebuilts/sdk/tools/linux/bin/aapt2")
+    for name, tool in (("d8", d8), ("zipalign", zipalign), ("javac", javac), ("aapt2", aapt2)):
         if not tool or not os.access(tool, os.X_OK):
             return skip(f"{name} not found")
 
@@ -154,7 +156,13 @@ def main():
         if "WEBVIEW: FAIL" in out:
             sys.stderr.write(f"FAIL: the fixture reported a failure\n{story}\n{out[-4000:]}\n")
             return 1
-        for c in CHECKS:
+        badging = subprocess.run([aapt2, "dump", "badging", webview], check=True,
+                                 capture_output=True, text=True).stdout
+        package, code, version = re.match(
+            r"package: name='([^']*)' versionCode='([^']*)' versionName='([^']*)'",
+            badging).groups()
+        checks = [*CHECKS, f"webview package {package} {version} {code} asked {version}\n"]
+        for c in checks:
             if c not in out:
                 sys.stderr.write(f"FAIL: missing '{c}'\n{story}\n{out[-4000:]}\n")
                 return 1

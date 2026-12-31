@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app that asks for the WebView's version gets the one of the WebView it has. a4l said 120.0.0.0
+  for AOSP's 109.
 - The desktop's dialog about a permission is modal for its app: the app gets no touch or key that
   begins while it is up, several questions come one at a time in the order they were asked, and an
   app started from its desktop entry has its window before it, so the dialog is attached to it.
