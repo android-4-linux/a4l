@@ -747,6 +747,14 @@ if py3.found() and have_gl and have_ffmpeg
       depends : [acl_exe],
       timeout : 300,
     )
+    # The framework's own fragments and loaders go with their Activity.
+    test(
+      'framework-fragment',
+      py3,
+      args : [files('run_framework_fragment_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+    )
     test(
       'clear-task-hop',
       py3,

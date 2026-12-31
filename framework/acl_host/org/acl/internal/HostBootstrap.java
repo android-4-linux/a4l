@@ -9041,7 +9041,8 @@ public final class HostBootstrap {
         activityCallbacks(a, name, false);
         if (argType != null) m.invoke(a, arg); else m.invoke(a);
         // Activity.performResume calls onPostResume after onResume. androidx FragmentActivity
-        // resumes its fragments there, not in onResume.
+        // resumes its fragments there, not in onResume. The framework's own are resumed before
+        // it (activityFragments).
         if ("onResume".equals(name)) invokeActivityLifecycle(a, "onPostResume", null, null);
         activityCallbacks(a, name, true);
         if ("onResume".equals(name)) AppAccounts.resumed();
@@ -9078,6 +9079,10 @@ public final class HostBootstrap {
             case "onPause": step = "Paused"; break;
             case "onStop": step = "Stopped"; break;
             case "onDestroy": step = "Destroyed"; break;
+            case "onPostResume":
+                if (!after && !sDestroyed.contains(activity))
+                    activityFragments(activity, method, false);
+                return;
             default: return;
         }
         // Where the Activity now is, for pause() and stop(). Kept here because every
@@ -9099,6 +9104,7 @@ public final class HostBootstrap {
         // destroyed by the time that method returns, and gets nothing after it.
         if (!destroy && sDestroyed.contains(activity)) return;
         if (destroy && after) sDestroyed.add(activity);
+        if (after) activityFragments(activity, method, true);
         final String name = "dispatchActivity" + (after ? "Post" : "Pre") + step;
         try {
             final boolean bundle = "Created".equals(step);
@@ -9115,6 +9121,49 @@ public final class HostBootstrap {
                     + e.getCause());
         } catch (ReflectiveOperationException e) {
             // Not in this framework: these callbacks came with Android 10.
+        }
+        if (!after) activityFragments(activity, method, false);
+    }
+
+    /**
+     * Moves the Activity's framework fragments (android.app.Fragment) and their loaders on with
+     * it, where Activity.performCreate and its siblings do. The Activity's own methods move them
+     * for onCreate alone: a fragment was never started or resumed, one added in code had no
+     * view, and a loader begun in one never ran. Gmail's setup screen listed no account.
+     */
+    private static void activityFragments(Object activity, String method, boolean after) {
+        final String[] calls;
+        switch (method + (after ? " after" : " before")) {
+            case "onCreate after": calls = new String[] {"dispatchActivityCreated"}; break;
+            case "onStart before":
+            case "onResume before":
+                calls = new String[] {"noteStateNotSaved", "execPendingActions"}; break;
+            case "onStart after":
+                calls = new String[] {"dispatchStart", "reportLoaderStart"}; break;
+            case "onPostResume before":
+                calls = new String[] {"dispatchResume", "execPendingActions"}; break;
+            case "onPause before": calls = new String[] {"dispatchPause"}; break;
+            case "onStop before": calls = new String[] {"doLoaderStop", "dispatchStop"}; break;
+            case "onDestroy before": calls = new String[] {"dispatchDestroy"}; break;
+            case "onDestroy after": calls = new String[] {"doLoaderDestroy"}; break;
+            default: return;
+        }
+        try {
+            final Object fragments = getField(android.app.Activity.class, activity, "mFragments");
+            for (String call : calls) {
+                if ("doLoaderStop".equals(call)) {
+                    fragments.getClass().getMethod(call, boolean.class).invoke(fragments, false);
+                } else {
+                    fragments.getClass().getMethod(call).invoke(fragments);
+                }
+            }
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            // A fragment threw. The Activity goes on, as it does when one of its own lifecycle
+            // methods throws here.
+            android.util.Log.w("acl", "fragments of " + activity.getClass().getName() + ", "
+                    + method, e.getCause());
+        } catch (Exception e) {
+            android.util.Log.w("acl", "no fragments for " + method + ": " + e);
         }
     }
 
