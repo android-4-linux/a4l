@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app uses Google's WebView where the Play Store has installed it and it is newer than the one
+  a4l was given. `ACL_WEBVIEW=builtin` keeps to the one given.
+- A WebView whose engine is stored uncompressed in its APK, as Google's is, is loaded from there.
+  Each app had a copy of its own, 165 MB for Google's.
 - An app that asks for the WebView's version gets the one of the WebView it has. a4l said 120.0.0.0
   for AOSP's 109.
 - The desktop's dialog about a permission is modal for its app: the app gets no touch or key that

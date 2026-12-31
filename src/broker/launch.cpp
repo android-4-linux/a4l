@@ -86,7 +86,7 @@ bool launch_env_inherited(std::string_view name) {
   // and services, and where data and packages are. Named one by one: a
   // variable that is new, or that somebody set for one run (a permission by
   // hand, a trace, a timeout, a window's shape), stays with that run.
-  static constexpr std::array<std::string_view, 67> kInherited = {
+  static constexpr std::array<std::string_view, 68> kInherited = {
       "ACL_ART_BOOTCLASSPATH",
       "ACL_ART_BOOT_IMAGE",
       "ACL_ART_FRAMEWORK",
@@ -115,6 +115,7 @@ bool launch_env_inherited(std::string_view name) {
       "ACL_RUNTIME",
       "ACL_USE_BOOT_IMAGE",
       "ACL_VM",
+      "ACL_WEBVIEW",
       "ACL_WEBVIEW_APK",
       "ACL_ZLIB",
       "ACL_ZLIB_PRELOAD",

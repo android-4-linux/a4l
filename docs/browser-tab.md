@@ -29,6 +29,10 @@ screen that opened it.
 A tab needs a WebView: `ACL_WEBVIEW_APK` names the WebView APK, and `tools/run-apk.sh` sets
 it when it finds AOSP's prebuilt. With none, a link that asks for a tab goes to the host.
 
+Google's WebView (`com.google.android.webview`), installed from the Play Store, takes the place of
+that one while it is the newer. Only one that Google signed is taken. `ACL_WEBVIEW=builtin` keeps to
+the APK `ACL_WEBVIEW_APK` names.
+
 The host is asked off the app's main thread, and a link that has been asked for and has not
 opened yet is not opened a second time: a second tap on it does nothing. The portal's answer
 can be five seconds in coming when it is "no". A kiosk session with xdg-desktop-portal

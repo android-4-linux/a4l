@@ -1294,6 +1294,24 @@ int cmd_run(const std::vector<std::string>& args) {
     }
   }
 
+  // The WebView: Google's where the Play Store put it there and it is newer
+  // than the one a4l was given, which nothing updates. Before the confinement
+  // plan, which lets the app read the file this names. ACL_WEBVIEW=builtin
+  // keeps to the one given.
+  if (const char* which = std::getenv("ACL_WEBVIEW");
+      which == nullptr || std::strcmp(which, "builtin") != 0) {
+    const char* given = std::getenv("ACL_WEBVIEW_APK");
+    const std::string have = given != nullptr ? given : "";
+    const std::vector<std::string> abis = acl::pkg::Apk::host_abi_candidates();
+    const std::string best =
+        acl::broker::newest_webview(acl::broker::default_packages_dir(), have,
+                                    abis.empty() ? "" : abis.front());
+    if (best != have) {
+      ::setenv("ACL_WEBVIEW_APK", best.c_str(), 1);
+      acl::log::i(kTag, "WebView: the installed one, {}", best);
+    }
+  }
+
   std::string apk_path;
   std::string vm_name;
   std::string main_class;

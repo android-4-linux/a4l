@@ -509,6 +509,12 @@ public final class HostBootstrap {
         try {
             java.io.File apk = new java.io.File(apkPath);
             if (!apk.exists()) {
+                // An app that ran while the Store updated the WebView: the new version is in
+                // another directory, and the one this app was started with is gone.
+                final java.io.File now = AppInstaller.newestBase("com.google.android.webview");
+                if (now != null && apkPath.startsWith(AppInstaller.packagesDir() + "/")) {
+                    return loadWebViewProviderReal(now.getAbsolutePath());
+                }
                 System.err.println("acl WebView: ACL_WEBVIEW_APK not found: " + apkPath);
                 return null;
             }
@@ -524,13 +530,23 @@ public final class HostBootstrap {
             android.content.pm.PackageInfo pi = WebViewApk.read(apkPath, libDir);
             final String engine = WebViewApk.library(pi.applicationInfo);
             // Extract the native engine (+ chromium linker/crashpad, best-effort) next to it.
+            // An engine that is stored in the APK, not compressed, is loaded from where it lies:
+            // Google's is 165 MB, and each app had a copy.
             java.io.File soFile = null;
+            String inApk = null;
             try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
                 for (String so : new String[]{engine, "libchromium_android_linker.so",
                                               "libcrashpad_handler_trampoline.so"}) {
                     java.util.zip.ZipEntry e = zf.getEntry("lib/" + abi + "/" + so);
                     if (e == null) continue;
                     java.io.File out = new java.io.File(libDir, so);
+                    if (so.equals(engine) && System.getenv("ACL_BIONIC_LINKER") != null
+                            && WebViewApk.mappable(apkPath, e.getName())) {
+                        inApk = apkPath + "!/" + e.getName();
+                        soFile = out;
+                        out.delete();  // a copy from before
+                        continue;
+                    }
                     // Extracted again when the APK is newer as well: a rebuilt engine can be
                     // the same size to the byte.
                     if (!out.exists() || out.length() != e.getSize()
@@ -555,7 +571,9 @@ public final class HostBootstrap {
             // stage-bionic-runtime.sh builds libwebviewchromium_plat_support.so, the draw-functor glue
             // the provider loads via System.loadLibrary).
             String sysroot = System.getenv("ACL_BIONIC_SYSROOT");
-            String libPath = libDir.getAbsolutePath() + (sysroot != null ? ":" + sysroot : "");
+            // And the APK's own libraries: Chromium asks for its engine again, by name.
+            String libPath = (inApk != null ? apkPath + "!/lib/" + abi + ":" : "")
+                    + libDir.getAbsolutePath() + (sysroot != null ? ":" + sysroot : "");
             dalvik.system.DexClassLoader cl = new dalvik.system.DexClassLoader(
                     apkPath, libPath, libPath, parent);
             // Resolve the factory class WITHOUT running its <clinit> (loadClass, not Class.forName), so
@@ -569,10 +587,11 @@ public final class HostBootstrap {
             // path) -> nativeLoad(path, fromClass.getClassLoader(), null), so a4l's bionic-load hook sets
             // the FindClass loader to the WebView loader — Chromium's JNI_OnLoad resolves org.chromium.*
             // (a plain System.load would bind the lib to HostBootstrap's loader and JNI_OnLoad CHECK-fails).
-            System.err.println("acl WebView: loading " + soFile.getAbsolutePath() + " (" + soFile.length() + "B)");
+            final String enginePath = inApk != null ? inApk : soFile.getAbsolutePath();
+            System.err.println("acl WebView: loading " + enginePath);
             java.lang.reflect.Method load0 = Runtime.class.getDeclaredMethod("load0", Class.class, String.class);
             load0.setAccessible(true);
-            load0.invoke(Runtime.getRuntime(), factoryCls, soFile.getAbsolutePath());
+            load0.invoke(Runtime.getRuntime(), factoryCls, enginePath);
             // The provider ctor reads WebViewFactory.getLoadedPackageInfo() (= sPackageInfo), which the
             // bypassed getWebViewContextAndSetProvider() would have set.
             sWebViewPackageInfo = pi;  // so AppPackageManager can resolve it

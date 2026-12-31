@@ -8,6 +8,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace acl::broker {
@@ -32,6 +33,15 @@ std::string installed_splits(const std::string& base_apk);
 // installed or the description names none.
 std::string installed_installer(const std::string& dir,
                                 const std::string& package);
+
+// The WebView an app is to use, of the one a4l was given (`given`, the path of
+// an APK, may be empty) and Google's as the Play Store installs and updates it
+// in `dir`: the installed one where Google signed it, it has an engine for
+// `abi`, and its version code is the higher, else `given`. Every WebView
+// numbers its versions the same way, so the two compare.
+std::string newest_webview(const std::string& dir,
+                           const std::string& given,
+                           std::string_view abi);
 
 // Takes every version of `package` out of `dir`: the package's directory is
 // moved aside under the lock installs hold, to a name of its own in `dir`
