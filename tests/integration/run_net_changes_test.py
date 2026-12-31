@@ -40,7 +40,7 @@ APP = "@app-net"
 
 def up(name, kind, thread):
     return [f"{name} available {thread}", f"{name} capabilities {kind} {thread}",
-            f"{name} link {thread}"]
+            f"{name} link {thread}", f"{name} blocked=false {thread}"]
 
 
 # What the fixture is to log after each step. The order is kept for each thread, not between
