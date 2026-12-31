@@ -5,7 +5,7 @@
 # name. A tag would also be wrong mechanically, since a release's is annotated and a shallow clone
 # of one makes git warn that the ref "is not a commit".
 #
-# This is v1.1.0 plus the on-screen keyboard's requests of text-input-v3 (wcs #137). It has the
+# This is v1.1.1, which has the on-screen keyboard's requests of text-input-v3 (wcs #137), the
 # Skia pin fix (wcs #133) and the install_headers option (wcs #134),
 # which lets a4l install nothing of wcs. acl reads SKIA_REF out of this commit's
 # scripts/build-skia.sh to key its Skia cache, so the wcs pin and the Skia pin move together
@@ -17,5 +17,5 @@
 [wrap-git]
 directory = wayland-cxx-scanner
 url = https://github.com/jwinarske/wayland-cxx-scanner.git
-revision = d3d4edc5a76cd0ad1c2ba2d02f4953ccaae7853e
+revision = 03d16b41cbd466667c83077491f68d57fc855d15
 depth = 1
