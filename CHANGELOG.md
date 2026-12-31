@@ -9,6 +9,8 @@ Releases are source only. Each is a tag on `main`.
 
 - Selecting text in a web page no longer ends the app: the toolbar's animated arrow could not be
   inflated ("Can't morph"). Needs `libacl_graphics_jni` built again.
+- `ACL_WEBVIEW=builtin` works for an app the broker starts. Its record had the installed WebView
+  as the one the app was given.
 - An app shows web pages again where Google's WebView is installed from the Play Store. a4l had
   described that package without its signers, and refused Chromium its own code: "its signers
   changed".

@@ -1307,6 +1307,8 @@ int cmd_run(const std::vector<std::string>& args) {
         acl::broker::newest_webview(acl::broker::default_packages_dir(), have,
                                     abis.empty() ? "" : abis.front());
     if (best != have) {
+      // The broker is told the one given, for the next start to choose again.
+      ::setenv("ACL_WEBVIEW_GIVEN", have.c_str(), 1);
       ::setenv("ACL_WEBVIEW_APK", best.c_str(), 1);
       acl::log::i(kTag, "WebView: the installed one, {}", best);
     }

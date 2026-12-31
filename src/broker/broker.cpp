@@ -1666,6 +1666,7 @@ bool register_app(const std::string& package,
         kv.find_first_of("\n\r") == std::string_view::npos)
       launch.env.emplace_back(kv);
   }
+  keep_given_webview(std::getenv("ACL_WEBVIEW_GIVEN"), &launch);
   Writer w;
   w.u32(Register).u32(kVersion).str(package).str(process);
   if (!record)
