@@ -21,7 +21,9 @@
 #
 # ACL_TEST_VIDEO_CODEC picks the clip's codec: h264 (the default), hevc, or hevc10 (HEVC Main 10).
 # ACL_TEST_STGL_NATIVE=1: native code has the GL context, as in a browser's compositor, and only
-# updateTexImage is called from Java. Needs a built bionic too.
+# updateTexImage is called from Java. Before that, native threads draw to a SurfaceTexture of
+# their own, one that Java does not know (Spotify's animations) and one attached. Needs a built
+# bionic too.
 import glob
 import os
 import re
@@ -84,7 +86,11 @@ def build_native(root, src_root, work, app):
     os.makedirs(lib)
     subprocess.run([clang, "--target=x86_64-linux-android31", "-fPIC", "-shared", "-nostdlib",
                     "-O1", "-Wall", "-Werror", "-Wl,-soname,libstgl.so", "-I",
-                    os.path.join(root, "libnativehelper/include_jni"), "-o",
+                    os.path.join(root, "libnativehelper/include_jni"),
+                    "-I" + os.path.join(root, "bionic/libc/include"),
+                    "-I" + os.path.join(root, "bionic/libc/kernel/uapi"),
+                    "-I" + os.path.join(root, "bionic/libc/kernel/uapi/asm-x86"),
+                    "-I" + os.path.join(root, "bionic/libc/kernel/android/uapi"), "-o",
                     os.path.join(lib, "libstgl.so"), begin,
                     os.path.join(src_root, "tests/fixtures/surface_texture_gl/stgl_native.c"),
                     end, libc, os.path.join(stage, "bionic/libEGL.so"),
@@ -210,6 +216,11 @@ def main() -> int:
                 return skip(f"no {codec} decoder", out[-2000:])
             if "EGL14 natives registered" not in out:
                 return skip("this build has no EGL14 natives", out[-2000:])
+            if native:
+                m = re.search(r"STGL: own thread (.*), attached (.*)", out)
+                if not m or m.groups() != ("ok", "ok"):
+                    return fail("frames from the app's own thread: "
+                                + (m.group(0) if m else "the app ended"))
             m = re.search(r"STGL: rendered (\d+) updated (\d+) right (\d+) matrix (\S+) "
                           r"timestamp (\w+) last (.*)", out)
             if not m:

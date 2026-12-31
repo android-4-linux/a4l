@@ -128,7 +128,7 @@ ImageBytes* bytes_of(jlong native_buffer) {
 }
 
 // ImageReader.postEventFromNative: an image is there.
-void post_image(JavaVM* vm, jobject weak_self) {
+void post_image_here(JavaVM* vm, jobject weak_self) {
   if (vm == nullptr || g_reader_cls == nullptr || g_post_event == nullptr)
     return;
   JNIEnv* e = nullptr;
@@ -147,6 +147,17 @@ void post_image(JavaVM* vm, jobject weak_self) {
     e->ExceptionClear();
   if (attached)
     vm->DetachCurrentThread();
+}
+
+// The same, from under an app's eglSwapBuffers too.
+void post_image(JavaVM* vm, jobject weak_self) {
+  std::pair<JavaVM*, jobject> of{vm, weak_self};
+  acl_gl_run_off_donor(
+      +[](void* p) {
+        const auto* a = static_cast<const std::pair<JavaVM*, jobject>*>(p);
+        post_image_here(a->first, a->second);
+      },
+      &of);
 }
 
 // ── ANativeWindow producer ops (backing libandroid's ANativeWindow_* via
