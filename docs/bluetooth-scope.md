@@ -65,6 +65,7 @@ app → android.bluetooth.BluetoothAdapter (clean-room, boot classpath)
 |---------------------------------------|-------------------------------------------------------------|
 | `getState()` / `isEnabled()`          | `Powered` (true → `STATE_ON`, false → `STATE_OFF`)          |
 | `enable()` / `disable()`              | set `Powered` = true/false (writable)                        |
+| `ACTION_REQUEST_ENABLE`               | the desktop's permission dialog, each time; on a yes `Powered` = true, with the radio's rfkill block lifted if BlueZ refuses |
 | `getAddress()`                        | `Address` ("8C:B8:7E:…")                                     |
 | `getName()` / `setName()`             | `Alias` (writable; `Name` is read-only)                     |
 | `isDiscovering()`                     | `Discovering`                                               |

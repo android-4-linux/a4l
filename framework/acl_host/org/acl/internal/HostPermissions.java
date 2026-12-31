@@ -25,6 +25,7 @@ public final class HostPermissions {
             boolean refusedOnly);
     private static native boolean nDeviceRefusedOnce(String device, String app);
     private static native boolean nWatchStore();
+    private static native boolean nAskOnce(String question, String app, String label);
 
     // PackageManager.addOnPermissionsChangeListener: Play services registers one, and
     // looks again at what an app may do when told that its permissions changed. Without
@@ -387,6 +388,19 @@ public final class HostPermissions {
             android.util.Log.w("acl", "permission dialog: " + t);  // stays denied
         }
         return allowed(SMS_APP, pkg);
+    }
+
+    /**
+     * The user's answer to a question that is asked each time, kept nowhere. False too where
+     * there is no dialog to ask with. Waits for the user, so not for the main thread.
+     */
+    static boolean askOnce(String question, android.content.Context app, String pkg) {
+        try {
+            return nAskOnce(question, pkg, label(app, pkg));
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "permission dialog: " + t);
+            return false;
+        }
     }
 
     /**

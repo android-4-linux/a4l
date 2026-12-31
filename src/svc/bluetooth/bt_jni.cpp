@@ -249,6 +249,14 @@ jboolean JNICALL n_set_powered(JNIEnv*, jclass, jboolean on) {
   return (b != nullptr && b->set_powered(on == JNI_TRUE)) ? JNI_TRUE
                                                           : JNI_FALSE;
 }
+jboolean JNICALL n_turn_on(JNIEnv*, jclass) {
+  try {
+    IBtBackend* b = backend().get();
+    return b != nullptr && b->turn_on() ? JNI_TRUE : JNI_FALSE;
+  } catch (...) {
+    return JNI_FALSE;
+  }
+}
 jboolean JNICALL n_start_discovery(JNIEnv*, jclass) {
   IBtBackend* b = backend().get();
   return (b != nullptr && b->start_discovery()) ? JNI_TRUE : JNI_FALSE;
@@ -983,6 +991,17 @@ void register_bt_natives(JNIEnv* env) {
     backend()->set_le_events(std::move(le));
   }
   env->DeleteLocalRef(cls);
+
+  jclass on = env->FindClass("org/acl/internal/BluetoothSwitch");
+  const JNINativeMethod turn_on{const_cast<char*>("nTurnOn"),
+                                const_cast<char*>("()Z"),
+                                reinterpret_cast<void*>(&n_turn_on)};
+  if (on == nullptr || env->RegisterNatives(on, &turn_on, 1) != JNI_OK) {
+    env->ExceptionClear();
+    log::w(kTag, "RegisterNatives(BluetoothSwitch) failed");
+  }
+  if (on != nullptr)
+    env->DeleteLocalRef(on);
 }
 
 }  // namespace acl::bt

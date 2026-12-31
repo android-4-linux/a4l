@@ -7,10 +7,15 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Bluetooth: an app can ask to have it turned on (`ACTION_REQUEST_ENABLE`). The desktop's
+  dialog asks the user each time. The request was dropped, and the app was only told that
+  Bluetooth is off.
+- Bluetooth: the first change after an app read the state is broadcast. An app that waited for
+  Bluetooth to go on was not told.
 - A sign-in in a browser tab that ends at an https address of the app's own (an App Link) returns to
   the app, if the site lists the app. "Sign in with Apple" ended at a page that said "Not Found".
-- The on-screen keyboard comes up in an app's text field on Plasma 6.7. The newer text input protocol
-  has a request to show it, which a4l did not send.
+- The on-screen keyboard comes up in an app's text field on Plasma 6.7. The newer text input
+  protocol has a request to show it, which a4l did not send.
 - A guide to a4l with Google Play on DanctNIX, `docs/danctnix.md`. `tools/android-id.py` prints the
   ID to register the device with, and `tools/wallet-unlock.py` opens the desktop's wallet at login.
 - An app hears that it is not kept from the network, after the network's capabilities and link

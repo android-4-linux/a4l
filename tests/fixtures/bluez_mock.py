@@ -12,7 +12,10 @@
 # then stands in for a phone that connects and uses the application's service.
 # Each call it takes is printed, for the test to check what a4l asked for.
 #
+# With --off the adapter is off, for the bluetooth-enable test.
+#
 # Usage: bluez_mock.py   (on the bus named by DBUS_SYSTEM_BUS_ADDRESS)
+import os
 import sys
 
 import dbus
@@ -39,6 +42,10 @@ def ay(data):
 
 class Refused(dbus.exceptions.DBusException):
     _dbus_error_name = "org.bluez.Error.NotPermitted"
+
+
+class Blocked(dbus.exceptions.DBusException):
+    _dbus_error_name = "org.bluez.Error.Blocked"
 
 
 class AuthenticationFailed(dbus.exceptions.DBusException):
@@ -115,6 +122,15 @@ class Adapter(Obj):
             "Address": "00:11:22:33:44:55", "Alias": "mock", "Name": "mock",
             "Powered": dbus.Boolean(True), "Discovering": dbus.Boolean(False)})
         self.bus, self.root, self.agents, self.device = bus, root, agents, None
+
+    @dbus.service.method(PROPS, in_signature="ssv")
+    def Set(self, iface, name, value):
+        # Off by its radio's block, until that is lifted: see blocked().
+        refused = name == "Powered" and value and blocked()
+        say(f"Set {name}={value}" + (" refused: blocked" if refused else ""))
+        if refused:
+            raise Blocked("Blocked through rfkill")
+        self.set(name, value)
 
     @dbus.service.method("org.bluez.Adapter1", in_signature="a{sv}")
     def SetDiscoveryFilter(self, f):
@@ -460,6 +476,16 @@ class Description(Obj):
         return ay(b"a4l")
 
 
+def blocked():
+    """With ACL_RFKILL_DEVICE, the radio is blocked until an event that lifts Bluetooth's
+    block (struct rfkill_event: type 2, change all, soft 0) is in that file."""
+    path = os.environ.get("ACL_RFKILL_DEVICE")
+    if not path:
+        return False
+    with open(path, "rb") as fh:
+        return fh.read()[:7] != bytes((0, 0, 0, 0, 2, 3, 0))
+
+
 def busy(bus, root, agents):
     """Another program scans: a device in range is heard a hundred times a second, and
     another comes and goes."""
@@ -489,6 +515,8 @@ def main():
     root = Root(bus)
     agents = AgentManager(bus)
     root.objects[ADAPTER] = Adapter(bus, root, agents)
+    if "--off" in sys.argv[1:]:
+        root.objects[ADAPTER].props["Powered"] = dbus.Boolean(False)
     if "--busy" in sys.argv[1:]:
         busy(bus, root, agents)
     say("ready")

@@ -206,6 +206,10 @@ class IBtBackend {
   virtual void refresh() {}
 
   virtual bool set_powered(bool on) = 0;
+  // Powers the adapter for a user who asked for it, with the radio's soft block
+  // lifted if BlueZ refuses at first, and waits until it is on: some seconds at
+  // most.
+  virtual bool turn_on() { return false; }
   virtual bool start_discovery() = 0;
   virtual bool stop_discovery() = 0;
 

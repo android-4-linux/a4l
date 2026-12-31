@@ -1679,6 +1679,10 @@ public final class HostBootstrap {
                 HostPermissions.openSettingsPage(this, getPackageName(), () -> { });
                 return;
             }
+            if (BluetoothSwitch.isRequest(intent)) {
+                BluetoothSwitch.request(this, on -> { });
+                return;
+            }
             // For another app, whichever of its Activities takes it.
             if (AppServices.startActivityOf(this, intent)) return;
             System.out.println("acl HostBootstrap: Context.startActivity suppressed (no external host): " + intent);
@@ -9398,6 +9402,15 @@ public final class HostBootstrap {
                                 resultFromElsewhere(callerToken, requestCode,
                                         android.app.Activity.RESULT_CANCELED, null);
                         });
+                return null;
+            }
+            if (sAppContext != null && BluetoothSwitch.isRequest(intent)) {
+                BluetoothSwitch.request(sAppContext, on -> {
+                    if (requestCode >= 0 && callerToken != null)
+                        resultFromElsewhere(callerToken, requestCode,
+                                on ? android.app.Activity.RESULT_OK
+                                   : android.app.Activity.RESULT_CANCELED, null);
+                });
                 return null;
             }
             if (sAppContext != null && HostPermissions.isRoleRequest(intent)) {
