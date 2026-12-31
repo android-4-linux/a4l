@@ -11,6 +11,8 @@ Releases are source only. Each is a tag on `main`.
   a4l was given. `ACL_WEBVIEW=builtin` keeps to the one given.
 - A WebView whose engine is stored uncompressed in its APK, as Google's is, is loaded from there.
   Each app had a copy of its own, 165 MB for Google's.
+- The device's own density (`DisplayMetrics.DENSITY_DEVICE_STABLE`) is the screen's. It was always
+  160, and the Play Store sent apps their pictures for a screen of that density.
 - An app that asks for the WebView's version gets the one of the WebView it has. a4l said 120.0.0.0
   for AOSP's 109.
 - The desktop's dialog about a permission is modal for its app: the app gets no touch or key that
