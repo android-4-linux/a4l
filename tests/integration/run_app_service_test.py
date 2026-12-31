@@ -182,7 +182,8 @@ CHECKS = [
     "SERVICE: device density 240, the app's 240",
     "SERVICE: key info size=2048 pkcs1=true wrapped=true",
     "SERVICE: cameras described=true past the last refused=true appops=true features=true",
-    "SERVICE: window focus first true lost and back true now true",
+    "SERVICE: window focus first true lost and back true now true"
+    " a listener heard the same true",
     "SERVICE: resources for application own true by info true system true"
     " unknown refused true",
     "SERVICE: location requests current=1.5,2.5 cached=1.5,2.5 intent=1.5,2.5"

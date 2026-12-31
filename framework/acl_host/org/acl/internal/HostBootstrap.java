@@ -10057,6 +10057,17 @@ public final class HostBootstrap {
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: window focus " + focused + ": " + t);
         }
+        // And the listeners on the window, after its views, as ViewRootImpl does. Compose takes
+        // the window's focus from there in newer versions, and starts no text field without it:
+        // the keyboard stayed away from the Play Store's search field.
+        try {
+            final java.lang.reflect.Method tell = android.view.ViewTreeObserver.class
+                    .getDeclaredMethod("dispatchOnWindowFocusChange", boolean.class);
+            tell.setAccessible(true);
+            tell.invoke(decor.getViewTreeObserver(), focused);
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: window focus listeners: " + t);
+        }
     }
 
     // Route a pointer event to the Dialog/PopupWindow windows over the Activity, as the window

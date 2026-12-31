@@ -30,6 +30,8 @@ import android.util.Log;
 public class Main extends Activity {
     // Window focus as Main is told of it (case 40): T gained, F lost.
     static final StringBuilder sFocus = new StringBuilder();
+    // And as a listener on its window hears of it, which is where Compose listens.
+    static final StringBuilder sFocusHeard = new StringBuilder();
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
@@ -1202,6 +1204,8 @@ public class Main extends Activity {
         super.onCreate(b);
         launch.append('c');
         sMain = this;
+        getWindow().getDecorView().getViewTreeObserver().addOnWindowFocusChangeListener(
+                has -> sFocusHeard.append(has ? 'T' : 'F'));
         main.postDelayed(new Runnable() {
             @Override public void run() {
                 log("FAIL timed out at step " + step);
@@ -1936,9 +1940,11 @@ public class Main extends Activity {
         final String seen = sFocus.toString();
         final boolean now = getWindow().getDecorView().hasWindowFocus();
         final String line = "window focus first " + (seen.startsWith("T"))
-                + " lost and back " + seen.contains("TFT") + " now " + now;
+                + " lost and back " + seen.contains("TFT") + " now " + now
+                + " a listener heard the same " + seen.equals(sFocusHeard.toString());
         log(line);
-        expect(line.equals("window focus first true lost and back true now true"), "window focus");
+        expect(line.equals("window focus first true lost and back true now true"
+                + " a listener heard the same true"), "window focus");
         next();
     }
 
