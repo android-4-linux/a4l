@@ -887,6 +887,40 @@ std::string absolute_list(std::string_view list) {
   return out;
 }
 
+// For Java, whose user.dir is / as on Android, a relative path is another file
+// than for a4l. Absolute ones stay as they are written: a boot image is found
+// by them.
+std::string java_path(const std::string& path) {
+  if (path.empty() || path.front() == '/')
+    return path;
+  return std::filesystem::absolute(path).lexically_normal().string();
+}
+
+// The same for each path of the lists the app's Java reads from the
+// environment.
+void make_java_env_absolute() {
+  for (const char* name :
+       {"ACL_ART_BOOTCLASSPATH", "ACL_ART_FRAMEWORK", "ACL_ART_FRAMEWORK_RES",
+        "ACL_ART_HOST_BOOTSTRAP", "ACL_ART_LIBPATH", "ACL_BIONIC_SYSROOT",
+        "ACL_PACKAGES_DIR", "ACL_SPLIT_APKS", "ACL_WEBVIEW_APK"}) {
+    const char* value = std::getenv(name);
+    if (value == nullptr || *value == '\0')
+      continue;
+    std::string out;
+    std::string_view list = value;
+    for (;;) {
+      const std::size_t c = list.find(':');
+      out += java_path(std::string(list.substr(0, c)));
+      if (c == std::string_view::npos)
+        break;
+      out += ':';
+      list.remove_prefix(c + 1);
+    }
+    if (out != value)
+      ::setenv(name, out.c_str(), 1);
+  }
+}
+
 struct SplitOptions {
   bool confine = true;     // --split, as opposed to --split=unconfined
   bool share_net = false;  // --net=host
@@ -1485,6 +1519,11 @@ int cmd_run(const std::vector<std::string>& args) {
     return kUsage;
   }
 
+  apk_path = java_path(apk_path);
+  cache_dir = java_path(cache_dir);
+  for (std::string& p : extra_classpath)
+    p = java_path(p);
+
   // Open and inspect the APK.
   acl::pkg::ZipError zerr;
   auto apk = acl::pkg::Apk::open(apk_path, zerr);
@@ -1718,6 +1757,8 @@ int cmd_run(const std::vector<std::string>& args) {
     main_class = "org.acl.internal.MediaBrowseActivity";
     acl::log::i(kTag, "browse window for {}", service_class);
   }
+
+  make_java_env_absolute();
 
   // Configure the runtime. The APK is passed on the classpath; extraction to a
   // real DEX/OAT cache is a later step (needs the framework boot classpath).

@@ -9119,6 +9119,9 @@ class ArtVm final : public JniVm {
       option_strings.push_back("-Xusejit:true");  // default: imageless JIT
     }
     option_strings.push_back("-Djava.class.path=" + join(cp, ':'));
+    // An Android app's directory is /, and libraries count on it. Only Java is
+    // told: relative paths a4l was given go on meaning where it was started.
+    option_strings.push_back("-Duser.dir=/");
     // Where System.loadLibrary resolves native libs not found in a
     // classloader's own nativeLibraryDir. Two sources, in priority order:
     //  - ACL_ART_LIBPATH: a4l's supplemental libs (libsoundpool.so — the
