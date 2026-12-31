@@ -34,6 +34,10 @@ public final class BluetoothBridge {
 
     // Safe wrappers (natives absent -> adapter off).
     public static int adapterState() {
+        baseline();  // from what the app is told now on, a change is one
+        return state();
+    }
+    private static int state() {
         try { return nAdapterState(); } catch (Throwable t) { return 10 /* STATE_OFF */; }
     }
     public static String address() {
@@ -91,7 +95,7 @@ public final class BluetoothBridge {
     // adapter/devices change; hop to the app main thread and diff against the last-seen state to
     // emit the android.bluetooth ACTION_* broadcasts through the app Context's receiver bus.
     private static android.os.Handler sMain;
-    private static boolean sInitialized;
+    private static volatile boolean sInitialized;
     private static int sPrevState = BluetoothAdapter.STATE_OFF;
     private static boolean sPrevDiscovering;
     private static java.util.HashSet<String> sSeen = new java.util.HashSet<>();
@@ -139,18 +143,20 @@ public final class BluetoothBridge {
         h.post(new Runnable() { @Override public void run() { deliverChanges(); } });
     }
 
-    // The world as it is before a scan this process starts, so that what the scan finds is
-    // a change. Without it the baseline was the world at the first change the main thread got
+    // The world as it is when the app first reads the state, or before a scan this process
+    // starts, so that what comes after is a change. An app told that Bluetooth is off waits for
+    // the broadcast that it is on. Without it the baseline was the world at the first change the main thread got
     // round to, and on a busy machine that already held the device the scan had found: its
     // ACTION_FOUND was never sent.
     // Its lock is held for the baseline alone, never while a broadcast is delivered.
     private static final Object sBaselineLock = new Object();
     private static void baseline() {
+        if (sInitialized) return;
         synchronized (sBaselineLock) {
             if (sInitialized) return;
             final java.util.HashSet<String> now = new java.util.HashSet<>();
             for (String a : allDevices()) now.add(a);
-            sPrevState = adapterState();
+            sPrevState = state();
             sPrevDiscovering = isDiscovering();
             sSeen = now;
             sInitialized = true;
@@ -158,7 +164,7 @@ public final class BluetoothBridge {
     }
 
     private static void deliverChanges() {  // main thread
-        final int state = adapterState();
+        final int state = state();
         final boolean discovering = isDiscovering();
         final String[] all = allDevices();
         final java.util.HashSet<String> now = new java.util.HashSet<>();

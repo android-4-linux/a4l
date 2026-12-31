@@ -1840,6 +1840,19 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # An app's request to turn Bluetooth on: asked with the desktop's dialog, against a
+    # stand-in for the daemon. Needs what bluetooth-gatt needs; SKIPs otherwise.
+    if have_sdbus
+      test(
+        'bluetooth-enable',
+        py3,
+        args : [files('run_bluetooth_enable_test.py'), acl_exe, framework_android_jar,
+                permission_stub],
+        depends : [acl_exe, permission_stub],
+        timeout : 300,
+        is_parallel : false,
+      )
+    endif
     # Advertising and a GATT server over BlueZ, against the same stand-in, which then plays
     # a phone that connects. Needs what bluetooth-gatt needs; SKIPs otherwise.
     test(

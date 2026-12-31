@@ -11,6 +11,7 @@
 #include "acl_config.h"
 #include "log/log.h"
 #include "log/shutdown.h"
+#include "svc/bluetooth/rfkill.h"
 
 #include <chrono>
 #include <cstdint>
@@ -21,6 +22,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -357,6 +359,24 @@ class BlueZBackend : public IBtBackend {
           .onInterface(sdbus::InterfaceName{"org.bluez.Adapter1"})
           .toValue(on);
     });
+  }
+  bool turn_on() override {
+    using std::chrono::milliseconds;
+    bool asked = set_powered(true);
+    // The block's end reaches BlueZ a moment later, and an adapter that went
+    // with the block comes back later still.
+    if (!asked && lift_bluetooth_block()) {
+      for (int i = 0; i < 10 && !asked; ++i) {
+        std::this_thread::sleep_for(milliseconds(500));
+        asked = set_powered(true);
+      }
+    }
+    for (int i = 0; asked && i < 50; ++i) {
+      if (snapshot().state == kStateOn)
+        return true;
+      std::this_thread::sleep_for(milliseconds(100));
+    }
+    return false;
   }
   bool start_discovery() override {
     const bool first = widen(kDiscovery);
