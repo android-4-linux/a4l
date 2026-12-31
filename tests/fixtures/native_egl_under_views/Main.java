@@ -21,6 +21,8 @@ package com.acl.nativeegl;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.PixelFormat;
+import android.media.ImageReader;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.Gravity;
@@ -38,7 +40,8 @@ public class Main extends Activity {
         System.loadLibrary("nativeegl");
     }
 
-    static native boolean start(Surface surface, int width, int height);
+    static native boolean start(Surface surface, Surface reader, int width,
+            int height);
     static native void stop();
     static native void early();
 
@@ -108,6 +111,7 @@ public class Main extends Activity {
     /** What an engine's view is: a SurfaceView subclass whose Surface goes to native code. */
     static class EngineView extends SurfaceView implements SurfaceHolder.Callback {
         private boolean mStarted;
+        private ImageReader mReader;
 
         EngineView(Activity a) {
             super(a);
@@ -121,7 +125,8 @@ public class Main extends Activity {
         @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
             log("surfaceChanged " + w + "x" + h);
             if (!mStarted) {
-                mStarted = start(holder.getSurface(), w, h);
+                mReader = ImageReader.newInstance(64, 48, PixelFormat.RGBA_8888, 3);
+                mStarted = start(holder.getSurface(), mReader.getSurface(), w, h);
                 log("engine started=" + mStarted);
             }
         }

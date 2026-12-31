@@ -171,7 +171,9 @@ def main() -> int:
                                  f"{out[-6000:]}\n")
                 return 1
         for said in ("NATIVEEGL: another user let go of the display",
-                     "NATIVEEGL: pbuffer current", "NATIVEEGL: window surface made again"):
+                     "NATIVEEGL: pbuffer current", "NATIVEEGL: window surface made again",
+                     "NATIVEEGL: a surface made between two windows kept",
+                     "NATIVEEGL: drew into an ImageReader"):
             if said not in out:
                 sys.stderr.write(f"FAIL: missing '{said}'\n{out[-4000:]}\n")
                 return 1

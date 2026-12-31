@@ -26,6 +26,8 @@ typedef struct ANativeWindow ANativeWindow;
 extern int usleep(unsigned);
 
 extern ANativeWindow* ANativeWindow_fromSurface(JNIEnv*, jobject);
+extern int ANativeWindow_getWidth(ANativeWindow*);
+extern int ANativeWindow_getHeight(ANativeWindow*);
 extern EGLDisplay eglGetDisplay(void*);
 extern EGLBoolean eglInitialize(EGLDisplay, EGLint*, EGLint*);
 extern EGLBoolean eglTerminate(EGLDisplay);
@@ -78,6 +80,7 @@ enum {
 static pthread_t g_thread;
 static volatile int g_running;
 static ANativeWindow* g_window;
+static ANativeWindow* g_reader;  // an ImageReader's
 static int g_width, g_height;
 
 static void say(const char* what) {
@@ -244,6 +247,44 @@ static void* render(void* unused) {
   }
   say("window surface made again 8 times");
 
+  // With another surface made in between, which the driver may give the handle
+  // the window's had: it is the engine's still once the window is made again.
+  for (int round = 0; round < 8; ++round) {
+    eglMakeCurrent(d, 0, 0, 0);
+    if (!eglDestroySurface(d, s))
+      return failed("eglDestroySurface");
+    EGLSurface other = eglCreatePbufferSurface(d, off_cfg, one_by_one);
+    if (other == 0)
+      return failed("eglCreatePbufferSurface between two windows");
+    s = eglCreateWindowSurface(d, on_cfg, g_window, 0);
+    if (s == 0)
+      return failed("eglCreateWindowSurface after a pbuffer");
+    if (!eglMakeCurrent(d, other, other, off_ctx))
+      return failed("eglMakeCurrent on the pbuffer made between two windows");
+    eglMakeCurrent(d, 0, 0, 0);
+    eglDestroySurface(d, other);
+    if (!eglMakeCurrent(d, s, s, ctx))
+      return failed("eglMakeCurrent on the window after a pbuffer");
+  }
+  say("a surface made between two windows kept");
+
+  // A surface on an ImageReader's window, as Flutter makes while a platform
+  // view is up. The window's stays the engine's.
+  if (g_reader != 0) {
+    if (ANativeWindow_getWidth(g_reader) != 64 ||
+        ANativeWindow_getHeight(g_reader) != 48)
+      return failed("the size of an ImageReader's window");
+    EGLSurface image = eglCreateWindowSurface(d, on_cfg, g_reader, 0);
+    if (image == 0 || image == s)
+      return failed("eglCreateWindowSurface on an ImageReader");
+    if (!eglMakeCurrent(d, image, image, ctx) || !eglSwapBuffers(d, image))
+      return failed("a frame into an ImageReader");
+    if (!eglMakeCurrent(d, s, s, ctx))
+      return failed("eglMakeCurrent on the window beside an ImageReader's");
+    eglDestroySurface(d, image);
+    say("drew into an ImageReader");
+  }
+
   const long start = now_ms();
   int frames = 0;
   while (g_running) {
@@ -283,6 +324,7 @@ JNIEXPORT void JNICALL Java_com_acl_nativeegl_Main_early(JNIEnv* env,
 JNIEXPORT jboolean JNICALL Java_com_acl_nativeegl_Main_start(JNIEnv* env,
                                                              jclass clazz,
                                                              jobject surface,
+                                                             jobject reader,
                                                              jint width,
                                                              jint height) {
   (void)clazz;
@@ -293,6 +335,7 @@ JNIEXPORT jboolean JNICALL Java_com_acl_nativeegl_Main_start(JNIEnv* env,
     say("FAILED at ANativeWindow_fromSurface");
     return JNI_FALSE;
   }
+  g_reader = ANativeWindow_fromSurface(env, reader);
   g_width = width;
   g_height = height;
   g_running = 1;

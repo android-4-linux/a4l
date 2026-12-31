@@ -116,6 +116,10 @@ jlong image_reader_surface_native_object(JNIEnv* env, jobject surface);
 // ImageReader exists.
 void install_ndk_image_readers(JavaVM* vm);
 
+// Whether `window`, an ANativeWindow native code has, is an open reader's, and
+// its size. Any pointer may be asked about.
+bool image_reader_window_size(const void* window, int* w, int* h);
+
 // Whether the reader that owns `queue` takes a decoder's frames as RGBA and
 // not as the decoder made them. An NDK reader does: its consumer imports the
 // buffer into its own GPU context, where a decoder's YUV layout may not go.
