@@ -10,6 +10,9 @@ Releases are source only. Each is a tag on `main`.
 - The `libstdc++.so` native libraries of apps are given is a4l's own. It was the NDK's, which is for
   linking alone and has empty functions: a library that used it crashed at its first `new`, one of
   Prime Video's among them.
+- An app's sync adapters run when the app asks (`ContentResolver.requestSync`), and once to set
+  up a new account; the settings are kept. The calls did nothing. Periodic syncs are kept and not
+  run: they would wake the machine.
 - An app can ask for the shared storage directories before its Application is made. Prime Video did
   not start.
 - `getPackageInfo` lists the app's content providers, and `queryContentProviders` finds them. Prime

@@ -6771,6 +6771,7 @@ public final class HostBootstrap {
         } catch (Throwable ignored) {}
         AppServices.applicationCreated();
         AppAccounts.applicationCreated();
+        AccountSync.accountsChanged();
         ManifestReceivers.bootCompletedOnce();
         HostSms.applicationCreated();
         HostTelephony.applicationCreated();
