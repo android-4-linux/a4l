@@ -236,6 +236,8 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
     # "launchMode": 1 for singleTop, 2 for singleTask,
     # and "view": scheme, which gives the Activity an <intent-filter> a browser can start it
     # through: VIEW, DEFAULT, BROWSABLE and <data android:scheme="...">, one for each scheme;
+    # "link": [(host, port, path prefix, autoVerify), ...], an <intent-filter> of that kind for
+    # each https address,
     # and "action": (action, [category, ...]), which gives it an <intent-filter> with no data.
     # "alias": class name makes it an <activity-alias> of that Activity.
     for entry in (activities or []):
@@ -271,6 +273,20 @@ def build_axml(utf8=True, package="com.example.app", launcher=".MainActivity",
             for scheme in extra["view"].split():
                 body += start_elem(pool, "data", [a("scheme", ("str", scheme))])
                 body += end_elem(pool, "data")
+            body += end_elem(pool, "intent-filter")
+        for host, port, prefix, verify in extra.get("link", []):
+            body += start_elem(pool, "intent-filter", [a("autoVerify", ("bool", verify))])
+            body += start_elem(pool, "action",
+                               [a("name", ("str", "android.intent.action.VIEW"))])
+            body += end_elem(pool, "action")
+            for category in ("DEFAULT", "BROWSABLE"):
+                body += start_elem(pool, "category", [
+                    a("name", ("str", "android.intent.category." + category))])
+                body += end_elem(pool, "category")
+            body += start_elem(pool, "data", [
+                a("scheme", ("str", "https")), a("host", ("str", host)),
+                a("port", ("str", str(port))), a("pathPrefix", ("str", prefix))])
+            body += end_elem(pool, "data")
             body += end_elem(pool, "intent-filter")
         if "action" in extra:
             action, categories = extra["action"]

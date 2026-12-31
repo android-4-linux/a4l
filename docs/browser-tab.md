@@ -55,6 +55,16 @@ has `VIEW`, `DEFAULT`, `BROWSABLE` and matching `<data>`. It is started with the
 over the tab. The app ends the tab the way it does on a phone, by bringing its own screen
 back with `FLAG_ACTIVITY_CLEAR_TOP`. An address that no such Activity takes is not followed.
 
+Many sign-ins end at an https address instead, such as
+`https://login.example.com/android/com.example.app/callback?code=…`. The app claims it in an
+intent filter with `android:autoVerify="true"` (an App Link). When a page in a tab goes to such
+an address, a4l asks the site whether the app may have it: the site's
+`/.well-known/assetlinks.json` has to list the app's package and the certificate the app is
+signed with, as on Android. With a yes the app's Activity is started with the address. Otherwise
+the tab loads it like any other. A site is asked once while the app runs, and again if it gave no
+answer. An address on the way from one page the app claims to another stays in the tab: that is
+an app which claims its whole site and shows a part of it.
+
 The same lookup applies when the app itself sends an `ACTION_VIEW` of an address in a scheme
 of its own with no component named: the Activity whose filter takes it is started.
 
@@ -64,6 +74,13 @@ The log shows a sign-in as:
 browser: opened https://login.example.com
 browser: loaded https://login.example.com
 browser: myapp-auth: address to com.example.app.RedirectActivity
+```
+
+and one that ends at an App Link as:
+
+```
+app link: https://login.example.com lists the app
+browser: https: address to com.example.app.RedirectActivity
 ```
 
 Only the site is logged, never the path or the query, which carry the sign-in's answer.
@@ -80,6 +97,9 @@ Only the site is logged, never the path or the query, which carry the sign-in's 
   through a4l's Vulkan functor.
 - The page has no access to files or content providers, no location, no pop-up windows and
   no downloads.
+- App Links are followed from a tab only, not from the app's own `ACTION_VIEW`, from another app
+  or from the desktop. A filter for `*.example.com` needs the file on the very site the address
+  is on.
 - There is no Custom Tabs service for an app to bind to: no warm-up, no session callbacks,
   no styling of the bar.
 - Typing needs a keyboard on the host. a4l has no on-screen keyboard.
