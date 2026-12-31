@@ -72,6 +72,9 @@ public class ConnectivityManager {
             // The link's properties follow the capabilities, as on Android. An app takes its
             // interface and its address on the network from here.
             if (another && live) cb.onLinkPropertiesChanged(Network.DEFAULT, new LinkProperties());
+            // Then whether the app is kept from the network, which it never is here. androidx
+            // WorkManager takes the network for missing until it has heard this too.
+            if (another && live) cb.onBlockedStatusChanged(Network.DEFAULT, false);
         }
 
         // The request's time has run out.

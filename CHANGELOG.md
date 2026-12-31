@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app hears that it is not kept from the network, after the network's capabilities and link
+  properties. A Play Store with a newer WorkManager stopped each download after a second without it.
 - Selecting text in a web page no longer ends the app: the toolbar's animated arrow could not be
   inflated ("Can't morph"). Needs `libacl_graphics_jni` built again.
 - `ACL_WEBVIEW=builtin` works for an app the broker starts. Its record had the installed WebView

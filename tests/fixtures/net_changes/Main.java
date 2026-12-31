@@ -45,6 +45,9 @@ public class Main extends Activity {
         @Override public void onLinkPropertiesChanged(Network n, LinkProperties l) {
             say(name + " link");
         }
+        @Override public void onBlockedStatusChanged(Network n, boolean blocked) {
+            say(name + " blocked=" + blocked);
+        }
     }
 
     // The Wi-Fi's DhcpInfo: "none" with no address, "ok" when it has the WifiInfo's address, a
