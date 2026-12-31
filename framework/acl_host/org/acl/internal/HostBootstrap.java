@@ -8500,14 +8500,16 @@ public final class HostBootstrap {
         final boolean enabled;  // as the manifest says
         final boolean exported;
         final boolean data;
+        final boolean verify;   // android:autoVerify: the app says these web links are its own
         final android.content.IntentFilter filter;
         ActivityFilter(String name, String activity, boolean enabled, boolean exported,
-                boolean data, android.content.IntentFilter filter) {
+                boolean data, boolean verify, android.content.IntentFilter filter) {
             this.name = name;
             this.enabled = enabled;
             this.activity = activity;
             this.exported = exported;
             this.data = data;
+            this.verify = verify;
             this.filter = filter;
         }
     }
@@ -8528,7 +8530,7 @@ public final class HostBootstrap {
             String name = null, current = null;
             boolean enabled = true, exported = false;
             android.content.IntentFilter filter = null;
-            boolean data = false;
+            boolean data = false, verify = false;
             for (int ev = xml.getEventType();
                  ev != android.content.res.XmlResourceParser.END_DOCUMENT; ev = xml.next()) {
                 final String tag = xml.getName();
@@ -8536,7 +8538,7 @@ public final class HostBootstrap {
                     if ("intent-filter".equals(tag)) {
                         if (filter != null && current != null) {
                             out.add(new ActivityFilter(name, current, enabled, exported, data,
-                                    filter));
+                                    verify, filter));
                         }
                         filter = null;
                     } else if ("activity".equals(tag) || "activity-alias".equals(tag)) {
@@ -8559,6 +8561,7 @@ public final class HostBootstrap {
                     filter = new android.content.IntentFilter();
                     filter.setPriority(xml.getAttributeIntValue(NS, "priority", 0));
                     data = false;
+                    verify = xml.getAttributeBooleanValue(NS, "autoVerify", false);
                 } else if (filter == null) {
                     continue;
                 } else if ("action".equals(tag)) {
@@ -8690,6 +8693,30 @@ public final class HostBootstrap {
             }
         }
         return best;
+    }
+
+    // The Activity of the app's own that claims the https address `to` as a verified link; null
+    // when none does. The site has a say in it too: AppLinks.
+    static android.content.ComponentName ownLinkActivityFor(android.net.Uri to) {
+        final AppContext c = sAppContext;
+        if (c == null || to == null || !"https".equalsIgnoreCase(to.getScheme())) return null;
+        final java.util.Set<String> categories = new java.util.HashSet<String>();
+        categories.add(android.content.Intent.CATEGORY_DEFAULT);
+        categories.add(android.content.Intent.CATEGORY_BROWSABLE);
+        ActivityFilter best = null;
+        for (ActivityFilter f : activityFilters()) {
+            if (!f.verify || !f.exported || !f.data) continue;
+            // A filter with no host names no site.
+            if (f.filter.countDataAuthorities() == 0) continue;
+            if (best != null && f.filter.getPriority() <= best.filter.getPriority()) continue;
+            if (f.filter.match(android.content.Intent.ACTION_VIEW, null, "https", to, categories,
+                        "acl") >= 0
+                    && ComponentStates.enabled(f.name, f.enabled)) {
+                best = f;
+            }
+        }
+        return best == null ? null
+                : new android.content.ComponentName(c.getPackageName(), best.activity);
     }
 
     static void startOwnActivity(final android.content.Intent intent) {

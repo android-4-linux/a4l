@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A sign-in in a browser tab that ends at an https address of the app's own (an App Link) returns to
+  the app, if the site lists the app. "Sign in with Apple" ended at a page that said "Not Found".
 - The on-screen keyboard comes up in an app's text field on Plasma 6.7. The newer text input protocol
   has a request to show it, which a4l did not send.
 - A guide to a4l with Google Play on DanctNIX, `docs/danctnix.md`. `tools/android-id.py` prints the

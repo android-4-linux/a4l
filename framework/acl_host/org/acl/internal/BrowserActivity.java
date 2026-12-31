@@ -53,6 +53,7 @@ public final class BrowserActivity extends Activity {
     private final Handler mMain = new Handler(Looper.getMainLooper());
     private WebView mWeb;
     private boolean mGone;  // onDestroy has run
+    private int mAsking;  // counts the page's navigations; main thread only
     private TextView mSite;
     private ProgressBar mProgress;
 
@@ -153,7 +154,9 @@ public final class BrowserActivity extends Activity {
     private final class Pages extends WebViewClient {
         @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
             final Uri to = r != null ? r.getUrl() : null;
-            if (isWeb(to)) return false;  // the page's own navigation
+            if (isWeb(to)) {
+                return r.isForMainFrame() && leaveForLink(v, to);  // else the page's own
+            }
             if (r != null && r.isForMainFrame()) leaveFor(to);
             return true;  // not an address a WebView loads
         }
@@ -171,6 +174,47 @@ public final class BrowserActivity extends Activity {
         }
     }
 
+    // The page went to an https address. One that the app claims as a link of its own goes to
+    // the app, if the site says it may: a sign-in ends so. Returns whether it was taken from
+    // the page. While the site is asked the page stays; with a "no" the tab loads the address.
+    private boolean leaveForLink(final WebView v, final Uri to) {
+        mAsking++;  // a later navigation: an answer to an earlier one is not acted on
+        final ComponentName target = HostBootstrap.ownLinkActivityFor(to);
+        if (target == null) return false;
+        // From one page of the app's own to the next: an app that claims its whole site and
+        // opens a page of it in a tab wants it in the tab.
+        final String from = v.getUrl();
+        if (HostBootstrap.ownLinkActivityFor(from != null ? Uri.parse(from)
+                : getIntent().getData()) != null) {
+            return false;
+        }
+        final Boolean known = AppLinks.known(to);
+        if (known != null) {
+            if (known) start(to, target);
+            return known;
+        }
+        final int asked = mAsking;
+        final android.content.Context app = getApplicationContext();
+        final Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                final boolean ours = AppLinks.ask(app, to);
+                mMain.post(new Runnable() {
+                    @Override public void run() {
+                        if (mGone || asked != mAsking) return;
+                        if (ours) {
+                            start(to, target);
+                        } else {
+                            mWeb.loadUrl(to.toString());
+                        }
+                    }
+                });
+            }
+        }, "a4l-app-link");
+        t.setDaemon(true);
+        t.start();
+        return true;
+    }
+
     // The page went to an address that is not the web's. Started on a later turn of the
     // main loop: this is called from inside the WebView, and the app's Activity may end
     // this one, and the WebView with it, as it starts.
@@ -183,7 +227,14 @@ public final class BrowserActivity extends Activity {
             Log.i(TAG, "browser: nothing in the app takes " + to.getScheme() + ": addresses");
             return;
         }
-        view.setComponent(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        start(to, target);
+    }
+
+    private void start(Uri to, ComponentName target) {
+        final Intent view = new Intent(Intent.ACTION_VIEW, to)
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .setComponent(target)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Log.i(TAG, "browser: " + to.getScheme() + ": address to " + target.getClassName());
         mMain.post(new Runnable() {
             @Override public void run() {
