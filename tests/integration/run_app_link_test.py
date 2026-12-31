@@ -130,6 +130,7 @@ def main():
              "-out", cert, "-days", "30", "-subj", "/CN=localhost",
              "-addext", "subjectAltName=DNS:localhost"])
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(cert, cert_key)
 
         def statements(print_):
