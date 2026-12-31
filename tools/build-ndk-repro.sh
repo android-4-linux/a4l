@@ -888,6 +888,73 @@ for via in libndkvia1 libndkvia2; do
     -o "$OUT/$via.so" "$CRTBEGIN" "$CRTEND" "$OUT/libndkdep.so" "$BIONIC_LIBC" -fuse-ld=lld
 done
 
+# --- A library that takes its C++ runtime calls from libstdc++.so, as an old NDK's does ---
+ACL_LIBSTDCXX="$(dirname "$ACL_LIBANDROID")/libstdc++.so"
+if [ -f "$ACL_LIBSTDCXX" ]; then
+  cat >"$OUT/cxxtest.c" <<'EOF'
+// SPDX-License-Identifier: Apache-2.0
+// Provenance: original a4l fixture (generated). No GPL-3.0 sources.
+#include <pthread.h>
+#include <stdint.h>
+#include <string.h>
+#include <unistd.h>
+
+void* _Znwm(unsigned long);
+void* _ZnamRKSt9nothrow_t(unsigned long, const void*);
+void _ZdlPv(void*);
+void _ZdaPv(void*);
+int __cxa_guard_acquire(int64_t*);
+void __cxa_guard_release(int64_t*);
+void __cxa_guard_abort(int64_t*);
+extern const char _ZSt7nothrow;
+
+static int64_t guard;
+static int made;
+static int seen[8];
+
+// What a compiler makes of a function's static object.
+static void* use(void* arg) {
+  if (__cxa_guard_acquire(&guard)) {
+    usleep(50000);  // the others wait here
+    made++;
+    __cxa_guard_release(&guard);
+  }
+  seen[(long)arg] = made;
+  return 0;
+}
+
+__attribute__((visibility("default"))) int
+Java_com_acl_ndktest_Main_cxxTest(void* env, void* cls) {
+  (void)env;
+  (void)cls;
+  char* a = _Znwm(24);
+  char* b = _Znwm(0);
+  char* c = _ZnamRKSt9nothrow_t(4096, &_ZSt7nothrow);
+  if (a == 0 || b == 0 || c == 0 || a == b) return 1;
+  memset(a, 1, 24);
+  memset(c, 2, 4096);
+  if (a[23] != 1 || c[0] != 2) return 2;
+  _ZdlPv(a);
+  _ZdlPv(b);
+  _ZdaPv(c);
+  // A constructor that failed: the next one tries again.
+  if (__cxa_guard_acquire(&guard) != 1) return 3;
+  __cxa_guard_abort(&guard);
+  pthread_t t[8];
+  for (long i = 0; i < 8; i++)
+    if (pthread_create(&t[i], 0, use, (void*)i) != 0) return 4;
+  for (int i = 0; i < 8; i++) pthread_join(t[i], 0);
+  for (int i = 0; i < 8; i++)
+    if (seen[i] != 1) return 5;
+  if (*(char*)&guard == 0 || __cxa_guard_acquire(&guard) != 0) return 6;
+  return 44;
+}
+EOF
+  "$CLANG" --target="${TRIPLE[@]}" -fPIC -shared -nostdlib -fno-emulated-tls \
+    -Wl,-soname,libcxxtest.so -o "$OUT/libcxxtest.so" \
+    "$CRTBEGIN" "$OUT/cxxtest.c" "$CRTEND" "$ACL_LIBSTDCXX" "$BIONIC_LIBC" -fuse-ld=lld
+fi
+
 # --- A second .so that links a4l's libmediandk.so, where the stage has one ---
 ACL_LIBMEDIANDK="$(dirname "$ACL_LIBANDROID")/libmediandk.so"
 if [ -f "$ACL_LIBMEDIANDK" ]; then

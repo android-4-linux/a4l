@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: original a4l. The symbol names and the version node are those of the NDK's
+# libstdc++.so. No GPL-3.0 sources.
+#
+# An app library built against the NDK asks for these symbols at version LIBC_O.
+LIBC_O {
+  global:
+    _ZSt7nothrow;
+    _ZdaPv;
+    _ZdaPvRKSt9nothrow_t;
+    _ZdlPv;
+    _ZdlPvRKSt9nothrow_t;
+    _Znam;
+    _ZnamRKSt9nothrow_t;
+    _Znwm;
+    _ZnwmRKSt9nothrow_t;
+    __cxa_guard_abort;
+    __cxa_guard_acquire;
+    __cxa_guard_release;
+    __cxa_pure_virtual;
+  local:
+    *;
+};

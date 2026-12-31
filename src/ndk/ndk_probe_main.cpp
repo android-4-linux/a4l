@@ -801,6 +801,24 @@ int main(int argc, char** argv) {
     return r == 33 ? 0 : 1;
   }
 
+  // --libstdcxx: operator new and one-time construction from libstdc++.so --
+  // see Java_com_acl_ndktest_Main_cxxTest in tools/build-ndk-repro.sh.
+  if (std::string(argv[2]) == "--libstdcxx") {
+    void* fn = rt->symbol(h, "Java_com_acl_ndktest_Main_cxxTest");
+    if (!fn) {
+      std::fprintf(stderr, "cxxTest not in the target\n");
+      return 1;
+    }
+    int r;
+    {
+      acl::ndk::BionicRuntime::RunScope scope(*rt);
+      r = reinterpret_cast<int (*)(void*, void*)>(fn)(nullptr, nullptr);
+    }
+    std::printf("acl-ndk-probe: libstdc++ calls = %d %s\n", r,
+                r == 44 ? "(PASS)" : "(FAIL)");
+    return r == 44 ? 0 : 1;
+  }
+
   // --window: the function pointers in the GL window's ANativeWindow -- see
   // Java_com_acl_ndktest_Main_windowTest in tools/build-ndk-repro.sh.
   if (std::string(argv[2]) == "--window") {

@@ -308,9 +308,8 @@ classified by whether the presented frame has non-black content). Roughly half r
 - **Present a black frame** (custom-View content not showing, as with S.N.A.K.E): `app.flicky`.
 - **No frame, with a specific cause**:
   - `app.halma`, `ardash.doodledudette` — both **libGDX** games. The old `libstdc++.so` DT_NEEDED
-    wall is **gone**: `tools/stage-bionic-runtime.sh` now stages a real bionic `libstdc++.so`
-    (best-effort from an NDK sysroot — the gnustl-era C++ ABI stub that AOSP no longer builds; set
-    `ACL_NDK`/`ACL_NDK_LIBSTDCXX` if it is not auto-found), and `libgdx.so` loads through the bionic
+    wall is **gone**: `tools/stage-bionic-runtime.sh` builds a4l's own
+    (`src/ndk/bionic/acl_libstdcxx.c`), and `libgdx.so` loads through the bionic
     bridge. They now hit the **next** wall, which is the real one: libGDX renders through
     `GLSurfaceView` and initializes the legacy `com.google.android.gles_jni.EGLImpl` (EGL10) Java
     bindings, whose `_nativeClassInit()` native a4l does not provide —
