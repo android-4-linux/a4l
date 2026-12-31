@@ -19,7 +19,7 @@ a4l has no package for phones yet. You need a PC with the AOSP tree a4l is built
 | [5. Register the device](#5-register-the-device) | Phone, browser |
 | [6. Start a4l at login](#6-start-a4l-at-login) | Phone |
 | [7. Google's WebView](#7-googles-webview) | Phone |
-| [What does not work yet](#what-does-not-work-yet) | |
+| [Not tried yet](#not-tried-yet) | |
 
 ## 1. Install DanctNIX
 
@@ -213,9 +213,6 @@ Apps started after that use it while it is the newer of the two, and the Store u
 
 Do this before signing in to an app: many show their sign-in page in it.
 
-## What does not work yet
+## Not tried yet
 
-- **The Store's search field gets no keyboard at all.** Open an app's page as in step 7, with the ID from
-  its address on play.google.com.
-
-Not tried on this system: calls, texts and the camera in an Android app.
+On this system: calls, texts and the camera's pictures in an Android app.
