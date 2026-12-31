@@ -466,9 +466,10 @@ public final class HostBootstrap {
             } catch (java.lang.reflect.InvocationTargetException e) {
                 throw e.getCause();
             }
-            if (!WEBVIEW_VULKAN && "createWebView".equals(m.getName()) && args != null
+            if ("createWebView".equals(m.getName()) && args != null
                     && args.length > 0 && args[0] instanceof android.webkit.WebView) {
-                drawInSoftware((android.webkit.WebView) args[0]);
+                if (!WEBVIEW_VULKAN) drawInSoftware((android.webkit.WebView) args[0]);
+                if (WEBVIEW_DIAG) logPages((android.webkit.WebView) args[0]);
             }
             return r;
         }
@@ -476,6 +477,43 @@ public final class HostBootstrap {
 
     // Set: the WebView is one built to draw through a4l's Vulkan functor, and draws as it chooses.
     static final boolean WEBVIEW_VULKAN = System.getenv("ACL_WEBVIEW_VULKAN") != null;
+
+    // DIAG (ACL_WEBVIEW_DIAG=1): each page an app's WebView comes to, by site and path. What is
+    // after them can sign a user in, and a long part of a path can be a key: neither is logged.
+    // Looked for four times a second, so one that is left sooner may be missed.
+    private static final boolean WEBVIEW_DIAG = "1".equals(System.getenv("ACL_WEBVIEW_DIAG"));
+
+    private static void logPages(android.webkit.WebView view) {
+        final java.lang.ref.WeakReference<android.webkit.WebView> ref =
+                new java.lang.ref.WeakReference<>(view);
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        h.postDelayed(new Runnable() {
+            private boolean attached;
+            private String last = "";
+            @Override public void run() {
+                final android.webkit.WebView wv = ref.get();
+                if (wv == null || (attached && !wv.isAttachedToWindow())) return;
+                attached |= wv.isAttachedToWindow();
+                final String at = pageOf(wv.getUrl());
+                if (!at.equals(last)) {
+                    last = at;
+                    android.util.Log.i("acl", "WebView page: " + at);
+                }
+                h.postDelayed(this, 250);
+            }
+        }, 250);
+    }
+
+    static String pageOf(String url) {
+        if (url == null) return "none";
+        final android.net.Uri u = android.net.Uri.parse(url);
+        if (u.getHost() == null) return u.getScheme() + ":";
+        final StringBuilder to = new StringBuilder(u.getScheme() + "://" + u.getHost());
+        for (String part : u.getPathSegments())
+            to.append('/').append(part.length() > 40 || part.indexOf('@') >= 0
+                    ? "(" + part.length() + " characters)" : part);
+        return to.toString();
+    }
 
     // An app's WebView draws through a software layer, as a4l's own tab does (BrowserActivity):
     // the AOSP prebuilt WebView draws nothing through a4l's hardware path, and Teams' sign-in
