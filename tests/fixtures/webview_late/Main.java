@@ -62,6 +62,13 @@ public class Main extends Activity {
     }
 
     private void start(final Handler h) {
+        // The Store updates the WebView after the app started and before it makes one: the
+        // version's directory goes, and another is there (from:to).
+        final String update = System.getenv("ACL_WVLATE_UPDATE");
+        if (update != null) {
+            final String[] dirs = update.split(":");
+            log("updated=" + new java.io.File(dirs[0]).renameTo(new java.io.File(dirs[1])));
+        }
         final WebView wv = new WebView(this);
         mWeb = wv;
         wv.getSettings().setJavaScriptEnabled(true);

@@ -13,10 +13,13 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string_view>
 #include <system_error>
 
 #include "broker/broker.h"
+#include "pkg/apk.h"
+#include "pkg/manifest.h"
 
 namespace acl::broker {
 namespace {
@@ -79,6 +82,33 @@ void entries(const std::string& dir, F each) {
       each(name);
   }
   ::closedir(d);
+}
+
+// What the description beside the base APK at `apk` says after `key`.
+std::string described(const std::string& apk, std::string_view key) {
+  std::ifstream in(apk.substr(0, apk.rfind('/')) + "/package.properties");
+  std::string line;
+  // A description is a few short lines; one that is not is not read through.
+  for (int n = 0; n < 64 && std::getline(in, line); ++n) {
+    if (std::string_view(line).substr(0, key.size()) == key)
+      return line.substr(key.size());
+  }
+  return {};
+}
+
+// The version code of the WebView APK at `path`, if it has an engine for `abi`.
+std::optional<std::uint64_t> webview_version(const std::string& path,
+                                             std::string_view abi) {
+  pkg::ZipError err;
+  const std::optional<pkg::Apk> apk = pkg::Apk::open(path, err);
+  if (!apk || apk->find("lib/" + std::string(abi) + "/libwebviewchromium.so") ==
+                  nullptr)
+    return std::nullopt;
+  const auto bytes = apk->read("AndroidManifest.xml", err);
+  pkg::Manifest m;
+  if (!bytes || !pkg::parse_manifest(*bytes, m).is_ok())
+    return std::nullopt;
+  return m.version_code;
 }
 
 }  // namespace
@@ -146,17 +176,25 @@ std::string installed_splits(const std::string& base_apk) {
 std::string installed_installer(const std::string& dir,
                                 const std::string& package) {
   const std::string apk = installed_apk(dir, package);
-  if (apk.empty())
-    return {};
-  std::ifstream in(apk.substr(0, apk.rfind('/')) + "/package.properties");
-  constexpr std::string_view kKey = "installer=";
-  std::string line;
-  // A description is a few short lines; one that is not is not read through.
-  for (int n = 0; n < 64 && std::getline(in, line); ++n) {
-    if (std::string_view(line).substr(0, kKey.size()) == kKey)
-      return line.substr(kKey.size());
-  }
-  return {};
+  return apk.empty() ? std::string() : described(apk, "installer=");
+}
+
+std::string newest_webview(const std::string& dir,
+                           const std::string& given,
+                           std::string_view abi) {
+  const std::string apk = installed_apk(dir, "com.google.android.webview");
+  // The certificate Google signs its WebView with. The install checked the
+  // APK's signature and wrote down whose it is.
+  if (apk.empty() ||
+      described(apk, "signer=") !=
+          "6faf3c4140407473400934d117815a21af1cfefc5c0bee61c858bc3d72ba6fe5")
+    return given;
+  const std::optional<std::uint64_t> version = webview_version(apk, abi);
+  if (!version)
+    return given;
+  const std::optional<std::uint64_t> have =
+      given.empty() ? std::nullopt : webview_version(given, abi);
+  return !have || *version > *have ? apk : given;
 }
 
 std::string set_aside_installed(const std::string& dir,

@@ -428,6 +428,18 @@ TEST_CASE("broker: what the package directory has installed", "[broker]") {
   CHECK_FALSE(std::filesystem::exists(d / "com.a.b"));
   for (const auto& e : std::filesystem::directory_iterator(d))
     CHECK(e.path().filename().string().rfind(".incoming.gone.", 0) != 0);
+  // Google's WebView: only as Google signed it, and only one that can be read.
+  using acl::broker::newest_webview;
+  CHECK(newest_webview(d.string(), "/given.apk", "x86_64") == "/given.apk");
+  put("com.google.android.webview/7/base.apk");
+  put("com.google.android.webview/7/package.properties");
+  CHECK(newest_webview(d.string(), "/given.apk", "x86_64") == "/given.apk");
+  std::ofstream(d / "com.google.android.webview/7/package.properties")
+      << "signer=6faf3c4140407473400934d117815a21af1cfefc5c0bee61c858bc3d72ba6f"
+         "e5\n";
+  CHECK(newest_webview(d.string(), "/given.apk", "x86_64") == "/given.apk");
+  CHECK(newest_webview(d.string(), "", "x86_64").empty());
+  CHECK(remove_installed(d.string(), "com.google.android.webview"));
   // Set aside only: out of the directory at once, and the caller's to delete
   // under a name an install sweeps away.
   using acl::broker::set_aside_installed;

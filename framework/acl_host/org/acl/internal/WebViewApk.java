@@ -4,6 +4,7 @@ package org.acl.internal;
 
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.content.res.AssetFileDescriptor;
 import android.content.res.AssetManager;
 import android.content.res.XmlResourceParser;
 import android.os.Bundle;
@@ -67,6 +68,18 @@ final class WebViewApk {
         pi.applicationInfo = ai;
         pi.firstInstallTime = pi.lastUpdateTime = new File(apk).lastModified();
         return pi;
+    }
+
+    /** Whether the linker can map {@code entry} where it lies: stored, and on a page. */
+    static boolean mappable(String apk, String entry) {
+        final AssetManager am = new AssetManager();
+        try (AssetFileDescriptor fd = am.openNonAssetFd(am.addAssetPath(apk), entry)) {
+            return fd.getStartOffset() % 4096 == 0;
+        } catch (IOException e) {
+            return false;  // compressed
+        } finally {
+            am.close();
+        }
     }
 
     /** The file name of the package's engine, a plain one; null where it names none. */

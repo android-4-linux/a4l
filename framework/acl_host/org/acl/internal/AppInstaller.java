@@ -947,7 +947,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
 
     // The base APK of the package's newest version, by its version code as the broker
     // takes it (installed.h): one install ending as another starts may leave two.
-    private static File newestBase(String name) {
+    static File newestBase(String name) {
         File apk = null;
         long newest = -1;
         final File[] versions = new File(packagesDir(), name).listFiles();
