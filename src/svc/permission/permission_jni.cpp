@@ -82,6 +82,13 @@ jboolean JNICALL n_ask_once(JNIEnv* env,
   }
 }
 
+void JNICALL n_forget_answers(JNIEnv* env, jclass, jstring japp) {
+  try {
+    forget_answers(utf(env, japp));
+  } catch (...) {
+  }
+}
+
 // HostPermissions.storeChanged(String), called on the store watcher's thread.
 // Its connection is the watcher's alone, and the Java side only posts to the
 // main thread, so nothing waits on that thread.
@@ -136,6 +143,9 @@ void register_permission_natives(JNIEnv* env) {
       {const_cast<char*>("nDeviceRefusedOnce"),
        const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;)Z"),
        reinterpret_cast<void*>(&n_device_refused_once)},
+      {const_cast<char*>("nForgetAnswers"),
+       const_cast<char*>("(Ljava/lang/String;)V"),
+       reinterpret_cast<void*>(&n_forget_answers)},
       {const_cast<char*>("nWatchStore"), const_cast<char*>("()Z"),
        reinterpret_cast<void*>(&n_watch_store)},
   };

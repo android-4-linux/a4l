@@ -58,6 +58,10 @@ void set_refused_once(const std::string& device,
                       const std::string& app,
                       bool refused) noexcept;
 
+// Takes every answer about the app out of the store, a first no included: it
+// has been uninstalled. Another app's stay.
+void forget_answers(const std::string& app) noexcept;
+
 // What ask() calls, for a test to stand in for.
 struct Asker {
   DeviceAccess::Query query;

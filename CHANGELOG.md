@@ -7,6 +7,13 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Uninstalling an app forgets what the user said about its permissions, as Android does, and which
+  accounts it was let see. It was not asked about again when it returned.
+- An app that looks for the accounts of every type no longer starts each app that has one. Google
+  Drive started four others as it opened.
+- An app that asks for an account to be added while the user is asked whether it may see the
+  accounts there are waits for the answer. After a yes it gets one of those. Google Drive showed
+  a sign-in page over the account it had just been let see.
 - A hardware decoder gets a buffer back when the GPU has read it, and not before. A V4L2 decoder
   does not wait for the GPU itself, and drew later pictures into one still on its way to the
   screen: Spotify's videos flickered on a PinePhone Pro.

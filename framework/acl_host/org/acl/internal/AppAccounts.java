@@ -314,7 +314,16 @@ final class AppAccounts {
             }
             default: {
                 final String owner = elsewhere(type);
-                return owner == null ? here(m, a, me) : ask(owner, m, a);
+                if (owner == null) return here(m, a, me);
+                if (m.getName().startsWith("addAccount") && a != null && a.length > 0
+                        && a[0] instanceof IAccountManagerResponse && questionOpen()) {
+                    final Thread t = new Thread(() -> addAnswered(owner, type, m, a),
+                            "a4l-accounts-add");
+                    t.setDaemon(true);
+                    t.start();
+                    return null;
+                }
+                return ask(owner, m, a);
             }
         }
     }
@@ -582,7 +591,8 @@ final class AppAccounts {
         t.start();
     }
 
-    // In the app that looked: 0 nothing to ask, 1 the user is to be asked, 2 has been.
+    // In the app that looked: 0 nothing to ask, 1 the user is to be asked, 2 is being asked, 3 has
+    // been.
     private static final java.util.concurrent.atomic.AtomicInteger sQuestion =
             new java.util.concurrent.atomic.AtomicInteger();
 
@@ -602,10 +612,87 @@ final class AppAccounts {
     static void resumed() {
         if (sQuestion.get() != 1 || !sQuestion.compareAndSet(1, 2)) return;
         final Context app = HostBootstrap.sAppContext;
-        final Thread t = new Thread(() -> HostPermissions.askAccounts(app, app.getPackageName()),
-                "a4l-permission");
+        final Thread t = new Thread(() -> {
+            try {
+                HostPermissions.askAccounts(app, app.getPackageName());
+            } finally {
+                synchronized (sQuestion) {
+                    sAnsweredAt = android.os.SystemClock.elapsedRealtime();
+                    sQuestion.set(3);
+                    sQuestion.notifyAll();
+                }
+            }
+        }, "a4l-permission");
         t.setDaemon(true);
         t.start();
+    }
+
+    // When the user answered, and how long after it an app may still go by what it saw before.
+    // Guarded by sQuestion; 0 once an addAccount has been measured by it.
+    private static long sAnsweredAt;
+    private static final long ANSWER_IS_NEWS_MS = 5000;
+    // How long an app that is not on the screen, where nobody is asked, is kept waiting.
+    private static final long UNASKED_MS = 5000;
+
+    /** Whether this app has looked for accounts and may not know yet what the user says to it. */
+    private static boolean questionOpen() {
+        synchronized (sQuestion) {
+            if (sQuestion.get() != 3) return sQuestion.get() != 0;
+            final long at = sAnsweredAt;
+            sAnsweredAt = 0;
+            return at != 0
+                    && android.os.SystemClock.elapsedRealtime() - at < ANSWER_IS_NEWS_MS;
+        }
+    }
+
+    /**
+     * An addAccount made while the user is asked whether this app may see the accounts there are.
+     * It was shown none, and so wants one. If the user lets it see them, it gets the first of
+     * those, and no sign-in for an account that is there already. Else one is added.
+     */
+    private void addAnswered(String owner, String type, Method m, Object[] a) {
+        final IAccountManagerResponse to = (IAccountManagerResponse) a[0];
+        try {
+            synchronized (sQuestion) {
+                final long until = android.os.SystemClock.elapsedRealtime() + UNASKED_MS;
+                while (sQuestion.get() != 3) {
+                    final long left = until - android.os.SystemClock.elapsedRealtime();
+                    if (sQuestion.get() == 1 && left <= 0) break;
+                    // The user takes the time they need.
+                    sQuestion.wait(sQuestion.get() == 1 ? Math.min(left, 200) : 0);
+                }
+                sAnsweredAt = 0;
+            }
+            // The owner hears of the answer from the store, a moment later than this app.
+            for (int i = 0; i < 15 && HostPermissions.allowed(HostPermissions.ACCOUNTS, mPackage);
+                    i++) {
+                final List<Account> now = fetch(BinderLink.accountsLink(type, owner), owner, type);
+                if (now != null && !now.isEmpty()) {
+                    tell(type, remember(type, now), now);
+                    final Bundle b = new Bundle();
+                    b.putString(AccountManager.KEY_ACCOUNT_NAME, now.get(0).name);
+                    b.putString(AccountManager.KEY_ACCOUNT_TYPE, type);
+                    result(to, b);
+                    return;
+                }
+                Thread.sleep(200);
+            }
+            ask(owner, m, a);
+        } catch (Throwable t) {
+            error(to, AccountManager.ERROR_CODE_REMOTE_EXCEPTION, String.valueOf(t));
+        }
+    }
+
+    /** An app is gone: which accounts kept here it was let see is forgotten, as on Android. */
+    static void uninstalled(String pkg) {
+        final AppAccounts store = mainProcess(HostBootstrap.sAppContext.getPackageName())
+                ? instance() : null;
+        if (store == null) return;
+        synchronized (store.mEntries) {
+            boolean had = false;
+            for (Entry e : store.mEntries.values()) had |= e.visibility.remove(pkg) != null;
+            if (had) store.save();
+        }
     }
 
     private Account[] accounts(String type, String pkg) {
@@ -1178,9 +1265,10 @@ final class AppAccounts {
      * started first, what it showed last, so that an app is not told it is signed out while
      * that takes place; it is told should they prove to be others.
      *
-     * Without {@code start} an owner that has answered before is asked only if it runs. A call
-     * for every account there is, which the Play Store makes when it starts, would else start
-     * each app that has an account type.
+     * Without {@code start} an owner is asked only if it runs. A call for every account there is,
+     * which the Play Store and Google Drive make when they start, would else start each app that
+     * has an account type. One signed as this app is, whose accounts this app sees without
+     * anybody having been asked, is started if it never answered.
      */
     private List<Account> listed(String owner, String type, boolean start) {
         if (!start) {
@@ -1192,6 +1280,7 @@ final class AppAccounts {
             }
             final List<Account> before = seen(type);
             if (before != null) return before;
+            if (!sameSigner(owner)) return new ArrayList<>();
         }
         final BinderLink.AppLink app = BinderLink.appLink(owner);
         if (app != null && !app.starting()) {

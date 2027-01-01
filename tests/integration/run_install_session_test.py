@@ -39,6 +39,8 @@ import tempfile
 import time
 import zipfile
 
+from run_permission_test import start_bus
+
 SKIP = 77
 
 PACKAGE = "com.acl.inst"
@@ -190,8 +192,9 @@ def properties(path):
 
 
 def main():
-    if len(sys.argv) != 3:
-        sys.stderr.write("usage: run_install_session_test.py <a4l> <android.jar>\n")
+    if len(sys.argv) not in (3, 4):
+        sys.stderr.write("usage: run_install_session_test.py <a4l> <android.jar> "
+                         "[<acl-permission-stub>]\n")
         return 2
     acl, android_jar = sys.argv[1], sys.argv[2]
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -234,6 +237,7 @@ def main():
     os.environ["PATH"] = os.path.dirname(a4l_link) + ":" + os.environ["PATH"]
     weston = None
     broker = None
+    stores = []  # the permission store and its bus
     broker_logs = []  # they name what a broker started, each in a session of its own
     try:
         sys.path.insert(0, fixtures)
@@ -363,7 +367,8 @@ def main():
 
         data = os.path.join(work, "data")
 
-        def launch(packages, phase=None, broker=None, split=False, may_install=True):
+        def launch(packages, phase=None, broker=None, split=False, may_install=True,
+                   bus=None):
             env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="90", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", ACL_TEST_APKS=apks, ACL_PACKAGES_DIR=packages,
                        XDG_CACHE_HOME=os.path.join(work, "cache"), XDG_DATA_HOME=data)
@@ -381,6 +386,8 @@ def main():
                 env["ACL_TEST_PHASE"] = phase
             if broker:
                 env["ACL_BROKER"] = broker
+            if bus:
+                env["DBUS_SESSION_BUS_ADDRESS"] = bus
             p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), app, "--verify=off",
                                 "--present"], env=env, capture_output=True, text=True,
                                timeout=240)
@@ -684,7 +691,34 @@ def main():
                                          if "target heard" in ln or "told that" in ln
                                          or "not heard" in ln) + "\n")
             return 1
-        code, out = launch(third, "uninstall", broker=sock2)
+        # What the user said about the target goes with it, from a store that stands in for
+        # the desktop's.
+        address = None
+        if len(sys.argv) == 4:
+            bus, address = start_bus(work)
+            if bus is None:
+                return skip(address)
+            stores.append(bus)
+            stub_log = os.path.join(work, "stub.log")
+            with open(stub_log, "wb") as log:
+                stores.append(subprocess.Popen(
+                    [sys.argv[3], os.path.join(work, "grant"), "0"], stdout=log,
+                    stderr=subprocess.STDOUT,
+                    env=dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address)))
+            for _ in range(50):
+                if "STUB: ready" in open(stub_log).read():
+                    break
+                time.sleep(0.1)
+        code, out = launch(third, "uninstall", broker=sock2, bus=address)
+        if address:
+            with open(stub_log) as fh:
+                cleared = [ln.split()[2:] for ln in fh if ln.startswith("STUB: delete ")]
+            want = [["a4l-refused", "location", TARGET], ["devices", "accounts", TARGET],
+                    ["devices", "camera", TARGET], ["location", "location", TARGET],
+                    ["notifications", "notification", TARGET]]
+            if any(w not in cleared for w in want) or any(c[2] != TARGET for c in cleared):
+                sys.stderr.write(f"FAIL: of the user's answers the uninstall cleared {cleared}\n")
+                return 1
         # The stand-in, another app, is told that the fixture removed the target, with
         # the uid it had; the answer to its own uninstall came first.
         told = package_changes(other_app, 5)
@@ -890,6 +924,9 @@ def main():
         sys.stderr.write(f"FAIL: build step: {e.cmd}\n{e.stderr}\n")
         return 1
     finally:
+        for p in reversed(stores):
+            p.terminate()
+            p.wait(timeout=10)
         if broker is not None and broker.poll() is None:
             broker.terminate()
             try:

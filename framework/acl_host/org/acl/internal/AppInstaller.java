@@ -720,6 +720,7 @@ final class AppInstaller extends IPackageInstaller.Stub {
         android.util.Log.i(TAG, "uninstall of " + name + (ok ? ": done" : " failed (" + status
                 + "): " + message));
         if (ok) DesktopInstall.uninstalled(name);
+        if (ok) HostPermissions.uninstalled(name);
         if (ok) {
             // Told as Android tells it, before the installer has its result.
             try {
