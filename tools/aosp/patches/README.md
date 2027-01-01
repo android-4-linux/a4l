@@ -236,6 +236,37 @@ lunch aosp_x86_64-eng && m dex2oat libart-compiler
 `tools/check-boot-image.py` looks for the jumps, and both warn where they find one. Against `art`
 at `android-13.0.0_r84` (`aeeafbd45929`).
 
+## `art-arm64-null-base.patch` (null reads on arm64)
+
+Without it, an arm64 app that reads a field of null while the garbage collector runs can end with
+SIGSEGV where it should get a `NullPointerException`.
+
+While the collector marks, compiled code loads a reference field through a thunk. For a null
+holder the thunk went back to the load after adding the top half of `ip0` to the base, and `ip0`
+had not been loaded. With 39-bit user addresses the sum stays in the null page. With 48 bits it
+does not. The patch branches past the addition.
+
+```sh
+git -C $ACL_AOSP_ROOT/art apply .../art-arm64-null-base.patch
+```
+
+Three compilers hold the code, and each has to be built with the patch in the tree:
+
+| File | Compiles |
+|---|---|
+| `dex2oat64`, x86-64 (`m dex2oat libart-compiler`) | the arm64 boot image, in `stage-runtime.sh` |
+| `dex2oats`, `linux_bionic_arm64` | an app at install, on the target |
+| `libart-compiler.so`, `linux_glibc_arm64_shared` | the JIT's code, on the target |
+
+Then stage the runtime again, and compile the installed apps again.
+
+`NullDuringGc.java` reads a field of null while the collector runs. It needs a kernel with 48-bit
+user addresses; with 39 bits it passes either way. On an RK3588 board (2027-01-01, two 6 s runs of
+each, compiled by `dex2oat64` and without the JIT) the stock compiler's code ended with SIGSEGV at
+`0x10007`, and with the patched one's 436,000 and 428,000 reads threw. The JIT gives the same. A
+staged arm64 boot image had 1371 such thunks without the patch and has none with it.
+Against `art` at `android-13.0.0_r84` (`aeeafbd45929`).
+
 ## `external-zlib-chunk-inflate.patch` (faster inflate)
 
 With it `java.util.zip.Inflater` is about a quarter faster on arm64: 140 to 152 MB/s where

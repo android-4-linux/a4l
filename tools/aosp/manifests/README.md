@@ -46,6 +46,7 @@ are not commits, so no manifest can carry them. Apply them after syncing:
 | `libcore` | `tools/aosp/patches/libcore-host-musl-sigrtmin.patch` |
 | `external/skia` | `tools/aosp/patches/external-skia-host-vulkan.patch` |
 | `art` | `tools/aosp/patches/art-x86_64-class-root.patch` (added 2026-12-17) |
+| `art` | `tools/aosp/patches/art-arm64-null-base.patch` (added 2027-01-01) |
 
 This is the same hazard the libcore patch itself was in before it was adopted:
 an uncommitted edit in a tree where `repo sync` discards it without comment.
