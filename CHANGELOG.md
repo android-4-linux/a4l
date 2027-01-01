@@ -9,6 +9,9 @@ Releases are source only. Each is a tag on `main`.
 
 - When a screen cannot be started, the log has the causes too. For a layout that could not be
   built it named the view and not what went wrong.
+- On arm64 with 48-bit addresses, an app that reads a field of null while the garbage collector runs
+  gets its `NullPointerException`, not SIGSEGV. ART's compiler needs the new patch, and compiled
+  apps and the boot image have to be compiled again. LinkedIn ended that way.
 - A video frame that is due after its window has closed no longer ends the app. It goes to the
   window under the closed one, where there is one. Spotify ended that way while it played.
 - An app the broker starts from its launch record has the broker's sound output (`ACL_AUDIO`)

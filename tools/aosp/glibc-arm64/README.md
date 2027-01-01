@@ -123,6 +123,7 @@ Revert the tree (`apply.sh --revert`) before a normal x86 build for the same rea
 | `prebuilts/clang` | compiler-rt mapped for `glibc_arm64`, only where the file exists | the prebuilt ships none for `aarch64-linux-gnu` |
 | `art/build` | host-cross variants skipped in the testcases list | host and host-cross now share an OS, and both claimed `lib64/libvixld.so` |
 | `art` | `ucontext_t`, `<signal.h>`, `kPageSize`, `SEGV_MTEAERR` | glibc after 2.26 has no `struct ucontext`; arm64 glibc has no `PAGE_SIZE` |
+| `art/compiler` | the read barrier thunk leaves a null base alone | it added the top half of a stale register; with 48-bit addresses a read of null then faulted outside the null page, and the app ended with SIGSEGV instead of a `NullPointerException` |
 | `art` | worker stack raised to `PTHREAD_STACK_MIN` | 128 KB on arm64 glibc; ART asks for 64 KB and `pthread_attr_setstack` fails |
 | `system/core` | `gettid` guard moved from glibc 2.32 to 2.30 | glibc declares `gettid` since 2.30 |
 
@@ -132,6 +133,16 @@ headers; libcore includes it.
 The compiler-rt libraries are builtins, profile and the minimal UBSan runtime. Soong links the
 first and third into sanitized host modules. libc++ is not in the list: on glibc hosts Soong
 builds it from `external/libcxx`, and unwinding uses the sysroot's libgcc.
+
+`NullDuringGc.java` checks the `art/compiler` change: it reads a field of null while the collector
+runs. It needs a kernel with 48-bit user addresses; with 39 bits it passes either way. On an
+RK3588 board (2027-01-01, two 8 s runs each) the stock compiler ended with SIGSEGV at `0x10007`
+and the patched one threw 593,000 and 581,000 times.
+
+The compiler is in two files: `libart-compiler.so` for the JIT, which is what the board ran, and
+`dex2oats` (`linux_bionic_arm64`), which needs the change in the tree when it is built too. Code
+that an old `dex2oat64` compiled, the boot image included, keeps the fault until it is compiled
+again.
 
 ## Relation to the musl attempt
 
