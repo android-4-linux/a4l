@@ -6,7 +6,8 @@
 # font, where a4l drew the box of a missing glyph. The fixture measures and draws text with
 # the katakana middle dot (U+30FB) in it, which Roboto does not have, and logs what it
 # finds. It also measures a String with a character past ASCII, which a4l measured by
-# applying the String's indexes to its UTF-8.
+# applying the String's indexes to its UTF-8. And it reads the bytes of a Font, and of one
+# made from it: Font.getBuffer threw, and Apple Music ended on its first screen.
 #
 # Run one names the fallback font (ACL_FONT_FALLBACK): Noto Sans CJK from the AOSP tree,
 # in which the dot is one em wide. Run two names none, and the font is the host's
@@ -31,6 +32,7 @@ COMMON = [
     "FONT: hasGlyph dot=true A=true U+10FFFE=false",
     "FONT: dot drawn: ink=true a dot=true",
     "FONT: run drawn: B ends at the run's advance=true",
+    "FONT: font bytes: the file's=true of a copy=true weight=700 index=0",
     "FONT: done",
 ]
 # Noto Sans CJK's dot is one em: the text size.
@@ -71,6 +73,9 @@ def main() -> int:
     cjk = os.path.join(root, "external/noto-fonts/cjk/NotoSansCJK-Regular.ttc")
     if not os.path.isfile(cjk):
         return skip("no Noto Sans CJK in the AOSP tree")
+    ttf = os.path.join(root, "external/noto-fonts/other/NotoNaskhArabic-Regular.ttf")
+    if not os.path.isfile(ttf):
+        return skip("no Noto Naskh Arabic in the AOSP tree")
     d8 = os.path.join(home, "bin", "d8")
     zipalign = first(os.path.join(root, "prebuilts/build-tools/linux*-x86/bin/zipalign"))
     javac = first(os.path.join(root, "prebuilts/jdk/jdk11/linux-x86/bin/javac"),
@@ -103,6 +108,9 @@ def main() -> int:
         apk = os.path.join(work, "font.apk")
         run(["zip", "-X", "-0", "-j", "-q", unaligned,
              os.path.join(appdir, "AndroidManifest.xml"), os.path.join(appdir, "classes.dex")])
+        os.makedirs(os.path.join(appdir, "assets"))
+        shutil.copy(ttf, os.path.join(appdir, "assets/font.ttf"))
+        run(["zip", "-X", "-0", "-q", unaligned, "assets/font.ttf"], cwd=appdir)
         run([zipalign, "-f", "4", unaligned, apk])
 
         weston, display = start_weston(runtime_dir, work)

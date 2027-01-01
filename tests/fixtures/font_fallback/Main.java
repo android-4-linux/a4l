@@ -32,6 +32,7 @@ public class Main extends Activity {
         setContentView(new View(this));
         try {
             check();
+            checkFontBytes();
         } catch (Throwable t) {
             log("FAILED " + t);
         }
@@ -58,6 +59,35 @@ public class Main extends Activity {
             }
         }
         return new int[]{n, l, t, r, bt};
+    }
+
+    private static byte[] bytes(java.nio.ByteBuffer b) {
+        final byte[] out = new byte[b.capacity()];
+        b.duplicate().get(out);
+        return out;
+    }
+
+    /** A Font gives its file's bytes, and so does one made from it, once the first is gone. */
+    private void checkFontBytes() throws Exception {
+        final java.io.ByteArrayOutputStream file = new java.io.ByteArrayOutputStream();
+        try (java.io.InputStream in = getAssets().open("font.ttf")) {
+            final byte[] part = new byte[65536];
+            for (int n; (n = in.read(part)) > 0; ) file.write(part, 0, n);
+        }
+        android.graphics.fonts.Font first =
+                new android.graphics.fonts.Font.Builder(getAssets(), "font.ttf").build();
+        final boolean same = java.util.Arrays.equals(file.toByteArray(), bytes(first.getBuffer()));
+        final android.graphics.fonts.Font second = new android.graphics.fonts.Font.Builder(first)
+                .setWeight(700).build();
+        final java.nio.ByteBuffer kept = second.getBuffer();
+        first = null;
+        for (int i = 0; i < 3; i++) {
+            System.gc();
+            System.runFinalization();
+        }
+        log("font bytes: the file's=" + same + " of a copy="
+                + java.util.Arrays.equals(file.toByteArray(), bytes(kept))
+                + " weight=" + second.getStyle().getWeight() + " index=" + second.getTtcIndex());
     }
 
     private void check() {
