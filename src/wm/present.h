@@ -69,6 +69,9 @@ struct PointerInput {
   std::uint8_t count = 0;
   std::uint8_t index = 0;
   std::array<Contact, kMaxContacts> contacts{};
+  // When the compositor says it was, in milliseconds on a clock that is its own
+  // affair (CLOCK_MONOTONIC in practice). 0: it is not known.
+  std::uint32_t time_ms = 0;
 };
 // A key from the compositor (wl_keyboard), delivered as the native side of an
 // android.view.KeyEvent. `keycode` is the Linux evdev scancode; `keysym` is the
