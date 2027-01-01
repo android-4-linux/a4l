@@ -17,7 +17,8 @@
 # With acl-permission-stub, on a private session bus with that as the permission store and the
 # desktop's dialog: two apps signed with another key are asked about, once each. The user says no
 # to the stranger, which is not asked about again in a later run, and yes to the guest, which has
-# asked through the owner's ContentProvider alone.
+# asked through the owner's ContentProvider alone. A third, late, asks for an account to be added
+# before the user has said yes, and gets the one there is.
 #
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain with aapt2 and framework-res.apk,
 # openssl, a render node and Weston. Exits 77 (skip) where any is missing.
@@ -40,7 +41,7 @@ PKG = "com.acl.accts."
 PARTS = (("friend", "add"), ("stranger", "hidden"), ("friend", "all"), ("friend", "show"),
          ("stranger", "shown"), ("friend", "remove"))
 ASKED = (("friend", "add"), ("stranger", "no"), ("stranger", "never"), ("guest", "yes"),
-         ("guest", "kept"))
+         ("guest", "kept"), ("late", "held"))
 SAYS = " | Allow user to see your accounts? | Android app: "
 IDLE_MS = "2000"
 
@@ -102,7 +103,7 @@ def main() -> int:
                                               "ec_paramgen_curve:P-256"])
                 for name in ("ours", "theirs")}
         apks = {}
-        for app in ("owner", "friend", "stranger", "guest"):
+        for app in ("owner", "friend", "stranger", "guest", "late"):
             linked = os.path.join(work, app + "-u.apk")
             apks[app] = os.path.join(work, app + ".apk")
             run([aapt2, "link", "-o", linked, "--manifest",
@@ -110,7 +111,7 @@ def main() -> int:
                  "--rename-manifest-package", PKG + app, "-I", fres[0], compiled])
             run(["zip", "-X", "-0", "-j", "-q", linked, os.path.join(dexdir, "classes.dex")])
             run([zipalign, "-f", "4", linked, apks[app]])
-            key = keys["theirs" if app in ("stranger", "guest") else "ours"]
+            key = keys["theirs" if app in ("stranger", "guest", "late") else "ours"]
             with open(apks[app], "rb") as fh:
                 z = fh.read()
             with open(apks[app], "wb") as fh:
@@ -208,7 +209,8 @@ def main() -> int:
                      + ln[ln.rindex(" -> "):] for ln in open(stub_log).read().splitlines()
                      if ln.startswith("STUB: dialog ")]
             want = [PKG + app + SAYS + PKG + app + answer
-                    for app, answer in (("stranger", " -> 1"), ("guest", " -> 0"))]
+                    for app, answer in (("stranger", " -> 1"), ("guest", " -> 0"),
+                                        ("late", " -> 0"))]
             if asked != want:
                 return fail(f"asked {asked}", "")
             sys.stdout.write("OK: an app that looks for accounts is asked about once\n")

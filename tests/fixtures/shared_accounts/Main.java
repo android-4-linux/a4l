@@ -74,6 +74,7 @@ public class Main extends Activity {
                     case "never": never(); break;
                     case "yes": yes(); break;
                     case "kept": kept(); break;
+                    case "held": held(); break;
                     default: throw new AssertionError("no part " + part);
                 }
                 log(part + " ok");
@@ -367,6 +368,20 @@ public class Main extends Activity {
     void kept() throws Exception {
         for (int i = 0; i < 100 && names().isEmpty(); i++) Thread.sleep(200);
         check(names().equals("user1 user2"), "sees " + names());
+    }
+
+    // Shown no account, it asks for one to be added, with the user still being asked. The user
+    // says yes: it gets the one there is, and the owner opens no screen. The next is added.
+    void held() throws Exception {
+        check(names().isEmpty(), "sees " + names());
+        Thread.sleep(200);
+        final Bundle r = am.addAccount(TYPE, null, null, null, this, null, null)
+                .getResult(40, TimeUnit.SECONDS);
+        check("user1".equals(r.getString(AccountManager.KEY_ACCOUNT_NAME)), "given " + r);
+        check(names().equals("user1 user2"), "after: " + names());
+        final Bundle more = am.addAccount(TYPE, null, null, null, this, null, null)
+                .getResult(40, TimeUnit.SECONDS);
+        check("user3".equals(more.getString(AccountManager.KEY_ACCOUNT_NAME)), "added " + more);
     }
 
     private String byOwner() {
