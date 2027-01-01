@@ -8530,6 +8530,10 @@ extern "C" bool acl_graphics_draw_webview_functor(void* sk_canvas, int functor);
 extern "C" void acl_graphics_set_present_defer(int on) {
   g_present_defer.store(on, std::memory_order_relaxed);
 }
+// Whether the frame is recorded first and drawn when it ends (gpu_dmabuf.cpp).
+extern "C" bool acl_graphics_present_deferred() {
+  return g_present_defer.load(std::memory_order_relaxed) != 0;
+}
 // Called each frame before View.draw (UI thread): (re)begin recording. No-op
 // unless deferring. ACL_PRESENT_DEFER_DEBUG=1 traces the deferred handoff
 // (record -> take -> replay). The failure it exists for is a white window with
@@ -9852,6 +9856,39 @@ extern "C" jobject acl_graphics_wrap_frame(JNIEnv* env,
   jobject bitmap = env->NewObjectA(g_bitmap_class, g_bitmap_ctor, args);
   if (bitmap == nullptr)
     delete w;
+  return bitmap;
+}
+// HardwareRenderer.createHardwareBitmap: what a RenderNode draws, as a Bitmap.
+// Bitmap.createBitmap(Picture) makes its Bitmap this way, unless it is given
+// another config than HARDWARE.
+// Drawn here in memory, and not by a render thread: as with
+// Bitmap.copy(HARDWARE), the Bitmap is immutable and says it is ARGB_8888.
+// Null, as on Android, for a size that cannot be had.
+jobject HardwareRenderer_nCreateHardwareBitmap(JNIEnv* env,
+                                               jclass,
+                                               jlong node,
+                                               jint width,
+                                               jint height) {
+  if (node == 0 || width <= 0 || height <= 0)
+    return nullptr;
+  auto w = std::make_unique<AclBitmap>();
+  if (!w->bitmap.tryAllocPixels(
+          SkImageInfo::Make(width, height, kN32_SkColorType,
+                            kPremul_SkAlphaType, SkColorSpace::MakeSRGB())))
+    return nullptr;
+  w->bitmap.eraseColor(SK_ColorTRANSPARENT);
+  SkCanvas canvas(w->bitmap);
+  draw_rendernode_immediate(&canvas, rnode(node));
+  w->bitmap.setImmutable();
+  w->immutable = true;
+  jvalue args[7]{};
+  args[0].j = reinterpret_cast<jlong>(w.get());
+  args[1].i = width;
+  args[2].i = height;
+  args[4].z = JNI_TRUE;  // premultiplied; no density, nine-patch or insets
+  jobject bitmap = env->NewObjectA(g_bitmap_class, g_bitmap_ctor, args);
+  if (bitmap != nullptr)
+    w.release();  // the Bitmap's now
   return bitmap;
 }
 void st_deliver(jlong st_id, std::shared_ptr<AclStBuffer> buf, jlong ts);
@@ -11904,6 +11941,8 @@ const JNINativeMethod kRegion[] = {
      reinterpret_cast<void*>(Region_nativeToString)},
 };
 const JNINativeMethod kHardwareRenderer[] = {
+    {"nCreateHardwareBitmap", "(JII)Landroid/graphics/Bitmap;",
+     reinterpret_cast<void*>(HardwareRenderer_nCreateHardwareBitmap)},
     {"nSetRtAnimationsEnabled", "(Z)V",
      reinterpret_cast<void*>(HardwareRenderer_nSetRtAnimationsEnabled)},
     {"nRegisterAnimatingRenderNode", "(JJ)V",

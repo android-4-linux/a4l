@@ -592,6 +592,10 @@ bool target(int index,
   return false;
 }
 
+SkSurface* slot_surface(int index) {
+  return g_slots[index].surface.get();
+}
+
 bool copy_into(int index, SkSurface* frame, GrDirectContext* gr) {
   SkSurface* to = g_slots[index].surface.get();
   if (to == nullptr)

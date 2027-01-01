@@ -2586,6 +2586,8 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
 
   // wl_touch -> the same app input, with every finger (see TouchPointers). A
   // touchscreen with no mouse has no wl_pointer at all.
+  // The time of the down, motion or up that is told of next (wcs, optional).
+  void OnTouchTime(std::uint32_t ms) { touch_ms_ = ms; }
   void OnTouchDown(const wl::TouchPoint& p) {
     // Surface units to the app's pixels, as for the pointer.
     deliver(fingers_.frame());
@@ -2596,6 +2598,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   void OnTouchMotion(const wl::TouchPoint& p) {
     double x = 0, y = 0;
     input_point(p.x, p.y, &x, &y);
+    moved_ms_ = touch_ms_;
     fingers_.motion(p.id, x, y);
   }
   void OnTouchFrame(wl::span<const wl::TouchPoint> /*points*/) {
@@ -2694,10 +2697,15 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     input_point(px_, py_, &x, &y);
     (*input_)(PointerInput{a, static_cast<float>(x), static_cast<float>(y)});
   }
-  void deliver(const std::optional<PointerInput>& p) {
-    if (p && input_ != nullptr && *input_)
-      (*input_)(*p);
+  void deliver(std::optional<PointerInput> p) {
+    if (!p || input_ == nullptr || !*input_)
+      return;
+    p->time_ms =
+        p->action == PointerInput::Action::Move ? moved_ms_ : touch_ms_;
+    (*input_)(*p);
   }
+  std::uint32_t touch_ms_ = 0;  // the touch event being told of, 0: not known
+  std::uint32_t moved_ms_ = 0;  // the last motion
 
   bool build_buffer(const gfx::DmabufFrame& frame) noexcept {
     wl_proxy* praw = feedback_.CreateParams();

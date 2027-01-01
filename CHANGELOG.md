@@ -7,6 +7,15 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `AccountManager.getAuthToken` by an app signed with another key goes to the authenticator where
+  that keeps its tokens itself (`customTokens`), as on Android, for an account the app sees. It was
+  refused, and Google Drive could not refresh.
+- `Bitmap.createBitmap(Picture)` works. It threw `UnsatisfiedLinkError`, in Apple Music for
+  one.
+- A finger's moves go to the app once a frame, with the place worked out for the frame, as on
+  Android: what follows a finger goes in even steps. `ACL_TOUCH_RESAMPLE=0` turns it off.
+- Where a4l draws with OpenGL ES, a window's frame is drawn into the buffer the compositor shows.
+  It was drawn into another one and copied, 3 to 4 ms a frame on a PinePhone Pro.
 - The icon theme's directory is given a new time with each icon an install writes, so that a desktop
   that keeps what it found looks again.
 - An uninstall removes the app's data and cache also where its launch record does not say where they

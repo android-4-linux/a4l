@@ -3,8 +3,9 @@
 //
 // The present path for a GPU without a usable Vulkan driver: Ganesh on OpenGL
 // ES, and dma-bufs from GBM. gpu_dmabuf.cpp draws the frame into a surface of
-// context() as it does with Vulkan; this file copies it into the buffer the
-// compositor is given. All of it runs on the thread that renders frames.
+// context() as it does with Vulkan, and this file copies it into the buffer the
+// compositor is given; a recorded frame is drawn into that buffer. All of it
+// runs on the thread that renders frames.
 #ifndef ACL_GRAPHICS_JNI_GPU_GL_H_
 #define ACL_GRAPHICS_JNI_GPU_GL_H_
 
@@ -50,6 +51,9 @@ bool target(int index,
             const std::vector<uint64_t>& allowed,
             GrDirectContext* gr,
             AclDmabuf* out);
+// The surface of slot `index`, to draw a frame into the buffer itself. Null
+// before target().
+SkSurface* slot_surface(int index);
 // Copies the rendered frame into slot `index` and waits for the GPU.
 bool copy_into(int index, SkSurface* frame, GrDirectContext* gr);
 // Lets go of every slot: the window changed size.

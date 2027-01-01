@@ -680,11 +680,14 @@ class Presenter : public wl::ime::TextInputListener {
 
   // wl_touch -> the same app input, with every finger (see TouchPointers). A
   // touchscreen with no mouse has no wl_pointer at all.
+  // The time of the down, motion or up that is told of next (wcs, optional).
+  void OnTouchTime(std::uint32_t ms) { touch_ms_ = ms; }
   void OnTouchDown(const wl::TouchPoint& p) {
     deliver(fingers_.frame());
     deliver(fingers_.down(p.id, p.x, p.y, pointer_down_));
   }
   void OnTouchMotion(const wl::TouchPoint& p) {
+    moved_ms_ = touch_ms_;
     fingers_.motion(p.id, p.x, p.y);
   }
   void OnTouchFrame(wl::span<const wl::TouchPoint> /*points*/) {
@@ -774,10 +777,15 @@ class Presenter : public wl::ime::TextInputListener {
       (*input_)(
           PointerInput{a, static_cast<float>(px_), static_cast<float>(py_)});
   }
-  void deliver(const std::optional<PointerInput>& p) {
-    if (p && input_ != nullptr && *input_)
-      (*input_)(*p);
+  void deliver(std::optional<PointerInput> p) {
+    if (!p || input_ == nullptr || !*input_)
+      return;
+    p->time_ms =
+        p->action == PointerInput::Action::Move ? moved_ms_ : touch_ms_;
+    (*input_)(*p);
   }
+  std::uint32_t touch_ms_ = 0;  // the touch event being told of, 0: not known
+  std::uint32_t moved_ms_ = 0;  // the last motion
 
   bool render_frame(gfx::Surface& canvas) {
     int b = -1;

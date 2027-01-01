@@ -24,6 +24,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 public class Main extends Activity {
+    static final String TOKENS = "com.acl.accts.tokens";
     static final String TYPE = Owner.TYPE, OWNER = "com.acl.accts.owner",
             FRIEND = "com.acl.accts.friend", STRANGER = "com.acl.accts.stranger";
     static volatile boolean sPrivate;
@@ -269,6 +270,11 @@ public class Main extends Activity {
         check(am.setAccountVisibility(a, STRANGER, AccountManager.VISIBILITY_VISIBLE), "not set");
         check(am.getAccountVisibility(a, STRANGER) == AccountManager.VISIBILITY_VISIBLE,
                 "set to " + am.getAccountVisibility(a, STRANGER));
+        final Account shown = new Account("user3", TOKENS);
+        check(am.addAccountExplicitly(shown, "", null)
+                && am.addAccountExplicitly(new Account("user4", TOKENS), "", null), "not added");
+        check(am.setAccountVisibility(shown, STRANGER, AccountManager.VISIBILITY_VISIBLE),
+                "user3 not shown");
         screens();
     }
 
@@ -338,6 +344,23 @@ public class Main extends Activity {
         refused();
         check(am.hasFeatures(new Account("user1", TYPE), new String[] {"user1"}, null, null)
                 .getResult(), "no feature");
+        // An authenticator that keeps its tokens itself is asked, and told who asks, for an
+        // account this app sees and for no other.
+        final Account seen = new Account("user3", TOKENS);
+        for (int i = 0; i < 100 && am.getAccountsByType(TOKENS).length == 0; i++)
+            Thread.sleep(200);
+        check("user3".equals(names(am.getAccountsByType(TOKENS))), "sees "
+                + names(am.getAccountsByType(TOKENS)));
+        final String token = am.blockingGetAuthToken(seen, "api", false);
+        check(("api of user3 for " + STRANGER).equals(token), "token " + token);
+        am.invalidateAuthToken(TOKENS, token);
+        String other = null;
+        try {
+            other = am.blockingGetAuthToken(new Account("user4", TOKENS), "api", false);
+        } catch (Exception e) {
+            // As it should be.
+        }
+        check(other == null, "got a token of an account it does not see");
     }
 
     // The user is asked whether this app may see the accounts, and says no.

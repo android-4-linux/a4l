@@ -40,6 +40,9 @@ public class Owner {
         }
     }
 
+    /** For accounts whose tokens it keeps itself (customTokens). */
+    public static class Teller extends Keeper {}
+
     static class Authenticator extends AbstractAccountAuthenticator {
         final Context ctx;
 

@@ -191,9 +191,9 @@ def main() -> int:
         if code == SKIP:
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         kept = os.path.join(state, "accounts")
-        want = f"{PKG}type {PKG}owner\n"
-        if not os.path.isfile(kept) or open(kept).read() != want:
-            return fail("the broker does not have the account type's owner", out)
+        want = [f"{PKG}tokens {PKG}owner", f"{PKG}type {PKG}owner"]
+        if not os.path.isfile(kept) or sorted(open(kept).read().splitlines()) != want:
+            return fail("the broker does not have the account types' owner", out)
         for app, part in ASKED if stub_exe else PARTS:
             if part in ("all", "look"):
                 time.sleep(int(IDLE_MS) / 1000 + 2)  # the owner ends by itself

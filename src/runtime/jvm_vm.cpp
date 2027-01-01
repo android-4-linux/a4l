@@ -120,6 +120,7 @@
 #include "wm/split_present.h"
 #include "wm/toplevel_bounds.h"
 #include "wm/touch_pointer.h"
+#include "wm/touch_resampler.h"
 #if ACL_PROFILE_AUTOMOTIVE
 #include "hosts/cal/cal.h"  // Gate G1.5b: Car App Library template host
 #include "hosts/media/media_bridge.h"  // Gate G1.5a: headless media bridge (automotive)
@@ -2770,8 +2771,14 @@ struct PresentSession {
   // Off with ACL_BACK_GESTURE=0.
   wm::BackGesture back_gesture;
   bool back_gesture_on = true;
-  bool back_replay = false;        // delivering what the gesture let through
-  wm::InputGate input_gate;        // nothing while the user is asked
+  bool back_replay = false;  // delivering what the gesture let through
+  wm::InputGate input_gate;  // nothing while the user is asked
+  // A touchscreen's moves wait for the frame (TouchResampler), once the loop
+  // has said that it asks for them (nInputFrame). Off with
+  // ACL_TOUCH_RESAMPLE=0.
+  wm::TouchResampler touch_moves;
+  bool touch_by_frame = false;
+  std::int64_t touch_ns = 0;       // the time of the last touch event handed on
   std::int64_t down_time = 0;      // of the touch in progress, input_now_ms()
   std::int64_t key_down_time = 0;  // of the last key press, input_now_ms()
   std::uint64_t frames = 0;        // presented-frame count (progress evidence)
@@ -3412,7 +3419,10 @@ bool present_can_step_aside(JNIEnv* env) {
   return can;
 }
 
-void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
+// `at_ns`: when it happened, on present_now_ns()'s clock. 0: now.
+void present_deliver_input(PresentSession* s,
+                           const wm::InputEvent& ev,
+                           std::int64_t at_ns = 0) {
   if (!s->back_replay && !s->input_gate.pass(ev, wm::shown_window().asking()))
     return;
   JNIEnv* env = present_env(s);
@@ -3442,16 +3452,17 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
       }
       s->back_replay = true;
       for (std::size_t i = 0; i < out.count; ++i)
-        present_deliver_input(s, wm::InputEvent{out.pass[i]});
+        present_deliver_input(s, wm::InputEvent{out.pass[i]}, at_ns);
       s->back_replay = false;
       return;
     }
     if (s->motionevent_cls == nullptr || s->me_obtain == nullptr ||
         s->dispatch_touch == nullptr)
       return;
+    const std::int64_t at_ms = at_ns != 0 ? at_ns / 1000000 : input_now_ms();
     const jint action = motion_action(*p);
     if (action == 0) {
-      s->down_time = input_now_ms();
+      s->down_time = at_ms;
       s->sel_anchor = -1;
     }  // tap starts a fresh caret
     // Input-latency probe: stamp the first input (Down/Move) not yet reflected
@@ -3464,7 +3475,7 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
     }
     jobject me = obtain_motion(env, s->motionevent_cls, s->me_obtain, *p,
                                static_cast<jlong>(s->down_time),
-                               static_cast<jlong>(input_now_ms()));
+                               static_cast<jlong>(at_ms));
     if (me != nullptr && s->me_set_source != nullptr) {
       // A touch, as Android's touchscreen reports it. obtain() leaves the
       // source SOURCE_CLASS_POINTER, which no device reports: views do not
@@ -3797,6 +3808,50 @@ void present_deliver_input(PresentSession* s, const wm::InputEvent& ev) {
   }
 }
 
+// When a touch event was, on present_now_ns()'s clock: the compositor's time
+// for it where that is a time shortly ago on the same clock, and otherwise now.
+// Never before the event that came before it.
+std::int64_t touch_time_ns(PresentSession* s, const wm::PointerInput& p) {
+  constexpr std::int64_t kMs = 1000000;
+  constexpr std::int32_t kOldest = 2000;
+  const auto now = static_cast<std::int64_t>(present_now_ns());
+  std::int64_t at = now;
+  if (p.time_ms != 0) {
+    const auto ago = static_cast<std::int32_t>(
+        static_cast<std::uint32_t>(now / kMs) - p.time_ms);
+    if (ago >= 0 && ago <= kOldest)
+      at = (now / kMs - ago) * kMs;
+  }
+  s->touch_ns = std::max(s->touch_ns, at);
+  return s->touch_ns;
+}
+
+// An event of the compositor's. A finger's move waits for the frame; whatever
+// else comes, the moves before it go first.
+void present_take_input(PresentSession* s, const wm::InputEvent& ev) {
+  const auto hand_on = [s](const std::vector<wm::TouchResampler::Sample>& all) {
+    for (const auto& m : all)
+      present_deliver_input(s, wm::InputEvent{m.at}, m.time_ns);
+  };
+  const auto* p = std::get_if<wm::PointerInput>(&ev);
+  if (p == nullptr || p->count == 0) {
+    hand_on(s->touch_moves.flush());
+    present_deliver_input(s, ev);
+    return;
+  }
+  const std::int64_t at = touch_time_ns(s, *p);
+  if (p->action == wm::PointerInput::Action::Move && s->touch_by_frame) {
+    if (s->touch_moves.full())
+      hand_on(s->touch_moves.flush());
+    s->touch_moves.add(*p, at);
+    return;
+  }
+  hand_on(s->touch_moves.flush());
+  wm::PointerInput last = *p;
+  s->touch_moves.pass(last, at);
+  present_deliver_input(s, wm::InputEvent{last}, at);
+}
+
 void take_first_size(JNIEnv* env, PresentSession* s);
 
 jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
@@ -3929,7 +3984,7 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
     a = e;
 
   const wm::InputCallback input = [s](const wm::InputEvent& ev) {
-    present_deliver_input(s, ev);
+    present_take_input(s, ev);
   };
   // A GL session made in place by native eglGetDisplay during onCreate (a
   // WebView's GL init does this, not only a Flutter engine's) has a window of
@@ -4530,6 +4585,22 @@ jboolean JNICALL PresentDriver_nDispatch(JNIEnv* env, jclass, jlong sp) {
     s->pf_flags.store(fl, std::memory_order_relaxed);
   }
   return ok ? JNI_TRUE : JNI_FALSE;
+}
+// The input phase of a frame: the finger's moves for it.
+void JNICALL PresentDriver_nInputFrame(JNIEnv*, jclass, jlong sp) {
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  if (s == nullptr || !s->presenter)
+    return;
+  static const bool on = [] {
+    const char* e = std::getenv("ACL_TOUCH_RESAMPLE");
+    return e == nullptr || *e != '0';
+  }();
+  s->touch_by_frame = on;
+  if (!s->touch_moves.waiting())
+    return;
+  for (const auto& m : s->touch_moves.take(
+           static_cast<std::int64_t>(s->presenter->frame_time_ns())))
+    present_deliver_input(s, wm::InputEvent{m.at}, m.time_ns);
 }
 void JNICALL PresentDriver_nDispatchRepeat(JNIEnv*, jclass, jlong sp) {
   auto* s = reinterpret_cast<PresentSession*>(sp);
@@ -6174,6 +6245,8 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nRepeatFd)},
       {const_cast<char*>("nDispatch"), const_cast<char*>("(J)Z"),
        reinterpret_cast<void*>(PresentDriver_nDispatch)},
+      {const_cast<char*>("nInputFrame"), const_cast<char*>("(J)V"),
+       reinterpret_cast<void*>(PresentDriver_nInputFrame)},
       {const_cast<char*>("nDispatchRepeat"), const_cast<char*>("(J)V"),
        reinterpret_cast<void*>(PresentDriver_nDispatchRepeat)},
       {const_cast<char*>("nSetVsyncDelivered"), const_cast<char*>("(J)V"),

@@ -1741,9 +1741,16 @@ extern "C" bool acl_graphics_canvas_borrowed(void* c) {
   return g_borrowed_canvas.count(c) != 0;
 }
 
+extern "C" bool acl_graphics_present_deferred();
 extern "C" long acl_graphics_gpu_begin_frame(int w, int h) {
   if (!ensure_ready(w, h))
     return 0;
+  // A recorded frame is drawn into the buffer it is shown from, once the slot
+  // is known (acl_graphics_gpu_end_frame). Nothing is drawn into g.opt.
+  if (g_gl && acl_graphics_present_deferred()) {
+    g.frame = g.opt.get();
+    return reinterpret_cast<long>(g.opt->getCanvas());
+  }
   // With ACL_PRESENT_SWAPCHAIN_DIRECT the frame is drawn straight into the
   // image it will be presented from, acquired now; else into g.opt, and the
   // image is acquired when the frame ends, as it always was.
@@ -1962,6 +1969,27 @@ extern "C" bool acl_graphics_gpu_end_frame(int buffer_index, AclDmabuf* out) {
     if (!acl_gl::make_current() ||
         !acl_gl::target(buffer_index, g.w, g.h, allowed, g.gr.get(), out))
       return false;
+    if (acl_graphics_present_deferred()) {
+      SkSurface* to = acl_gl::slot_surface(buffer_index);
+      if (to == nullptr)
+        return false;
+      const Clock::time_point t0 = Clock::now();
+      to->getCanvas()->clear(SK_ColorTRANSPARENT);
+      acl_graphics_present_replay_onto(to->getCanvas());
+      const Clock::time_point t1 = Clock::now();
+      to->flush();
+      if (!g.gr->submit(/*syncCpu=*/true))
+        return false;
+      f.replay = t1 - t0;
+      f.render = Clock::now() - t1;
+      g.frame = to;
+      maybe_dump_frame();
+      maybe_check_frame();
+      g.frame = g.opt.get();  // the slots go when the window changes size
+      if (g_frame_stats)
+        note_frame_end(f, /*swapchain=*/false);
+      return true;
+    }
     const Clock::time_point t0 = Clock::now();
     acl_graphics_present_replay_onto(g.opt->getCanvas());
     const Clock::time_point t1 = Clock::now();

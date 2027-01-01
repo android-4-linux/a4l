@@ -131,6 +131,7 @@ public final class PresentDriver {
     }
     private static native int nRepeatFd(long s);         // wl_keyboard repeat timerfd (-1 if none)
     private static native boolean nDispatch(long s);      // drain wl events; false once closed
+    private static native void nInputFrame(long s);       // the finger's moves for this frame
     private static native void nDispatchRepeat(long s);   // service one key-repeat tick
     private static native void nSetVsyncDelivered(long s);// switch vsync to compositor-clocked
     // If ready + a frame was requested, clock a vsync. Returns 0, or the nanoseconds after which
@@ -382,6 +383,7 @@ public final class PresentDriver {
     }
 
     private static final int CALLBACK_INSETS_ANIMATION = 2;  // after ANIMATION, before TRAVERSAL (@hide)
+    private static final int CALLBACK_INPUT = 0;      // Choreographer.CALLBACK_INPUT (@hide)
     private static final int CALLBACK_TRAVERSAL = 3;  // Choreographer.CALLBACK_TRAVERSAL (@hide)
 
     // The current window's native session, for HostBootstrap's InputMethodManager show/hide
@@ -584,6 +586,19 @@ public final class PresentDriver {
                 }
             };
             cancel[0].run();
+
+            // A finger's moves are handed on in the phase for input, before animations, as
+            // Android does: a scroll then goes one step a frame.
+            final Runnable[] input = new Runnable[1];
+            input[0] = new Runnable() {
+                @Override public void run() {
+                    if (sSession != s) return;
+                    try { postCallback.invoke(choreo, CALLBACK_INPUT, input[0], null); }
+                    catch (Throwable t) { return; }
+                    nInputFrame(s);
+                }
+            };
+            input[0].run();
         }
 
         // Retry for a vsync the rate cap held back (clockVsync).
