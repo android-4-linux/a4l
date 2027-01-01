@@ -509,6 +509,16 @@ void remove_video_presenter(const IPresenter* p);
 bool video_plane_taken() noexcept;
 void set_video_plane_taken(bool taken) noexcept;
 
+// The Surface (its native handle) of the SurfaceView that has the video plane;
+// 0 when none has. A decoder's pictures go on the plane only while its own
+// Surface is this one: an app may decode for several views, and for one whose
+// surface is gone. Thread-safe.
+std::int64_t video_plane_surface() noexcept;
+void set_video_plane_surface(std::int64_t handle) noexcept;
+// The view that had `handle` has no surface any more. Nothing changes where
+// another view has the plane by now.
+void clear_video_plane_surface(std::int64_t handle) noexcept;
+
 // Connect to the compositor and create a titled xdg_toplevel, returning a
 // presenter ready for its first frame (configured, one buffer free). `input`
 // (may be empty) receives pointer/key/IME. Returns nullptr when no

@@ -193,6 +193,9 @@ struct CodecCtx {
   // the reader's, converted to RGBA, and never the video plane's. The app's
   // thread sets it and the driver reads it.
   std::atomic<bool> out_reader_rgb{false};
+  // The configured Surface's native handle: which view's it is, for the video
+  // plane. Set by the app's thread and read where a frame is released.
+  std::atomic<jlong> out_surface{0};
   // Set when that Surface was made from a SurfaceTexture. The app's thread
   // sets it (configure, setOutputSurface) and the driver reads it: under
   // sink_mu.
@@ -334,6 +337,9 @@ void set_output(JNIEnv* env, CodecCtx* ctx, jobject surface) {
                        : nullptr;
   ctx->out_reader_rgb.store(
       ctx->out_queue != nullptr && image_reader_queue_wants_rgb(ctx->out_queue),
+      std::memory_order_release);
+  ctx->out_surface.store(
+      surface != nullptr ? image_reader_surface_native_object(env, surface) : 0,
       std::memory_order_release);
   const jlong st =
       surface != nullptr ? image_reader_texture_from_surface(env, surface) : 0;
@@ -1730,8 +1736,13 @@ void JNICALL MC_releaseOutputBuffer(JNIEnv* env,
     // shown or dropped. A frame not rendered just lets go of it.
     if (render == JNI_TRUE) {
       static const bool now = std::getenv("ACL_VIDEO_RELEASE_NOW") != nullptr;
-      ctx->present.at(now ? 0 : timeNs, [plane_frame](bool due) {
-        if (!due)
+      // Only while its SurfaceView has the plane. An app that decodes for two
+      // views, or goes on for one that has lost its surface, had the pictures
+      // of both on it in turn. Asked when the frame is due: the plane may have
+      // gone to another view since.
+      const jlong to = ctx->out_surface.load(std::memory_order_acquire);
+      ctx->present.at(now ? 0 : timeNs, [plane_frame, to](bool due) {
+        if (!due || to == 0 || wm::video_plane_surface() != to)
           return;
         if (const auto p = wm::active_video_presenter())
           show_on_plane(p.get(), plane_frame);

@@ -3215,6 +3215,7 @@ LiveStack<IPresenter>& video_presenters() {
   return *s;
 }
 std::atomic<bool> g_video_plane_taken{false};
+std::atomic<std::int64_t> g_video_plane_surface{0};
 }  // namespace
 LiveStack<IPresenter>::Ref active_video_presenter() {
   return video_presenters().newest();
@@ -3230,6 +3231,16 @@ bool video_plane_taken() noexcept {
 }
 void set_video_plane_taken(bool taken) noexcept {
   g_video_plane_taken.store(taken, std::memory_order_release);
+}
+std::int64_t video_plane_surface() noexcept {
+  return g_video_plane_surface.load(std::memory_order_acquire);
+}
+void set_video_plane_surface(std::int64_t handle) noexcept {
+  g_video_plane_surface.store(handle, std::memory_order_release);
+}
+void clear_video_plane_surface(std::int64_t handle) noexcept {
+  g_video_plane_surface.compare_exchange_strong(handle, 0,
+                                                std::memory_order_acq_rel);
 }
 
 std::unique_ptr<IPresenter> presenter_open(int width,

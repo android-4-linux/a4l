@@ -4621,8 +4621,10 @@ jlong JNICALL PresentDriver_nMakeVideoSurface(JNIEnv* env,
                            ? again
                            : image_reader_make_producer(
                                  env, static_cast<int>(w), static_cast<int>(h));
-  if (handle != 0)
+  if (handle != 0) {
+    wm::set_video_plane_surface(handle);
     begin_plane_surface(reinterpret_cast<PresentSession*>(sp), handle, w, h);
+  }
   return handle;
 #else
   (void)again;
@@ -4654,8 +4656,10 @@ void JNICALL PresentDriver_nSetVideoBounds(JNIEnv*,
 // The SurfaceView whose Surface held `handle` has no surface any more.
 void JNICALL PresentDriver_nPlaneSurfaceGone(JNIEnv*, jclass, jlong handle) {
 #if ACL_HAVE_GL
-  if (handle != 0)
+  if (handle != 0) {
+    wm::clear_video_plane_surface(handle);
     plane_surface_end(handle);
+  }
 #else
   (void)handle;
 #endif
