@@ -65,6 +65,7 @@ public class Main extends Activity {
             try {
                 switch (part) {
                     case "add": add(); break;
+                    case "look": look(); break;
                     case "hidden": hidden(); break;
                     case "all": all(); break;
                     case "show": show(); break;
@@ -368,6 +369,12 @@ public class Main extends Activity {
     void kept() throws Exception {
         for (int i = 0; i < 100 && names().isEmpty(); i++) Thread.sleep(200);
         check(names().equals("user1 user2"), "sees " + names());
+    }
+
+    // Every account there is, from an app no owner of any has ever answered.
+    void look() throws Exception {
+        check(am.getAccounts().length == 0, "all: " + names(am.getAccounts()));
+        Thread.sleep(3000);  // an owner would be started meanwhile
     }
 
     // Shown no account, it asks for one to be added, with the user still being asked. The user

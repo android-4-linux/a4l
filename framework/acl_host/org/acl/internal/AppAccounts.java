@@ -1253,9 +1253,10 @@ final class AppAccounts {
      * started first, what it showed last, so that an app is not told it is signed out while
      * that takes place; it is told should they prove to be others.
      *
-     * Without {@code start} an owner that has answered before is asked only if it runs. A call
-     * for every account there is, which the Play Store makes when it starts, would else start
-     * each app that has an account type.
+     * Without {@code start} an owner is asked only if it runs. A call for every account there is,
+     * which the Play Store and Google Drive make when they start, would else start each app that
+     * has an account type. One signed as this app is, whose accounts this app sees without
+     * anybody having been asked, is started if it never answered.
      */
     private List<Account> listed(String owner, String type, boolean start) {
         if (!start) {
@@ -1267,6 +1268,7 @@ final class AppAccounts {
             }
             final List<Account> before = seen(type);
             if (before != null) return before;
+            if (!sameSigner(owner)) return new ArrayList<>();
         }
         final BinderLink.AppLink app = BinderLink.appLink(owner);
         if (app != null && !app.starting()) {

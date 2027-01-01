@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app that looks for the accounts of every type no longer starts each app that has one. Google
+  Drive started four others as it opened.
 - An app that asks for an account to be added while the user is asked whether it may see the
   accounts there are waits for the answer. After a yes it gets one of those. Google Drive showed
   a sign-in page over the account it had just been let see.

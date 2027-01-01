@@ -12,7 +12,8 @@
 #              lists every account without starting it, still has its accounts at once, shows one to the stranger, and removes it. It
 #              opens a screen of the owner's by its action, which the owner has turned on
 #              (setComponentEnabledSetting) in an earlier run.
-#   stranger   signed with another key: sees no account, then the one it is shown, and may
+#   stranger   signed with another key: lists every account before it has asked for any, without
+#              starting the owner; sees no account, then the one it is shown, and may
 #              read or change nothing in either case.
 # With acl-permission-stub, on a private session bus with that as the permission store and the
 # desktop's dialog: two apps signed with another key are asked about, once each. The user says no
@@ -38,8 +39,8 @@ from run_permission_test import start_bus
 
 SKIP = 77
 PKG = "com.acl.accts."
-PARTS = (("friend", "add"), ("stranger", "hidden"), ("friend", "all"), ("friend", "show"),
-         ("stranger", "shown"), ("friend", "remove"))
+PARTS = (("friend", "add"), ("stranger", "look"), ("stranger", "hidden"), ("friend", "all"),
+         ("friend", "show"), ("stranger", "shown"), ("friend", "remove"))
 ASKED = (("friend", "add"), ("stranger", "no"), ("stranger", "never"), ("guest", "yes"),
          ("guest", "kept"), ("late", "held"))
 SAYS = " | Allow user to see your accounts? | Android app: "
@@ -194,11 +195,11 @@ def main() -> int:
         if not os.path.isfile(kept) or open(kept).read() != want:
             return fail("the broker does not have the account type's owner", out)
         for app, part in ASKED if stub_exe else PARTS:
-            if part == "all":
+            if part in ("all", "look"):
                 time.sleep(int(IDLE_MS) / 1000 + 2)  # the owner ends by itself
                 before = owner_starts()
             _, out = start(app, part, "--present")
-            if part == "all" and owner_starts() != before:
+            if part in ("all", "look") and owner_starts() != before:
                 return fail("a look at every account started the owner", out)
             said = [line.split("ACCTS: ", 1)[1].strip() for line in out.splitlines()
                     if "ACCTS: " in line]
