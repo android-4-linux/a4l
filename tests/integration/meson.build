@@ -919,6 +919,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # An app's window opened again and again, drawn with OpenGL ES, with the app's own use of
+    # EGL in between. Needs host ART, Weston and a render node; SKIPs otherwise.
+    test(
+      'window-again',
+      py3,
+      args : [files('run_window_again_test.py'), acl_exe, meson.project_source_root(),
+              framework_android_jar],
+      depends : [acl_exe],
+      timeout : 120,
+      is_parallel : false,
+    )
     # An app's second process draws into a SurfaceView of its first, as a browser's GPU process
     # does: on the screen, through a resize, a crash and a hidden view (#571). Needs what
     # native-egl-under-views needs; SKIPs otherwise, which includes CI.

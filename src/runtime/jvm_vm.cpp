@@ -2864,7 +2864,7 @@ struct RenderThread {
         std::unique_lock<std::mutex> lk(mu);
         cv_job.wait(lk, [this] { return has_job || quit; });
         if (quit)
-          return;
+          break;
         has_job = false;
         in_progress = true;
         W = w;
@@ -2916,6 +2916,12 @@ struct RenderThread {
       }
       cv_done.notify_one();
     }
+#if ACL_GL_PRESENT
+    // Drawn with OpenGL ES, the windows of a process share one context, and it
+    // is current here. Left so, it belongs to a thread that is gone, and the
+    // thread of the next window is refused it.
+    eglReleaseThread();
+#endif
   }
   // Post + block until the frame is rendered (used ONCE to bootstrap the vsync
   // loop — keepalive is a no-op until the first real submit, so the first frame
