@@ -763,6 +763,15 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # The same start of the singleTop screen that is on top: a new one is made.
+    test(
+      'clear-task-again',
+      py3,
+      args : [files('run_clear_task_hop_test.py'), acl_exe, framework_android_jar, 'again'],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The same start of a singleInstance screen, which has a task of its own.
     test(
       'clear-task-own-task',

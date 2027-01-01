@@ -15,6 +15,10 @@ Releases are source only. Each is a tag on `main`.
   app: Play services went as it opened its account screen, and the app that had asked was told no.
 - The desktop entry of an app in splits has the app's icon. Its picture is often only in the split
   of the device's density, which was not read.
+- `Font.getBuffer` gives the font file's bytes. It threw, and with it `Font.Builder(Font)`. Needs
+  `libacl_graphics_jni.so` rebuilt.
+- A screen started with `FLAG_ACTIVITY_CLEAR_TASK` is made anew when one of its class is on top and
+  `singleTop`. The old one got the Intent, and an app that then finished it was left with no screen.
 - The video plane shows the decoder of the view that has it, and no other's. In an app that decodes
   for two views at once, or goes on for one that has lost its surface, the pictures of both were
   shown in turn.

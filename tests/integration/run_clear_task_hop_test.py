@@ -22,7 +22,10 @@
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, Weston with its kiosk shell, and a
 # render node. Exits 77 (skip) where any of these is missing.
 #
-# Usage: run_clear_task_hop_test.py <a4l> <android.jar> [own-task]
+# With "again", the screen is singleTop and on top, and starts itself. Android makes a new one.
+# a4l gave the Intent to the one that was there; it finished, and the app was left with none.
+#
+# Usage: run_clear_task_hop_test.py <a4l> <android.jar> [own-task|again]
 
 import glob
 import os
@@ -40,12 +43,15 @@ PACKAGE = "com.acl.clearhop"
 OWN_TASK = ["list onResume 1", "call onResume", "call onDestroy", "list onResume 2",
             "call onResume", "list onDestroy after 2", "page onResume", "call onResume",
             "call onDestroy"]
+AGAIN = ["again 1 onCreate", "again 2 onCreate", "again 2 alive=true"]
 
 
 def main() -> int:
     own_task = sys.argv[3:] == ["own-task"]
-    if len(sys.argv) != 3 and not own_task:
-        sys.stderr.write("usage: run_clear_task_hop_test.py <a4l> <android.jar> [own-task]\n")
+    again = sys.argv[3:] == ["again"]
+    if len(sys.argv) != 3 and not own_task and not again:
+        sys.stderr.write("usage: run_clear_task_hop_test.py <a4l> <android.jar> "
+                         "[own-task|again]\n")
         return 2
     acl, android_jar = sys.argv[1], sys.argv[2]
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -89,7 +95,8 @@ def main() -> int:
         with open(os.path.join(appdir, "AndroidManifest.xml"), "wb") as fh:
             fh.write(build_axml(
                 utf8=True, package=PACKAGE,
-                launcher=f"{PACKAGE}.Main$List" if own_task else f"{PACKAGE}.Main",
+                launcher=PACKAGE + (".Main$List" if own_task else
+                                    ".Main$Again" if again else ".Main"),
                 activities=[(f"{PACKAGE}.Main$Setup", None),
                             (f"{PACKAGE}.Main$Home", None),
                             (f"{PACKAGE}.Main$Call", None, {"launchMode": 3}),
@@ -137,6 +144,12 @@ def main() -> int:
                 return fail("the page did not clear the list")
             sys.stdout.write("OK: a singleInstance screen's clear-task start kept the list, "
                              "which came back after it\n")
+            return 0
+        if again:
+            if own != AGAIN:
+                return fail(f"not {AGAIN}")
+            sys.stdout.write("OK: a singleTop screen started over itself with a cleared task was "
+                             "made again\n")
             return 0
         for want in ("main onDestroy", "setup onDestroy", "home onResume", "home alive",
                      "capture answered request=5 canceled=true",

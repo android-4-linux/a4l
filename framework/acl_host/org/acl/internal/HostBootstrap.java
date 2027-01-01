@@ -8868,12 +8868,21 @@ public final class HostBootstrap {
         final int reuse = flags
                 | (mode >= 1 ? android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP : 0)
                 | (mode >= 2 ? android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP : 0);
+        // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK comes before either: Android
+        // finishes the task's Activities, one of this class with them, and makes a new one.
+        // Given to the one that is there, an app that starts its main screen afresh and
+        // finishes the old one was left with none. A singleInstance one is still reused.
+        final int clearTask = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
+        final boolean clear = (flags & clearTask) == clearTask;
+        final boolean afresh = clear && mode != LAUNCH_SINGLE_INSTANCE;
         android.app.Activity a = null;
         ActivityRecord prev = null;
         try {
             // FLAG_ACTIVITY_SINGLE_TOP: relaunching the current top delivers onNewIntent, no new instance.
             ActivityRecord top = sTask.peek();
-            if (top != null && (reuse & android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0
+            if (top != null && !afresh
+                    && (reuse & android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0
                     && targetCls.equals(top.activity.getClass().getName())) {
                 try { setField(android.app.Activity.class, top.activity, "mIntent", intent); } catch (Throwable ignored) {}
                 // Paused for it and resumed after, as Android gives onNewIntent to a resumed
@@ -8886,7 +8895,7 @@ public final class HostBootstrap {
                 return true;
             }
             // FLAG_ACTIVITY_CLEAR_TOP: an existing instance is brought forward, finishing everything above it.
-            if ((reuse & android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0) {
+            if (!afresh && (reuse & android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0) {
                 ActivityRecord existing = null;
                 for (ActivityRecord r : sTask) if (targetCls.equals(r.activity.getClass().getName())) { existing = r; break; }
                 if (existing != null) {
@@ -8927,9 +8936,6 @@ public final class HostBootstrap {
             // new one starts while it is being made is kept. Teams' setup screen, started with
             // CLEAR_TASK, starts the home screen from its onCreate and finishes; with the task
             // cleared afterwards, the home screen went too, and with nothing left the app ended.
-            final int clearTask = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                    | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK;
-            final boolean clear = (flags & clearTask) == clearTask;
             // A singleInstance Activity is alone in a task of its own on Android: started so it
             // clears no other Activity, and none started so clears it. sTask has them all, in
             // the order they come back. A call screen is one (Conversations'): with the list
