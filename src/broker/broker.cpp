@@ -1035,6 +1035,11 @@ class Broker {
   bool launch_of(const App& asker, const std::string& package, Launch& out) {
     Launch l;
     const bool recorded = records_.load(package, l);
+    std::vector<std::string> session;
+    for (char** e = environ; *e != nullptr; ++e)
+      session.emplace_back(*e);
+    if (recorded)
+      recorded_sound(session, &l);
     const std::string apk = installed_apk(packages_dir_, package);
     if (apk.empty()) {
       if (!recorded)
@@ -1061,9 +1066,6 @@ class Broker {
       // Without what was that app's own: its signer pin would refuse this
       // one, and its surface id is taken.
       inherit_launch(&l);
-      std::vector<std::string> session;
-      for (char** e = environ; *e != nullptr; ++e)
-        session.emplace_back(*e);
       session_sound(session, &l);
     } else {
       // This package's own, from the version the record was made with.

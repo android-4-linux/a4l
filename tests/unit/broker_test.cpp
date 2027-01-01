@@ -321,6 +321,19 @@ TEST_CASE("broker: an inherited launch has the session's sound", "[broker]") {
   CHECK(silent.env == before);
 }
 
+TEST_CASE("broker: a record with no sound output has the session's",
+          "[broker]") {
+  const std::vector<std::string> session = {"PATH=/bin", "ACL_AUDIO=pipewire"};
+  acl::broker::Launch l;
+  l.env = {"LANG=C"};
+  acl::broker::recorded_sound(session, &l);
+  CHECK(l.env == std::vector<std::string>{"LANG=C", "ACL_AUDIO=pipewire"});
+  // One the app was run with is its own.
+  l.env = {"ACL_AUDIO=null", "LANG=C"};
+  acl::broker::recorded_sound(session, &l);
+  CHECK(l.env == std::vector<std::string>{"ACL_AUDIO=null", "LANG=C"});
+}
+
 TEST_CASE("broker: launch records are kept per package", "[broker]") {
   const auto dir = scratch() / "launch";
   const LaunchRecords records(dir.string());

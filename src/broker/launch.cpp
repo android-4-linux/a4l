@@ -179,6 +179,13 @@ void session_sound(const std::vector<std::string>& session, Launch* l) {
                is_sound);
 }
 
+void recorded_sound(const std::vector<std::string>& session, Launch* l) {
+  if (std::none_of(l->env.begin(), l->env.end(), [](const std::string& e) {
+        return starts_with(e, "ACL_AUDIO=");
+      }))
+    session_sound(session, l);
+}
+
 void inherit_launch(Launch* l) {
   static constexpr std::array<std::string_view, 4> kKept = {
       "--runtime", "--vm", "--framework", "--verify"};

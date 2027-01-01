@@ -155,6 +155,7 @@ After=graphical-session.target
 [Service]
 UMask=0077
 Environment=ACL_RUNTIME=%h/a4l/rt ACL_PRESENT_GPU=1 ACL_RUN_TIMEOUT=0 ACL_KEYRING_PROMPT=0
+Environment=ACL_AUDIO=pipewire
 ExecStartPre=-/usr/bin/timeout 75 /usr/bin/python3 -I %h/a4l/wallet-unlock.py
 ExecStart=%h/a4l/a4l broker
 Restart=on-failure
@@ -164,6 +165,9 @@ TimeoutStartSec=90
 [Install]
 WantedBy=graphical-session.target
 ```
+
+Its `ACL_AUDIO` is the sound output of the apps it starts. Without it they are silent
+([pi-audio.md](pi-audio.md)).
 
 `a4l-play-services.service`:
 
