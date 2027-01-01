@@ -1042,6 +1042,10 @@ final class AppInstaller extends IPackageInstaller.Stub {
      * file the installer can still write through its session.
      */
     private String place(Session s) throws Refused, IOException {
+        final String had = s.params.appPackageName;
+        if (s.params.mode != SessionParams.MODE_FULL_INSTALL && had != null
+                && !new File(packagesDir(), had).isDirectory())
+            throw invalid("Missing existing base package for " + had);
         if (s.params.mode != SessionParams.MODE_FULL_INSTALL)
             throw invalid("a4l: sessions that change an installed package are not supported");
         final String[] names = stagedNames(s.dir);

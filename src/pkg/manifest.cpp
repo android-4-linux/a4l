@@ -334,6 +334,8 @@ class AxmlParser {
         out_.package = a->string_value;
       if (const Attr* a = find(attrs, "split"))
         out_.split = a->string_value;
+      if (const Attr* a = find(attrs, "isolatedSplits"))
+        out_.isolated_splits = a->as_int().value_or(0) != 0;
       if (const Attr* a = find(attrs, "versionCode"))
         out_.version_code = a->as_uint();
       if (const Attr* a = find(attrs, "versionName"))

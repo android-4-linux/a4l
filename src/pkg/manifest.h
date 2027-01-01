@@ -57,6 +57,7 @@ struct Activity {
 
 struct Manifest {
   std::string package;
+  bool isolated_splits = false;  // <manifest isolatedSplits>, in the base APK
   std::string split;  // <manifest split>, the split's name; empty in a base APK
   std::optional<std::uint32_t> version_code;
   std::string version_name;

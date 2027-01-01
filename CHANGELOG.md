@@ -7,6 +7,22 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The icon theme's directory is given a new time with each icon an install writes, so that a desktop
+  that keeps what it found looks again.
+- An uninstall removes the app's data and cache also where its launch record does not say where they
+  are. `PackageManager.getApplicationInfo` throws `NameNotFoundException` for a package that is not
+  installed; it made one up.
+- The app that keeps an account type is told of every account also for a package that may not see
+  them yet, as on Android, unless it is answering that package. "Continue with Google" in LinkedIn
+  went on to add an account that was already there.
+- An app's `networkSecurityConfig` and `usesCleartextTraffic` are followed, as on Android: a CA the
+  app brings is trusted for the hosts it names, and plain HTTP is refused where the app does not
+  allow it. Apple Music could not sign in, as its server's certificate was not trusted.
+- An app that asks for isolated splits (`android:isolatedSplits`) has each feature split's code in a
+  class loader of its own, over that of the split it uses or the base's. Its components and their
+  contexts have that loader. All were in one, and Chrome ended as it opened its first screen.
+- An app whose launcher Activity is in a feature split gets a desktop entry when it is installed.
+  Chrome got none.
 - Uninstalling an app forgets what the user said about its permissions, as Android does, and which
   accounts it was let see. It was not asked about again when it returned.
 - An app that looks for the accounts of every type no longer starts each app that has one. Google

@@ -158,17 +158,18 @@ public final class DesktopInstall {
                 + ".png");
     }
 
-    // The configuration splits beside an installed app's base.apk. A store delivers the pictures
-    // of the device's density in one (split_config.xhdpi.apk), and the icon may be made of them.
-    // Any other APK is taken alone: what lies beside it is not known to be the same app's.
-    private static List<String> configSplits(File apk) {
+    // The splits beside an installed app's base.apk. A store delivers the pictures of the device's
+    // density in one (split_config.xhdpi.apk), and the icon may be made of them. A feature's split
+    // (split_chrome.apk) has Activities, with the one a launcher starts among them in Chrome. Any
+    // other APK is taken alone: what lies beside it is not known to be the same app's.
+    private static List<String> splits(File apk) {
         final List<String> found = new java.util.ArrayList<>();
         final File[] beside = "base.apk".equals(apk.getName())
                 ? apk.getAbsoluteFile().getParentFile().listFiles() : null;
         if (beside == null) return found;
         for (File f : beside) {
             final String n = f.getName();
-            if (n.startsWith("split_config.") && n.endsWith(".apk")) found.add(f.getPath());
+            if (n.startsWith("split_") && n.endsWith(".apk")) found.add(f.getPath());
         }
         java.util.Collections.sort(found);
         return found;
@@ -182,7 +183,7 @@ public final class DesktopInstall {
                 AssetManager.class.getMethod("addAssetPath", String.class);
         if (frameworkRes != null && !frameworkRes.isEmpty()) add.invoke(am, frameworkRes);
         add.invoke(am, apk);
-        for (String split : configSplits(new File(apk))) add.invoke(am, split);
+        for (String split : splits(new File(apk))) add.invoke(am, split);
         final Resources sys = Resources.getSystem();
         final Resources res = new Resources(am, sys.getDisplayMetrics(), sys.getConfiguration());
         final App app = readManifest(am, apk, res);
@@ -208,6 +209,9 @@ public final class DesktopInstall {
             try {
                 writeIcon(app.res, app.icon, icon(data, app.pkg));
                 haveIcon = true;
+                // A desktop that has looked for the icon keeps that there is none until the
+                // theme's directory changes (the icon theme spec, "Implementation Notes").
+                new File(data, "icons/hicolor").setLastModified(System.currentTimeMillis());
                 did.add("wrote " + icon(data, app.pkg));
             } catch (Throwable t) {
                 // An entry with a name and no icon is still better than none.
@@ -246,6 +250,23 @@ public final class DesktopInstall {
     // MAIN/LAUNCHER activity where it gives them, else the application's.
     private static App readManifest(AssetManager am, String apk, Resources res) throws Exception {
         final App app = new App();
+        readManifest(am, apk, res, app);
+        final String pkg = app.pkg;
+        for (String split : splits(new File(apk))) {
+            if (app.launcher) break;
+            if (new File(split).getName().startsWith("split_config.")) continue;
+            final App part = new App();
+            readManifest(am, split, res, part);
+            if (!part.launcher || pkg == null || !pkg.equals(part.pkg)) continue;
+            app.launcher = true;
+            if (part.label != null) app.label = part.label;
+            if (part.icon != 0) app.icon = part.icon;
+        }
+        return app;
+    }
+
+    private static void readManifest(AssetManager am, String apk, Resources res, App app)
+            throws Exception {
         String appLabel = null, actLabel = null;
         int appIcon = 0, actIcon = 0;
         boolean inActivity = false, main = false, launcher = false, found = false;
@@ -282,7 +303,6 @@ public final class DesktopInstall {
         app.launcher = found;
         app.label = found && actLabel != null ? actLabel : appLabel;
         app.icon = found && actIcon != 0 ? actIcon : appIcon;
-        return app;
     }
 
     private static String label(XmlResourceParser xml, Resources res) {

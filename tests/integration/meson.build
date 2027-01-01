@@ -566,6 +566,17 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 240,
       is_parallel : false,
     )
+    # An app's networkSecurityConfig: its own CA is trusted for the host it names, and no
+    # other; plain HTTP likewise. Needs what font-fallback needs, aapt2 and openssl; SKIPs
+    # otherwise, which includes CI.
+    test(
+      'network-security',
+      py3,
+      args : [files('run_network_security_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 240,
+      is_parallel : false,
+    )
     # An Activity with a translucent theme over another, a card over a map: the one
     # underneath shows through, paused and not stopped, with its GL view's surface, and is
     # resumed when the one over it finishes. Read off a headless Weston's screen and the

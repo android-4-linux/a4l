@@ -84,6 +84,29 @@ def split_icon(work, aapt2, framework, zipalign):
     return os.path.join(out, "base.apk")
 
 
+def split_launcher(work, aapt2, framework, zipalign):
+    """base.apk with no Activity; split_feature.apk beside it has the one a launcher starts."""
+    out = os.path.join(work, "feature")
+    os.makedirs(out)
+    alias = """<activity android:name=".Real"/><activity-alias android:name=".Main"
+      android:targetActivity=".Real" android:label="Of the split"><intent-filter>
+      <action android:name="android.intent.action.MAIN"/>
+      <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter></activity-alias>"""
+    for name, split, inside in (("base.apk", "", ""),
+                                ("split_feature.apk", 'split="feature"', alias)):
+        manifest = os.path.join(out, "AndroidManifest.xml")
+        with open(manifest, "w", encoding="utf-8") as fh:
+            fh.write(f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  package="{PACKAGE}" {split}><application android:label="Base">{inside}</application>
+  </manifest>''')
+        part = os.path.join(work, "part-u.apk")
+        subprocess.run([aapt2, "link", "-I", framework, "--manifest", manifest, "-o", part],
+                       check=True)
+        subprocess.run([zipalign, "-f", "4", part, os.path.join(out, name)], check=True)
+    return os.path.join(out, "base.apk")
+
+
 def main():
     if len(sys.argv) != 2:
         sys.stderr.write("usage: run_desktop_entry_test.py <a4l>\n")
@@ -211,17 +234,28 @@ def main():
         if aapt2 and framework:
             base = split_icon(work, aapt2, framework, zipalign)
             icon = os.path.join(data, "icons/hicolor/256x256/apps", f"{PACKAGE}.png")
+            # A desktop looks again for an icon it did not find once the theme has changed.
+            theme = os.path.join(data, "icons/hicolor")
+            os.makedirs(os.path.dirname(icon), exist_ok=True)
+            os.utime(theme, (1, 1))
             rc, out = step("install", target=base)
             with open(entry, encoding="utf-8") as fh:
                 lines = fh.read().splitlines()
             if rc != 0 or f"Icon={PACKAGE}" not in lines or not os.path.isfile(icon):
                 return fail(f"install with the icon in a split exited {rc} and made no icon", out)
+            if os.stat(theme).st_mtime < 2:
+                return fail("the icon theme's directory does not say that it changed", out)
             os.unlink(os.path.join(os.path.dirname(base), "split_config.xhdpi.apk"))
             rc, out = step("install", target=base)
             with open(entry, encoding="utf-8") as fh:
                 if rc != 0 or "Icon=" in fh.read():
                     return fail("the base alone has an icon: the split was not what gave it", out)
-            split = "an icon in a split found"
+            # And as Chrome is delivered: its Activities are in a feature's split.
+            rc, out = step("install", target=split_launcher(work, aapt2, framework, zipalign))
+            with open(entry, encoding="utf-8") as fh:
+                if rc != 0 or "\nName=Of the split\n" not in fh.read():
+                    return fail("the launcher's Activity in a feature split was not found", out)
+            split = "an icon and a launcher's Activity in a split found"
         print("PASS: desktop entry installed, replaced, removed; another's file left alone; "
               + split)
         return 0

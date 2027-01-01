@@ -1765,9 +1765,12 @@ int cmd_run(const std::vector<std::string>& args) {
   r::VmConfig cfg;
   cfg.classpath = {apk_path};
   // The feature splits' code, after the base's, as Android has them on the one
-  // class path of an app that does not ask for isolated splits.
+  // class path of an app that does not ask for isolated splits. One that does
+  // has a class loader for each (SplitLoaders.java).
+  const bool isolated = manifest.isolated_splits;
+  ::setenv("ACL_ISOLATED_SPLITS", isolated ? "1" : "0", 1);
   for (const Split& s : split_apks) {
-    if (s.has_code)
+    if (s.has_code && !isolated)
       cfg.classpath.push_back(s.path);
   }
   cfg.classpath.insert(cfg.classpath.end(), extra_classpath.begin(),
