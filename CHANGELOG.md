@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The app that keeps an account type is told of every account also for a package that may not see
+  them yet, as on Android, unless it is answering that package. "Continue with Google" in LinkedIn
+  went on to add an account that was already there.
 - An app's `networkSecurityConfig` and `usesCleartextTraffic` are followed, as on Android: a CA the
   app brings is trusted for the hosts it names, and plain HTTP is refused where the app does not
   allow it. Apple Music could not sign in, as its server's certificate was not trusted.

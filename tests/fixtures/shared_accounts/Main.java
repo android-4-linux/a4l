@@ -186,6 +186,10 @@ public class Main extends Activity {
         check(names().isEmpty(), "sees " + names());
         refused();
         providers(STRANGER, "user1 user2");
+        // The owner hears of them for this app where it asks for itself, to offer them in a
+        // chooser, and not where it passes them on.
+        check(byOwner("for").isEmpty(), "passed on: " + byOwner("for"));
+        check("user1 user2".equals(byOwner("offer")), "to offer: " + byOwner("offer"));
         final Account a = new Account("user1", TYPE);
         check(am.getAccountVisibility(a, FRIEND) == AccountManager.VISIBILITY_USER_MANAGED_NOT_VISIBLE,
                 "told of another app: " + am.getAccountVisibility(a, FRIEND));
@@ -392,7 +396,11 @@ public class Main extends Activity {
     }
 
     private String byOwner() {
-        final Bundle b = getContentResolver().call("com.acl.accts.open", "for", null, null);
+        return byOwner("for");
+    }
+
+    private String byOwner(String how) {
+        final Bundle b = getContentResolver().call("com.acl.accts.open", how, null, null);
         check(b != null, "the open provider did not answer");
         b.setClassLoader(getClassLoader());
         final android.os.Parcelable[] got = b.getParcelableArray("accounts");

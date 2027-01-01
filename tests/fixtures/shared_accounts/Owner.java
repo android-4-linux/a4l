@@ -126,6 +126,21 @@ public class Owner {
                         new Intent(getContext(), Ask.class).putExtra("then", arg),
                         PendingIntent.FLAG_IMMUTABLE));
             }
+            if ("offer".equals(method)) {
+                // As Play services does for its chooser: not on the thread that answers.
+                final android.accounts.Account[][] all = new android.accounts.Account[1][];
+                final String caller = getCallingPackage();
+                final Thread t = new Thread(() -> all[0] = AccountManager.get(getContext())
+                        .getAccountsByTypeForPackage(TYPE, caller));
+                t.start();
+                try {
+                    t.join();
+                } catch (InterruptedException e) {
+                    return null;
+                }
+                b.putParcelableArray("accounts", all[0]);
+                return b;
+            }
             b.putParcelableArray("accounts",
                     "for".equals(method)
                             // What the app that asks may see, as Play services answers.

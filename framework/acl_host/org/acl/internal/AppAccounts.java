@@ -350,7 +350,12 @@ final class AppAccounts {
             case "getAccountsAsUser":
                 return accounts((String) a[0], who.pkg);
             case "getAccountsByTypeForPackage":
-                return accounts((String) a[0], asked(who, (String) a[1]));
+                // The app that keeps the accounts hears also of those the user has not let the
+                // package see yet, as on Android: its chooser offers them. Play services found
+                // none for LinkedIn and went on to add the account that was there. Not where it
+                // is answering the package itself, which would be told their names unasked.
+                return accounts((String) a[0], asked(who, (String) a[1]),
+                        who.managed && answering((String) a[1]) == null);
             case "getAccountsForPackage":
                 return accounts(null, asked(who, (String) a[0]));
             case "getAccountsAndVisibilityForPackage": {
@@ -539,6 +544,11 @@ final class AppAccounts {
      * else visible to an app signed as this one is, else what was set for apps in general.
      */
     private int visibility(Account account, String pkg) {
+        return visibility(account, pkg, true);
+    }
+
+    // `asks`: the package itself wants to know, and the user is asked.
+    private int visibility(Account account, String pkg, boolean asks) {
         final Integer set, rest;
         synchronized (mEntries) {
             final Entry e = mEntries.get(account);
@@ -554,8 +564,15 @@ final class AppAccounts {
                 && rest != AccountManager.VISIBILITY_USER_MANAGED_NOT_VISIBLE) return rest;
         if (HostPermissions.allowed(HostPermissions.ACCOUNTS, pkg))
             return AccountManager.VISIBILITY_USER_MANAGED_VISIBLE;
-        wanted(account.type, pkg);
+        if (asks) wanted(account.type, pkg);
         return AccountManager.VISIBILITY_USER_MANAGED_NOT_VISIBLE;
+    }
+
+    // The link to `pkg` while this thread answers a call of its, else null.
+    private static BinderLink answering(String pkg) {
+        final BinderLink from = BinderLink.answering();
+        return from != null && pkg != null
+                && pkg.equals(BinderLink.packageForUid(from.peerUid())) ? from : null;
     }
 
     // ── Asking the user ──────────────────────────────────────────────────────────────────────
@@ -572,9 +589,8 @@ final class AppAccounts {
      * authenticator that goes through every app there is asks nobody anything.
      */
     private void wanted(String type, String pkg) {
-        final BinderLink from = BinderLink.answering();
-        if (from == null || type == null || !authenticators().containsKey(type)
-                || !pkg.equals(BinderLink.packageForUid(from.peerUid()))) return;
+        final BinderLink from = answering(pkg);
+        if (from == null || type == null || !authenticators().containsKey(type)) return;
         // The answer goes into the store, and this app hears of it from there.
         HostPermissions.watchStore();
         if (mWanting.put(pkg, from) != from) from.tell(BinderLink.ROOT_ACCOUNTS_WANTED, type);
@@ -696,12 +712,20 @@ final class AppAccounts {
     }
 
     private Account[] accounts(String type, String pkg) {
+        return accounts(type, pkg, false);
+    }
+
+    private Account[] accounts(String type, String pkg, boolean unasked) {
         final List<Account> all = new ArrayList<>();
         synchronized (mEntries) {
             for (Account acct : mEntries.keySet())
                 if (type == null || type.equals(acct.type)) all.add(acct);
         }
-        all.removeIf(acct -> !visible(visibility(acct, pkg)));
+        all.removeIf(acct -> {
+            final int v = visibility(acct, pkg, !unasked);
+            return !visible(v)
+                    && !(unasked && v == AccountManager.VISIBILITY_USER_MANAGED_NOT_VISIBLE);
+        });
         return all.toArray(new Account[0]);
     }
 
