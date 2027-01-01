@@ -158,6 +158,22 @@ public final class DesktopInstall {
                 + ".png");
     }
 
+    // The configuration splits beside an installed app's base.apk. A store delivers the pictures
+    // of the device's density in one (split_config.xhdpi.apk), and the icon may be made of them.
+    // Any other APK is taken alone: what lies beside it is not known to be the same app's.
+    private static List<String> configSplits(File apk) {
+        final List<String> found = new java.util.ArrayList<>();
+        final File[] beside = "base.apk".equals(apk.getName())
+                ? apk.getAbsoluteFile().getParentFile().listFiles() : null;
+        if (beside == null) return found;
+        for (File f : beside) {
+            final String n = f.getName();
+            if (n.startsWith("split_config.") && n.endsWith(".apk")) found.add(f.getPath());
+        }
+        java.util.Collections.sort(found);
+        return found;
+    }
+
     // The APK's manifest and resources, read with an AssetManager of its own: none of its
     // code runs, and the process's own resources are not touched.
     private static App load(String apk, String frameworkRes) throws Exception {
@@ -166,6 +182,7 @@ public final class DesktopInstall {
                 AssetManager.class.getMethod("addAssetPath", String.class);
         if (frameworkRes != null && !frameworkRes.isEmpty()) add.invoke(am, frameworkRes);
         add.invoke(am, apk);
+        for (String split : configSplits(new File(apk))) add.invoke(am, split);
         final Resources sys = Resources.getSystem();
         final Resources res = new Resources(am, sys.getDisplayMetrics(), sys.getConfiguration());
         final App app = readManifest(am, apk, res);
