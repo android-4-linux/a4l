@@ -9020,10 +9020,16 @@ public final class HostBootstrap {
             Throwable cause = (t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null)
                     ? t.getCause() : t;
             android.util.Log.w("acl", "launchInternalActivity " + cmp.getClassName() + " failed: " + cause);
-            int frames = 0;
-            for (StackTraceElement e : cause.getStackTrace()) {
-                if (++frames > 24) break;
-                android.util.Log.w("acl", "    at " + e);
+            // A layout that cannot be built says only which view it was: LayoutInflater takes the
+            // frames out of its exception, and what went wrong is in the causes.
+            int depth = 0;
+            for (Throwable c = cause; c != null && depth < 8; c = c.getCause(), ++depth) {
+                if (depth > 0) android.util.Log.w("acl", "  caused by: " + c);
+                int frames = 0;
+                for (StackTraceElement e : c.getStackTrace()) {
+                    if (++frames > 24) break;
+                    android.util.Log.w("acl", "    at " + e);
+                }
             }
             return false;
         }
