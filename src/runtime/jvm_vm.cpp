@@ -6419,8 +6419,11 @@ class JniVm : public Vm {
         activity_callbacks(activity, "onResume", false);
         result = call_lifecycle(cls, activity, "onResume", "()V", false);
       }
-      if (resume && result.is_ok())
+      if (resume && result.is_ok()) {
+        // The framework's fragments are resumed before it.
+        activity_callbacks(activity, "onPostResume", false);
         result = call_lifecycle(cls, activity, "onPostResume", "()V", false);
+      }
       if (resume && result.is_ok())
         activity_callbacks(activity, "onResume", true);
       // An androidx ComponentActivity's Lifecycle reaches RESUMED on those
