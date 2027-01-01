@@ -6,7 +6,7 @@
 # ([[flutter-texture-bridge]] M5): VideoDecoder produces DRM_PRIME dma-buf frames the
 # ImageReader consumer imports with no copy.
 media_sources = files('media.cpp', 'audio_decoder.cpp', 'audio_codec.cpp', 'audio_file_writer.cpp',
-                      'file_recorder.cpp', 'h264_color.cpp', 'sound_player.cpp',
+                      'file_recorder.cpp', 'h264_color.cpp', 'read_hold.cpp', 'sound_player.cpp',
                       'sound_reader.cpp')
 media_deps = [fmt_dep]   # via log/log.h
 if have_ffmpeg

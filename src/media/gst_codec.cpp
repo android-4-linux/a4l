@@ -32,6 +32,7 @@
 
 #if ACL_HAVE_DMABUF_CODEC
 #include "media/dma_codec.h"
+#include "media/read_hold.h"
 #include "parse/sps_color.h"  // dmabuf-codec's SPS color reader
 #endif
 
@@ -993,7 +994,7 @@ int GstCodec::receive_frame(gfx::DmabufFrame* out,
              "frames {}x{}: the decoder's own dma-bufs, format 0x{:x} "
              "modifier 0x{:x}, no copy",
              f.width, f.height, f.drm_format, f.modifier);
-    f.hold = std::move(sample);
+    f.hold = hold_until_read(f, std::move(sample));
     *out = f;
     return 1;
   }
@@ -1103,13 +1104,15 @@ int GstCodec::receive_frame(gfx::DmabufFrame* out,
         ++d->tagged_passed;
         d->tally();
         d->tagged_out->fetch_add(1, std::memory_order_relaxed);
-        f.hold = std::shared_ptr<void>(
-            sample.get(), [keep = sample, n = d->tagged_out](void*) mutable {
+        void* const at = sample.get();
+        f.hold = hold_until_read(
+            f, std::shared_ptr<void>(at, [keep = std::move(sample),
+                                          n = d->tagged_out](void*) mutable {
               keep.reset();
               n->fetch_sub(1, std::memory_order_relaxed);
-            });
+            }));
       } else {
-        f.hold = std::move(sample);
+        f.hold = hold_until_read(f, std::move(sample));
       }
       note_color(info, d->said(), &f);
       *out = f;

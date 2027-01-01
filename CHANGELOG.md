@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A hardware decoder gets a buffer back when the GPU has read it, and not before. A V4L2 decoder
+  does not wait for the GPU itself, and drew later pictures into one still on its way to the
+  screen: Spotify's videos flickered on a PinePhone Pro.
 - The video plane shows the decoder of the view that has it, and no other's. In an app that decodes
   for two views at once, or goes on for one that has lost its surface, the pictures of both were
   shown in turn.
