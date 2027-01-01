@@ -7,6 +7,7 @@
 // SurfaceTexture.updateTexImage from Java on that thread. A browser's
 // compositor does this.
 #include <jni.h>
+#include <pthread.h>
 
 typedef void* EGLDisplay;
 typedef void* EGLConfig;
@@ -31,6 +32,8 @@ extern EGLBoolean eglMakeCurrent(EGLDisplay,
                                  EGLSurface,
                                  EGLSurface,
                                  EGLContext);
+extern EGLint eglGetError(void);
+extern EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface);
 extern unsigned glCreateShader(unsigned);
 extern void glShaderSource(unsigned, int, const char* const*, const int*);
 extern void glCompileShader(unsigned);
@@ -172,4 +175,60 @@ JNIEXPORT jint JNICALL Java_com_acl_stgl_Main_nRead(JNIEnv* env,
   unsigned char px[4] = {0};
   glReadPixels(x, y, 1, 1, kGlRgba, kGlUnsignedByte, px);
   return (px[0] << 16) | (px[1] << 8) | px[2];
+}
+
+// A renderer's own thread, which Java does not know unless `attach`: it draws
+// frames to a surface Java made on a SurfaceTexture.
+struct own_thread {
+  JavaVM* vm;
+  EGLDisplay display;
+  EGLContext context;
+  EGLSurface surface;
+  int attach;
+  int failed;  // the step that did, or 0
+};
+
+static void* render(void* p) {
+  struct own_thread* t = p;
+  JNIEnv* env = 0;
+  if (t->attach && (*t->vm)->AttachCurrentThread(t->vm, &env, 0) != JNI_OK) {
+    t->failed = 1;
+    return 0;
+  }
+  if (!eglMakeCurrent(t->display, t->surface, t->surface, t->context))
+    t->failed = eglGetError();
+  for (int i = 0; i < 3 && !t->failed; ++i) {
+    glClearColor(0, 1, 0, 1);
+    glClear(kGlColorBuffer);
+    if (!eglSwapBuffers(t->display, t->surface))
+      t->failed = 3;
+  }
+  eglMakeCurrent(t->display, 0, 0, 0);
+  // As attached, or not, as it was before the swaps.
+  env = 0;
+  const int there =
+      (*t->vm)->GetEnv(t->vm, (void**)&env, JNI_VERSION_1_6) == JNI_OK;
+  if (!t->failed && there != t->attach)
+    t->failed = 4;
+  if (t->attach)
+    (*t->vm)->DetachCurrentThread(t->vm);
+  return 0;
+}
+
+JNIEXPORT jint JNICALL Java_com_acl_stgl_Main_nOwnThread(JNIEnv* env,
+                                                         jclass cls,
+                                                         jlong display,
+                                                         jlong context,
+                                                         jlong surface,
+                                                         jboolean attach) {
+  (void)cls;
+  struct own_thread t = {
+      0, (EGLDisplay)display, (EGLContext)context, (EGLSurface)surface, attach,
+      0};
+  (*env)->GetJavaVM(env, &t.vm);
+  pthread_t id;
+  if (pthread_create(&id, 0, render, &t) != 0)
+    return 5;
+  pthread_join(id, 0);
+  return t.failed;
 }

@@ -6169,6 +6169,42 @@ jint JNICALL w_DetachCurrentThread(JavaVM* vm) {
   return w->real->functions->DetachCurrentThread(w->real);
 }
 }  // namespace
+
+// The other way from acl_gl_run_on_donor: runs `fn` as the thread that has the
+// GL donor on loan, for code under a GL call that calls into Java. Attached
+// where it was, on the donor, ART took the donor's stack for the thread's: it
+// ended the app (Spotify's animations), or was left with the wrong bounds. A
+// thread attached here is detached again, as the app may end it without. False
+// if `fn` was not run, when there is no thread pointer left to run it on.
+extern "C" bool acl_gl_run_off_donor(void (*fn)(void*), void* arg) {
+  const std::uintptr_t donor = ndk_get_fs();
+  const std::uintptr_t bionic = bionic_fs_for_gl_donor(donor);
+  if (bionic == 0 || g_wrap_vm.real == nullptr) {
+    fn(arg);
+    return true;
+  }
+  ndk_set_fs(bionic);
+  const std::uintptr_t own = ensure_paired_glibc_fs();
+  if (own == 0) {
+    ndk_set_fs(donor);
+    return false;
+  }
+  ndk_set_fs(own);
+  void* env = nullptr;
+  const bool attached = g_wrap_vm.real->functions->GetEnv(
+                            g_wrap_vm.real, &env, JNI_VERSION_1_6) == JNI_OK;
+  fn(arg);
+  ndk_set_fs(bionic);
+  if (!attached)
+    w_DetachCurrentThread(reinterpret_cast<JavaVM*>(&g_wrap_vm));
+  ndk_set_fs(donor);
+  return true;
+}
+#else
+extern "C" bool acl_gl_run_off_donor(void (*fn)(void*), void* arg) {
+  fn(arg);
+  return true;
+}
 #endif  // __x86_64__
 
 JavaVM* BionicRuntime::wrapped_vm() const {

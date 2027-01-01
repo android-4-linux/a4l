@@ -385,7 +385,18 @@ bool st_readback_and_swap(void* egl_surface) {
   // falls back to glReadPixels.
   bool ok = win->read_front_rgba(buf, &err) || win->read_rgba(buf, &err);
   if (ok && !buf->empty()) {
-    feed(st, buf->data(), win->width(), win->height(), win->width() * 4);
+    struct FeedArg {
+      StSetPixelsFn feed;
+      jlong st;
+      const void* rgba;
+      int w, h;
+    } fa{feed, st, buf->data(), win->width(), win->height()};
+    acl_gl_run_off_donor(
+        +[](void* p) {
+          const auto* a = static_cast<const FeedArg*>(p);
+          a->feed(a->st, a->rgba, a->w, a->h, a->w * 4);
+        },
+        &fa);
     static bool once = false;
     if (!once) {
       once = true;

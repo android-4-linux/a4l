@@ -20,6 +20,10 @@
 #include "ndk/bionic/acl_image_reader.h"
 #endif
 
+// Runs `fn(arg)` as the thread that made the GL call this is under, for code
+// that calls into Java. False if it was not run.
+extern "C" bool acl_gl_run_off_donor(void (*fn)(void*), void* arg);
+
 namespace acl::ndk {
 
 // True if the ELF at `path` is bionic-linked (DT_NEEDED "libc.so", vs glibc's

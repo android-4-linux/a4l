@@ -45,6 +45,8 @@ import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import javax.microedition.khronos.egl.EGL10;
+
 public class Main extends Activity implements SurfaceTexture.OnFrameAvailableListener {
     static final String TAG = "acl";
     static final int W = 640, H = 360, FPS = 30, LOOPS = 2;
@@ -75,6 +77,8 @@ public class Main extends Activity implements SurfaceTexture.OnFrameAvailableLis
     static native int nSetUp(int w, int h, String vs, String fs);
     static native void nDraw(float[] matrix);
     static native int nRead(int x, int y);
+    static native int nOwnThread(long display, long context, long surface,
+            boolean attach);
 
     private boolean inNative;
     private Handler gl;
@@ -93,6 +97,16 @@ public class Main extends Activity implements SurfaceTexture.OnFrameAvailableLis
         HandlerThread t = new HandlerThread("gl");
         t.start();
         gl = new Handler(t.getLooper());
+        // Before setUpGl, whose native EGL opens a display of another kind.
+        try {
+            getAssets().open("native").close();
+            System.loadLibrary("stgl");
+            Log.i(TAG, "STGL: own thread " + ownThread(false) + ", attached " + ownThread(true));
+        } catch (java.io.IOException e) {
+            // no native part in this run
+        } catch (Throwable e) {
+            Log.e(TAG, "STGL: own thread FAILED", e);
+        }
         final Surface[] surface = new Surface[1];
         final CountDownLatch ready = new CountDownLatch(1);
         gl.post(new Runnable() {
@@ -116,6 +130,46 @@ public class Main extends Activity implements SurfaceTexture.OnFrameAvailableLis
             Log.e(TAG, "STGL: FAILED", e);
         }
         System.exit(3);
+    }
+
+    private static long handle(Object o, String field) throws Exception {
+        final java.lang.reflect.Field f = o.getClass().getDeclaredField(field);
+        f.setAccessible(true);
+        return f.getLong(o);
+    }
+
+    // Frames from a thread native code made reach the app, and the thread is as it was.
+    private String ownThread(boolean attach) throws Exception {
+        final CountDownLatch came = new CountDownLatch(1);
+        final SurfaceTexture two = new SurfaceTexture(false);
+        two.setDefaultBufferSize(64, 64);
+        two.setOnFrameAvailableListener(new SurfaceTexture.OnFrameAvailableListener() {
+            public void onFrameAvailable(SurfaceTexture t) {
+                came.countDown();
+            }
+        }, gl);
+        // EGL10: its display is one a window can be made on, with no window of the app's too.
+        final EGL10 egl = (EGL10) javax.microedition.khronos.egl.EGLContext.getEGL();
+        final javax.microedition.khronos.egl.EGLDisplay d =
+                egl.eglGetDisplay(EGL10.EGL_DEFAULT_DISPLAY);
+        egl.eglInitialize(d, new int[2]);
+        final javax.microedition.khronos.egl.EGLConfig[] config =
+                new javax.microedition.khronos.egl.EGLConfig[1];
+        egl.eglChooseConfig(d, new int[] {EGL10.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8,
+                EGL10.EGL_ALPHA_SIZE, 8, EGL10.EGL_NONE}, config, 1, new int[1]);
+        final javax.microedition.khronos.egl.EGLContext c = egl.eglCreateContext(d, config[0],
+                EGL10.EGL_NO_CONTEXT, new int[] {EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
+                EGL10.EGL_NONE});
+        final javax.microedition.khronos.egl.EGLSurface s =
+                egl.eglCreateWindowSurface(d, config[0], two, null);
+        if (s == null || s == EGL10.EGL_NO_SURFACE) return "no surface";
+        final int failed = nOwnThread(handle(d, "mEGLDisplay"), handle(c, "mEGLContext"),
+                handle(s, "mEGLSurface"), attach);
+        final boolean frame = came.await(5, TimeUnit.SECONDS);
+        egl.eglDestroySurface(d, s);
+        egl.eglDestroyContext(d, c);
+        return failed != 0 ? "failed at " + failed : frame ? "ok" : "no frame";
     }
 
     // On the GL thread: an EGL14 context current on a pbuffer, the program, and a

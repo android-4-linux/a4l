@@ -9,6 +9,8 @@ Releases are source only. Each is a tag on `main`.
 
 - An app the broker starts from its launch record has the broker's sound output (`ACL_AUDIO`)
   where the record names none. An app first run before the session had one stayed silent.
+- A native thread that draws to a `SurfaceTexture` or an `ImageReader`, and that Java does not know,
+  no longer ends the app at its first frame. Spotify's animations did.
 - The on-screen keyboard stays up in apps that draw their own text fields and ask for the
   keyboard themselves, as Flutter apps do. It went away at once, or at the next touch.
 - The framework's own fragments (`android.app.Fragment`) are started, resumed, paused, stopped and
