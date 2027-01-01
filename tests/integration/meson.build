@@ -856,6 +856,18 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 180,
       is_parallel : false,
     )
+    # Two videos in one window, one shown at a time while both decoders go on: only the shown
+    # view's frames may reach the video plane, read off a headless Weston's screen. Needs what
+    # two-surfaces needs and ffmpeg; SKIPs otherwise, which includes CI. is_parallel off: it
+    # reads the screen.
+    test(
+      'two-videos',
+      py3,
+      args : [files('run_two_videos_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 180,
+      is_parallel : false,
+    )
     # A screen drawn by an engine through native EGL, opened from an app's own views (a
     # Flutter screen in an app built of views): the engine gets a pbuffer and a window on
     # the view, makes the window again eight times, and its picture is read off a headless

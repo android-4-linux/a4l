@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The video plane shows the decoder of the view that has it, and no other's. In an app that decodes
+  for two views at once, or goes on for one that has lost its surface, the pictures of both were
+  shown in turn.
 - When a screen cannot be started, the log has the causes too. For a layout that could not be
   built it named the view and not what went wrong.
 - On arm64 with 48-bit addresses, an app that reads a field of null while the garbage collector runs
