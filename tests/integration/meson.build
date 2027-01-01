@@ -1728,6 +1728,16 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # Bitmap.createBitmap(Picture), which draws a RenderNode into a Bitmap. Needs host ART; SKIPs
+    # otherwise, which includes CI.
+    test(
+      'picture-bitmap',
+      py3,
+      args : [files('run_picture_bitmap_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # What follows a finger goes in even steps: a real touch of a headless Mutter's, reported at a
     # rate that is not the screen's. Needs host ART, Mutter and python-dbus; SKIPs otherwise,
     # which includes CI.

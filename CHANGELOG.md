@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `Bitmap.createBitmap(Picture)` works. It threw `UnsatisfiedLinkError`, in Apple Music for
+  one.
 - A finger's moves go to the app once a frame, with the place worked out for the frame, as on
   Android: what follows a finger goes in even steps. `ACL_TOUCH_RESAMPLE=0` turns it off.
 - The icon theme's directory is given a new time with each icon an install writes, so that a desktop
