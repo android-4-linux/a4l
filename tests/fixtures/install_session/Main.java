@@ -686,6 +686,15 @@ public class Main extends Activity {
         }
     }
 
+    /** As installed(), by PackageManager.getApplicationInfo. */
+    private boolean known(String pkg) {
+        try {
+            return getPackageManager().getApplicationInfo(pkg, 0) != null;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
     private void uninstall() throws Exception {
         registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) { results.add(i); }
@@ -696,12 +705,12 @@ public class Main extends Activity {
         registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) { gone.add(i); }
         }, removed);
-        final boolean before = installed(TARGET);
+        final boolean before = installed(TARGET) && known(TARGET);
         say("uninstall of another's " + uninstallOf("com.acl.byother"));
         final String result = uninstallOf(TARGET);
         final Intent g = gone.poll(10, TimeUnit.SECONDS);
         say("uninstall " + result + " before=" + before + " after=" + installed(TARGET)
-                + " intent=" + (getPackageManager().getLaunchIntentForPackage(TARGET) != null)
+                + " known=" + known(TARGET) + " intent=" + (getPackageManager().getLaunchIntentForPackage(TARGET) != null)
                 + " removed=" + (g != null && g.getData() != null
                         && TARGET.equals(g.getData().getSchemeSpecificPart())
                         && g.getBooleanExtra(Intent.EXTRA_DATA_REMOVED, false))

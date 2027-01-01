@@ -5127,7 +5127,7 @@ public final class HostBootstrap {
             final android.content.pm.ActivityInfo ai = new android.content.pm.ActivityInfo();
             ai.packageName = pkg;
             ai.name = name;
-            ai.applicationInfo = getApplicationInfo(pkg, 0);
+            ai.applicationInfo = applicationInfo(pkg);
             if (d != null) {
                 ai.enabled = d.enabled();
                 ai.exported = d.exported;
@@ -5446,7 +5446,7 @@ public final class HostBootstrap {
             return loadUnbadgedItemIcon(info, info);
         }
         @Override public android.graphics.drawable.Drawable getApplicationIcon(String p) {
-            return getApplicationIcon(getApplicationInfo(p, 0));
+            return getApplicationIcon(applicationInfo(p));
         }
         @Override public android.graphics.drawable.Drawable getActivityIcon(
                 android.content.ComponentName c) {
@@ -5645,7 +5645,7 @@ public final class HostBootstrap {
                 throw new NullPointerException("requestChecksums");
             if (!p.equals(pkg) && !"com.android.webview".equals(p) && otherPackage(p) == null)
                 throw new android.content.pm.PackageManager.NameNotFoundException(p);
-            final android.content.pm.ApplicationInfo ai = getApplicationInfo(p, 0);
+            final android.content.pm.ApplicationInfo ai = applicationInfo(p);
             final java.util.List<String[]> files = new java.util.ArrayList<>();
             if (ai.sourceDir != null) files.add(new String[] {null, ai.sourceDir});
             if (splits && ai.splitSourceDirs != null) {
@@ -5725,8 +5725,8 @@ public final class HostBootstrap {
                     new java.util.ArrayList<>();
             for (String name : installedNames()) {
                 final android.content.pm.ApplicationInfo ai = name.equals(pkg)
-                        ? getApplicationInfo(name, flags)
-                        : otherPackage(name) != null ? getApplicationInfo(name, flags) : null;
+                        ? applicationInfo(name)
+                        : otherPackage(name) != null ? applicationInfo(name) : null;
                 if (ai != null) out.add(ai);
             }
             return out;
@@ -5848,7 +5848,7 @@ public final class HostBootstrap {
         private android.content.pm.PackageInfo ownPackageInfo() {
             android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
             pi.packageName = pkg;
-            pi.applicationInfo = getApplicationInfo(pkg, 0);
+            pi.applicationInfo = applicationInfo(pkg);
             // How an app tells which of its modules are installed (Play's SplitInstallManager).
             pi.splitNames = splitNames();
             pi.splitRevisionCodes = new int[pi.splitNames.length];
@@ -5984,7 +5984,7 @@ public final class HostBootstrap {
             android.content.pm.ProviderInfo pi = new android.content.pm.ProviderInfo();
             pi.packageName = component != null ? component.getPackageName() : pkg;
             pi.name = component != null ? component.getClassName() : null;
-            pi.applicationInfo = getApplicationInfo(pkg, 0);
+            pi.applicationInfo = applicationInfo(pkg);
             if (pi.name != null) pi.metaData = sProviderMeta.get(pi.name);
             return pi;
         }
@@ -6014,7 +6014,7 @@ public final class HostBootstrap {
             android.content.pm.ServiceInfo si = new android.content.pm.ServiceInfo();
             si.packageName = component != null ? component.getPackageName() : pkg;
             si.name = component != null ? component.getClassName() : null;
-            si.applicationInfo = getApplicationInfo(pkg, 0);
+            si.applicationInfo = applicationInfo(pkg);
             if (si.name != null) si.metaData = sServiceMeta.get(si.name);
             Declared d = si.name != null ? sDeclared.get(si.name) : null;
             // A service the app does not declare is not found, as on Android. A library asks
@@ -6116,7 +6116,7 @@ public final class HostBootstrap {
             ci.processName = processOf(name, pkg);
             ci.enabled = d.enabled();
             ci.exported = d.exported;
-            ci.applicationInfo = getApplicationInfo(pkg, 0);
+            ci.applicationInfo = applicationInfo(pkg);
             android.content.pm.ResolveInfo ri = new android.content.pm.ResolveInfo();
             if (d.service) {
                 android.content.pm.ServiceInfo si = (android.content.pm.ServiceInfo) ci;
@@ -6182,14 +6182,24 @@ public final class HostBootstrap {
             android.content.pm.ActivityInfo ai = new android.content.pm.ActivityInfo();
             ai.packageName = component != null ? component.getPackageName() : pkg;
             ai.name = component != null ? component.getClassName() : null;
-            ai.applicationInfo = getApplicationInfo(pkg, 0);
+            ai.applicationInfo = applicationInfo(pkg);
             // The manifest's android:parentActivityName — NavUtils.getParentActivityName reads it here
             // (via PackageManager, not the Activity), so AppCompatActivity.onSupportNavigateUp (the
             // toolbar Up arrow) can navigate up. Without it Up-nav finds no parent and no-ops.
             if (ai.name != null) ai.parentActivityName = parentActivityName(ai.name);
             return ai;
         }
-        @Override public android.content.pm.ApplicationInfo getApplicationInfo(String p, int flags) {
+        // NameNotFoundException for a package that is not installed, as from getPackageInfo.
+        @Override public android.content.pm.ApplicationInfo getApplicationInfo(String p, int flags)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            if (p != null && !p.equals(pkg) && !"android".equals(p)
+                    && !WEB_LINK_PACKAGE.equals(p) && !"com.android.webview".equals(p)
+                    && (sWebViewPackageInfo == null || !sWebViewPackageInfo.packageName.equals(p))
+                    && otherPackage(p) == null)
+                throw new android.content.pm.PackageManager.NameNotFoundException(p);
+            return applicationInfo(p);
+        }
+        private android.content.pm.ApplicationInfo applicationInfo(String p) {
             // Delegate to the app Context's ApplicationInfo, which carries the manifest <meta-data>
             // Bundle (plus sourceDir/nativeLibraryDir/dataDir). Callers read app meta-data through
             // PackageManager, not the Context: Flutter's ApplicationInfoLoader reads
@@ -6215,7 +6225,8 @@ public final class HostBootstrap {
             return ai;
         }
         @Override public android.content.pm.ApplicationInfo getApplicationInfo(String p,
-                android.content.pm.PackageManager.ApplicationInfoFlags flags) {
+                android.content.pm.PackageManager.ApplicationInfoFlags flags)
+                throws android.content.pm.PackageManager.NameNotFoundException {
             return getApplicationInfo(p, 0);  // API 33 typed-flags overload (StubPackageManager throws)
         }
         // The app's Resources for the app's own package, the system's for "android" and
@@ -6680,17 +6691,6 @@ public final class HostBootstrap {
                         .setClassName(c.getPackageName(), name));
     }
 
-    public static android.app.Application createApplication(String appClass, String apkPath,
-            String frameworkResPath, String pkg) throws Exception {
-        android.content.Context base = newAppContext(apkPath, frameworkResPath, pkg);
-        useCacheDirForTemp(base);
-        // RenderScript asks for the code cache directory Android's ActivityThread gives it as
-        // the app starts, and RenderScript.create throws without one.
-        try {
-            android.renderscript.RenderScriptCacheDir.setupDiskCache(base.getCodeCacheDir());
-        } catch (Throwable t) {
-            System.err.println("acl HostBootstrap: RenderScript cache directory not set ("
-                    + t + ")");
     // The app's networkSecurityConfig, as handleBindApplication installs it: before the app's
     // code makes a TLS object. An app may bring the CA of its own servers in it. Apple Music
     // has Apple's for the server it signs in with.
@@ -6703,11 +6703,23 @@ public final class HostBootstrap {
         }
     }
 
+    public static android.app.Application createApplication(String appClass, String apkPath,
+            String frameworkResPath, String pkg) throws Exception {
+        android.content.Context base = newAppContext(apkPath, frameworkResPath, pkg);
+        useCacheDirForTemp(base);
+        // RenderScript asks for the code cache directory Android's ActivityThread gives it as
+        // the app starts, and RenderScript.create throws without one.
+        try {
+            android.renderscript.RenderScriptCacheDir.setupDiskCache(base.getCodeCacheDir());
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: RenderScript cache directory not set ("
+                    + t + ")");
         }
         // Before any of the app's code, as ActivityThread.handleBindApplication has it. Google
         // Maps reads Application.getProcessName() in attachBaseContext, and starts the app proper
         // only where it is the package's name.
         seedActivityThread(pkg);
+        useNetworkSecurityConfig(base);
         // Construct the app's Application, falling back to a bare Application if the declared
         // class can't be instantiated — so getApplication() is ALWAYS a real object.
         android.app.Application app = null;
@@ -6719,7 +6731,6 @@ public final class HostBootstrap {
                                 .newInstance();
             } catch (Throwable t) {
                 System.err.println("acl HostBootstrap: Application " + appClass
-        useNetworkSecurityConfig(base);
                         + " construct failed (" + t + "); using a bare Application");
             }
         }

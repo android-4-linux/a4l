@@ -602,10 +602,41 @@ class Broker {
     return send_to(app.fd, w);
   }
 
+  // The directory an app's run took for `name`: the one in its launch record,
+  // or, where that has none, this broker's own, which the app was started
+  // with, or the usual one. Empty where there is no absolute one, and where
+  // the package directory is not in this broker's data home: its apps' data
+  // may be elsewhere, and what is in that home another package directory's.
+  std::string home_of(const Launch& launch,
+                      std::string_view name,
+                      std::string_view usual) const {
+    for (const std::string& e : launch.env) {
+      if (e.size() > name.size() + 1 && e.compare(0, name.size(), name) == 0 &&
+          e[name.size()] == '=' && e[name.size() + 1] == '/')
+        return e.substr(name.size() + 1);
+    }
+    if (packages_dir_ !=
+        own_home("XDG_DATA_HOME", kUsualData) + "/a4l/packages")
+      return {};
+    return own_home(name, usual);
+  }
+
+  static constexpr std::string_view kUsualData = "/.local/share";
+
+  // This broker's own directory for `name`, as home_of says it.
+  static std::string own_home(std::string_view name, std::string_view usual) {
+    if (const char* own = std::getenv(std::string(name).c_str());
+        own != nullptr && *own == '/')
+      return own;
+    if (const char* home = std::getenv("HOME"); home != nullptr && *home == '/')
+      return std::string(home).append(usual);
+    return {};
+  }
+
   // Answers Uninstall. Only the app the package's description names as its
   // installer may remove it, and never itself. As Android does, the package's
   // processes are killed first, and what the package kept goes with it: its
-  // data and cache, where its launch record says it ran, and the record.
+  // data and cache (home_of), and its launch record.
   bool uninstall(std::uint32_t asker_id,
                  std::uint64_t request,
                  const std::string& package) {
@@ -641,29 +672,28 @@ class Broker {
       return answer(kUninstallFailed, 0);
     }
     Launch launch;
-    if (records_.load(package, launch)) {
-      for (const std::string_view home :
-           {std::string_view("XDG_DATA_HOME="),
-            std::string_view("XDG_CACHE_HOME=")}) {
-        for (const std::string& e : launch.env) {
-          // An absolute home only; remove_all does not follow a link.
-          if (std::string_view(e).substr(0, home.size()) != home ||
-              e.size() <= home.size() || e[home.size()] != '/')
-            continue;
-          const std::string in = e.substr(home.size()) + "/a4l/";
-          const std::string aside = in + ".gone." + package + "." +
-                                    std::to_string(::getpid()) + "." +
-                                    std::to_string(++removals_);
-          homes.push_back(in);
-          if (::rename((in + package).c_str(), aside.c_str()) == 0)
-            gone.push_back(aside);
-          else if (errno != ENOENT)
-            log::w(kTag, "{}: its files under {} were not removed: {}", package,
-                   in, std::strerror(errno));
-        }
-      }
-      records_.remove(package);
+    const bool recorded = records_.load(package, launch);
+    for (const auto& [name, usual] :
+         {std::pair{std::string_view("XDG_DATA_HOME"), kUsualData},
+          std::pair{std::string_view("XDG_CACHE_HOME"),
+                    std::string_view("/.cache")}}) {
+      const std::string home = home_of(launch, name, usual);
+      if (home.empty())
+        continue;
+      const std::string in = home + "/a4l/";
+      const std::string aside = in + ".gone." + package + "." +
+                                std::to_string(::getpid()) + "." +
+                                std::to_string(++removals_);
+      homes.push_back(in);
+      // remove_all does not follow a link.
+      if (::rename((in + package).c_str(), aside.c_str()) == 0)
+        gone.push_back(aside);
+      else if (errno != ENOENT)
+        log::w(kTag, "{}: its files under {} were not removed: {}", package, in,
+               std::strerror(errno));
     }
+    if (recorded)
+      records_.remove(package);
     remove_later(gone, homes);
     facts_.erase(package);
     // With the uid it had: the registry keeps it for a package that returns.

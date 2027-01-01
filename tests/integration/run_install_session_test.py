@@ -491,7 +491,7 @@ def main():
 
         # The app's processes apart: one installs, and the session callback of another,
         # which the broker starts, is told of it.
-        third = os.path.join(work, "packages3")
+        third = os.path.join(data, "a4l", "packages")
         code, out = launch(third, "watch", broker=broker_sock, split=True)
         watched = (f"INSTALL: watch 0/{TARGET}/true in {PACKAGE}:watch created=true"
                    f" progress=true finished=f+ here={PACKAGE}")
@@ -544,7 +544,8 @@ def main():
             [acl, "broker", "--socket=" + sock2, "--uids=" + os.path.join(work, "uids"),
              "--packages=" + third, "--launch=" + launch2],
             stdout=log2, stderr=subprocess.STDOUT,
-            env=dict(os.environ, WAYLAND_DISPLAY=display))
+            env=dict(os.environ, WAYLAND_DISPLAY=display, XDG_DATA_HOME=data,
+                     XDG_CACHE_HOME=os.path.join(work, "cache")))
         for _ in range(100):
             if os.path.exists(sock2) or broker.poll() is not None:
                 break
@@ -654,6 +655,9 @@ def main():
         shutil.copy(os.path.join(apks, "base.apk"), os.path.join(gone_pkg, "base.apk"))
         with open(os.path.join(gone_pkg, "package.properties"), "w") as fh:
             fh.write("package=com.acl.gone\nversionCode=1\ninstaller=com.acl.other\n")
+        # Its data, with no launch record that says where: in the broker's own data home.
+        gone_data = os.path.join(data, "a4l", "com.acl.gone")
+        os.makedirs(os.path.join(gone_data, "files"))
         other_app = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         other_app.settimeout(10)
         other_app.connect(sock2)
@@ -691,6 +695,9 @@ def main():
                                          if "target heard" in ln or "told that" in ln
                                          or "not heard" in ln) + "\n")
             return 1
+        if os.path.exists(gone_data):
+            sys.stderr.write(f"FAIL: the uninstall left {gone_data}\n")
+            return 1
         # What the user said about the target goes with it, from a store that stands in for
         # the desktop's.
         address = None
@@ -727,7 +734,7 @@ def main():
             sys.stderr.write(f"FAIL: another app was told {told} of the uninstall\n")
             return 1
         for want in ("INSTALL: uninstall of another's 2/com.acl.byother",
-                     f"INSTALL: uninstall 0/{TARGET} before=true after=false intent=false"
+                     f"INSTALL: uninstall 0/{TARGET} before=true after=false known=false intent=false"
                      f" removed=true again 1/{TARGET}"):
             if code != 0 or want not in out:
                 log2.seek(0)

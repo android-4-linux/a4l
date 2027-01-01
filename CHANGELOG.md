@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An uninstall removes the app's data and cache also where its launch record does not say where they
+  are. `PackageManager.getApplicationInfo` throws `NameNotFoundException` for a package that is not
+  installed; it made one up.
 - The app that keeps an account type is told of every account also for a package that may not see
   them yet, as on Android, unless it is answering that package. "Continue with Google" in LinkedIn
   went on to add an account that was already there.
