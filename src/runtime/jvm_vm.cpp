@@ -830,7 +830,7 @@ void gl_plane_stats(std::chrono::steady_clock::time_point begin,
   };
   std::int64_t shown = -1;
 #if ACL_HAVE_VULKAN && ACL_HAVE_WCS
-  if (const wm::IPresenter* p = wm::active_video_presenter())
+  if (const auto p = wm::active_video_presenter())
     shown = p->video_shown();
 #endif
   const auto r = g_gl_plane.stats.add(ns(begin), ns(swapped), ns(returned),
@@ -905,7 +905,7 @@ bool gl_plane_swap(void* egl_surface, bool on_donor) {
       // with GL but no Vulkan presenter (an arm64 board built without Skia)
       // has no plane to show them on, as when no presenter is active.
 #if ACL_HAVE_VULKAN && ACL_HAVE_WCS
-      if (wm::IPresenter* p = wm::active_video_presenter()) {
+      if (const auto p = wm::active_video_presenter()) {
         p->present_video(frame, g_gl_plane.x.load(), g_gl_plane.y.load(), w, h);
         if (!g_gl_plane.told_live) {
           g_gl_plane.told_live = true;
@@ -3954,7 +3954,7 @@ jlong JNICALL PresentDriver_nOpen(JNIEnv* env,
   // Publish this as the app's active presenter so decoded video frames can be
   // routed to its HW plane (wm::SubsurfacePlane) via present_video from the
   // media/decode side.
-  wm::set_active_video_presenter(s->presenter.get());
+  wm::add_video_presenter(s->presenter.get());
   // Deferred present (UI-thread/RenderThread split) is the DEFAULT: the
   // present-root records into an SkPicture replayed on a dedicated RenderThread
   // that owns all GrContext work, so the UI thread does none (GrDirectContext
@@ -5717,6 +5717,9 @@ void JNICALL PresentDriver_nClose(JNIEnv* env, jclass, jlong sp) {
   s->egl_blit.reset();
 #endif
   end_plane_surface();
+  // A decoder may still have frames to show: they go to the window under this
+  // one, if there is one.
+  wm::remove_video_presenter(s->presenter.get());
   s->presenter.reset();  // tears down the surface + disconnects
   if (s->view != nullptr)
     env->DeleteGlobalRef(s->view);

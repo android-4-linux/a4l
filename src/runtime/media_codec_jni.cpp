@@ -305,11 +305,11 @@ constexpr std::size_t kMaxPendingPackets = 16;
 
 // Whether this codec's frames go to the video plane: a video decoder while a
 // View-tree window is up, which is where a SurfaceView's video is shown.
-wm::IPresenter* video_plane_for(const CodecCtx* ctx) {
+bool video_plane_for(const CodecCtx* ctx) {
   if (ctx->out_reader_rgb.load(std::memory_order_acquire))
-    return nullptr;
-  return ctx->mime.rfind("video/", 0) == 0 ? wm::active_video_presenter()
-                                           : nullptr;
+    return false;
+  return ctx->mime.rfind("video/", 0) == 0 &&
+         static_cast<bool>(wm::active_video_presenter());
 }
 
 // The SurfaceTexture this codec's frames go to, if its Surface came from one.
@@ -359,7 +359,7 @@ void set_output(JNIEnv* env, CodecCtx* ctx, jobject surface) {
 // a SurfaceTexture, instead of importing it for an ImageReader.
 bool keeps_frames(CodecCtx* ctx) {
   return remote_sink(ctx).open != nullptr || texture_sink(ctx) != nullptr ||
-         video_plane_for(ctx) != nullptr;
+         video_plane_for(ctx);
 }
 
 // What graphics_jni takes a frame for a SurfaceTexture as (the
@@ -1733,8 +1733,8 @@ void JNICALL MC_releaseOutputBuffer(JNIEnv* env,
       ctx->present.at(now ? 0 : timeNs, [plane_frame](bool due) {
         if (!due)
           return;
-        if (wm::IPresenter* p = wm::active_video_presenter())
-          show_on_plane(p, plane_frame);
+        if (const auto p = wm::active_video_presenter())
+          show_on_plane(p.get(), plane_frame);
       });
     }
   } else if (render == JNI_TRUE && ctx->out_queue != nullptr) {
@@ -1948,8 +1948,8 @@ std::function<void(const gfx::DmabufFrame&, std::int64_t)> surface_feed(
   if (const jlong st = image_reader_texture_from_surface(env, surface))
     return surface_texture_feed(st);
   return [](const gfx::DmabufFrame& frame, std::int64_t) {
-    if (wm::IPresenter* p = wm::active_video_presenter())
-      show_on_plane(p, frame);
+    if (const auto p = wm::active_video_presenter())
+      show_on_plane(p.get(), frame);
   };
 }
 

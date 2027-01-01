@@ -3209,14 +3209,21 @@ bool present_dmabuf_loop(int /*width*/,
 // The app's active presenter, for routing decoded video frames to its HW plane
 // (see present.h).
 namespace {
-std::atomic<IPresenter*> g_active_video_presenter{nullptr};
+// Never destroyed: a decoder's thread may still ask while the process exits.
+LiveStack<IPresenter>& video_presenters() {
+  static auto* const s = new LiveStack<IPresenter>();
+  return *s;
+}
 std::atomic<bool> g_video_plane_taken{false};
 }  // namespace
-IPresenter* active_video_presenter() noexcept {
-  return g_active_video_presenter.load(std::memory_order_acquire);
+LiveStack<IPresenter>::Ref active_video_presenter() {
+  return video_presenters().newest();
 }
-void set_active_video_presenter(IPresenter* p) noexcept {
-  g_active_video_presenter.store(p, std::memory_order_release);
+void add_video_presenter(IPresenter* p) {
+  video_presenters().add(p);
+}
+void remove_video_presenter(const IPresenter* p) {
+  video_presenters().remove(p);
 }
 bool video_plane_taken() noexcept {
   return g_video_plane_taken.load(std::memory_order_acquire);

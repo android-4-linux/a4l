@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A video frame that is due after its window has closed no longer ends the app. It goes to the
+  window under the closed one, where there is one. Spotify ended that way while it played.
 - An app the broker starts from its launch record has the broker's sound output (`ACL_AUDIO`)
   where the record names none. An app first run before the session had one stayed silent.
 - A native thread that draws to a `SurfaceTexture` or an `ImageReader`, and that Java does not know,
