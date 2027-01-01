@@ -25,6 +25,7 @@
 
 #include "acl_config.h"  // ACL_HAVE_VULKAN / ACL_HAVE_WCS
 #include "gfx/gfx.h"
+#include "wm/live_stack.h"
 #if ACL_HAVE_VULKAN
 #include "gfx/gfx_vk.h"  // gfx::DmabufFrame
 #endif
@@ -490,12 +491,15 @@ class IPresenter {
   virtual void set_clipboard(const std::string& /*utf8*/) noexcept {}
 };
 
-// The app's active presenter, for routing decoded VIDEO frames to its HW plane
-// (present_video) from the media/decode side without threading the session
-// pointer through. Set by the runtime when the main present session opens
-// (PresentDriver.nOpen); null when no session is active. Thread-safe.
-IPresenter* active_video_presenter() noexcept;
-void set_active_video_presenter(IPresenter* p) noexcept;
+// The app's newest open window, for routing decoded VIDEO frames to its HW
+// plane (present_video) from the media/decode side without threading the
+// session pointer through. Empty when none is open. The window stays open
+// while the result is held: hold it for the call only. The runtime adds a
+// window's presenter when it opens (PresentDriver.nOpen), and removes it
+// before it destroys it, which waits for the callers that hold it.
+LiveStack<IPresenter>::Ref active_video_presenter();
+void add_video_presenter(IPresenter* p);
+void remove_video_presenter(const IPresenter* p);
 
 // Whether the video plane has been given to something that is not a decoder: a
 // SurfaceView an engine draws GL into (the runtime's GlPlane). A decoder's
