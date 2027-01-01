@@ -217,6 +217,13 @@ Apps started after that use it while it is the newer of the two, and the Store u
 
 Do this before signing in to an app: many show their sign-in page in it.
 
+## 8. Let the CPU speed up for scrolling
+
+The kernel's default CPU settings raise the clock too slowly for a flick. The settings in
+[pinephone-pro.md](pinephone-pro.md#scrolling-hitches-at-the-kernels-default-cpu-settings) are for
+this system too: its kernel (6.18.37) runs the same governor with the same defaults. They were in
+force at once on a PinePhone Pro. Their effect on the battery has not been measured.
+
 ## Not tried yet
 
 On this system: calls, texts and the camera's pictures in an Android app.
