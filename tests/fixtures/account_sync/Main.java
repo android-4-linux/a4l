@@ -40,7 +40,8 @@ public class Main extends Activity {
     static volatile CountDownLatch sStopped;
 
     static void log(String s) {
-        System.err.println("SYNC: " + s);
+        // In one write: println's newline is another, and a log line can come between.
+        System.err.print("SYNC: " + s + "\n");
     }
 
     @Override protected void onCreate(Bundle b) {
@@ -101,6 +102,8 @@ public class Main extends Activity {
         String s = next();
         if (!s.equals("one true")) return "the first sync: " + s;
         ended();
+        // Listeners are told once the sync is no longer active, so a little later.
+        for (int i = 0; i < 200 && heard.get() < 2; i++) Thread.sleep(50);
         if (heard.get() < 2) return "the listener heard " + heard.get();
         ContentResolver.removeStatusChangeListener(token);
         if (ContentResolver.isSyncActive(ME, AUTHORITY)) return "still active";
