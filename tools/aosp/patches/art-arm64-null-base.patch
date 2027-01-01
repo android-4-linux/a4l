@@ -1,0 +1,30 @@
+diff --git a/compiler/optimizing/code_generator_arm64.cc b/compiler/optimizing/code_generator_arm64.cc
+index 2a0b481b2d..1f437d50bb 100644
+--- a/compiler/optimizing/code_generator_arm64.cc
++++ b/compiler/optimizing/code_generator_arm64.cc
+@@ -7012,7 +7012,13 @@ static void EmitGrayCheckAndFastPath(arm64::Arm64Assembler& assembler,
+   static_assert(
+       BAKER_MARK_INTROSPECTION_ARRAY_LDR_OFFSET == BAKER_MARK_INTROSPECTION_FIELD_LDR_OFFSET,
+       "Field and array LDR offsets must be the same to reuse the same code.");
+-  // To throw NPE, we return to the fast path; the artificial dependence below does not matter.
++  // Introduce a dependency on the lock_word including rb_state,
++  // to prevent load-load reordering, and without using
++  // a memory barrier (which would be more expensive).
++  __ Add(base_reg, base_reg, Operand(ip0, LSR, 32));
++  // To throw NPE, we return to the LDR with the null base. This skips the dependency above: for
++  // a null holder ip0 was not loaded, and the top half of what it holds can be a whole page or
++  // more where user addresses have 48 bits, so the LDR would fault outside the null page.
+   if (throw_npe != nullptr) {
+     __ Bind(throw_npe);
+   }
+@@ -7021,10 +7027,6 @@ static void EmitGrayCheckAndFastPath(arm64::Arm64Assembler& assembler,
+                 "Field LDR must be 1 instruction (4B) before the return address label; "
+                 " 2 instructions (8B) for heap poisoning.");
+   __ Add(lr, lr, BAKER_MARK_INTROSPECTION_FIELD_LDR_OFFSET);
+-  // Introduce a dependency on the lock_word including rb_state,
+-  // to prevent load-load reordering, and without using
+-  // a memory barrier (which would be more expensive).
+-  __ Add(base_reg, base_reg, Operand(ip0, LSR, 32));
+   __ Br(lr);          // And return back to the function.
+   // Note: The fake dependency is unnecessary for the slow path.
+ }
