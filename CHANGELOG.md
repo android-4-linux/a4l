@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- When a screen cannot be started, the log has the causes too. For a layout that could not be
+  built it named the view and not what went wrong.
 - A video frame that is due after its window has closed no longer ends the app. It goes to the
   window under the closed one, where there is one. Spotify ended that way while it played.
 - An app the broker starts from its launch record has the broker's sound output (`ACL_AUDIO`)
