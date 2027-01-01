@@ -8,7 +8,7 @@ package com.acl.feature;
 import android.util.Log;
 
 public class Main {
-    static void log(String s) {
+    public static void log(String s) {
         Log.i("acl", "FEATURE: " + s);
     }
 }

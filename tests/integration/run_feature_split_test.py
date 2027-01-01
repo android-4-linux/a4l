@@ -8,8 +8,9 @@
 # activity".
 #
 # The split's launcher starts, reaches the base's class, its own asset and each component, and
-# gets the Context of its split, but not of one that is not installed (the base asks for
-# isolated splits).
+# gets the Context of its split, but not of one that is not installed. The base asks for
+# isolated splits: each component's class loader is the split's own, and its context's too.
+# Chrome ended where they differed.
 #
 # Needs: what run_service_holds_app_test.py needs. Exits 77 (skip) where that is missing.
 #
@@ -20,9 +21,11 @@ import sys
 from run_service_holds_app_test import logged, run_fixture
 
 PACKAGE = "com.acl.feature"
-WANT = ["launcher onCreate", "asset of the split", "splits [feature]", "context loads Data",
-        "own class loader used", "absent split refused", "provider feature/type",
-        "service started", "receiver heard",
+WANT = ["launcher onCreate", "asset of the split",
+        "loader true over the base's true in the context true", "splits [feature]",
+        "context loads Data true",
+        "own class loader used", "absent split refused", "provider feature/type true",
+        "service started true", "receiver heard true",
         "second onResume"]
 
 

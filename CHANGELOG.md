@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app that asks for isolated splits (`android:isolatedSplits`) has each feature split's code in a
+  class loader of its own, over that of the split it uses or the base's. Its components and their
+  contexts have that loader. All were in one, and Chrome ended as it opened its first screen.
 - An app whose launcher Activity is in a feature split gets a desktop entry when it is installed.
   Chrome got none.
 - Uninstalling an app forgets what the user said about its permissions, as Android does, and which

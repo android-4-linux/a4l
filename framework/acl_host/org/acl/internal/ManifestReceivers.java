@@ -265,12 +265,13 @@ final class ManifestReceivers {
     static Boolean run(String name, Intent intent, BroadcastReceiver.PendingResult pr) {
         final Context base = HostBootstrap.sAppContext;
         if (base == null) return null;
-        final Context ctx = HostBootstrap.sApplication != null ? HostBootstrap.sApplication : base;
+        final Context ctx = SplitLoaders.context(base, name,
+                HostBootstrap.sApplication != null ? HostBootstrap.sApplication : base);
         final Intent sent = new Intent(intent);
-        sent.setExtrasClassLoader(base.getClassLoader());
+        final ClassLoader cl = SplitLoaders.of(base, name);
+        sent.setExtrasClassLoader(cl);
         BroadcastReceiver r;
         try {
-            final ClassLoader cl = base.getClassLoader();
             final android.app.AppComponentFactory f = HostBootstrap.componentFactory(base);
             r = f != null ? f.instantiateReceiver(cl, name, sent)
                     : (BroadcastReceiver) cl.loadClass(name).getDeclaredConstructor()

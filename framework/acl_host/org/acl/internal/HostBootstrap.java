@@ -1545,29 +1545,7 @@ public final class HostBootstrap {
         // is how such an app finds out (Chrome).
         @Override public android.content.Context createContextForSplit(String splitName)
                 throws android.content.pm.PackageManager.NameNotFoundException {
-            if (isolatedSplits() && !java.util.Arrays.asList(splitNames()).contains(splitName))
-                throw new android.content.pm.PackageManager.NameNotFoundException(splitName);
-            return this;
-        }
-        private Boolean isolatedSplits;
-        private synchronized boolean isolatedSplits() {
-            if (isolatedSplits != null) return isolatedSplits;
-            boolean isolated = false;
-            try (android.content.res.XmlResourceParser xml =
-                    openBaseManifest(getResources().getAssets(), apkPath)) {
-                int ev = xml.next();
-                while (ev != android.content.res.XmlResourceParser.START_TAG
-                        && ev != android.content.res.XmlResourceParser.END_DOCUMENT)
-                    ev = xml.next();
-                isolated = ev == android.content.res.XmlResourceParser.START_TAG
-                        && xml.getAttributeBooleanValue(
-                                "http://schemas.android.com/apk/res/android", "isolatedSplits",
-                                false);
-            } catch (java.io.IOException | org.xmlpull.v1.XmlPullParserException e) {
-                android.util.Log.w("acl", "isolatedSplits not read: " + e);
-            }
-            isolatedSplits = isolated;
-            return isolated;
+            return SplitLoaders.isolated() ? SplitLoaders.forSplit(this, splitName) : this;
         }
         @Override public android.content.Context createCredentialProtectedStorageContext() {
             return deviceRoot() == null ? this
@@ -6566,6 +6544,8 @@ public final class HostBootstrap {
     /** Attach a real Activity: base context + mActivityInfo + PhoneWindow + the app Application. */
     public static void attachActivityContext(android.app.Activity a, android.content.Context ctx,
             android.app.Application app) throws Exception {
+        if (sAppContext != null)
+            ctx = SplitLoaders.context(sAppContext, a.getClass().getName(), ctx);
         // Activity.attach calls attachBaseContext, which an Activity overrides to wrap the
         // context or to set itself up before onCreate (a base Activity that fills its injected
         // fields there finds them null in onCreate otherwise). A failure there is the app's
@@ -6675,7 +6655,7 @@ public final class HostBootstrap {
     public static android.app.Activity instantiateActivity(String name) throws Exception {
         final android.content.Context c = sApplication != null ? sApplication : sAppContext;
         if (c == null) throw new ClassNotFoundException(name);
-        final ClassLoader loader = c.getClassLoader();
+        final ClassLoader loader = SplitLoaders.of(c, name);
         final android.app.AppComponentFactory f = componentFactory(sAppContext);
         if (f == null) {
             return (android.app.Activity) Class.forName(name, true, loader).getConstructor()
@@ -7078,12 +7058,13 @@ public final class HostBootstrap {
             try {
                 final android.app.AppComponentFactory f = componentFactory(base);
                 android.content.ContentProvider cp = f != null
-                        ? f.instantiateProvider(base.getClassLoader(), cls)
+                        ? f.instantiateProvider(SplitLoaders.of(base, cls), cls)
                         : (android.content.ContentProvider) Class.forName(cls, false,
-                                base.getClassLoader()).getConstructor().newInstance();
+                                SplitLoaders.of(base, cls)).getConstructor().newInstance();
                 // The Application, as ActivityThread.installProvider has it: Google Keep's
                 // provider takes getContext() for it.
-                cp.attachInfo(sApplication != null ? sApplication : base, infos.get(p));
+                cp.attachInfo(SplitLoaders.context(base, cls,
+                        sApplication != null ? sApplication : base), infos.get(p));
                 // android:authorities is a ';'-separated list; register each so the resolver routes.
                 if (auth != null) {
                     for (String a : auth.split(";")) {
@@ -8924,7 +8905,7 @@ public final class HostBootstrap {
                 }
             }
             // Standard launch: instantiate, pause the current top, attach (pushes the record), resume, present.
-            Class<?> cls = sAppContext.getClassLoader().loadClass(targetCls);
+            Class<?> cls = SplitLoaders.of(sAppContext, targetCls).loadClass(targetCls);
             if (!android.app.Activity.class.isAssignableFrom(cls)) return false;
             a = instantiateActivity(cls, intent);
             prev = sTask.peek();

@@ -1174,6 +1174,7 @@ final class AppServices {
         }
         Service s;
         try {
+            ctx = SplitLoaders.context(HostBootstrap.sAppContext, r.name, ctx);
             s = (Service) ctx.getClassLoader().loadClass(r.name).getDeclaredConstructor()
                     .newInstance();
             Class<?> at = Class.forName("android.app.ActivityThread");

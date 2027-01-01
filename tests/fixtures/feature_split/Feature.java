@@ -37,12 +37,18 @@ public class Feature extends Activity {
         } catch (IOException e) {
             Main.log("no asset: " + e);
         }
+        // Isolated: the split's own loader, over the base's, and the same in its context.
+        final ClassLoader own = Feature.class.getClassLoader();
+        Main.log("loader " + (own != Main.class.getClassLoader()) + " over the base's "
+                + (own.getParent() == Main.class.getClassLoader()) + " in the context "
+                + (getBaseContext().getClassLoader() == own && getClassLoader() == own));
         try {
             Main.log("splits " + Arrays.toString(
                     getPackageManager().getPackageInfo(getPackageName(), 0).splitNames));
             final Context c = createContextForSplit("feature");
             Main.log("context loads " + c.getClassLoader()
-                    .loadClass("com.acl.feature.Feature$Data").getSimpleName());
+                    .loadClass("com.acl.feature.Feature$Data").getSimpleName() + " "
+                    + (c.getClassLoader() == own));
         } catch (NameNotFoundException | ClassNotFoundException e) {
             Main.log("the split's context: " + e);
         }
@@ -73,9 +79,13 @@ public class Feature extends Activity {
         startService(new Intent(this, Work.class));
     }
 
+    static boolean loaderIsContexts(Context c, Class<?> of) {
+        return c.getClassLoader() == of.getClassLoader();
+    }
+
     public static class Work extends Service {
         @Override public int onStartCommand(Intent intent, int flags, int startId) {
-            Main.log("service started");
+            Main.log("service started " + loaderIsContexts(this, Work.class));
             sendBroadcast(new Intent("com.acl.feature.HEARD").setPackage(getPackageName()));
             stopSelf();
             return START_NOT_STICKY;
@@ -88,7 +98,7 @@ public class Feature extends Activity {
 
     public static class Heard extends BroadcastReceiver {
         @Override public void onReceive(Context context, Intent intent) {
-            Main.log("receiver heard");
+            Main.log("receiver heard " + loaderIsContexts(context, Heard.class));
             context.startActivity(new Intent(context, Second.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         }
@@ -108,7 +118,7 @@ public class Feature extends Activity {
         }
 
         @Override public String getType(Uri uri) {
-            return "feature/type";
+            return "feature/type " + loaderIsContexts(getContext(), Data.class);
         }
 
         @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) {
