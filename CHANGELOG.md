@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- Uninstalling an app forgets what the user said about its permissions, as Android does, and which
+  accounts it was let see. It was not asked about again when it returned.
 - An app that looks for the accounts of every type no longer starts each app that has one. Google
   Drive started four others as it opened.
 - An app that asks for an account to be added while the user is asked whether it may see the

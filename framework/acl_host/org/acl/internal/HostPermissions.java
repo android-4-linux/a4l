@@ -438,6 +438,20 @@ public final class HostPermissions {
         }
     }
 
+    private static native void nForgetAnswers(String app);
+
+    /**
+     * The package has been uninstalled: what the user said about it goes with it, as on Android,
+     * and it is asked about again should it return. Waits for the store.
+     */
+    static void uninstalled(String pkg) {
+        try {
+            nForgetAnswers(pkg);
+        } catch (Throwable t) {
+            android.util.Log.w("acl", "permissions of " + pkg + " not cleared: " + t);
+        }
+    }
+
     /** The app's name for the dialog. */
     static String label(android.content.Context app, String pkg) {
         try {

@@ -683,6 +683,18 @@ final class AppAccounts {
         }
     }
 
+    /** An app is gone: which accounts kept here it was let see is forgotten, as on Android. */
+    static void uninstalled(String pkg) {
+        final AppAccounts store = mainProcess(HostBootstrap.sAppContext.getPackageName())
+                ? instance() : null;
+        if (store == null) return;
+        synchronized (store.mEntries) {
+            boolean had = false;
+            for (Entry e : store.mEntries.values()) had |= e.visibility.remove(pkg) != null;
+            if (had) store.save();
+        }
+    }
+
     private Account[] accounts(String type, String pkg) {
         final List<Account> all = new ArrayList<>();
         synchronized (mEntries) {

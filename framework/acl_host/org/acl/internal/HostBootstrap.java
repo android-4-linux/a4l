@@ -3791,6 +3791,7 @@ public final class HostBootstrap {
     static void packageChanged(int change, String name, int uid) {
         if (sAppContext == null || name == null) return;
         AppPackageManager.forgetOther(name);
+        if (change == 2) AppAccounts.uninstalled(name);
         final android.net.Uri data = android.net.Uri.fromParts("package", name, null);
         final java.util.List<android.content.Intent> tell = new java.util.ArrayList<>();
         if (change == 2) {

@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <utility>
 
 #include "acl_config.h"
@@ -409,8 +410,39 @@ void set_refused_once(const std::string& device,
   }
 }
 
+void forget_answers(const std::string& app) noexcept {
+  if (app.empty())
+    return;
+  try {
+    std::set<std::pair<std::string, std::string>> entries;
+    for (const Question& q : kQuestions) {
+      entries.insert(store_key(q.device));
+      entries.insert({kRefused, refused_id(q.device)});
+    }
+    auto conn = sdbus::createSessionBusConnection();
+    auto store = store_proxy(*conn);
+    for (const auto& [table, id] : entries) {
+      try {
+        store->callMethod("DeletePermission")
+            .onInterface(sdbus::InterfaceName{kStore})
+            .withTimeout(std::chrono::seconds(2))
+            .withArguments(table, id, app);
+      } catch (const sdbus::Error& e) {
+        // Nothing was ever asked of this kind.
+        if (e.getName() == "org.freedesktop.portal.Error.NotFound")
+          continue;
+        log::w(kTag, "the answers about {} were not all cleared ({})", app,
+               std::string{e.getName()});
+        return;  // no store, or one that does not answer
+      }
+    }
+  } catch (...) {
+  }
+}
+
 #else
 
+void forget_answers(const std::string&) noexcept {}
 bool refused_once(const std::string&, const std::string&) noexcept {
   return false;
 }

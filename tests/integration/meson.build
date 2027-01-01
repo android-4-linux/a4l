@@ -1061,14 +1061,25 @@ if py3.found() and have_gl and have_ffmpeg
       depends : [acl_exe],
       timeout : 300,
     )
+    # The desktop's permission store, and its dialog, for the tests below.
+    permission_stub = []
+    if have_sdbus
+      permission_stub = executable(
+        'acl-permission-stub',
+        files('permission_stub_main.cpp'),
+        dependencies : [sdbus_dep],
+        install : false,
+      )
+    endif
     # Jobs run in the app's process, and PackageInstaller sessions stage, check and install
     # APKs into a4l's package directory. Starts a headless Weston for itself. Needs host ART
     # and the AOSP tree's apksigner and test keys; SKIPs otherwise, which includes CI.
     test(
       'install-session',
       py3,
-      args : [files('run_install_session_test.py'), acl_exe, framework_android_jar],
-      depends : [acl_exe],
+      args : [files('run_install_session_test.py'), acl_exe, framework_android_jar,
+              permission_stub],
+      depends : [acl_exe, permission_stub],
       env : ['ACL_TEST_DESKTOP_ENTRY=' + (have_desktop_entry ? '1' : '0')],
       timeout : 420,
     )
@@ -1209,12 +1220,6 @@ if py3.found() and have_gl and have_ffmpeg
     # Runs a private session bus with a stand-in store and a headless Weston.
     # Needs host ART and sdbus-c++; SKIPs otherwise, which includes CI.
     if have_sdbus
-      permission_stub = executable(
-        'acl-permission-stub',
-        files('permission_stub_main.cpp'),
-        dependencies : [sdbus_dep],
-        install : false,
-      )
       foreach t : [['permission-store', []], ['permission-ask', ['ask']],
                    ['permission-area', ['area']], ['permission-before', ['before']],
                    ['permission-opened', ['opened']]]
