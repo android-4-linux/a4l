@@ -6242,14 +6242,34 @@ void Region_scale(JNIEnv* env, jobject o, jfloat scale, jobject dst) {
 // native handle is an SkTypeface* (+1 ref, released by the nativeGetReleaseFunc
 // registry). The default typefaces are seeded from Java (HostBootstrap
 // .seedTypefaces) since the system font map isn't pushed to a standalone run.
+// The font file's bytes, read when Font.getBuffer first asks. A clone shares
+// them: Java keeps a clone for as long as the ByteBuffer over them lives.
+struct FontBytes {
+  std::once_flag once;
+  sk_sp<SkData> data;  // null if the typeface has no file to give
+  int ttc = 0;
+};
 struct AclFont {
   sk_sp<SkTypeface> tf;
+  std::shared_ptr<FontBytes> bytes = std::make_shared<FontBytes>();
   int weight = 400;
   bool italic = false;
 };
 struct AclFontFamily {
   std::vector<sk_sp<SkTypeface>> fonts;
 };
+
+const FontBytes& font_bytes(const AclFont& f) {
+  FontBytes& b = *f.bytes;
+  std::call_once(b.once, [&] {
+    if (!f.tf)
+      return;
+    const std::unique_ptr<SkStreamAsset> s = f.tf->openStream(&b.ttc);
+    if (s && s->getLength() > 0)
+      b.data = SkData::MakeFromStream(s.get(), s->getLength());
+  });
+  return b;
+}
 
 // The release funcs run from the framework's NativeAllocationRegistry, i.e. on
 // a handle the framework believes is live. Validate anyway and drop the
@@ -6342,6 +6362,8 @@ jlong FontBuilder_nClone(JNIEnv*,
                                       "Font$Builder.nClone");
   auto* f = new AclFont();
   f->tf = src != nullptr ? src->tf : default_typeface();
+  if (src != nullptr)
+    f->bytes = src->bytes;
   f->weight = weight;
   f->italic = italic;
   return handle_mint(f, HandleKind::kFont);
@@ -6401,6 +6423,7 @@ jlong Font_nCloneFont(jlong p) {  // @CriticalNative
   auto* f = new AclFont();
   if (s != nullptr) {
     f->tf = s->tf;
+    f->bytes = s->bytes;
     f->weight = s->weight;
     f->italic = s->italic;
   }
@@ -6415,8 +6438,9 @@ jint Font_nGetPackedStyle(jlong p) {
     return 400;  // FontStyle.FONT_WEIGHT_NORMAL, upright
   return (f->weight & 0xFFFF) | (f->italic ? (1 << 16) : 0);
 }
-jint Font_nGetIndex(jlong) {
-  return 0;
+jint Font_nGetIndex(jlong p) {
+  auto* f = handle_checked<AclFont>(p, HandleKind::kFont, "Font.nGetIndex");
+  return f != nullptr ? font_bytes(*f).ttc : 0;
 }  // @CriticalNative
 jint Font_nGetAxisCount(jlong) {
   return 0;
@@ -6430,8 +6454,10 @@ jstring Font_nGetFontPath(JNIEnv* env, jclass, jlong) {
 jstring Font_nGetLocaleList(JNIEnv* env, jclass, jlong) {
   return env->NewStringUTF("");
 }  // @FastNative
-jint Font_nGetSourceId(jlong) {
-  return 0;
+// Fonts of one id have the same file: Font.equals does not compare their bytes.
+jint Font_nGetSourceId(jlong p) {
+  auto* f = handle_checked<AclFont>(p, HandleKind::kFont, "Font.nGetSourceId");
+  return f != nullptr && f->tf ? static_cast<jint>(f->tf->uniqueID()) : 0;
 }  // @CriticalNative
 jlong Font_nGetMinikinFontPtr(jlong p) {  // @CriticalNative
   // a4l has no minikin; the AclFont doubles as the "minikin font". Hand back
@@ -6445,11 +6471,24 @@ jlong Font_nGetMinikinFontPtr(jlong p) {  // @CriticalNative
 jlongArray Font_nGetAvailableFontSet(JNIEnv*, jclass) {
   return nullptr;
 }  // @FastNative
-jobject Font_nNewByteBuffer(JNIEnv*, jclass, jlong) {
-  return nullptr;
+// Never null for a live Font: Font.getBuffer registers what it gets, and throws
+// on null. A typeface with no file to give has an empty buffer.
+jobject Font_nNewByteBuffer(JNIEnv* env, jclass, jlong p) {
+  auto* f =
+      handle_checked<AclFont>(p, HandleKind::kFont, "Font.nNewByteBuffer");
+  static char none = 0;
+  const SkData* d = f != nullptr ? font_bytes(*f).data.get() : nullptr;
+  if (d == nullptr)
+    return env->NewDirectByteBuffer(&none, 0);
+  // Java hands it on read-only.
+  return env->NewDirectByteBuffer(const_cast<void*>(d->data()),
+                                  static_cast<jlong>(d->size()));
 }  // @FastNative
-jlong Font_nGetBufferAddress(jlong) {
-  return 0;
+jlong Font_nGetBufferAddress(jlong p) {
+  auto* f =
+      handle_checked<AclFont>(p, HandleKind::kFont, "Font.nGetBufferAddress");
+  const SkData* d = f != nullptr ? font_bytes(*f).data.get() : nullptr;
+  return d != nullptr ? reinterpret_cast<jlong>(d->data()) : 0;
 }  // @CriticalNative
 jfloat Font_nGetGlyphBounds(JNIEnv*, jclass, jlong, jint, jlong, jobject) {
   return 0;

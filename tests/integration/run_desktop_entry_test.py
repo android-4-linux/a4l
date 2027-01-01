@@ -16,9 +16,12 @@
 import glob
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
+import zlib
 
 SKIP = 77
 PACKAGE = "com.acl.desktop"
@@ -35,9 +38,50 @@ def first(*paths):
     return None
 
 
+def first_file(pattern):
+    return next(iter(sorted(glob.glob(pattern))), None)
+
+
 def skip(why, out=""):
     sys.stdout.write(f"SKIP: {why}\n{out}")
     return SKIP
+
+
+def split_icon(work, aapt2, framework, zipalign):
+    """base.apk with an icon that is a resource of split_config.xhdpi.apk beside it alone."""
+    src, out = os.path.join(work, "res"), os.path.join(work, "store")
+    os.makedirs(os.path.join(src, "mipmap-xhdpi"))
+    os.makedirs(out)
+    rows = (b"\0" + b"\x20\x80\x40\xff" * 96) * 96
+
+    def chunk(kind, body):
+        return (struct.pack(">I", len(body)) + kind + body
+                + struct.pack(">I", zlib.crc32(kind + body)))
+
+    with open(os.path.join(src, "mipmap-xhdpi/icon.png"), "wb") as fh:
+        fh.write(b"\x89PNG\r\n\x1a\n"
+                 + chunk(b"IHDR", struct.pack(">IIBBBBB", 96, 96, 8, 6, 0, 0, 0))
+                 + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    manifest = os.path.join(work, "AndroidManifest.xml")
+    with open(manifest, "w", encoding="utf-8") as fh:
+        fh.write(f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  package="{PACKAGE}"><application android:label="Split" android:icon="@mipmap/icon">
+  <activity android:name=".Main"><intent-filter>
+  <action android:name="android.intent.action.MAIN"/>
+  <category android:name="android.intent.category.LAUNCHER"/>
+  </intent-filter></activity></application></manifest>''')
+    flat, whole = os.path.join(work, "flat.zip"), os.path.join(work, "whole.apk")
+    subprocess.run([aapt2, "compile", "--dir", src, "-o", flat], check=True)
+    subprocess.run([aapt2, "link", "-I", framework, "--manifest", manifest, "-o", whole, flat],
+                   check=True)
+    for name, keep in (("base.apk", lambda n: n == "AndroidManifest.xml"),
+                       ("split_config.xhdpi.apk", lambda n: True)):
+        part = os.path.join(work, "part.zip")
+        with zipfile.ZipFile(whole) as z, zipfile.ZipFile(part, "w") as to:
+            for n in filter(keep, z.namelist()):
+                to.writestr(n, z.read(n))
+        subprocess.run([zipalign, "-f", "4", part, os.path.join(out, name)], check=True)
+    return os.path.join(out, "base.apk")
 
 
 def main():
@@ -155,7 +199,31 @@ def main():
             if rc == 0 or now != theirs:
                 return fail(f"{action} over a file a4l did not write exited {rc}"
                             + ("" if now == theirs else " and changed it"), out)
-        print("PASS: desktop entry installed, replaced, removed; another's file left alone")
+        os.unlink(entry)
+
+        # An app as a store delivers it: its icon is a picture only the split of the device's
+        # density has. The base alone gives an entry with no icon.
+        split = "no aapt2: an icon in a split is not checked"
+        aapt2 = first(os.path.join(home, "bin", "aapt2"))
+        framework = first_file(os.path.join(
+            root, "out/soong/.intermediates/frameworks/base/core/res/framework-res",
+            "android_common*", "framework-res.apk"))
+        if aapt2 and framework:
+            base = split_icon(work, aapt2, framework, zipalign)
+            icon = os.path.join(data, "icons/hicolor/256x256/apps", f"{PACKAGE}.png")
+            rc, out = step("install", target=base)
+            with open(entry, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+            if rc != 0 or f"Icon={PACKAGE}" not in lines or not os.path.isfile(icon):
+                return fail(f"install with the icon in a split exited {rc} and made no icon", out)
+            os.unlink(os.path.join(os.path.dirname(base), "split_config.xhdpi.apk"))
+            rc, out = step("install", target=base)
+            with open(entry, encoding="utf-8") as fh:
+                if rc != 0 or "Icon=" in fh.read():
+                    return fail("the base alone has an icon: the split was not what gave it", out)
+            split = "an icon in a split found"
+        print("PASS: desktop entry installed, replaced, removed; another's file left alone; "
+              + split)
         return 0
     finally:
         shutil.rmtree(work, ignore_errors=True)

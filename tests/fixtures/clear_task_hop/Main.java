@@ -12,6 +12,9 @@
 // comes back when the call screen finishes; a page the call screen starts with the flags clears
 // the list and not the call screen. Conversations' call screen is started this way.
 //
+// With Again as the launcher: a singleTop screen starts itself with the flags and finishes.
+// Android makes a new one and does not give the Intent to the one that is there.
+//
 // Logs "CLEARHOP:" lines. Home logs "home alive" 1.5 s after it is resumed, then finishes.
 package com.acl.clearhop;
 
@@ -92,6 +95,38 @@ public class Main extends Activity {
             super.onResume();
             log("page onResume");
             later(this::finish);
+        }
+    }
+
+    /** singleTop, and on top when it is started with the flags: made again all the same. */
+    public static class Again extends Activity {
+        private static int sMade;
+        private final int mNumber = ++sMade;
+
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            log("again " + mNumber + " onCreate");
+        }
+
+        @Override protected void onResume() {
+            super.onResume();
+            if (mNumber == 1) {
+                later(() -> {
+                    startActivity(new Intent(this, Again.class).addFlags(
+                            CLEAR | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                    finish();
+                });
+            } else {
+                later(() -> {
+                    log("again " + mNumber + " alive=" + !isDestroyed());
+                    finish();
+                });
+            }
+        }
+
+        @Override protected void onNewIntent(Intent i) {
+            super.onNewIntent(i);
+            log("again " + mNumber + " onNewIntent");
         }
     }
 
