@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app whose launcher Activity is in a feature split gets a desktop entry when it is installed.
+  Chrome got none.
 - Uninstalling an app forgets what the user said about its permissions, as Android does, and which
   accounts it was let see. It was not asked about again when it returned.
 - An app that looks for the accounts of every type no longer starts each app that has one. Google
