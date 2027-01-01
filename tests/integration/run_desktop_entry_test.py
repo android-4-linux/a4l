@@ -234,11 +234,17 @@ def main():
         if aapt2 and framework:
             base = split_icon(work, aapt2, framework, zipalign)
             icon = os.path.join(data, "icons/hicolor/256x256/apps", f"{PACKAGE}.png")
+            # A desktop looks again for an icon it did not find once the theme has changed.
+            theme = os.path.join(data, "icons/hicolor")
+            os.makedirs(os.path.dirname(icon), exist_ok=True)
+            os.utime(theme, (1, 1))
             rc, out = step("install", target=base)
             with open(entry, encoding="utf-8") as fh:
                 lines = fh.read().splitlines()
             if rc != 0 or f"Icon={PACKAGE}" not in lines or not os.path.isfile(icon):
                 return fail(f"install with the icon in a split exited {rc} and made no icon", out)
+            if os.stat(theme).st_mtime < 2:
+                return fail("the icon theme's directory does not say that it changed", out)
             os.unlink(os.path.join(os.path.dirname(base), "split_config.xhdpi.apk"))
             rc, out = step("install", target=base)
             with open(entry, encoding="utf-8") as fh:

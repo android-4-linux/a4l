@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The icon theme's directory is given a new time with each icon an install writes, so that a desktop
+  that keeps what it found looks again.
 - An uninstall removes the app's data and cache also where its launch record does not say where they
   are. `PackageManager.getApplicationInfo` throws `NameNotFoundException` for a package that is not
   installed; it made one up.

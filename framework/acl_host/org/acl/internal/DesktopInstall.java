@@ -209,6 +209,9 @@ public final class DesktopInstall {
             try {
                 writeIcon(app.res, app.icon, icon(data, app.pkg));
                 haveIcon = true;
+                // A desktop that has looked for the icon keeps that there is none until the
+                // theme's directory changes (the icon theme spec, "Implementation Notes").
+                new File(data, "icons/hicolor").setLastModified(System.currentTimeMillis());
                 did.add("wrote " + icon(data, app.pkg));
             } catch (Throwable t) {
                 // An entry with a name and no icon is still better than none.
