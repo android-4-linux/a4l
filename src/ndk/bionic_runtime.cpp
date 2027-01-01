@@ -4989,38 +4989,55 @@ T4(jclass, DefineClass, const char*, jobject, const jbyte*, jsize)
 // loader. A global ref; one live at a time is enough.
 jobject g_app_class_loader = nullptr;
 
+// The class loader of the library this thread is loading, null outside a load.
+// Read and written under glibc's %fs. Its JNI_OnLoad finds that loader's
+// classes, as on Android. ART's FindClass looks in the app's on the main
+// thread, and Gmail and the WebView each have an org.jni_zero.JniZero: Chromium
+// took Gmail's, and its loader for all that followed.
+thread_local jobject t_loading_class_loader = nullptr;
+
+// loader.loadClass(a/B), or null with no exception pending.
+jclass load_class(JNIEnv* r, jobject loader, const char* name) {
+  std::string dotted(name);
+  for (char& ch : dotted)
+    if (ch == '/')
+      ch = '.';  // JNI 'a/B' -> dotted 'a.B' for loadClass
+  jclass c = nullptr;
+  jstring jn = RF->NewStringUTF(r, dotted.c_str());
+  jclass loaderCls = RF->GetObjectClass(r, loader);
+  jmethodID lc = loaderCls != nullptr
+                     ? RF->GetMethodID(r, loaderCls, "loadClass",
+                                       "(Ljava/lang/String;)Ljava/lang/Class;")
+                     : nullptr;
+  if (lc != nullptr)
+    c = static_cast<jclass>(RF->CallObjectMethod(r, loader, lc, jn));
+  if (RF->ExceptionCheck(r)) {
+    RF->ExceptionClear(r);
+    c = nullptr;
+  }
+  if (jn != nullptr)
+    RF->DeleteLocalRef(r, jn);
+  if (loaderCls != nullptr)
+    RF->DeleteLocalRef(r, loaderCls);
+  return c;
+}
+
 jclass JNICALL w_FindClass(JNIEnv* e, const char* a1) {
   R();
   ToGlibc g;
-  jclass c = RF->FindClass(r, a1);
+  jclass c = nullptr;
   bool via_loader = false;
+  if (t_loading_class_loader != nullptr && a1 != nullptr && a1[0] != '[') {
+    c = load_class(r, t_loading_class_loader, a1);
+    via_loader = c != nullptr;
+  }
+  if (c == nullptr)
+    c = RF->FindClass(r, a1);
   if (c == nullptr && g_app_class_loader != nullptr && a1 != nullptr) {
     RF->ExceptionClear(r);  // FindClass left a pending
                             // ClassNotFound/NoClassDefFound; retry cleanly
-    std::string dotted(a1);
-    for (char& ch : dotted)
-      if (ch == '/')
-        ch = '.';  // JNI 'a/B' -> dotted 'a.B' for loadClass
-    jstring jn = RF->NewStringUTF(r, dotted.c_str());
-    jclass loaderCls = RF->GetObjectClass(r, g_app_class_loader);
-    jmethodID lc =
-        loaderCls != nullptr
-            ? RF->GetMethodID(r, loaderCls, "loadClass",
-                              "(Ljava/lang/String;)Ljava/lang/Class;")
-            : nullptr;
-    if (lc != nullptr) {
-      c = static_cast<jclass>(
-          RF->CallObjectMethod(r, g_app_class_loader, lc, jn));
-      if (RF->ExceptionCheck(r)) {
-        RF->ExceptionClear(r);
-        c = nullptr;
-      } else if (c != nullptr)
-        via_loader = true;
-    }
-    if (jn != nullptr)
-      RF->DeleteLocalRef(r, jn);
-    if (loaderCls != nullptr)
-      RF->DeleteLocalRef(r, loaderCls);
+    c = load_class(r, g_app_class_loader, a1);
+    via_loader = c != nullptr;
   }
   static const bool diag = std::getenv("ACL_NDK_JNI_DIAG") != nullptr;
   if (diag)
@@ -6859,6 +6876,21 @@ void main_looper_bridge_pump() {
     return;
   BionicRuntime::RunScope scope(*BionicRuntime::get());
   g_bridge_pump_fn();
+#endif
+}
+
+BionicRuntime::LoadingFor::LoadingFor(jobject loader) {
+#if defined(__x86_64__) || defined(__aarch64__)
+  was_ = t_loading_class_loader;
+  t_loading_class_loader = loader;
+#else
+  (void)loader;
+#endif
+}
+
+BionicRuntime::LoadingFor::~LoadingFor() {
+#if defined(__x86_64__) || defined(__aarch64__)
+  t_loading_class_loader = was_;
 #endif
 }
 
