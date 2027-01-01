@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `AccountManager.getAuthToken` by an app signed with another key goes to the authenticator where
+  that keeps its tokens itself (`customTokens`), as on Android, for an account the app sees. It was
+  refused, and Google Drive could not refresh.
 - `Bitmap.createBitmap(Picture)` works. It threw `UnsatisfiedLinkError`, in Apple Music for
   one.
 - A finger's moves go to the app once a frame, with the place worked out for the frame, as on

@@ -404,7 +404,8 @@ final class AppAccounts {
             default:
                 break;
         }
-        if (!who.managed) throw new SecurityException(who.pkg + " (uid " + who.uid
+        if (!who.managed && !open(name, a, who)) throw new SecurityException(who.pkg + " (uid "
+                + who.uid
                 + ") may not call " + name + ": it is not signed as " + mPackage + " is");
         final Entry e;
         synchronized (mEntries) {
@@ -509,6 +510,20 @@ final class AppAccounts {
         if (rt == boolean.class) return Boolean.FALSE;
         if (rt == int.class) return 0;
         return null;
+    }
+
+    /**
+     * Whether an app not signed as this one is may make one of the calls of those that are. A
+     * token of an authenticator that keeps its tokens itself (customTokens): that is asked each
+     * time, is told who asks, and decides, as on Android. Here the app has to see the account as
+     * well. And it may have a token dropped, which it has to know for that.
+     */
+    private boolean open(String name, Object[] a, Caller who) {
+        if (name.equals("invalidateAuthToken")) return true;
+        if (!name.equals("getAuthToken")) return false;
+        final Account account = seen(a[1], who);
+        final Authenticator auth = authenticators().get(account.type);
+        return auth != null && auth.description.customTokens;
     }
 
     /** The package a call asks about: an app that is not managed asks about itself alone. */
