@@ -17,6 +17,7 @@
 #     costs a compile and nothing else;
 #   - ACL_GPU_DUMP alone says that it dumps every frame; with ACL_GPU_DUMP_ON it dumps one
 #     frame when the file it names exists, removes the file, and dumps nothing without it;
+#   - how even what the frames show moves is reported, each step once;
 #   - where each frame's end goes is reported for the dma-buf path and, in a run with
 #     ACL_PRESENT_SWAPCHAIN, for the swapchain path with its acquire and present; that run
 #     starts with an empty cache and saves the driver's pipeline cache, as the dma-buf
@@ -48,6 +49,8 @@ BEFORE = (16, 32, 48)
 # Where frames' ends went, on the dma-buf path and on the swapchain path.
 FRAME_END = re.compile(r"gpu-stats: 120 frames: replay [\d.]+ms, flush\+GPU [\d.]+ms, "
                        r"copy\+wait [\d.]+ms avg")
+MOTION = re.compile(r"motion-stats: 120 steps shown, [\d.]+ fps; after 1 refresh (\d+), 2 (\d+), "
+                    r"more (\d+); uneven \d+, standing still \d+;")
 IDLE = "a frame asked for after an idle second and a half was not drawn"
 DROPPED = "a frame asked for after a dropped frame and an idle while was not drawn"
 SWAPCHAIN_END = re.compile(r"gpu-stats: 120 frames \(swapchain\): replay [\d.]+ms, "
@@ -166,6 +169,9 @@ def main() -> int:
             if tag == "first" and "every frame is read back" not in out:
                 failed.append("ACL_GPU_DUMP without ACL_GPU_DUMP_ON did not say that it dumps "
                               "every frame")
+            moved = MOTION.search(out)
+            if tag == "first" and (not moved or sum(map(int, moved.groups())) != 120):
+                failed.append("how even the motion is was not reported")
             if tag == "first" and not FRAME_END.search(out):
                 failed.append("the dma-buf run did not say where its frames' ends went")
         run1, dump = runs["first"]

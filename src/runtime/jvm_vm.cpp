@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -2788,6 +2789,10 @@ struct PresentSession {
   // device — so its presentation-time callbacks / pacing get true vsync timing
   // instead of draw-time TimeTicks::Now() + a zero interval. 0 = none yet.
   std::atomic<std::uint64_t> pf_present_ns{0};
+  // The frame time last given to the Choreographer, and the one the frame in
+  // each slot was drawn for (ACL_FRAME_STATS). Present thread.
+  std::uint64_t vsync_ns = 0;
+  std::array<std::uint64_t, 4> slot_vsync_ns{};
   std::atomic<std::uint32_t> pf_refresh_ns{0};
   std::atomic<std::uint32_t> pf_flags{0};
   int vsync_fd =
@@ -4656,7 +4661,8 @@ jlong JNICALL PresentDriver_nMaybeDeliverVsync(JNIEnv* env, jclass, jlong sp) {
       return static_cast<jlong>(wait);
     last_deliver_ns = now;
   }
-  s->deliver_vsync(env, static_cast<jlong>(s->presenter->frame_time_ns()));
+  s->vsync_ns = s->presenter->frame_time_ns();
+  s->deliver_vsync(env, static_cast<jlong>(s->vsync_ns));
   return 0;
 }
 #if ACL_HAVE_GL
@@ -4903,6 +4909,8 @@ static bool present_submit(PresentSession* s,
       shown = true;
     }
 #endif
+    if (slot >= 0 && slot < static_cast<int>(s->slot_vsync_ns.size()))
+      s->presenter->set_content_time(s->slot_vsync_ns[slot]);
     if (!shown && !s->presenter->submit(fr, slot))
       return false;
   }
@@ -5705,6 +5713,8 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
   }
   if (gate_check && gate_check_mark != nullptr)
     gate_check_mark(would_skip ? 1 : 0);
+  if (bufidx >= 0 && bufidx < static_cast<int>(s->slot_vsync_ns.size()))
+    s->slot_vsync_ns[bufidx] = s->vsync_ns;
   if (s->deferred) {
     // Snapshot the just-recorded picture and hand it to the RenderThread; it
     // renders into `bufidx` (gpu_begin clear + replay + flush/copy, incl. the

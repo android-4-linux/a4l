@@ -16,6 +16,7 @@
 
 #include "wm/idle_inhibit.h"
 #include "wm/ime_content.h"
+#include "wm/motion_stats.h"
 #include "wm/ping_thread.h"
 #include "wm/present.h"
 #include "wm/present_clock.h"
@@ -1766,6 +1767,11 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
       frame_._SetProxy(raw);
     slots_[s].busy = true;
     need_frame_ = false;
+    if (content_ns_ != 0) {
+      const auto index = static_cast<std::uint32_t>(frame_index_);
+      contents_[index % contents_.size()] = {index,
+                                             std::exchange(content_ns_, 0)};
+    }
     presentation_.Arm(
         surface_.Get()->GetProxy(),
         static_cast<std::uint32_t>(frame_index_));  // before commit
@@ -2543,6 +2549,22 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     if (fb.refresh_ns != 0)
       refresh_ns_ = fb.refresh_ns;
     last_flags_ = fb.flags;
+    note_motion(fb.frame);
+  }
+  // ACL_FRAME_STATS: how even what the frames show moves (motion_stats.h).
+  void note_motion(std::uint32_t frame) noexcept {
+    Content& c = contents_[frame % contents_.size()];
+    if (c.ns == 0 || c.frame != frame)
+      return;
+    const auto r =
+        motion_.add(std::exchange(c.ns, 0), last_present_ns_, refresh_ns_);
+    if (r)
+      log::i(kTag,
+             "motion-stats: {} steps shown, {:.1f} fps; after 1 refresh {}, 2 "
+             "{}, more {}; uneven {}, standing still {}; off by p50 {:.1f}ms "
+             "p90 {:.1f}ms; {:.1f}ms from frame time to screen",
+             MotionStats::kSteps, r->fps, r->one, r->two, r->more, r->uneven,
+             r->still, r->off_p50_ms, r->off_p90_ms, r->lag_ms);
   }
   void OnDiscarded(std::uint32_t) noexcept {}
   // xdg_surface handler dispatches configure here; the toplevel (ToplevelH)
@@ -2943,6 +2965,11 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     return t;
   }
 
+  void set_content_time(std::uint64_t ns) noexcept override {
+    static const bool on = std::getenv("ACL_FRAME_STATS") != nullptr;
+    content_ns_ = on ? ns : 0;
+  }
+
   // Real wp_presentation feedback for the last committed frame — see
   // IPresenter. On CLOCK_MONOTONIC, as Chromium's base::TimeTicks is. Read on
   // the present thread (same as OnPresented).
@@ -3055,6 +3082,15 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   BufferH buffer_;  // direct member: stable address for the dispatcher (static
                     // path)
   FrameH frame_;    // direct member: stable address for the dispatcher
+
+  // ACL_FRAME_STATS: the frame time each frame in flight was drawn for.
+  struct Content {
+    std::uint32_t frame = 0;
+    std::uint64_t ns = 0;
+  };
+  std::array<Content, 16> contents_{};
+  std::uint64_t content_ns_ = 0;
+  MotionStats motion_;
 
   // Ping-pong buffers for the animated loop. kSlots must match the producer's
   // dma-buf image count (gpu_dmabuf kBuffers). Each BufferH has a stable

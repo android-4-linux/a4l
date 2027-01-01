@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `ACL_FRAME_STATS=1` also reports how even motion is on the screen: the steps between frames as
+  shown, beside the steps of the frame times the app was given.
 - `AccountManager.getAuthToken` by an app signed with another key goes to the authenticator where
   that keeps its tokens itself (`customTokens`), as on Android, for an account the app sees. It was
   refused, and Google Drive could not refresh.
