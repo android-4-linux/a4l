@@ -25,6 +25,7 @@
 #include "log/log.h"
 #include "log/shutdown.h"
 #include "media/h264_color.h"
+#include "media/read_hold.h"
 #include "parse/h265/nal.h"
 #include "parse/h265/sps.h"
 #include "src/dma_decoder.h"
@@ -618,7 +619,7 @@ int DmaCodec::receive_frame(gfx::DmabufFrame* out,
     token->index = f.capture_index;
     token->fds = frame;  // the descriptors only: frame.hold is not set yet
     ++s->frames_out;
-    frame.hold = std::move(token);
+    frame.hold = hold_until_read(frame, std::move(token));
     if (pts_us != nullptr)
       *pts_us = static_cast<std::int64_t>(f.timestamp);
     if (!d->announced) {

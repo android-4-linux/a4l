@@ -38,6 +38,7 @@ extern "C" {
 #include "media/ff_open.h"
 #include "media/gst_codec.h"
 #include "media/h264_color.h"
+#include "media/read_hold.h"
 
 namespace acl::media {
 namespace {
@@ -1367,7 +1368,7 @@ int CodecDecoder::receive_frame(gfx::DmabufFrame* out,
   hold->drm = g_ff.av_frame_clone(d->drm_frame);
   if (hold->hw == nullptr)
     return err("out of memory holding the decoded frame");
-  out->hold = std::move(hold);
+  out->hold = hold_until_read(*out, std::move(hold));
   return 1;
 }
 
