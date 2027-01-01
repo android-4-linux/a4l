@@ -8530,6 +8530,10 @@ extern "C" bool acl_graphics_draw_webview_functor(void* sk_canvas, int functor);
 extern "C" void acl_graphics_set_present_defer(int on) {
   g_present_defer.store(on, std::memory_order_relaxed);
 }
+// Whether the frame is recorded first and drawn when it ends (gpu_dmabuf.cpp).
+extern "C" bool acl_graphics_present_deferred() {
+  return g_present_defer.load(std::memory_order_relaxed) != 0;
+}
 // Called each frame before View.draw (UI thread): (re)begin recording. No-op
 // unless deferring. ACL_PRESENT_DEFER_DEBUG=1 traces the deferred handoff
 // (record -> take -> replay). The failure it exists for is a white window with
