@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- An app's `networkSecurityConfig` and `usesCleartextTraffic` are followed, as on Android: a CA the
+  app brings is trusted for the hosts it names, and plain HTTP is refused where the app does not
+  allow it. Apple Music could not sign in, as its server's certificate was not trusted.
 - An app that asks for isolated splits (`android:isolatedSplits`) has each feature split's code in a
   class loader of its own, over that of the split it uses or the base's. Its components and their
   contexts have that loader. All were in one, and Chrome ended as it opened its first screen.

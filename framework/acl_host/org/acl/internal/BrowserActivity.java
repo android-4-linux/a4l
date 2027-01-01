@@ -57,6 +57,52 @@ public final class BrowserActivity extends Activity {
     private TextView mSite;
     private ProgressBar mProgress;
 
+    private static int sOpen;  // tabs there are; guarded by the class
+    private static ClassLoader sWeb;  // the WebView's code; guarded by the class
+    private boolean mCounted;
+
+    /**
+     * Plain HTTP in a tab. On Android the tab is a browser's, which has a rule of its own and
+     * not the app's (usesCleartextTraffic): while one is open, the WebView may use it. The app's
+     * own requests keep to its rule. Its own WebViews do not, for as long as the tab is open.
+     */
+    static void ownCleartextRule() {
+        final libcore.net.NetworkSecurityPolicy app =
+                libcore.net.NetworkSecurityPolicy.getInstance();
+        libcore.net.NetworkSecurityPolicy.setInstance(new libcore.net.NetworkSecurityPolicy() {
+            @Override public boolean isCleartextTrafficPermitted() {
+                return app.isCleartextTrafficPermitted();
+            }
+
+            @Override public boolean isCleartextTrafficPermitted(String host) {
+                if (app.isCleartextTrafficPermitted(host)) return true;
+                // The caller of android.security.NetworkSecurityPolicy, which called this.
+                final Class<?> caller = dalvik.system.VMStack.getStackClass2();
+                return caller != null && inTab(caller.getClassLoader());
+            }
+
+            @Override public boolean isCertificateTransparencyVerificationRequired(String host) {
+                return app.isCertificateTransparencyVerificationRequired(host);
+            }
+        });
+    }
+
+    private static boolean inTab(ClassLoader caller) {
+        synchronized (BrowserActivity.class) {
+            return sOpen > 0 && sWeb != null && sWeb == caller;
+        }
+    }
+
+    // `web`: the tab's view, or null when the tab goes.
+    private void count(WebView web) {
+        synchronized (BrowserActivity.class) {
+            if (mCounted == (web != null)) return;
+            mCounted = web != null;
+            sOpen += mCounted ? 1 : -1;
+            if (mCounted) sWeb = web.getWebViewProvider().getClass().getClassLoader();
+        }
+    }
+
     @Override protected void onCreate(Bundle saved) {
         setTheme(android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(saved);
@@ -76,6 +122,7 @@ public final class BrowserActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, px(3)));
         try {
             mWeb = new WebView(this);
+            count(mWeb);
         } catch (Throwable t) {
             // No WebView provider after all (ACL_WEBVIEW_APK did not load).
             Log.w(TAG, "browser: no WebView (" + t + ")");
@@ -264,6 +311,7 @@ public final class BrowserActivity extends Activity {
 
     @Override protected void onDestroy() {
         mGone = true;
+        count(null);
         if (mWeb != null) {
             final ViewGroup parent = (ViewGroup) mWeb.getParent();
             if (parent != null) parent.removeView(mWeb);

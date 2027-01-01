@@ -1369,6 +1369,11 @@ public final class HostBootstrap {
             // Google Maps does in a background task, which failed with neither there.
             ai.labelRes = manifestLabelRes;
             ai.icon = manifestIcon;
+            // Which certificates the app trusts for which hosts, and where it uses plain HTTP:
+            // useNetworkSecurityConfig. Plain HTTP is allowed by default below API level 28.
+            ai.networkSecurityConfigRes = manifestNetworkSecurity;
+            if (manifestCleartext != null ? manifestCleartext : ai.targetSdkVersion < 28)
+                ai.flags |= android.content.pm.ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC;
             // android:enableOnBackInvokedCallback. The framework takes an app's
             // OnBackInvokedCallback only with it, and logs and drops one otherwise; with it
             // an Activity registers its own, which finishes it (dispatchBack).
@@ -1391,6 +1396,8 @@ public final class HostBootstrap {
         private int manifestIcon;
         private String manifestLabel;
         private boolean manifestBackCallbacks;
+        private int manifestNetworkSecurity;
+        private Boolean manifestCleartext;  // null: not given
 
         private android.os.Bundle parseManifestMetaData() {
             android.os.Bundle b = new android.os.Bundle();
@@ -1411,6 +1418,11 @@ public final class HostBootstrap {
                                 manifestLabel = xml.getAttributeValue(NS, "label");
                             manifestBackCallbacks = xml.getAttributeBooleanValue(NS,
                                     "enableOnBackInvokedCallback", false);
+                            manifestNetworkSecurity = xml.getAttributeResourceValue(NS,
+                                    "networkSecurityConfig", 0);
+                            if (xml.getAttributeValue(NS, "usesCleartextTraffic") != null)
+                                manifestCleartext = xml.getAttributeBooleanValue(NS,
+                                        "usesCleartextTraffic", true);
                         } else if ("uses-sdk".equals(tag)) {
                             final String NS = "http://schemas.android.com/apk/res/android";
                             manifestMinSdk = Math.max(1,
@@ -6679,6 +6691,18 @@ public final class HostBootstrap {
         } catch (Throwable t) {
             System.err.println("acl HostBootstrap: RenderScript cache directory not set ("
                     + t + ")");
+    // The app's networkSecurityConfig, as handleBindApplication installs it: before the app's
+    // code makes a TLS object. An app may bring the CA of its own servers in it. Apple Music
+    // has Apple's for the server it signs in with.
+    private static void useNetworkSecurityConfig(android.content.Context base) {
+        try {
+            android.security.net.config.NetworkSecurityConfigProvider.install(base);
+            BrowserActivity.ownCleartextRule();
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: networkSecurityConfig not used: " + t);
+        }
+    }
+
         }
         // Before any of the app's code, as ActivityThread.handleBindApplication has it. Google
         // Maps reads Application.getProcessName() in attachBaseContext, and starts the app proper
@@ -6695,6 +6719,7 @@ public final class HostBootstrap {
                                 .newInstance();
             } catch (Throwable t) {
                 System.err.println("acl HostBootstrap: Application " + appClass
+        useNetworkSecurityConfig(base);
                         + " construct failed (" + t + "); using a bare Application");
             }
         }
