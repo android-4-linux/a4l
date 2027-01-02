@@ -228,6 +228,41 @@ The kernel's default CPU settings raise the clock too slowly for a flick. The se
 this system too: its kernel (6.18.37) runs the same governor with the same defaults. They were in
 force at once on a PinePhone Pro. Their effect on the battery has not been measured.
 
+## 9. Sound that does not skip, and swap
+
+```sh
+sudo pacman -S rtkit danctnix-zram-setup
+```
+
+Then restart the phone.
+
+- `rtkit` lets PipeWire run its audio threads ahead of the apps. The image does not have it: PipeWire's
+  threads then wait their turn with everything else, and sound skips while the phone is busy.
+- `danctnix-zram-setup` is compressed swap, half the size of the memory. It replaces the image's
+  `zramswap`. Without swap a large game can be killed as it starts.
+
+Check both:
+
+```sh
+ps -eLo rtprio,comm | grep data-loop   # a number, not "-"
+swapon --show                          # /dev/zram0
+```
+
+On a PinePhone Pro a game of about 1 GB skipped at its start without `rtkit`, was killed without swap,
+and started with clean sound with both. Other work on the phone had ended by then too, so how much of
+the clean sound is due to `rtkit` alone is not known.
+
+## 10. After a system update
+
+- Let the update finish before a restart, also when it looks stuck. One that was cut short left the new
+  kernel's modules with the old kernel, and the phone started to a black screen.
+- a4l decodes compressed sound (AAC, MP3, Opus) with the FFmpeg it was built for. After an update to
+  another major version of FFmpeg, video plays and its sound is missing, and the log says
+  `audio decode is off`. Build a4l again with the new version's headers.
+- A microSD card written from the same image has the same file system IDs as the phone's storage, and
+  `/etc/fstab` finds `/boot` by ID. Take the card out, or name the partitions in `/etc/fstab` by device:
+  `/dev/mmcblk2p1` for `/boot` and `/dev/mmcblk2p2` for `/` on a PinePhone Pro.
+
 ## Not tried yet
 
 On this system: calls, texts and the camera's pictures in an Android app.
