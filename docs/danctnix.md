@@ -158,6 +158,7 @@ Environment=ACL_RUNTIME=%h/a4l/rt ACL_PRESENT_GPU=1 ACL_RUN_TIMEOUT=0 ACL_KEYRIN
 Environment=ACL_AUDIO=pipewire
 ExecStartPre=-/usr/bin/timeout 75 /usr/bin/python3 -I %h/a4l/wallet-unlock.py
 ExecStart=%h/a4l/a4l broker
+OOMPolicy=continue
 Restart=on-failure
 RestartSec=5
 TimeoutStartSec=90
@@ -168,6 +169,9 @@ WantedBy=graphical-session.target
 
 Its `ACL_AUDIO` is the sound output of the apps it starts. Without it they are silent
 ([pi-audio.md](pi-audio.md)).
+
+`OOMPolicy=continue` keeps the other apps when the phone runs out of memory and the kernel kills one.
+systemd's default stops them all.
 
 `a4l-play-services.service`:
 

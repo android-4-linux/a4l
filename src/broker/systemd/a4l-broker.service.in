@@ -14,6 +14,9 @@
 # Where there is no modem or no SMS app it leaves after its minute as before, and enabling
 # it costs one start at login.
 #
+# When memory runs out the kernel kills one app. systemd's default is to stop the whole unit
+# then, and with it every other app: OOMPolicy=continue leaves them running.
+#
 # The broker takes the display from the first `a4l open` (broker.h) where the user
 # manager's environment has none.
 [Unit]
@@ -22,6 +25,7 @@ Requires=a4l-broker.socket
 
 [Service]
 ExecStart=@bindir@/a4l broker --idle-exit=60
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target
