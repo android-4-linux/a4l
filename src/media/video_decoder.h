@@ -53,22 +53,20 @@ class VideoDecoder {
   static std::unique_ptr<VideoDecoder> open(const std::string& path,
                                             std::string* error);
 
-  ~VideoDecoder();
+  virtual ~VideoDecoder() = default;
   VideoDecoder(const VideoDecoder&) = delete;
   VideoDecoder& operator=(const VideoDecoder&) = delete;
 
   // Decode + map the next frame. Returns 1 and fills *out on success, 0 at
   // end-of-stream, -1 + *error on a decode error. *out.fd is owned by the
   // decoder (valid until the next call) — ahb_import it now.
-  int next_frame(gfx::DmabufFrame* out, std::string* error);
+  virtual int next_frame(gfx::DmabufFrame* out, std::string* error) = 0;
 
-  std::uint32_t width() const;
-  std::uint32_t height() const;
+  virtual std::uint32_t width() const = 0;
+  virtual std::uint32_t height() const = 0;
 
- private:
-  VideoDecoder();
-  struct Impl;
-  std::unique_ptr<Impl> d_;
+ protected:
+  VideoDecoder() = default;
 };
 
 // What a media file is, without decoding it: what
@@ -101,30 +99,28 @@ class Demuxer {
  public:
   static std::unique_ptr<Demuxer> open(const std::string& path,
                                        std::string* error);
-  ~Demuxer();
+  virtual ~Demuxer() = default;
   Demuxer(const Demuxer&) = delete;
   Demuxer& operator=(const Demuxer&) = delete;
 
-  const std::string& mime()
-      const;  // MediaFormat MIME of the video track ("video/avc", …)
-  const std::uint8_t* extradata()
-      const;  // codec-specific data (SPS/PPS) — MediaFormat csd
-  std::size_t extradata_size() const;
-  int width() const;
-  int height() const;
+  virtual const std::string& mime()
+      const = 0;  // MediaFormat MIME of the video track ("video/avc", …)
+  virtual const std::uint8_t* extradata()
+      const = 0;  // codec-specific data (SPS/PPS) — MediaFormat csd
+  virtual std::size_t extradata_size() const = 0;
+  virtual int width() const = 0;
+  virtual int height() const = 0;
 
   // Next video access unit: 1 and fills *data/*size/*pts_us, 0 at
   // end-of-stream, -1 + *error. The data is valid until the next read_sample()
   // call.
-  int read_sample(const std::uint8_t** data,
-                  std::size_t* size,
-                  std::int64_t* pts_us,
-                  std::string* error);
+  virtual int read_sample(const std::uint8_t** data,
+                          std::size_t* size,
+                          std::int64_t* pts_us,
+                          std::string* error) = 0;
 
- private:
-  Demuxer();
-  struct DImpl;
-  std::unique_ptr<DImpl> d_;
+ protected:
+  Demuxer() = default;
 };
 
 // Decodes encoded access units to zero-copy DRM_PRIME frames — the engine under
@@ -146,49 +142,36 @@ class CodecDecoder {
                                                  int width,
                                                  int height,
                                                  std::string* error);
-  ~CodecDecoder();
+  virtual ~CodecDecoder() = default;
   CodecDecoder(const CodecDecoder&) = delete;
   CodecDecoder& operator=(const CodecDecoder&) = delete;
 
   // Feed one encoded access unit (queueInputBuffer). data=nullptr/size=0
   // signals end-of-stream (drain). Returns 0 sent, 1 EAGAIN (the decoder's
   // output is full — receive_frame first, then retry), -1 err.
-  int send_packet(const std::uint8_t* data,
-                  std::size_t size,
-                  std::int64_t pts_us,
-                  std::string* error);
+  virtual int send_packet(const std::uint8_t* data,
+                          std::size_t size,
+                          std::int64_t pts_us,
+                          std::string* error) = 0;
 
   // Pull the next decoded frame as a zero-copy DRM_PRIME dma-buf. 1 + *out
   // (ahb_import it now — its fd is owned by the decoder until the next call), 0
   // if none is ready yet (feed more input), -1 + *error.
-  int receive_frame(gfx::DmabufFrame* out,
-                    std::int64_t* pts_us,
-                    std::string* error);
+  virtual int receive_frame(gfx::DmabufFrame* out,
+                            std::int64_t* pts_us,
+                            std::string* error) = 0;
 
   // After an end of stream was sent and receive_frame() had none: true when no
   // more will come, false while the decoder may still have some.
-  bool ended() const;
+  virtual bool ended() const = 0;
 
   // Discard what the decoder holds, as MediaCodec.flush() does for a seek:
   // packets sent and not yet decoded, and frames decoded and not yet
   // received. The configuration stays. The next packet must be a key frame.
-  void flush();
+  virtual void flush() = 0;
 
- private:
-  CodecDecoder();
-  // Picks the engine and starts it. `first`: the stream's first access
-  // unit, read for its format where `csd` has no SPS (it is sent later as
-  // any other unit).
-  bool start(const std::string& mime,
-             const std::uint8_t* csd,
-             std::size_t csd_size,
-             const std::uint8_t* first,
-             std::size_t first_size,
-             int width,
-             int height,
-             std::string* error);
-  struct CImpl;
-  std::unique_ptr<CImpl> d_;
+ protected:
+  CodecDecoder() = default;
 };
 
 }  // namespace acl::media

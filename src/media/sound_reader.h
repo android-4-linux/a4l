@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace acl::media {
@@ -33,26 +34,36 @@ class SoundReader {
  public:
   // nullptr and *error where there is no sound in it, or none this host's
   // FFmpeg reads.
+  // What read() gives; 0 is the sound's own, with more than two channels
+  // mixed to two.
+  struct Output {
+    int sample_rate = 0;
+    int channels = 0;
+  };
   static std::unique_ptr<SoundReader> open(std::unique_ptr<ByteSource> from,
-                                           std::string* error);
-  ~SoundReader();
+                                           std::string* error) {
+    return open(std::move(from), error, Output());
+  }
+  static std::unique_ptr<SoundReader> open(std::unique_ptr<ByteSource> from,
+                                           std::string* error,
+                                           Output want);
+  virtual ~SoundReader() = default;
   SoundReader(const SoundReader&) = delete;
   SoundReader& operator=(const SoundReader&) = delete;
 
-  int sample_rate() const noexcept;
-  int channels() const noexcept;              // 1 or 2; more are mixed to 2
-  std::int64_t duration_ms() const noexcept;  // -1 where it is not known
+  virtual int sample_rate() const noexcept = 0;
+  virtual int channels() const noexcept = 0;  // 1 or 2; more are mixed to 2
+  virtual std::int64_t duration_ms()
+      const noexcept = 0;  // -1 where it is not known
 
   // The next of the sound, interleaved, in place of what `pcm` held. Empty at
   // the end, and after a part that could not be read.
-  void read(std::vector<std::int16_t>* pcm);
+  virtual void read(std::vector<std::int16_t>* pcm) = 0;
   // read() goes on from there, to the sample where the file says its times.
-  bool seek(std::int64_t ms);
+  virtual bool seek(std::int64_t ms) = 0;
 
- private:
-  SoundReader();
-  struct Impl;
-  std::unique_ptr<Impl> d_;
+ protected:
+  SoundReader() = default;
 };
 
 }  // namespace acl::media

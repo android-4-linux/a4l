@@ -187,6 +187,17 @@ libcamera is used by one file of its own, `<libdir>/a4l/libacl-camera.so`, which
 app asks for a camera. It has to be built for the libcamera of the system it runs on, and can be
 packaged apart from a4l. `tools/build-camera-module.sh` builds it alone.
 
+FFmpeg decodes apps' sound and records it. Its structs change with each major version, so a4l is
+built for the version installed on the build machine and, with `-Dffmpeg_majors`, for others:
+
+```sh
+meson setup build -Dffmpeg_majors=6,7,8,9    # downloads the headers of these releases
+```
+
+At run time a4l takes the newest installed version it was built for. Without one, apps get no
+compressed sound, and the log says so. `ACL_FFMPEG=61` asks for one by its libavcodec version (60 to
+63 are FFmpeg 6 to 9).
+
 `jni.h` is required. It comes from the JDK whose `java` is on `PATH`, and a4l records that
 JDK's `javac` and `libjvm.so` paths for `--vm=jvm`. A build with no JDK, or one whose
 build machine is not where a4l will run, gives the headers and the paths itself, and can

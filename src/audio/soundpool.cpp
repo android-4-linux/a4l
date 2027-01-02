@@ -10,8 +10,6 @@
 
 #include <jni.h>
 
-#include <dlfcn.h>
-#include <unistd.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -21,29 +19,15 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
 
-// FFmpeg headers are used for TYPES/structs only. The functions are resolved at
-// runtime via dlopen(RTLD_LOCAL) (see g_ff below), never linked — so FFmpeg's
-// transitive system OpenSSL stays out of the global symbol scope and cannot
-// interpose on AOSP conscrypt's BoringSSL.
-extern "C" {
-#include <libavcodec/avcodec.h>
-#include <libavformat/avformat.h>
-#include <libavutil/channel_layout.h>
-#include <libavutil/samplefmt.h>
-#include <libswresample/swresample.h>
-}
-
-// AVChannelLayout replaced the channel count and mask in libavutil 57.28
-// (FFmpeg 5.1). Older libraries, as on a board with FFmpeg 4, have only those.
-#define ACL_FF_CH_LAYOUT (LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 28, 100))
-
 #include "audio/audio.h"
 #include "log/log.h"
-#include "media/ff_open.h"
+#include "media/sound_reader.h"
 
 namespace acl::audio {
 namespace {
@@ -53,282 +37,23 @@ constexpr int kRate = 44100;     // SoundPool's default output rate
 constexpr int kChannels = 2;     // mix everything to stereo
 constexpr int kMixFrames = 512;  // per mixer iteration (~11.6 ms)
 
-// ── FFmpeg resolved at runtime (RTLD_LOCAL) — see the OpenSSL-isolation note
-// above.
-struct Ff {
-#define FF_FN(n) decltype(&::n) n = nullptr
-  FF_FN(av_malloc);
-  FF_FN(av_free);
-  FF_FN(av_freep);
-  FF_FN(av_samples_alloc);
-#if ACL_FF_CH_LAYOUT
-  FF_FN(av_channel_layout_default);
-#else
-  FF_FN(av_get_default_channel_layout);
-#endif
-  FF_FN(av_frame_alloc);
-  FF_FN(av_frame_free);
-  FF_FN(av_packet_alloc);
-  FF_FN(av_packet_free);
-  FF_FN(av_packet_unref);
-  FF_FN(avio_alloc_context);
-  FF_FN(avio_context_free);
-  FF_FN(avformat_alloc_context);
-  FF_FN(avformat_open_input);
-  FF_FN(avformat_find_stream_info);
-  FF_FN(avformat_close_input);
-  FF_FN(av_find_best_stream);
-  FF_FN(av_read_frame);
-  FF_FN(avcodec_find_decoder);
-  FF_FN(avcodec_alloc_context3);
-  FF_FN(avcodec_parameters_to_context);
-  FF_FN(avcodec_open2);
-  FF_FN(avcodec_free_context);
-  FF_FN(avcodec_send_packet);
-  FF_FN(avcodec_receive_frame);
-#if ACL_FF_CH_LAYOUT
-  FF_FN(swr_alloc_set_opts2);
-#else
-  FF_FN(swr_alloc_set_opts);
-#endif
-  FF_FN(swr_init);
-  FF_FN(swr_get_out_samples);
-  FF_FN(swr_convert);
-  FF_FN(swr_free);
-#undef FF_FN
-  bool ok = false;
-};
-Ff g_ff;
-std::once_flag g_ff_once;
-
-void load_ffmpeg() {
-  // dlopen in dependency order; RTLD_LOCAL keeps their symbols (and system
-  // OpenSSL) private.
-  void* h[4] = {
-      media::ff_open(kTag, "libavutil.so", LIBAVUTIL_VERSION_MAJOR,
-                     "avutil_version"),
-      media::ff_open(kTag, "libswresample.so", LIBSWRESAMPLE_VERSION_MAJOR,
-                     "swresample_version"),
-      media::ff_open(kTag, "libavcodec.so", LIBAVCODEC_VERSION_MAJOR,
-                     "avcodec_version"),
-      media::ff_open(kTag, "libavformat.so", LIBAVFORMAT_VERSION_MAJOR,
-                     "avformat_version"),
-  };
-  for (void* x : h)
-    if (x == nullptr) {
-      log::w(kTag, "FFmpeg dlopen failed; SoundPool decode off");
-      return;
-    }
-  auto sym = [&](const char* n) -> void* {
-    for (void* x : h)
-      if (void* s = ::dlsym(x, n))
-        return s;
-    return nullptr;
-  };
-  bool all = true;
-#define FF_BIND(n)                                        \
-  do {                                                    \
-    g_ff.n = reinterpret_cast<decltype(g_ff.n)>(sym(#n)); \
-    if (!g_ff.n)                                          \
-      all = false;                                        \
-  } while (0)
-  FF_BIND(av_malloc);
-  FF_BIND(av_free);
-  FF_BIND(av_freep);
-  FF_BIND(av_samples_alloc);
-#if ACL_FF_CH_LAYOUT
-  FF_BIND(av_channel_layout_default);
-#else
-  FF_BIND(av_get_default_channel_layout);
-#endif
-  FF_BIND(av_frame_alloc);
-  FF_BIND(av_frame_free);
-  FF_BIND(av_packet_alloc);
-  FF_BIND(av_packet_free);
-  FF_BIND(av_packet_unref);
-  FF_BIND(avio_alloc_context);
-  FF_BIND(avio_context_free);
-  FF_BIND(avformat_alloc_context);
-  FF_BIND(avformat_open_input);
-  FF_BIND(avformat_find_stream_info);
-  FF_BIND(avformat_close_input);
-  FF_BIND(av_find_best_stream);
-  FF_BIND(av_read_frame);
-  FF_BIND(avcodec_find_decoder);
-  FF_BIND(avcodec_alloc_context3);
-  FF_BIND(avcodec_parameters_to_context);
-  FF_BIND(avcodec_open2);
-  FF_BIND(avcodec_free_context);
-  FF_BIND(avcodec_send_packet);
-  FF_BIND(avcodec_receive_frame);
-#if ACL_FF_CH_LAYOUT
-  FF_BIND(swr_alloc_set_opts2);
-#else
-  FF_BIND(swr_alloc_set_opts);
-#endif
-  FF_BIND(swr_init);
-  FF_BIND(swr_get_out_samples);
-  FF_BIND(swr_convert);
-  FF_BIND(swr_free);
-#undef FF_BIND
-  g_ff.ok = all;
-  log::i(kTag, "FFmpeg decode {}",
-         all ? "ready (dlopen RTLD_LOCAL)" : "unavailable (missing symbols)");
-}
-
-// ── FFmpeg decode: an in-memory encoded sample (OGG/WAV/MP3/…) → interleaved
-// S16 stereo @ kRate.
-struct MemBuf {
-  const std::uint8_t* data;
-  std::size_t size;
-  std::size_t pos;
-};
-
-int mem_read(void* opaque, std::uint8_t* buf, int want) {
-  auto* m = static_cast<MemBuf*>(opaque);
-  const std::size_t avail = m->size - m->pos;
-  if (avail == 0)
-    return AVERROR_EOF;
-  const int n = static_cast<int>(std::min<std::size_t>(want, avail));
-  std::memcpy(buf, m->data + m->pos, n);
-  m->pos += n;
-  return n;
-}
-std::int64_t mem_seek(void* opaque, std::int64_t off, int whence) {
-  auto* m = static_cast<MemBuf*>(opaque);
-  if (whence == AVSEEK_SIZE)
-    return static_cast<std::int64_t>(m->size);
-  std::size_t np = whence == SEEK_SET   ? static_cast<std::size_t>(off)
-                   : whence == SEEK_CUR ? m->pos + off
-                                        : m->size + off;
-  if (np > m->size)
-    return -1;
-  m->pos = np;
-  return static_cast<std::int64_t>(np);
-}
-
-bool decode_pcm(const std::uint8_t* data,
-                std::size_t size,
-                std::vector<std::int16_t>& out) {
-  std::call_once(g_ff_once, load_ffmpeg);
-  if (!g_ff.ok)
-    return false;
-  const int kIoBuf = 4096;
-  auto* iobuf = static_cast<std::uint8_t*>(g_ff.av_malloc(kIoBuf));
-  MemBuf mb{data, size, 0};
-  AVIOContext* avio = g_ff.avio_alloc_context(iobuf, kIoBuf, 0, &mb, mem_read,
-                                              nullptr, mem_seek);
-  if (avio == nullptr) {
-    g_ff.av_free(iobuf);
+// A whole encoded sample (OGG, WAV, MP3, …) as interleaved S16 stereo @ kRate.
+bool decode_pcm(int fd,
+                std::int64_t offset,
+                std::int64_t length,
+                std::vector<std::int16_t>* out) {
+  std::string why;
+  const auto reader =
+      media::SoundReader::open(media::file_source(fd, offset, length), &why,
+                               {.sample_rate = kRate, .channels = kChannels});
+  if (reader == nullptr) {
+    log::w(kTag, "{}", why);
     return false;
   }
-  AVFormatContext* fmt = g_ff.avformat_alloc_context();
-  if (fmt == nullptr) {
-    g_ff.av_free(avio->buffer);
-    g_ff.avio_context_free(&avio);
-    return false;
-  }
-  fmt->pb = avio;
-
-  bool ok = false;
-  AVCodecContext* cc = nullptr;
-  SwrContext* swr = nullptr;
-  AVPacket* pkt = nullptr;
-  AVFrame* frame = nullptr;
-  do {
-    if (g_ff.avformat_open_input(&fmt, nullptr, nullptr, nullptr) < 0)
-      break;
-    if (g_ff.avformat_find_stream_info(fmt, nullptr) < 0)
-      break;
-    const int st =
-        g_ff.av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
-    if (st < 0)
-      break;
-    AVCodecParameters* par = fmt->streams[st]->codecpar;
-    const AVCodec* dec = g_ff.avcodec_find_decoder(par->codec_id);
-    if (dec == nullptr)
-      break;
-    cc = g_ff.avcodec_alloc_context3(dec);
-    if (cc == nullptr || g_ff.avcodec_parameters_to_context(cc, par) < 0)
-      break;
-    if (g_ff.avcodec_open2(cc, dec, nullptr) < 0)
-      break;
-
-#if ACL_FF_CH_LAYOUT
-    AVChannelLayout out_layout;
-    g_ff.av_channel_layout_default(&out_layout, kChannels);
-    if (g_ff.swr_alloc_set_opts2(&swr, &out_layout, AV_SAMPLE_FMT_S16, kRate,
-                                 &cc->ch_layout, cc->sample_fmt,
-                                 cc->sample_rate, 0, nullptr) < 0 ||
-        g_ff.swr_init(swr) < 0)
-      break;
-#else
-    // A decoder that gives no mask still gives a count.
-    const std::int64_t in_layout =
-        cc->channel_layout != 0
-            ? static_cast<std::int64_t>(cc->channel_layout)
-            : g_ff.av_get_default_channel_layout(cc->channels);
-    swr = g_ff.swr_alloc_set_opts(nullptr,
-                                  g_ff.av_get_default_channel_layout(kChannels),
-                                  AV_SAMPLE_FMT_S16, kRate, in_layout,
-                                  cc->sample_fmt, cc->sample_rate, 0, nullptr);
-    if (swr == nullptr || g_ff.swr_init(swr) < 0)
-      break;
-#endif
-
-    pkt = g_ff.av_packet_alloc();
-    frame = g_ff.av_frame_alloc();
-    if (pkt == nullptr || frame == nullptr)
-      break;
-    while (g_ff.av_read_frame(fmt, pkt) >= 0) {
-      if (pkt->stream_index == st && g_ff.avcodec_send_packet(cc, pkt) == 0) {
-        while (g_ff.avcodec_receive_frame(cc, frame) == 0) {
-          const int max_out = g_ff.swr_get_out_samples(swr, frame->nb_samples);
-          std::uint8_t* obuf = nullptr;
-          if (g_ff.av_samples_alloc(&obuf, nullptr, kChannels, max_out,
-                                    AV_SAMPLE_FMT_S16, 0) < 0)
-            continue;
-          const int n = g_ff.swr_convert(
-              swr, &obuf, max_out,
-              const_cast<const std::uint8_t**>(frame->data), frame->nb_samples);
-          if (n > 0) {
-            auto* s = reinterpret_cast<std::int16_t*>(obuf);
-            out.insert(out.end(), s,
-                       s + static_cast<std::size_t>(n) * kChannels);
-          }
-          g_ff.av_freep(static_cast<void*>(&obuf));
-        }
-      }
-      g_ff.av_packet_unref(pkt);
-    }
-    // Flush the resampler tail.
-    std::uint8_t* obuf = nullptr;
-    if (g_ff.av_samples_alloc(&obuf, nullptr, kChannels, 4096,
-                              AV_SAMPLE_FMT_S16, 0) >= 0) {
-      const int n = g_ff.swr_convert(swr, &obuf, 4096, nullptr, 0);
-      if (n > 0) {
-        auto* s = reinterpret_cast<std::int16_t*>(obuf);
-        out.insert(out.end(), s, s + static_cast<std::size_t>(n) * kChannels);
-      }
-      g_ff.av_freep(static_cast<void*>(&obuf));
-    }
-    ok = !out.empty();
-  } while (false);
-
-  if (frame != nullptr)
-    g_ff.av_frame_free(&frame);
-  if (pkt != nullptr)
-    g_ff.av_packet_free(&pkt);
-  if (swr != nullptr)
-    g_ff.swr_free(&swr);
-  if (cc != nullptr)
-    g_ff.avcodec_free_context(&cc);
-  if (fmt->pb != nullptr) {
-    g_ff.av_free(fmt->pb->buffer);
-    g_ff.avio_context_free(&fmt->pb);
-  }
-  g_ff.avformat_close_input(&fmt);
-  return ok;
+  std::vector<std::int16_t> part;
+  for (reader->read(&part); !part.empty(); reader->read(&part))
+    out->insert(out->end(), part.begin(), part.end());
+  return !out->empty();
 }
 
 // ── The engine: loaded sounds (id → PCM) + active voices + a mixer thread
@@ -607,18 +332,8 @@ jint JNICALL SP__load(JNIEnv* env,
       length <= 0)
     return 0;
   const int fd = env->GetIntField(fd_obj, g_fd_field);
-  std::vector<std::uint8_t> buf(static_cast<std::size_t>(length));
-  std::size_t got = 0;
-  while (got < buf.size()) {
-    const ssize_t n =
-        ::pread(fd, buf.data() + got, buf.size() - got,
-                static_cast<off_t>(offset) + static_cast<off_t>(got));
-    if (n <= 0)
-      break;
-    got += static_cast<std::size_t>(n);
-  }
   std::vector<std::int16_t> pcm;
-  if (got == 0 || !decode_pcm(buf.data(), got, pcm)) {
+  if (!decode_pcm(fd, offset, length, &pcm)) {
     log::w(kTag, "sample decode failed (len={})",
            static_cast<long long>(length));
     return 0;

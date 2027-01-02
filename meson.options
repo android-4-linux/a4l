@@ -81,6 +81,8 @@ option('gstreamer', type : 'feature', value : 'auto',
        description : 'Video decode through GStreamer.')
 option('ffmpeg', type : 'feature', value : 'auto',
        description : 'Software decode and SoundPool through FFmpeg (libsoundpool.so).')
+option('ffmpeg_majors', type : 'array', choices : ['6', '7', '8', '9'], value : [],
+       description : 'FFmpeg releases to build for besides the installed one; their headers are downloaded.')
 option('drm_cxx', type : 'feature', value : 'auto',
        description : 'KMS scanout sink of the split-process path (drm-cxx).')
 option('alsa', type : 'feature', value : 'auto', description : 'ALSA audio output.')

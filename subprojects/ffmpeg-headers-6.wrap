@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# FFmpeg 6.0 (LGPL-2.1-or-later), for its public headers alone: nothing of it is compiled or linked.
+# The first release of its major version, whose headers fit every later one. -Dffmpeg_majors=6.
+# The hash is of the archive signed with FFmpeg's release key (FCF986EA15E6E293A5644F10B4322F04D67658D8).
+[wrap-file]
+directory = ffmpeg-6.0
+source_url = https://ffmpeg.org/releases/ffmpeg-6.0.tar.xz
+source_filename = ffmpeg-6.0.tar.xz
+source_hash = 57be87c22d9b49c112b6d24bc67d42508660e6b718b3db89c44e47e289137082
+patch_directory = ffmpeg-headers

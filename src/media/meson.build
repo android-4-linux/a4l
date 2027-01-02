@@ -6,18 +6,12 @@
 # ([[flutter-texture-bridge]] M5): VideoDecoder produces DRM_PRIME dma-buf frames the
 # ImageReader consumer imports with no copy.
 media_sources = files('media.cpp', 'audio_decoder.cpp', 'audio_codec.cpp', 'audio_file_writer.cpp',
-                      'file_recorder.cpp', 'h264_color.cpp', 'read_hold.cpp', 'sound_player.cpp',
-                      'sound_reader.cpp')
+                      'ff_dispatch.cpp', 'file_recorder.cpp', 'h264_color.cpp', 'read_hold.cpp',
+                      'sound_player.cpp', 'sound_reader.cpp')
 media_deps = [fmt_dep]   # via log/log.h
-if have_ffmpeg
-  # Headers only: FFmpeg is dlopen'd at run time (audio_decoder.cpp, video_decoder.cpp).
-  media_deps += ff_dep
-endif
-# VideoDecoder needs the GL/dma-buf interchange (gfx::DmabufFrame) and FFmpeg headers (dlopen'd at
-# runtime, RTLD_LOCAL — no link, like soundpool). Built only when both are present.
+# The fronts of VideoDecoder, Demuxer and CodecDecoder, whose work is in ff_video_decoder.cpp.
 if have_gl and have_ffmpeg
   media_sources += files('video_decoder.cpp')
-  media_deps += [gl_libdrm_dep]  # drm_fourcc.h (DRM_FORMAT_MOD_*)
 endif
 # GstCodec: the same decoder interface over GStreamer's installed decoders, for a device whose
 # hardware decoder FFmpeg does not reach.
@@ -31,9 +25,39 @@ if have_dmabuf_codec
   media_sources += files('dma_codec.cpp')
   media_deps += [dmabuf_codec_dep]
 endif
+# The parts over FFmpeg, once for each major version in ff_builds, each against its own headers and
+# in a namespace of its own. Headers only: FFmpeg is dlopen'd at run time, RTLD_LOCAL, and
+# ff_dispatch.cpp picks the build that fits what is installed.
+ff_objects = []
+ff_sound_objects = []
+foreach major, deps : ff_builds
+  ff_args = ['-DACL_FF_NS=ff' + major]
+  ff_sound = static_library(
+    'acl_ffsound' + major,
+    files('ff_sound_reader.cpp'),
+    cpp_args : ff_args,
+    include_directories : [config_inc, core_inc],
+    dependencies : deps + [fmt_dep],
+    pic : true,
+  )
+  ff_sources = files('ff_audio_decoder.cpp', 'ff_audio_file_writer.cpp')
+  if have_gl
+    ff_sources += files('ff_video_decoder.cpp')
+  endif
+  ff_lib = static_library(
+    'acl_ff' + major,
+    ff_sources,
+    cpp_args : ff_args,
+    include_directories : [config_inc, core_inc],
+    dependencies : deps + media_deps + (have_gl ? [gl_libdrm_dep] : []),
+  )
+  ff_sound_objects += ff_sound.extract_all_objects(recursive : false)
+  ff_objects += ff_lib.extract_all_objects(recursive : false)
+endforeach
 media_lib = static_library(
   'acl_media',
   media_sources,
+  objects : ff_objects + ff_sound_objects,
   include_directories : [config_inc, core_inc],
   dependencies : media_deps,
 )
@@ -48,7 +72,7 @@ if have_gl and have_ffmpeg
     files('video_decode_probe_main.cpp'),
     include_directories : [config_inc, core_inc],
     link_with : [media_lib, gfx_lib, acl_log],
-    dependencies : [fmt_dep, egl_dep, glesv2_dep, gbm_dep, gl_libdrm_dep] + ff_dep,
+    dependencies : [fmt_dep, egl_dep, glesv2_dep, gbm_dep, gl_libdrm_dep],
     install : false,
     build_rpath : a4l_lib_rpath,
   )
@@ -79,5 +103,41 @@ if have_ffmpeg
     dependencies : [fmt_dep],
     install : false,
     build_rpath : a4l_lib_rpath,
+  )
+endif
+
+# libsoundpool.so — a4l's replacement for the host-absent libsoundpool.so. android.media.SoundPool
+# .<clinit> does System.loadLibrary("soundpool"); ART loads THIS and calls JNI_OnLoad, which binds
+# a4l's SoundPool natives (FFmpeg decode + polyphonic mix through the audio Sink). It is here and
+# not in audio/ for SoundReader. FFmpeg is dlopen()'d at run time (RTLD_LOCAL), so its transitive
+# OpenSSL never enters the global scope, where it would clash with AOSP conscrypt's BoringSSL.
+if have_ffmpeg
+  # SoundReader alone: the rest of media/ brings in the GPU libraries.
+  sound_reader_lib = static_library(
+    'acl_sound_reader',
+    files('ff_dispatch.cpp', 'sound_reader.cpp'),
+    objects : ff_sound_objects,
+    include_directories : [config_inc, core_inc],
+    dependencies : [fmt_dep],
+    pic : true,
+  )
+  # dlopen is in libdl before glibc 2.34.
+  # threads: glibc before 2.34 has pthread_* in libpthread, and the link has no-undefined.
+  sp_deps = [fmt_dep, jni_dep, cxx.find_library('dl', required : false), dependency('threads')]
+  if have_pipewire
+    sp_deps += pw_dep
+  endif
+  shared_library(
+    'soundpool',
+    files('../audio/soundpool.cpp'),
+    include_directories : [config_inc, core_inc],
+    link_with : [audio_lib, sound_reader_lib, acl_log],
+    dependencies : sp_deps,
+    name_prefix : 'lib',
+    # Not a library anything links: ART loads it by name. Beside a4l's other private
+    # files and out of the linker's path; a4l opens it from there itself, before ART
+    # asks for it by name (ACL_PKGLIBDIR, runtime/jvm_vm.cpp).
+    install : true,
+    install_dir : get_option('libdir') / 'a4l',
   )
 endif

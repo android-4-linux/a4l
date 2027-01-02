@@ -1,0 +1,15 @@
+// Written by the build: the majors of libavcodec a4l is built for.
+#ifndef ACL_FF_MAJORS_H
+#define ACL_FF_MAJORS_H
+
+// X(major, ...) for each, the newest first.
+#define ACL_FF_EACH(X, ...) @each@
+@newest@
+#mesondefine ACL_FF_HAVE_58
+#mesondefine ACL_FF_HAVE_59
+#mesondefine ACL_FF_HAVE_60
+#mesondefine ACL_FF_HAVE_61
+#mesondefine ACL_FF_HAVE_62
+#mesondefine ACL_FF_HAVE_63
+
+#endif  // ACL_FF_MAJORS_H
