@@ -11,6 +11,8 @@ Releases are source only. Each is a tag on `main`.
   does after a start: a4l asks once more when the window kept its size. A tap on a field that has
   the focus asks again too, as on Android. It did nothing, and only leaving the field and coming
   back helped.
+- The touchscreen is in the list of input devices, and each touch names it and is a finger's. Only
+  a virtual keyboard was there, and an engine that makes its touch input from the list had none.
 - The package questions of API 33 with typed flags are answered as the older ones:
   `getServiceInfo`, `getActivityInfo`, `getProviderInfo` and others threw
   `UnsupportedOperationException` (Facebook).

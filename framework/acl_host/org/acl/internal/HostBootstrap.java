@@ -739,6 +739,47 @@ public final class HostBootstrap {
         }
     }
 
+    // The id of the touchscreen, which every touch a4l makes names. 0 would say that no device
+    // made it.
+    private static final int TOUCHSCREEN_ID = 1;
+
+    // The touchscreen beside the virtual keyboard, as large as the display. An engine may make
+    // its touch input from the list of devices, and has no use for a touch that names none of
+    // them.
+    private static void seedTouchscreen() {
+        try {
+            final int source = android.view.InputDevice.SOURCE_TOUCHSCREEN;
+            final android.view.InputDevice dev = new android.view.InputDevice(
+                    TOUCHSCREEN_ID, 0, 0, "a4l touchscreen", 0, 0, "a4l-touchscreen", false,
+                    source, android.view.InputDevice.KEYBOARD_TYPE_NONE,
+                    android.view.KeyCharacterMap.load(
+                            android.view.KeyCharacterMap.VIRTUAL_KEYBOARD),
+                    false, false, false, false, false);
+            final java.lang.reflect.Method range = android.view.InputDevice.class
+                    .getDeclaredMethod("addMotionRange", int.class, int.class, float.class,
+                            float.class, float.class, float.class, float.class);
+            range.setAccessible(true);
+            range.invoke(dev, android.view.MotionEvent.AXIS_X, source, 0f, DISPLAY_W - 1f,
+                    0f, 0f, 0f);
+            range.invoke(dev, android.view.MotionEvent.AXIS_Y, source, 0f, DISPLAY_H - 1f,
+                    0f, 0f, 0f);
+            range.invoke(dev, android.view.MotionEvent.AXIS_PRESSURE, source, 0f, 1f,
+                    0f, 0f, 0f);
+            range.invoke(dev, android.view.MotionEvent.AXIS_SIZE, source, 0f, 1f, 0f, 0f, 0f);
+            final Object im = Class.forName("android.hardware.input.InputManager")
+                    .getMethod("getInstance").invoke(null);
+            @SuppressWarnings("unchecked")
+            final android.util.SparseArray<android.view.InputDevice> devices =
+                    (android.util.SparseArray<android.view.InputDevice>)
+                            getField(im.getClass(), im, "mInputDevices");
+            synchronized (getField(im.getClass(), im, "mInputDevicesLock")) {
+                devices.put(TOUCHSCREEN_ID, dev);
+            }
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: no touchscreen in the input devices: " + t);
+        }
+    }
+
     // ContentResolver.getContentService() reads ServiceManager.getService("content") → null (no
     // Binder), so registerContentObserver/notifyChange NPE — and many views (ListView, TextView's
     // font-scale observer, …) register observers during inflation. Seed an in-process content
@@ -1075,6 +1116,7 @@ public final class HostBootstrap {
         } catch (RuntimeException e) {
             System.err.println("acl HostBootstrap: system resources keep no display size: " + e);
         }
+        seedTouchscreen();
     }
 
     private static android.util.DisplayMetrics appMetrics() {
@@ -10547,7 +10589,7 @@ public final class HostBootstrap {
         return true;
     }
 
-    // The MotionEvent of several fingers on a touchscreen: each one's pointer id, and x and y.
+    // The MotionEvent of one or more fingers on the touchscreen: each one's id, and x and y.
     // Native code calls it.
     static android.view.MotionEvent touchEvent(long downTime, long eventTime, int action,
             int[] ids, float[] xy) {
@@ -10567,7 +10609,7 @@ public final class HostBootstrap {
             at[i].size = 1;
         }
         return android.view.MotionEvent.obtain(downTime, eventTime, action, n, fingers, at,
-                0, 0, 1, 1, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
+                0, 0, 1, 1, TOUCHSCREEN_ID, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
     }
 
     private static void sendOverlayTouch(ShownOverlay s, android.view.MotionEvent me, int action) {
