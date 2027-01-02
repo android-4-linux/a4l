@@ -92,7 +92,7 @@ TEST_CASE("which launcher entries are written again", "[refresh]") {
   const std::string data = d.path.string();
   const std::string app = "applications/com.a.b.desktop";
   const std::string png = "icons/hicolor/256x256/apps/com.a.b.png";
-  const std::string mark = "X-A4L-Package=com.a.b\n";
+  const std::string mark = "Categories=Utility;\nX-A4L-Package=com.a.b\n";
   const auto repair = [&] { return entry_needs_repair(data, "com.a.b"); };
   CHECK(repair());
   d.put(app, "Exec=/bin/sh open com.a.b\nIcon=com.a.b\n" + mark);
@@ -103,6 +103,9 @@ TEST_CASE("which launcher entries are written again", "[refresh]") {
   CHECK_FALSE(repair());
   d.put(app, "Exec=/bin/sh open com.a.b\n" + mark);
   CHECK(repair());  // no Icon line
+  d.put(app,
+        "Exec=/bin/sh open com.a.b\nIcon=com.a.b\nX-A4L-Package=com.a.b\n");
+  CHECK(repair());  // no Categories
   d.put(app, "Exec=/no/such/a4l open com.a.b\nIcon=com.a.b\n" + mark);
   CHECK(repair());
   d.put(app, "Exec=/no/such/a4l open com.a.b\n");

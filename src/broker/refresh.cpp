@@ -389,12 +389,14 @@ bool entry_needs_repair(const std::string& data, const std::string& package) {
   if (!fs::exists(entry, ec))
     return true;
   std::ifstream in(entry);
-  bool ours = false, icon = false, program = false;
+  bool ours = false, icon = false, program = false, categories = false;
   for (std::string line; std::getline(in, line);) {
     if (line == "X-A4L-Package=" + package)
       ours = true;
     else if (line == "Icon=" + package)
       icon = true;
+    else if (line.rfind("Categories=", 0) == 0)
+      categories = true;  // entries had none at first
     else if (line.rfind("Exec=", 0) == 0) {
       std::string p = line.substr(5);
       if (!p.empty() && p[0] == '"')
@@ -406,7 +408,7 @@ bool entry_needs_repair(const std::string& data, const std::string& package) {
   }
   if (!ours)
     return false;
-  return !icon || !program ||
+  return !icon || !program || !categories ||
          !fs::is_regular_file(
              fs::path(data) / "icons/hicolor/256x256/apps" / (package + ".png"),
              ec);

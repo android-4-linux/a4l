@@ -65,7 +65,8 @@ def split_icon(work, aapt2, framework, zipalign):
     manifest = os.path.join(work, "AndroidManifest.xml")
     with open(manifest, "w", encoding="utf-8") as fh:
         fh.write(f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-  package="{PACKAGE}"><application android:label="Split" android:icon="@mipmap/icon">
+  package="{PACKAGE}"><application android:label="Split" android:icon="@mipmap/icon"
+  android:appCategory="audio">
   <activity android:name=".Main"><intent-filter>
   <action android:name="android.intent.action.MAIN"/>
   <category android:name="android.intent.category.LAUNCHER"/>
@@ -85,7 +86,7 @@ def split_icon(work, aapt2, framework, zipalign):
 
 
 def split_launcher(work, aapt2, framework, zipalign):
-    """base.apk with no Activity; split_feature.apk beside it has the one a launcher starts."""
+    """base.apk with no Activity a launcher starts; split_feature.apk beside it has the one a launcher starts."""
     out = os.path.join(work, "feature")
     os.makedirs(out)
     alias = """<activity android:name=".Real"/><activity-alias android:name=".Main"
@@ -93,7 +94,11 @@ def split_launcher(work, aapt2, framework, zipalign):
       <action android:name="android.intent.action.MAIN"/>
       <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter></activity-alias>"""
-    for name, split, inside in (("base.apk", "", ""),
+    mail = """<activity android:name=".Other"><intent-filter>
+      <action android:name="android.intent.action.MAIN"/>
+      <category android:name="android.intent.category.APP_EMAIL"/>
+      </intent-filter></activity>"""
+    for name, split, inside in (("base.apk", "", mail),
                                 ("split_feature.apk", 'split="feature"', alias)):
         manifest = os.path.join(out, "AndroidManifest.xml")
         with open(manifest, "w", encoding="utf-8") as fh:
@@ -171,6 +176,7 @@ def main():
             + '"ACL_PRESENT_GPU=1" "' + os.path.join(src_root, "tools/run-apk.sh") + '" '
             + quoted_apk + ' "--present"',
             f"StartupWMClass={PACKAGE}",
+            "Categories=Utility;",  # the app does not say
             "Terminal=false",
             f"X-A4L-Package={PACKAGE}",
         ]
@@ -241,6 +247,8 @@ def main():
             rc, out = step("install", target=base)
             with open(entry, encoding="utf-8") as fh:
                 lines = fh.read().splitlines()
+            if "Categories=AudioVideo;Audio;" not in lines:
+                return fail("an app that says it is for audio is not under it", out)
             if rc != 0 or f"Icon={PACKAGE}" not in lines or not os.path.isfile(icon):
                 return fail(f"install with the icon in a split exited {rc} and made no icon", out)
             if os.stat(theme).st_mtime < 2:
@@ -253,8 +261,11 @@ def main():
             # And as Chrome is delivered: its Activities are in a feature's split.
             rc, out = step("install", target=split_launcher(work, aapt2, framework, zipalign))
             with open(entry, encoding="utf-8") as fh:
-                if rc != 0 or "\nName=Of the split\n" not in fh.read():
-                    return fail("the launcher's Activity in a feature split was not found", out)
+                text = fh.read()
+            if rc != 0 or "\nName=Of the split\n" not in text:
+                return fail("the launcher's Activity in a feature split was not found", out)
+            if "\nCategories=Network;Email;\n" not in text:
+                return fail("an app that can be started as the mail app is not one", out)
             split = "an icon and a launcher's Activity in a split found"
         print("PASS: desktop entry installed, replaced, removed; another's file left alone; "
               + split)

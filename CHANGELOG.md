@@ -33,6 +33,10 @@ Releases are source only. Each is a tag on `main`.
 - On arm64, a library that patches `sigaction` itself no longer crashes the app, as Facebook's
   crash reporter did at every start: the jump a4l puts there can be copied elsewhere and still
   works.
+- An app's launcher entry has `Categories`, from its `android:appCategory` or `android:isGame`, or
+  from the kind of app it can be started as (`CATEGORY_APP_*`). One that says nothing is under
+  Utilities. Plasma listed them all under Lost & Found. Entries written before get it with the
+  next `a4l refresh`.
 - One a4l can work with several major versions of FFmpeg: `-Dffmpeg_majors=6,7,8,9` builds for
   these besides the installed one. Before, a system update to a new major left apps without sound
   until a4l was built again. `ACL_FFMPEG` picks one by its libavcodec version.
