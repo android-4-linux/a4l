@@ -81,6 +81,7 @@ static pthread_t g_thread;
 static volatile int g_running;
 static ANativeWindow* g_window;
 static ANativeWindow* g_reader;  // an ImageReader's
+static ANativeWindow* g_texture;
 static int g_width, g_height;
 
 static void say(const char* what) {
@@ -285,6 +286,27 @@ static void* render(void* unused) {
     say("drew into an ImageReader");
   }
 
+  // And on a SurfaceTexture's, as a video player does for a TextureView. The
+  // texture is told of the frame.
+  if (g_texture != 0) {
+    if (ANativeWindow_getWidth(g_texture) != 80 ||
+        ANativeWindow_getHeight(g_texture) != 56)
+      return failed("the size of a SurfaceTexture's window");
+    EGLSurface image = eglCreateWindowSurface(d, on_cfg, g_texture, 0);
+    if (image == 0 || image == s)
+      return failed("eglCreateWindowSurface on a SurfaceTexture");
+    if (!eglMakeCurrent(d, image, image, ctx))
+      return failed("eglMakeCurrent on a SurfaceTexture's window");
+    glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
+    glClear(kGlColorBufferBit);
+    if (!eglSwapBuffers(d, image))
+      return failed("a frame into a SurfaceTexture");
+    if (!eglMakeCurrent(d, s, s, ctx))
+      return failed("eglMakeCurrent on the window beside a SurfaceTexture's");
+    eglDestroySurface(d, image);
+    say("drew into a SurfaceTexture");
+  }
+
   const long start = now_ms();
   int frames = 0;
   while (g_running) {
@@ -325,6 +347,7 @@ JNIEXPORT jboolean JNICALL Java_com_acl_nativeegl_Main_start(JNIEnv* env,
                                                              jclass clazz,
                                                              jobject surface,
                                                              jobject reader,
+                                                             jobject texture,
                                                              jint width,
                                                              jint height) {
   (void)clazz;
@@ -336,6 +359,7 @@ JNIEXPORT jboolean JNICALL Java_com_acl_nativeegl_Main_start(JNIEnv* env,
     return JNI_FALSE;
   }
   g_reader = ANativeWindow_fromSurface(env, reader);
+  g_texture = ANativeWindow_fromSurface(env, texture);
   g_width = width;
   g_height = height;
   g_running = 1;

@@ -22,6 +22,7 @@ package com.acl.nativeegl;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.PixelFormat;
+import android.graphics.SurfaceTexture;
 import android.media.ImageReader;
 import android.os.Bundle;
 import android.util.Log;
@@ -40,8 +41,8 @@ public class Main extends Activity {
         System.loadLibrary("nativeegl");
     }
 
-    static native boolean start(Surface surface, Surface reader, int width,
-            int height);
+    static native boolean start(Surface surface, Surface reader, Surface texture,
+            int width, int height);
     static native void stop();
     static native void early();
 
@@ -112,6 +113,7 @@ public class Main extends Activity {
     static class EngineView extends SurfaceView implements SurfaceHolder.Callback {
         private boolean mStarted;
         private ImageReader mReader;
+        private SurfaceTexture mTexture;
 
         EngineView(Activity a) {
             super(a);
@@ -126,7 +128,11 @@ public class Main extends Activity {
             log("surfaceChanged " + w + "x" + h);
             if (!mStarted) {
                 mReader = ImageReader.newInstance(64, 48, PixelFormat.RGBA_8888, 3);
-                mStarted = start(holder.getSurface(), mReader.getSurface(), w, h);
+                mTexture = new SurfaceTexture(false);
+                mTexture.setDefaultBufferSize(80, 56);
+                mTexture.setOnFrameAvailableListener(t -> log("a frame for the texture"));
+                mStarted = start(holder.getSurface(), mReader.getSurface(),
+                        new Surface(mTexture), w, h);
                 log("engine started=" + mStarted);
             }
         }

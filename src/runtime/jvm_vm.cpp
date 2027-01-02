@@ -432,6 +432,20 @@ void st_surface_destroyed(void* egl_surface) {
   node.mapped().window->surrender_egl_surface();
   before = std::exchange(g_st_gl_retired, std::move(node));
 }
+// The handle of the SurfaceTexture whose Surface `window` is, an ANativeWindow
+// native code has. 0 for any other, and for a texture that has gone: its handle
+// may be another's by now, its id is not.
+jlong st_handle_of_window(const void* window) {
+  const jlong native = reinterpret_cast<jlong>(window);
+  const jlong id = image_reader_texture_of(native);
+  if (id == 0)
+    return 0;
+  std::lock_guard<std::mutex> lk(g_st_gl_mtx);
+  const auto it = g_st_handle_by_surface.find(native);
+  return it != g_st_handle_by_surface.end() && st_id_of(it->second) == id
+             ? it->second
+             : 0;
+}
 // eglCreateWindowSurface on a SurfaceTexture, or on a Surface made on one.
 // `st` is the texture's handle. EGL_NO_SURFACE on failure.
 EGLSurface make_st_producer_surface(jlong st, EGLConfig config) {
@@ -710,6 +724,7 @@ struct ReaderWindow {
   };
   std::unique_ptr<gfx::GlWindow> window;
   const void* reader = nullptr;  // for image_reader_window_queue
+  jlong texture = 0;             // or a SurfaceTexture's id
   std::shared_ptr<Done> done = std::make_shared<Done>();
   bool told = false;
 
@@ -739,6 +754,51 @@ void reader_window_destroyed(void* egl_surface) {
     w->window->surrender_egl_surface();
 }
 
+// A frame drawn for a SurfaceTexture, as it is: what the texture is given of a
+// decoder. `done` runs once, when the texture has let go of it, or at once.
+void send_to_texture(jlong texture,
+                     const gfx::DmabufFrame& frame,
+                     std::function<void()> done) {
+  struct StFrame {  // tools/aosp/graphics_jni/st_frame.h, AclStFrame
+    int fd;
+    std::uint32_t width, height, stride, offset, drm_format;
+    std::uint64_t modifier;
+  };
+  using SetFrameFn =
+      void (*)(jlong, const StFrame*, jlong, void (*)(void*), void*);
+  static const auto set = reinterpret_cast<SetFrameFn>(
+      ::dlsym(RTLD_DEFAULT, "acl_graphics_surfacetexture_set_frame"));
+  if (set == nullptr) {
+    done();
+    return;
+  }
+  struct Arg {
+    jlong texture;
+    StFrame f;
+    jlong ts;
+    std::function<void()>* done;
+  } a{texture,
+      {frame.fd, frame.width, frame.height, frame.stride(), frame.offset(),
+       frame.drm_format, frame.modifier},
+      static_cast<jlong>(std::chrono::steady_clock::now().time_since_epoch() /
+                         std::chrono::nanoseconds(1)),
+      new std::function<void()>(std::move(done))};
+  // It tells the texture's listener through Java.
+  acl_gl_run_off_donor(
+      +[](void* p) {
+        const auto* arg = static_cast<const Arg*>(p);
+        set(
+            arg->texture, &arg->f, arg->ts,
+            +[](void* d) {
+              const std::unique_ptr<std::function<void()>> f(
+                  static_cast<std::function<void()>*>(d));
+              (*f)();
+            },
+            arg->done);
+      },
+      &a);
+}
+
 // eglSwapBuffers on such a surface, with its context current. False for any
 // other.
 bool reader_window_swap(void* egl_surface) {
@@ -750,7 +810,8 @@ bool reader_window_swap(void* egl_surface) {
   std::string err;
   if (!w->window->swap(&frame, &err)) {
     if (!std::exchange(w->told, true))
-      log::w(kTag, "a swap for an ImageReader failed: {}", err);
+      log::w(kTag, "a swap for {} failed: {}",
+             w->texture != 0 ? "a SurfaceTexture" : "an ImageReader", err);
     return true;
   }
   if (frame.fd < 0)
@@ -765,15 +826,19 @@ bool reader_window_swap(void* egl_surface) {
       frame.drm_format = kAbgr;
   }
   const int index = frame.buffer_index;
-  ::AHardwareBuffer* ahb = gfx::ahb_import(frame);
-  if (ahb == nullptr ||
-      !image_reader_window_queue(w->reader, ahb, [done = w->done, index] {
-        {
-          std::lock_guard<std::mutex> lk(done->mu);
-          done->buffers.push_back(index);
-        }
-        done->cv.notify_all();
-      })) {
+  const auto give_back = [done = w->done, index] {
+    {
+      std::lock_guard<std::mutex> lk(done->mu);
+      done->buffers.push_back(index);
+    }
+    done->cv.notify_all();
+  };
+  ::AHardwareBuffer* ahb = nullptr;
+  if (w->texture != 0) {
+    send_to_texture(w->texture, frame, give_back);
+  } else if (ahb = gfx::ahb_import(frame);
+             ahb == nullptr ||
+             !image_reader_window_queue(w->reader, ahb, give_back)) {
     if (ahb != nullptr)
       gfx::ahb_release(ahb);
     w->window->release_buffer(index);
@@ -11189,8 +11254,21 @@ class ArtVm final : public JniVm {
                                          cfg);
       std::lock_guard<std::mutex> lk(g_gl_session.mtx);
       // An image reader's window is not the app's: Flutter draws into one while
-      // a platform view is up. It has a surface of its own.
+      // a platform view is up. It has a surface of its own. So has that of a
+      // SurfaceTexture, which a video player draws into for a TextureView
+      // (TikTok's).
       if (int w = 0, h = 0; image_reader_window_size(window, &w, &h)) {
+        const jlong st = st_handle_of_window(window);
+        if (const auto size = st_default_size();
+            st != 0 &&
+            (size == nullptr || !size(st, &w, &h) || w <= 0 || h <= 0)) {
+          // The app gave it no size. Android's is 1x1 then, and is the app's
+          // to change after; here a window keeps its size.
+          w = g_gl_session.w > 0 ? g_gl_session.w : 1080;
+          h = g_gl_session.h > 0 ? g_gl_session.h : 1920;
+        }
+        if (w <= 0 || h <= 0)
+          w = h = 1;  // the texture has gone: nobody sees what is drawn
         gfx::GlDevice* dev = g_gl_session.device != nullptr
                                  ? g_gl_session.device.get()
                                  : acl_fallback_gbm_device();
@@ -11210,15 +11288,16 @@ class ArtVm final : public JniVm {
         }
         void* egl = static_cast<void*>(win->egl_surface());
         log::i(kTag,
-               "native egl: eglCreateWindowSurface on an ImageReader's {}x{} "
-               "Surface -> a window of its own",
-               w, h);
+               "native egl: eglCreateWindowSurface on {} {}x{} Surface -> a "
+               "window of its own",
+               st != 0 ? "a SurfaceTexture's" : "an ImageReader's", w, h);
         // The session's own display is the compositor's, whose windows give
         // no buffer to hand on; that present shows none of the app's views.
         win->set_hold_buffers(true);
         auto reader = std::make_shared<ReaderWindow>();
         reader->window = std::move(win);
         reader->reader = window;
+        reader->texture = st != 0 ? st_id_of(st) : 0;
         std::lock_guard<std::mutex> rlk(g_reader_windows_mu);
         std::erase_if(g_reader_windows, [](const auto& old) {
           return old->window->egl_surface() == nullptr;
@@ -11269,6 +11348,12 @@ class ArtVm final : public JniVm {
       return g_gl_session.no_window;
     };
     nhooks.one_window_size = [](void* win, int* w, int* h) {
+      // A texture's buffers have the size the app gave it.
+      if (const jlong st = st_handle_of_window(win); st != 0) {
+        const auto size = st_default_size();
+        if (size != nullptr && size(st, w, h) && *w > 0 && *h > 0)
+          return 1;
+      }
       return remote_surface_size(win, w, h) ||
                      image_reader_window_size(win, w, h)
                  ? 1
