@@ -590,6 +590,18 @@ if py3.found() and have_gl and have_ffmpeg
       timeout : 300,
       is_parallel : false,
     )
+    # Activity.recreate(): a splash screen replaced by the real Activity, state and a kept
+    # object carried over, and one made again under an Activity it waits for a result from.
+    # Starts a headless Weston for itself. Needs host ART; SKIPs otherwise, which includes CI.
+    # is_parallel off: it reads the screen.
+    test(
+      'activity-recreate',
+      py3,
+      args : [files('run_activity_recreate_test.py'), acl_exe, framework_android_jar],
+      depends : [acl_exe],
+      timeout : 300,
+      is_parallel : false,
+    )
     # The keyboard goes to a Dialog over the Activity: typing fills the dialog's field, and
     # Back cancels the dialog, not the Activity. Starts a headless Weston for itself. Needs
     # host ART; SKIPs otherwise, which includes CI.

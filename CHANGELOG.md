@@ -11,6 +11,9 @@ Releases are source only. Each is a tag on `main`.
   does after a start: a4l asks once more when the window kept its size. A tap on a field that has
   the focus asks again too, as on Android. It did nothing, and only leaving the field and coming
   back helped.
+- `Activity.recreate()` makes the Activity again, with its saved state and the objects it keeps.
+  It did nothing, and Messenger, whose splash screen calls it to be replaced by the real one,
+  stayed on its splash screen.
 - An app's content providers start in the order of their android:initOrder, as on Android, and not
   in the manifest's. Reddit's first one waited a minute for one that had not started, and the app
   ended.
