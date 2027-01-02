@@ -37,6 +37,7 @@
 #include "audio/audio.h"
 #include "broker/broker.h"
 #include "broker/installed.h"
+#include "broker/refresh.h"
 #include "confine/confine.h"
 #include "confine/seccomp_filter.h"
 #include "dex/dex_to_jvm.h"
@@ -141,6 +142,15 @@ void print_usage() {
       "                       the app runs from, if not the APK's; exit 4 if "
       "the APK\n"
       "                       has no profile\n"
+      "  refresh [--packages=DIR]\n"
+      "                       compile the installed apps for the runtime of "
+      "$ACL_RUNTIME,\n"
+      "                       where they are not yet, and repair their "
+      "launcher\n"
+      "                       entries; waits while the device is on battery. "
+      "The\n"
+      "                       session's broker starts it (ACL_REFRESH=0: "
+      "not)\n"
       "  dexopt <app.apk> [--dm=<file>] [--filter=speed-profile|speed]\n"
       "                       compile the app's code with the runtime's "
       "dex2oat, to\n"
@@ -694,6 +704,15 @@ int cmd_dexopt(const std::vector<std::string>& args) {
       std::remove((tmp + ext).c_str());
   };
 
+  // Which runtime this was tried for, whatever comes of it: `a4l refresh` does
+  // not try an app again on the same one.
+  const auto note = [&] {
+    const std::string key = acl::broker::runtime_key(image, hostboot, isa);
+    if (!key.empty())
+      acl::broker::write_code_note((dir / (stem + ".key")).string(),
+                                   {key, filter});
+  };
+
   // The profile: the one that came with the APK (a .dm file, already in the
   // form ART reads) or else the baseline profile inside the APK.
   std::vector<std::string> argv = {dex2oat};
@@ -733,6 +752,7 @@ int cmd_dexopt(const std::vector<std::string>& args) {
     if (bytes.empty()) {
       std::fprintf(stderr, "dexopt: not compiled: %s has no profile\n",
                    apk_path.c_str());
+      note();
       return kNoProfile;
     }
     std::ofstream out(tmp + ".prof", std::ios::binary | std::ios::trunc);
@@ -776,6 +796,11 @@ int cmd_dexopt(const std::vector<std::string>& args) {
       ::dup2(fd, 2);
     }
     ::setpriority(PRIO_PROCESS, 0, 10);
+    // a4l blocks SIGTERM for its own threads (log/shutdown.h); the compiler is
+    // to end by it.
+    sigset_t none;
+    sigemptyset(&none);
+    ::sigprocmask(SIG_SETMASK, &none, nullptr);
     ::execv(cargv[0], cargv.data());
     ::_exit(127);
   }
@@ -788,6 +813,9 @@ int cmd_dexopt(const std::vector<std::string>& args) {
                   ::rename((tmp + ".vdex").c_str(), vdex.c_str()) == 0 &&
                   ::rename((tmp + ".odex").c_str(), odex.c_str()) == 0;
   clean();
+  // One that a signal stopped was not tried to its end.
+  if (ok || WIFEXITED(status))
+    note();
   if (!ok) {
     std::fprintf(stderr, "dexopt: not compiled: dex2oat failed (see %s)\n",
                  log.c_str());
@@ -2403,6 +2431,32 @@ int use_runtime_dir(char** argv, std::vector<std::string>& args) {
   return kRuntimeError;
 }
 
+// a4l refresh [--packages=DIR]: compiles the installed apps for the runtime of
+// ACL_RUNTIME and repairs their launcher entries (broker/refresh.h).
+int cmd_refresh(const std::vector<std::string>& args) {
+  namespace r = acl::runtime;
+  std::string packages = acl::broker::default_packages_dir();
+  for (const std::string& a : args) {
+    std::string v;
+    if (!match_opt(a, "--packages", v)) {
+      std::fprintf(stderr, "usage: a4l refresh [--packages=DIR]\n");
+      return kUsage;
+    }
+    packages = v;
+  }
+  if (const char* dir = std::getenv("ACL_RUNTIME");
+      dir != nullptr && *dir != '\0') {
+    r::RuntimeDirPlan plan;
+    std::string error;
+    if (!r::runtime_dir_plan(dir, r::runtime_dir_host_arch(), plan, error)) {
+      std::fprintf(stderr, "refresh: %s\n", error.c_str());
+      return kUsage;
+    }
+    r::runtime_dir_apply(plan, nullptr);
+  }
+  return acl::broker::refresh(packages);
+}
+
 int main(int argc, char** argv) {
   std::vector<std::string> args(argv + (argc > 0 ? 1 : 0), argv + argc);
   // A staged runtime (--runtime) is taken first, while this process has one
@@ -2472,6 +2526,8 @@ int main(int argc, char** argv) {
   if (cmd == "profile") {
     return cmd_profile({args.begin() + 1, args.end()});
   }
+  if (cmd == "refresh")
+    return cmd_refresh({args.begin() + 1, args.end()});
   if (cmd == "dexopt") {
     return cmd_dexopt({args.begin() + 1, args.end()});
   }

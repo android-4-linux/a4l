@@ -56,8 +56,24 @@ public final class DesktopInstall {
         System.exit(rc);
     }
 
+    // `a4l refresh` found these installed apps without a whole entry: each gets the one an
+    // install writes. One that has none to get, or fails, does not keep the others from theirs.
+    private static int repair(String apks) {
+        if (apks == null) return fail("ACL_DESKTOP_APKS names no file");
+        for (String apk : apks.split("\n")) {
+            // <packages>/<package>/<version code>/base.apk
+            final String pkg = new File(apk).getParentFile().getParentFile().getName();
+            final String why = installed(apk, pkg, System.getenv("ACL_DESKTOP_BROKER"),
+                    System.getenv("ACL_ART_FRAMEWORK_RES"));
+            System.out.println("DESKTOP: " + pkg + ": "
+                    + (why == null ? "entry written" : "no entry: " + why));
+        }
+        return 0;
+    }
+
     private static int run() throws Exception {
         final String action = System.getenv("ACL_DESKTOP_ACTION");
+        if ("repair".equals(action)) return repair(System.getenv("ACL_DESKTOP_APKS"));
         final String apk = System.getenv("ACL_DESKTOP_APK");
         if (apk == null || !new File(apk).isFile()) return fail("ACL_DESKTOP_APK names no file");
 
@@ -90,11 +106,14 @@ public final class DesktopInstall {
      * ACL_INSTALL_DESKTOP=0 leaves it. The reason when no entry was written, else null.
      */
     static String installed(String apk, String pkg) {
+        return installed(apk, pkg, System.getenv("ACL_BROKER"), HostBootstrap.sFrameworkResPath);
+    }
+
+    private static String installed(String apk, String pkg, String broker, String frameworkRes) {
         if ("0".equals(System.getenv("ACL_INSTALL_DESKTOP"))) return "ACL_INSTALL_DESKTOP=0";
-        final String broker = System.getenv("ACL_BROKER");
         if (broker == null || broker.isEmpty()) return "no broker";
         try {
-            final App app = load(apk, HostBootstrap.sFrameworkResPath);
+            final App app = load(apk, frameworkRes);
             if (!validPackage(app.pkg) || !app.pkg.equals(pkg)) return "not the package's APK";
             if (!app.launcher) return "no Activity a launcher starts";
             final File data = dataHome();
