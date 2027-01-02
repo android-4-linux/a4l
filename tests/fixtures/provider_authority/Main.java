@@ -6,6 +6,7 @@
 // the provider only if it was installed under that name and not under the reference to it.
 // While it is attached the provider finds itself by that authority and reads the XML its
 // <meta-data> names, as a FileProvider does. Its context is the app's Application, as on Android.
+// The manifest has it first, and the documents provider, which has an initOrder, starts before it.
 // The Activity then lists the roots of a documents provider, which starts only if the
 // manifest's android:permission reached it, and asks the Files app to open that provider, as an app
 // whose files are kept behind one does from its launcher. a4l's own Files screen lists the
@@ -13,6 +14,7 @@
 package com.acl.authres;
 
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
@@ -64,6 +66,7 @@ public class Main extends Activity {
                 if (pm.resolveContentProvider("com.acl.authres.none", 0) != null) {
                     paths += ", an undeclared one found";
                 }
+                if (!Docs.started) paths += ", started before the one with an initOrder";
                 if (!(getContext() instanceof android.app.Application)) {
                     paths += ", its context is a " + getContext().getClass().getName();
                 }
@@ -83,7 +86,12 @@ public class Main extends Activity {
     }
 
     public static class Docs extends DocumentsProvider {
-        @Override public boolean onCreate() { return true; }
+        static boolean started;
+
+        @Override public boolean onCreate() {
+            started = true;
+            return true;
+        }
         @Override public Cursor queryRoots(String[] projection) {
             final MatrixCursor c = new MatrixCursor(new String[] {
                     DocumentsContract.Root.COLUMN_ROOT_ID, DocumentsContract.Root.COLUMN_TITLE,
@@ -129,8 +137,45 @@ public class Main extends Activity {
         }
     }
 
+    // API 33's forms with typed flags answer as the older ones do.
+    private static String typed(PackageManager pm, String pkg) {
+        final PackageManager.ComponentInfoFlags f = PackageManager.ComponentInfoFlags.of(0);
+        final StringBuilder sb = new StringBuilder();
+        try {
+            sb.append(pm.getActivityInfo(new ComponentName(pkg, pkg + ".Main"), f).exported);
+            sb.append(' ').append(pm.getProviderInfo(
+                    new ComponentName(pkg, pkg + ".Main$Docs"), f).authority);
+            sb.append(' ').append(pm.resolveContentProvider(pkg + ".docs", f).authority);
+            sb.append(' ').append(pm.getPackageUid(pkg, PackageManager.PackageInfoFlags.of(0))
+                    == pm.getPackageUid(pkg, 0));
+            pm.getServiceInfo(new ComponentName(pkg, pkg + ".None"), f);
+        } catch (Exception e) {
+            sb.append(' ').append(e.getClass().getSimpleName());
+        }
+        return sb.toString();
+    }
+
+    private static String activities(PackageManager pm, String pkg, int flags) {
+        try {
+            final java.util.TreeSet<String> names = new java.util.TreeSet<>();
+            final android.content.pm.ActivityInfo[] all = pm.getPackageInfo(pkg, flags).activities;
+            if (all == null) return "none";
+            for (android.content.pm.ActivityInfo a : all)
+                names.add(a.name.substring(pkg.length()) + (a.exported ? " exported" : ""));
+            return names.toString();
+        } catch (Exception e) {
+            return e.toString();
+        }
+    }
+
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        final PackageManager pm = getPackageManager();
+        Log.i("acl", "TYPED: " + typed(pm, getPackageName()));
+        Log.i("acl", "ACTIVITIES: " + activities(pm, getPackageName(), 0) + " "
+                + activities(pm, getPackageName(), PackageManager.GET_ACTIVITIES) + " "
+                + activities(pm, getPackageName(), PackageManager.GET_ACTIVITIES
+                        | PackageManager.MATCH_DISABLED_COMPONENTS));
         Log.i("acl", "PROVIDERS: " + listed(getPackageManager(), getPackageName()));
         final String authority = getString(R.string.authority);
         final String type = getContentResolver().getType(

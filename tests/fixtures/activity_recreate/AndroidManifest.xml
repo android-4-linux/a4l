@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0
+     Provenance: original a4l test fixture. No GPL-3.0 sources. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.acl.recreate">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="33" />
+    <application android:label="Recreate" android:appComponentFactory="com.acl.recreate.Main$Factory">
+        <activity android:name=".Main" android:label="The main one" android:exported="true"
+            android:theme="@android:style/Theme.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".Main$Child" android:exported="false"
+            android:theme="@android:style/Theme.NoTitleBar" />
+    </application>
+</manifest>

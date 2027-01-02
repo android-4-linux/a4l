@@ -1244,6 +1244,8 @@ bool stack_region_for(std::uintptr_t sp,
   return found;
 }
 
+int acl_anw_one_size_tramp(void* window, int* w, int* h);
+
 // The current thread's glibc %fs, pairing an unpaired bionic-spawned thread
 // with an attach donor on demand so it can cross into a4l's glibc code (ART
 // attach, or a pkg asset read). Once paired the thread keeps its donor for the
@@ -2956,7 +2958,7 @@ void install_gl_forwarders(BionicRuntime* rt, bool opens_gl_itself) {
           *u = g_native_gl_hooks.user;
         if (void** o =
                 static_cast<void**>(rt->symbol(h, "acl_anw_one_size_hook")))
-          *o = reinterpret_cast<void*>(g_native_gl_hooks.one_window_size);
+          *o = reinterpret_cast<void*>(&acl_anw_one_size_tramp);
       }
     }
   }
@@ -3729,9 +3731,18 @@ bool redirect_function(void* at, void* to) {
                             0,    0,    0, 0x41, 0xFF, 0xE3};
   std::memcpy(code + 2, &to, sizeof to);
 #else
-  // ldr x16, [pc, #8]; br x16; the address
-  unsigned char code[16] = {0x50, 0, 0, 0x58, 0, 0x02, 0x1F, 0xD6};
-  std::memcpy(code + 8, &to, sizeof to);
+  // movz x16; movk x16, lsl #16; movk x16, lsl #32; br x16. The address is in
+  // the instructions and not read from beside them: a library of the app that
+  // patches the same function (Facebook's crash reporter does) runs a copy of
+  // these four from a page of its own.
+  const auto target = reinterpret_cast<std::uintptr_t>(to);
+  if (target >> 48 != 0)
+    return false;
+  const auto part = [target](int shift) {
+    return static_cast<std::uint32_t>(target >> shift & 0xFFFF) << 5 | 16;
+  };
+  const std::uint32_t code[4] = {0xD2800000 | part(0), 0xF2A00000 | part(16),
+                                 0xF2C00000 | part(32), 0xD61F0200};
 #endif
   const auto addr = reinterpret_cast<std::uintptr_t>(at);
   const std::uintptr_t page = boot_page_down(addr);
@@ -6524,6 +6535,21 @@ int acl_anw_lock_tramp(void* anw, void* out) {
   const int r = g_anw_lock_fn(anw, static_cast<AnwBuffer*>(out));
   ndk_set_fs(bionic_fs);
   return r;
+}
+// The size of a window of the app's own, an image reader's for one. Its reader
+// is looked up under a lock: glibc's reads the thread's ID through the thread
+// pointer, and on arm64 with bionic's that is the page before the thread's TLS.
+[[maybe_unused]] int acl_anw_one_size_tramp(void* window, int* w, int* h) {
+  if (g_native_gl_hooks.one_window_size == nullptr)
+    return 0;
+  const std::uintptr_t bionic_fs = ndk_get_fs();
+  const std::uintptr_t glibc_fs = ensure_paired_glibc_fs();
+  if (glibc_fs == 0)
+    return 0;
+  ndk_set_fs(glibc_fs);
+  const int known = g_native_gl_hooks.one_window_size(window, w, h);
+  ndk_set_fs(bionic_fs);
+  return known;
 }
 int (*g_anw_geometry_fn)(void*, int, int, int) = nullptr;
 int acl_anw_geometry_tramp(void* anw, int w, int h, int format) {

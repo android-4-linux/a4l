@@ -61,7 +61,7 @@ struct NativeGlHooks {
   // Whether the run has no window of its own (a4l run --background).
   bool (*no_window)(void* user) = nullptr;
   // The size of a window that is not the app's one GL window. 0: not known.
-  // Called with any thread pointer, so it takes no lock.
+  // Called on the thread's glibc thread pointer: it may take a lock.
   int (*one_window_size)(void* window, int* w, int* h) = nullptr;
   void (*window_size)(void* user,
                       int* w,

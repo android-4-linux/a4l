@@ -11,6 +11,32 @@ Releases are source only. Each is a tag on `main`.
   does after a start: a4l asks once more when the window kept its size. A tap on a field that has
   the focus asks again too, as on Android. It did nothing, and only leaving the field and coming
   back helped.
+- The touchscreen is in the list of input devices, and each touch names it and is a finger's. Only
+  a virtual keyboard was there, and an engine that makes its touch input from the list had none.
+- The package questions of API 33 with typed flags are answered as the older ones:
+  `getServiceInfo`, `getActivityInfo`, `getProviderInfo` and others threw
+  `UnsupportedOperationException` (Facebook).
+- `PackageManager.getPackageInfo` gives an app its own Activities for `GET_ACTIVITIES`. The list
+  was missing, and Unity's notifications failed in a game's setup (Woodoku).
+- `Activity.recreate()` makes the Activity again, with its saved state and the objects it keeps.
+  It did nothing, and Messenger, whose splash screen calls it to be replaced by the real one,
+  stayed on its splash screen.
+- An app's content providers start in the order of their android:initOrder, as on Android, and not
+  in the manifest's. Reddit's first one waited a minute for one that had not started, and the app
+  ended.
+- Native code can draw into a SurfaceTexture through its own EGL, as a video player does for a
+  TextureView (TikTok's). Its window had the size 0x0 and each frame was refused. The frames go to
+  the texture as they are, without a copy.
+- An app's thread may ask for the size of a window that is an image reader's or a SurfaceTexture's
+  (`ANativeWindow_getWidth`) on arm64. a4l took a lock there with Android's thread pointer in
+  place, and the app crashed (TikTok, as its player started).
+- On arm64, a library that patches `sigaction` itself no longer crashes the app, as Facebook's
+  crash reporter did at every start: the jump a4l puts there can be copied elsewhere and still
+  works.
+- An app's launcher entry has `Categories`, from its `android:appCategory` or `android:isGame`, or
+  from the kind of app it can be started as (`CATEGORY_APP_*`). One that says nothing is under
+  Utilities. Plasma listed them all under Lost & Found. Entries written before get it with the
+  next `a4l refresh`.
 - One a4l can work with several major versions of FFmpeg: `-Dffmpeg_majors=6,7,8,9` builds for
   these besides the installed one. Before, a system update to a new major left apps without sound
   until a4l was built again. `ACL_FFMPEG` picks one by its libavcodec version.

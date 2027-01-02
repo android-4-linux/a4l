@@ -37,7 +37,7 @@ public class Main extends Activity {
         final ScaleGestureDetector detector;
         float scale = 1;
         double from, turned;
-        boolean touchscreen = true, ids = true;
+        boolean touchscreen = true, ids = true, device = true;
 
         Pinched(Context c, String name, Runnable next) {
             super(c);
@@ -62,6 +62,12 @@ public class Main extends Activity {
                         .append(e.getPointerCount()).append(' ');
             }
             touchscreen &= e.getSource() == InputDevice.SOURCE_TOUCHSCREEN;
+            // From a device of the list, which a game engine makes its touch input from.
+            final InputDevice by = e.getDevice();
+            device &= by != null && by.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)
+                    && by.getMotionRange(MotionEvent.AXIS_X).getMax() > 100
+                    && listed(by.getId())
+                    && e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER;
             // The finger that stays keeps its id when the first lifts.
             ids &= e.getPointerCount() == 2
                     ? e.getPointerId(0) == 0 && e.getPointerId(1) == 1
@@ -76,12 +82,19 @@ public class Main extends Activity {
             if (action != MotionEvent.ACTION_UP) return true;
             // Down, a second finger, the first one up, and the last.
             final boolean ok = actions.toString().equals("0/0/1 5/1/2 6/0/2 1/0/1 ")
-                    && scale > 1.5f && Math.abs(turned - 30) < 1 && touchscreen && ids;
+                    && scale > 1.5f && Math.abs(turned - 30) < 1 && touchscreen && ids
+                    && device;
             log(name + (ok ? " ok" : " FAIL actions=" + actions + "scale=" + scale
-                    + " turned=" + turned + " touchscreen=" + touchscreen + " ids=" + ids));
+                    + " turned=" + turned + " touchscreen=" + touchscreen + " ids=" + ids
+                    + " device=" + device));
             post(next);
             return true;
         }
+    }
+
+    static boolean listed(int id) {
+        for (int i : InputDevice.getDeviceIds()) if (i == id) return true;
+        return false;
     }
 
     /** A view that takes one finger. */

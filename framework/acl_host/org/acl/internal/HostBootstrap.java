@@ -739,6 +739,47 @@ public final class HostBootstrap {
         }
     }
 
+    // The id of the touchscreen, which every touch a4l makes names. 0 would say that no device
+    // made it.
+    private static final int TOUCHSCREEN_ID = 1;
+
+    // The touchscreen beside the virtual keyboard, as large as the display. An engine may make
+    // its touch input from the list of devices, and has no use for a touch that names none of
+    // them.
+    private static void seedTouchscreen() {
+        try {
+            final int source = android.view.InputDevice.SOURCE_TOUCHSCREEN;
+            final android.view.InputDevice dev = new android.view.InputDevice(
+                    TOUCHSCREEN_ID, 0, 0, "a4l touchscreen", 0, 0, "a4l-touchscreen", false,
+                    source, android.view.InputDevice.KEYBOARD_TYPE_NONE,
+                    android.view.KeyCharacterMap.load(
+                            android.view.KeyCharacterMap.VIRTUAL_KEYBOARD),
+                    false, false, false, false, false);
+            final java.lang.reflect.Method range = android.view.InputDevice.class
+                    .getDeclaredMethod("addMotionRange", int.class, int.class, float.class,
+                            float.class, float.class, float.class, float.class);
+            range.setAccessible(true);
+            range.invoke(dev, android.view.MotionEvent.AXIS_X, source, 0f, DISPLAY_W - 1f,
+                    0f, 0f, 0f);
+            range.invoke(dev, android.view.MotionEvent.AXIS_Y, source, 0f, DISPLAY_H - 1f,
+                    0f, 0f, 0f);
+            range.invoke(dev, android.view.MotionEvent.AXIS_PRESSURE, source, 0f, 1f,
+                    0f, 0f, 0f);
+            range.invoke(dev, android.view.MotionEvent.AXIS_SIZE, source, 0f, 1f, 0f, 0f, 0f);
+            final Object im = Class.forName("android.hardware.input.InputManager")
+                    .getMethod("getInstance").invoke(null);
+            @SuppressWarnings("unchecked")
+            final android.util.SparseArray<android.view.InputDevice> devices =
+                    (android.util.SparseArray<android.view.InputDevice>)
+                            getField(im.getClass(), im, "mInputDevices");
+            synchronized (getField(im.getClass(), im, "mInputDevicesLock")) {
+                devices.put(TOUCHSCREEN_ID, dev);
+            }
+        } catch (Throwable t) {
+            System.err.println("acl HostBootstrap: no touchscreen in the input devices: " + t);
+        }
+    }
+
     // ContentResolver.getContentService() reads ServiceManager.getService("content") → null (no
     // Binder), so registerContentObserver/notifyChange NPE — and many views (ListView, TextView's
     // font-scale observer, …) register observers during inflation. Seed an in-process content
@@ -1075,6 +1116,7 @@ public final class HostBootstrap {
         } catch (RuntimeException e) {
             System.err.println("acl HostBootstrap: system resources keep no display size: " + e);
         }
+        seedTouchscreen();
     }
 
     private static android.util.DisplayMetrics appMetrics() {
@@ -5180,10 +5222,11 @@ public final class HostBootstrap {
                 android.content.pm.PackageManager.ComponentInfoFlags flags) {
             return queryContentProviders(process, uid, 0);
         }
-        // GET_SERVICES, GET_RECEIVERS and GET_PROVIDERS: the ones the manifest declares and that
+        // GET_ACTIVITIES, GET_SERVICES, GET_RECEIVERS and GET_PROVIDERS: the ones the manifest declares and that
         // are enabled (all with MATCH_DISABLED_COMPONENTS), or null for none. Firefox counts the
         // services its tabs can run in from this list. Amazon's sign-in library looks for a
-        // provider of its own among the app's, and has no device ID without it.
+        // provider of its own among the app's, and has no device ID without it. Unity's
+        // notifications look for the game's Activity, and fail the call without the list.
         private android.content.pm.PackageInfo withComponents(
                 android.content.pm.PackageInfo info, int flags) {
             final boolean services =
@@ -5195,9 +5238,21 @@ public final class HostBootstrap {
                 if (!p.isEmpty())
                     info.providers = p.toArray(new android.content.pm.ProviderInfo[0]);
             }
-            if (!services && !receivers) return info;
             final boolean all =
                     (flags & android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS) != 0;
+            if ((flags & android.content.pm.PackageManager.GET_ACTIVITIES) != 0) {
+                final java.util.List<DeclaredActivity> declared;
+                synchronized (sActivities) {
+                    declared = new java.util.ArrayList<>(sActivities.values());
+                }
+                final java.util.List<android.content.pm.ActivityInfo> a =
+                        new java.util.ArrayList<>();
+                for (DeclaredActivity d : declared)
+                    if (all || d.enabled()) a.add(ownActivityInfo(d.name, d));
+                if (!a.isEmpty())
+                    info.activities = a.toArray(new android.content.pm.ActivityInfo[0]);
+            }
+            if (!services && !receivers) return info;
             final java.util.ArrayList<android.content.pm.ServiceInfo> s =
                     new java.util.ArrayList<>();
             final java.util.ArrayList<android.content.pm.ActivityInfo> r =
@@ -5981,6 +6036,13 @@ public final class HostBootstrap {
         // a null return (StubPackageManager default) would NPE it before any app code runs.
         @Override public android.content.pm.ProviderInfo getProviderInfo(
                 android.content.ComponentName component, int flags) {
+            // As the manifest declares it, with its authorities, where it does.
+            if (component != null && pkg.equals(component.getPackageName())) {
+                for (android.content.pm.ProviderInfo own : sProviderInfo.values()) {
+                    if (component.getClassName().equals(own.name))
+                        return new android.content.pm.ProviderInfo(own);
+                }
+            }
             android.content.pm.ProviderInfo pi = new android.content.pm.ProviderInfo();
             pi.packageName = component != null ? component.getPackageName() : pkg;
             pi.name = component != null ? component.getClassName() : null;
@@ -6003,6 +6065,53 @@ public final class HostBootstrap {
             return component == null || !pkg.equals(component.getPackageName())
                     ? COMPONENT_ENABLED_STATE_DEFAULT
                     : ComponentStates.get(component.getClassName());
+        }
+        // API 33's forms with typed flags, which PackageManager itself answers with
+        // UnsupportedOperationException. Facebook asks for its services this way.
+        @Override public android.content.pm.ActivityInfo getActivityInfo(
+                android.content.ComponentName p0,
+                android.content.pm.PackageManager.ComponentInfoFlags p1)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getActivityInfo(p0, (int) p1.getValue());
+        }
+        @Override public android.content.pm.ActivityInfo getReceiverInfo(
+                android.content.ComponentName p0,
+                android.content.pm.PackageManager.ComponentInfoFlags p1)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getReceiverInfo(p0, (int) p1.getValue());
+        }
+        @Override public android.content.pm.ServiceInfo getServiceInfo(
+                android.content.ComponentName p0,
+                android.content.pm.PackageManager.ComponentInfoFlags p1)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getServiceInfo(p0, (int) p1.getValue());
+        }
+        @Override public android.content.pm.ProviderInfo getProviderInfo(
+                android.content.ComponentName p0,
+                android.content.pm.PackageManager.ComponentInfoFlags p1)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getProviderInfo(p0, (int) p1.getValue());
+        }
+        @Override public android.content.pm.ProviderInfo resolveContentProvider(
+                String p0, android.content.pm.PackageManager.ComponentInfoFlags p1) {
+            return resolveContentProvider(p0, (int) p1.getValue());
+        }
+        @Override public int getPackageUid(
+                String p0, android.content.pm.PackageManager.PackageInfoFlags p1)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getPackageUid(p0, (int) p1.getValue());
+        }
+        @Override public java.util.List<android.content.pm.ResolveInfo> queryIntentContentProviders(
+            android.content.Intent p0, android.content.pm.PackageManager.ResolveInfoFlags p1) {
+            return queryIntentContentProviders(p0, (int) p1.getValue());
+        }
+        @Override public java.util.List<android.content.pm.PackageInfo> getPackagesHoldingPermissions(
+            String[] p0, android.content.pm.PackageManager.PackageInfoFlags p1) {
+            return getPackagesHoldingPermissions(p0, (int) p1.getValue());
+        }
+        @Override public java.util.List<android.content.pm.SharedLibraryInfo> getSharedLibraries(
+                android.content.pm.PackageManager.PackageInfoFlags p0) {
+            return getSharedLibraries((int) p0.getValue());
         }
         // Firebase's ComponentDiscovery reads getServiceInfo(ComponentDiscoveryService, GET_META_DATA)
         // .metaData to enumerate its ComponentRegistrars (firebase-messaging, installations, ...), and
@@ -6669,13 +6778,18 @@ public final class HostBootstrap {
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
             if (sAppContext != null) intent.setClassName(sAppContext.getPackageName(), cls.getName());
         }
-        return f.instantiateActivity(cls.getClassLoader(), cls.getName(), intent);
+        return askedFor(f.instantiateActivity(cls.getClassLoader(), cls.getName(), intent),
+                cls.getName());
     }
 
     // The first Activity by name, for an app whose class is not loadable until its Application and
     // AppComponentFactory have run: Facebook keeps most of the app in dex files that its
     // Application adds on other threads. Called from jvm_vm.cpp.
     public static android.app.Activity instantiateActivity(String name) throws Exception {
+        return instantiateActivity(name, null);
+    }
+    private static android.app.Activity instantiateActivity(String name,
+            android.content.Intent intent) throws Exception {
         final android.content.Context c = sApplication != null ? sApplication : sAppContext;
         if (c == null) throw new ClassNotFoundException(name);
         final ClassLoader loader = SplitLoaders.of(c, name);
@@ -6684,11 +6798,11 @@ public final class HostBootstrap {
             return (android.app.Activity) Class.forName(name, true, loader).getConstructor()
                     .newInstance();
         }
-        return f.instantiateActivity(loader, name,
-                new android.content.Intent(android.content.Intent.ACTION_MAIN)
+        return askedFor(f.instantiateActivity(loader, name, intent != null ? intent
+                : new android.content.Intent(android.content.Intent.ACTION_MAIN)
                         .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        .setClassName(c.getPackageName(), name));
+                        .setClassName(c.getPackageName(), name)), name);
     }
 
     // The app's networkSecurityConfig, as handleBindApplication installs it: before the app's
@@ -6906,7 +7020,7 @@ public final class HostBootstrap {
 
     static void installContentProviders(android.content.Context base, String pkg) {
         // {className, authorities, exported, grantUriPermissions, readPermission,
-        // writePermission}. exported and grantUriPermissions decide whether FileProvider
+        // writePermission, initOrder}. exported and grantUriPermissions decide whether FileProvider
         // starts (exported=false + grantUriPermissions=true, else it throws in attachInfo);
         // a DocumentsProvider throws in attachInfo unless both permissions are
         // MANAGE_DOCUMENTS.
@@ -6968,7 +7082,9 @@ public final class HostBootstrap {
                             providers.add(new String[]{name, authorities,
                                     Boolean.toString(xml.getAttributeBooleanValue(NS, "exported", false)),
                                     Boolean.toString(xml.getAttributeBooleanValue(NS, "grantUriPermissions", false)),
-                                    read != null ? read : both, write != null ? write : both});
+                                    read != null ? read : both, write != null ? write : both,
+                                    Integer.toString(
+                                            xml.getAttributeIntValue(NS, "initOrder", 0))});
                         }
                     } else if ("service".equals(tag)) {
                         String name = xml.getAttributeValue(NS, "name");
@@ -7071,6 +7187,7 @@ public final class HostBootstrap {
             info.grantUriPermissions = Boolean.parseBoolean(p[3]);
             info.readPermission = p[4];
             info.writePermission = p[5];
+            info.initOrder = Integer.parseInt(p[6]);
             infos.put(p, info);
             if (p[1] == null) continue;
             for (String a : p[1].split(";")) {
@@ -7078,6 +7195,10 @@ public final class HostBootstrap {
             }
         }
         installGservices(base, pkg, here);
+        // The highest initOrder first, those with the same one as the manifest has them, as the
+        // package manager lists them for ActivityThread. One may wait for another: Reddit's
+        // startup provider did, for a minute, and the app ended.
+        providers.sort((a, b) -> Integer.compare(infos.get(b).initOrder, infos.get(a).initOrder));
         for (String[] p : providers) {
             String cls = p[0], auth = p[1];
             final String where = processOf(cls, pkg);
@@ -7177,7 +7298,7 @@ public final class HostBootstrap {
 
     // Allocate an instance without running its constructor (no side effects) — for seeding
     // hollow framework singletons a4l doesn't fully stand up.
-    private static Object allocateHollow(Class<?> c) throws Exception {
+    static Object allocateHollow(Class<?> c) throws Exception {
         Class<?> u = Class.forName("sun.misc.Unsafe");
         java.lang.reflect.Field tf = u.getDeclaredField("theUnsafe");
         tf.setAccessible(true);
@@ -7224,13 +7345,14 @@ public final class HostBootstrap {
             } catch (Throwable ignored) {}
             // Activity.recreate() (AppCompat applyDayNight, etc.) checks
             // Looper.myLooper() == mMainThread.getLooper(), then calls mMainThread.
-            // scheduleRelaunchActivity(mToken), which does mActivities.get(token). Seed the main
-            // Looper (getLooper() was null → "Must be called from main thread") and an EMPTY
-            // mActivities so the relaunch is a clean no-op (get(null) == null). a4l can't relaunch an
-            // Activity, but recreate() must not throw and abort the app — forkyz's theme flow calls
-            // it on the main thread and was left with a blank screen.
+            // scheduleRelaunchActivity(mToken). Seed the main Looper (getLooper() was null →
+            // "Must be called from main thread") and what the relaunch goes through.
             try { setField(at, atInst, "mLooper", android.os.Looper.getMainLooper()); } catch (Throwable ignored) {}
-            try { setField(at, atInst, "mActivities", new android.util.ArrayMap<Object, Object>()); } catch (Throwable ignored) {}
+            try {
+                ActivityRelaunch.seed(atInst);
+            } catch (Throwable t) {
+                System.err.println("acl HostBootstrap: Activity.recreate() will do nothing: " + t);
+            }
             java.lang.reflect.Field s = at.getDeclaredField("sCurrentActivityThread");
             s.setAccessible(true);
             s.set(null, atInst);
@@ -7617,8 +7739,32 @@ public final class HostBootstrap {
     // adopted uniformly — the first push is the root (finishing it ends the task -> process exit).
     private static void registerActivity(android.app.Activity a) {
         try {
-            android.os.IBinder token = new android.os.Binder();
+            final ActivityRecord old = sRelaunched;
+            sRelaunched = null;
+            // One made again by recreate() has the token of the one it replaces: a result it
+            // waits for still finds it.
+            android.os.IBinder token = old != null ? old.token : new android.os.Binder();
             setField(android.app.Activity.class, a, "mToken", token);
+            if (old != null) {
+                final ActivityRecord rec =
+                        new ActivityRecord(a, token, old.callerToken, old.requestCode);
+                rec.caller = old.caller;
+                rec.resultCode = old.resultCode;
+                rec.resultData = old.resultData;
+                final java.util.List<ActivityRecord> task =
+                        new java.util.ArrayList<ActivityRecord>(sTask);
+                task.set(task.indexOf(old), rec);
+                sTask.clear();
+                sTask.addAll(task);
+                sByToken.put(token, rec);
+                ActivityRelaunch.add(token, a);
+                if (sTask.peek() == rec) {
+                    applyOrientation(token, a);
+                    followSystemBars(a);
+                }
+                seedBackFallback(a);
+                return;
+            }
             final android.os.IBinder caller = sPendingCallerToken;
             final int rc = sPendingRequestCode;
             sPendingCallerToken = null; sPendingRequestCode = -1;
@@ -7638,6 +7784,7 @@ public final class HostBootstrap {
             }
             sTask.push(rec);
             sByToken.put(token, rec);
+            ActivityRelaunch.add(token, a);
             applyOrientation(token, a);
             followSystemBars(a);
             seedBackFallback(a);  // so onBackPressed()/the Up arrow finish when the app doesn't handle back
@@ -7646,6 +7793,162 @@ public final class HostBootstrap {
         } catch (Throwable t) {
             System.err.println("acl activity-stack: register failed: " + t);
         }
+    }
+
+    private static void forget(android.os.IBinder token) {
+        sByToken.remove(token);
+        ActivityRelaunch.remove(token);
+    }
+
+    // The name each Activity was asked for by. The app's AppComponentFactory may make one of
+    // another class for it: Messenger's makes its splash screen for the main one, which then
+    // calls recreate() to get the real one.
+    private static final java.util.Map<android.app.Activity, String> sAskedFor =
+            new java.util.WeakHashMap<android.app.Activity, String>();
+
+    private static android.app.Activity askedFor(android.app.Activity a, String name) {
+        if (a != null) sAskedFor.put(a, name);
+        return a;
+    }
+    static String nameOf(android.app.Activity a) {
+        final String name = sAskedFor.get(a);
+        return name != null ? name : a.getClass().getName();
+    }
+
+    // The record recreate() replaces, while the new Activity is attached, and the state it is
+    // created with. Main thread.
+    private static ActivityRecord sRelaunched;
+    private static android.os.Bundle sRelaunchState;
+    // The last relaunches, by time: see relaunch.
+    private static final java.util.ArrayDeque<Long> sRelaunches = new java.util.ArrayDeque<>();
+    private static final int RELAUNCHES = 8;
+    private static final long RELAUNCHES_MS = 10000;
+
+    /**
+     * Activity.recreate(): the Activity is stopped, saved and destroyed, and a new one made in
+     * its place with what it saved, as ActivityThread.handleRelaunchActivity does. It ends in
+     * the state the old one was in. Main thread.
+     */
+    static void relaunch(android.os.IBinder token) {
+        final ActivityRecord old = sByToken.get(token);
+        if (old == null || !old.created || old.activity.isFinishing()
+                || sDestroyed.contains(old.activity)) return;
+        final android.app.Activity was = old.activity;
+        final String name = nameOf(was);
+        if (PresentDriver.glWindow()) {
+            android.util.Log.w("acl", "recreate: " + name + " has the whole window; left as it is");
+            return;
+        }
+        // An app that asks again each time, for a configuration it does not get, would do
+        // nothing else.
+        final long now = android.os.SystemClock.uptimeMillis();
+        while (!sRelaunches.isEmpty() && now - sRelaunches.peekFirst() > RELAUNCHES_MS)
+            sRelaunches.pollFirst();
+        if (sRelaunches.size() >= RELAUNCHES) {
+            android.util.Log.w("acl", "recreate: " + name + " asks without end; left as it is");
+            return;
+        }
+        sRelaunches.addLast(now);
+        final boolean top = sTask.peek() == old;
+        final boolean resumed = old.resumed;
+        final boolean started = old.started;
+        final android.os.Bundle state = new android.os.Bundle();
+        Object kept = null;
+        try {
+            setField(android.app.Activity.class, was, "mChangingConfigurations", true);
+        } catch (Exception e) {
+            android.util.Log.w("acl", "recreate: " + name + ": " + e);
+        }
+        pause(old);
+        // Saved after onStop from Android 9 on, before it for an app made for an older one.
+        final boolean before = sAppContext.getApplicationInfo().targetSdkVersion
+                < android.os.Build.VERSION_CODES.P;
+        if (before) saveState(was, state);
+        stop(old);
+        if (!before) saveState(was, state);
+        try {
+            kept = callActivity(was, "retainNonConfigurationInstances", null, null);
+        } catch (Exception e) {
+            android.util.Log.w("acl", "recreate: " + name + " keeps nothing: " + causeOf(e));
+        }
+        safeLifecycle(was, "onDestroy");
+        final android.content.Intent intent = was.getIntent();
+        ActivityRecord rec = null;
+        try {
+            final android.app.Activity a = instantiateActivity(name, intent);
+            state.setClassLoader(a.getClass().getClassLoader());
+            sRelaunched = old;
+            attachActivityContext(a, sAppContext, was.getApplication());
+            rec = sByToken.get(token);
+            if (rec == null || rec.activity != a) throw new IllegalStateException("not attached");
+            rec.created = false;
+            setField(android.app.Activity.class, a, "mIntent", intent);
+            setField(android.app.Activity.class, a, "mReferrer",
+                    getField(android.app.Activity.class, was, "mReferrer"));
+            setField(android.app.Activity.class, a, "mLastNonConfigurationInstances", kept);
+            sRelaunchState = state;
+            try {
+                invokeActivityLifecycle(a, "onCreate", android.os.Bundle.class, state);
+            } finally {
+                sRelaunchState = null;
+            }
+            if (!sTask.contains(rec)) return;  // cleared by what it started
+            rec.created = true;
+            if (a.isFinishing()) {
+                finishRecord(rec);
+                return;
+            }
+            invokeActivityLifecycle(a, "onStart", null, null);
+            if (!sTask.contains(rec)) return;
+            callActivity(a, "performRestoreInstanceState", android.os.Bundle.class, state);
+            invokeActivityLifecycle(a, "onPostCreate", android.os.Bundle.class, state);
+            if (!sTask.contains(rec) || a.isFinishing()) return;
+            // What it started from there is over it, and it was covered by that.
+            final boolean still = !top || sTask.peek() == rec;
+            if (resumed && still) {
+                invokeActivityLifecycle(a, "onResume", null, null);
+                if (!sTask.contains(rec) || a.isFinishing()) return;
+                ensureResumed(a);
+            } else if (!started) {
+                stop(rec);
+            }
+            setField(android.app.Activity.class, a, "mLastNonConfigurationInstances", null);
+            final android.view.View decor = decorOf(rec);
+            if (decor != null) attachDecorToWindow(decor);
+            final android.view.View shown = decorOf(sTask.peek());
+            if (shown != null && (started || top)) PresentDriver.setContentView(shown);
+            android.util.Log.i("acl", "recreate: " + name + " made again"
+                    + (a.getClass() == was.getClass() ? "" : ", as " + a.getClass().getName()));
+        } catch (Throwable t) {
+            sRelaunched = null;
+            final Throwable cause = causeOf(t);
+            android.util.Log.e("acl", "recreate: " + name + " could not be made again", cause);
+            // The old one is destroyed, so there is nothing to go back to.
+            finishRecord(rec != null ? rec : old);
+        }
+    }
+
+    private static Throwable causeOf(Throwable t) {
+        return t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null
+                ? t.getCause() : t;
+    }
+
+    private static void saveState(android.app.Activity a, android.os.Bundle state) {
+        try {
+            callActivity(a, "performSaveInstanceState", android.os.Bundle.class, state);
+        } catch (Exception e) {
+            android.util.Log.w("acl", "recreate: " + nameOf(a) + " saved nothing: " + causeOf(e));
+        }
+    }
+
+    // A method of Activity's own that the ActivityThread calls.
+    private static Object callActivity(android.app.Activity a, String method, Class<?> type,
+            Object arg) throws Exception {
+        final java.lang.reflect.Method m = type == null
+                ? android.app.Activity.class.getDeclaredMethod(method)
+                : android.app.Activity.class.getDeclaredMethod(method, type);
+        m.setAccessible(true);
+        return type == null ? m.invoke(a) : m.invoke(a, arg);
     }
 
     // Provide the platform's "finish on unhandled back" default to a ComponentActivity's
@@ -8216,7 +8519,7 @@ public final class HostBootstrap {
             stop(rec);
             safeLifecycle(rec.activity, "onDestroy");
             sTask.remove(rec);
-            sByToken.remove(rec.token);
+            forget(rec.token);
             resultElsewhere(rec);
             if (!wasTop) {  // a below-top finish: no foreground change
                 // Unless it was on screen under a translucent top one: then what is under
@@ -8272,7 +8575,7 @@ public final class HostBootstrap {
         // which is the launcher Activity's theme: right for the launcher, wrong for the
         // Activities it starts (a home screen inflated under a splash theme cannot resolve
         // the attributes its layouts name).
-        int themeRes = manifestThemeFor(a.getClass().getName());
+        int themeRes = manifestThemeFor(nameOf(a));
         if (themeRes == 0) themeRes = defaultAppTheme();
         android.content.pm.ActivityInfo ai = new android.content.pm.ActivityInfo();
         ai.theme = themeRes;
@@ -8285,7 +8588,7 @@ public final class HostBootstrap {
             ai.packageName = appInfo.packageName;
         } catch (Throwable ignored) {}
         // ComponentInfo.name is the activity's own class; getComponentName()/ActivityInfo readers use it.
-        String actClass = a.getClass().getName();
+        String actClass = nameOf(a);
         ai.name = actClass;
         ai.screenOrientation = screenOrientationOf(actClass);
         setField(android.app.Activity.class, a, "mActivityInfo", ai);
@@ -8901,7 +9204,7 @@ public final class HostBootstrap {
             ActivityRecord top = sTask.peek();
             if (top != null && !afresh
                     && (reuse & android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0
-                    && targetCls.equals(top.activity.getClass().getName())) {
+                    && targetCls.equals(nameOf(top.activity))) {
                 try { setField(android.app.Activity.class, top.activity, "mIntent", intent); } catch (Throwable ignored) {}
                 // Paused for it and resumed after, as Android gives onNewIntent to a resumed
                 // Activity: each onResume then has its onPause, which an app that counts
@@ -8915,10 +9218,10 @@ public final class HostBootstrap {
             // FLAG_ACTIVITY_CLEAR_TOP: an existing instance is brought forward, finishing everything above it.
             if (!afresh && (reuse & android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0) {
                 ActivityRecord existing = null;
-                for (ActivityRecord r : sTask) if (targetCls.equals(r.activity.getClass().getName())) { existing = r; break; }
+                for (ActivityRecord r : sTask) if (targetCls.equals(nameOf(r.activity))) { existing = r; break; }
                 if (existing != null) {
                     while (sTask.peek() != null && sTask.peek() != existing) {
-                        ActivityRecord r = sTask.pop(); sByToken.remove(r.token);
+                        ActivityRecord r = sTask.pop(); forget(r.token);
                         // One that is still inside its own onCreate was never started: it
                         // is destroyed and no more, as an Activity that finishes in onCreate
                         // is on Android. A redirect screen passes its address on from there.
@@ -8962,7 +9265,7 @@ public final class HostBootstrap {
             final java.util.List<ActivityRecord> gone = new java.util.ArrayList<ActivityRecord>();
             for (ActivityRecord r : sTask) {
                 final boolean sameTask = !alone
-                        && launchModeOf(r.activity.getClass().getName()) != LAUNCH_SINGLE_INSTANCE;
+                        && launchModeOf(nameOf(r.activity)) != LAUNCH_SINGLE_INSTANCE;
                 if ((clear && sameTask) || (r == prev && noHistory(r.activity))) gone.add(r);
             }
             if (prev != null) pause(prev);  // pause the outgoing before the new resumes
@@ -9030,7 +9333,7 @@ public final class HostBootstrap {
             // The launch failed. If the new activity was already pushed (attach happens before onCreate),
             // pop it and resume the previous top so the stack + presented screen stay consistent.
             if (a != null && sTask.peek() != null && sTask.peek().activity == a) {
-                ActivityRecord bad = sTask.pop(); sByToken.remove(bad.token);
+                ActivityRecord bad = sTask.pop(); forget(bad.token);
                 resultElsewhere(bad);
                 if (prev != null) {
                     try {
@@ -9142,7 +9445,7 @@ public final class HostBootstrap {
                     ? android.app.Activity.class.getDeclaredMethod(name, android.os.Bundle.class)
                     : android.app.Activity.class.getDeclaredMethod(name);
             m.setAccessible(true);
-            if (bundle) m.invoke(activity, (android.os.Bundle) null); else m.invoke(activity);
+            if (bundle) m.invoke(activity, sRelaunchState); else m.invoke(activity);
         } catch (java.lang.reflect.InvocationTargetException e) {
             // A callback of the app's threw, or the Activity has no Application to run
             // them. The lifecycle goes on, as it does when one of the app's lifecycle
@@ -9182,7 +9485,8 @@ public final class HostBootstrap {
             final Object fragments = getField(android.app.Activity.class, activity, "mFragments");
             for (String call : calls) {
                 if ("doLoaderStop".equals(call)) {
-                    fragments.getClass().getMethod(call, boolean.class).invoke(fragments, false);
+                    fragments.getClass().getMethod(call, boolean.class).invoke(fragments,
+                            ((android.app.Activity) activity).isChangingConfigurations());
                 } else {
                     fragments.getClass().getMethod(call).invoke(fragments);
                 }
@@ -10285,7 +10589,7 @@ public final class HostBootstrap {
         return true;
     }
 
-    // The MotionEvent of several fingers on a touchscreen: each one's pointer id, and x and y.
+    // The MotionEvent of one or more fingers on the touchscreen: each one's id, and x and y.
     // Native code calls it.
     static android.view.MotionEvent touchEvent(long downTime, long eventTime, int action,
             int[] ids, float[] xy) {
@@ -10305,7 +10609,7 @@ public final class HostBootstrap {
             at[i].size = 1;
         }
         return android.view.MotionEvent.obtain(downTime, eventTime, action, n, fingers, at,
-                0, 0, 1, 1, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
+                0, 0, 1, 1, TOUCHSCREEN_ID, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
     }
 
     private static void sendOverlayTouch(ShownOverlay s, android.view.MotionEvent me, int action) {
@@ -11185,13 +11489,13 @@ public final class HostBootstrap {
         return b.append(" }").toString();
     }
 
-    private static Object getField(Class<?> c, Object obj, String name) throws Exception {
+    static Object getField(Class<?> c, Object obj, String name) throws Exception {
         java.lang.reflect.Field f = c.getDeclaredField(name);
         f.setAccessible(true);
         return f.get(obj);
     }
 
-    private static void setField(Class<?> c, Object obj, String name, Object val) throws Exception {
+    static void setField(Class<?> c, Object obj, String name, Object val) throws Exception {
         java.lang.reflect.Field f = c.getDeclaredField(name);
         f.setAccessible(true);
         f.set(obj, val);

@@ -4,6 +4,7 @@
 package org.acl.internal;
 
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.res.AssetManager;
 import android.content.res.Resources;
 import android.content.res.XmlResourceParser;
@@ -245,6 +246,9 @@ public final class DesktopInstall {
         sb.append("Exec=").append(exec).append('\n');
         if (haveIcon) sb.append("Icon=").append(app.pkg).append('\n');
         sb.append("StartupWMClass=").append(app.pkg).append('\n');
+        // A menu made of categories has no place for an entry without one: Plasma lists it
+        // under Lost & Found.
+        sb.append("Categories=").append(app.categories).append('\n');
         sb.append("Terminal=false\n");
         sb.append(MARK).append(app.pkg).append('\n');
         writeAtomically(entry(data, app.pkg), sb.toString().getBytes(StandardCharsets.UTF_8));
@@ -262,6 +266,7 @@ public final class DesktopInstall {
         String label;
         int icon;
         boolean launcher;  // it has an enabled MAIN/LAUNCHER activity
+        String categories = "Utility;";  // for an app that does not say what it is
         Resources res;
     }
 
@@ -270,6 +275,8 @@ public final class DesktopInstall {
     private static App readManifest(AssetManager am, String apk, Resources res) throws Exception {
         final App app = new App();
         readManifest(am, apk, res, app);
+        final String categories = categoriesOf(am, apk);
+        if (categories != null) app.categories = categories;
         final String pkg = app.pkg;
         for (String split : splits(new File(apk))) {
             if (app.launcher) break;
@@ -322,6 +329,81 @@ public final class DesktopInstall {
         app.launcher = found;
         app.label = found && actLabel != null ? actLabel : appLabel;
         app.icon = found && actIcon != 0 ? actIcon : appIcon;
+    }
+
+    // What the app says it is, as the Desktop Menu Specification's categories, or null: by
+    // android:appCategory or android:isGame, else by the kind of app it can be started as
+    // (Intent.CATEGORY_APP_*, in a filter for ACTION_MAIN).
+    private static String categoriesOf(AssetManager am, String apk) throws Exception {
+        String kind = null;
+        boolean enabled = false, main = false;
+        final XmlResourceParser xml = HostBootstrap.openBaseManifest(am, apk);
+        try {
+            for (int ev = xml.getEventType(); ev != XmlResourceParser.END_DOCUMENT;
+                 ev = xml.next()) {
+                final String tag = xml.getName();
+                if (ev == XmlResourceParser.END_TAG && "intent-filter".equals(tag)) {
+                    if (enabled && main && kind != null) return kind;
+                    continue;
+                }
+                if (ev != XmlResourceParser.START_TAG) continue;
+                if ("application".equals(tag)) {
+                    final String c = ofAppCategory(
+                            xml.getAttributeIntValue(NS, "appCategory", -1));
+                    if (c != null) return c;
+                    if (xml.getAttributeBooleanValue(NS, "isGame", false)) return "Game;";
+                } else if ("activity".equals(tag) || "activity-alias".equals(tag)) {
+                    enabled = xml.getAttributeBooleanValue(NS, "enabled", true);
+                } else if ("service".equals(tag) || "receiver".equals(tag)
+                        || "provider".equals(tag)) {
+                    enabled = false;
+                } else if ("intent-filter".equals(tag)) {
+                    main = false;
+                    kind = null;
+                } else if ("action".equals(tag)) {
+                    main |= Intent.ACTION_MAIN.equals(xml.getAttributeValue(NS, "name"));
+                } else if ("category".equals(tag)) {
+                    final String k = ofIntentCategory(xml.getAttributeValue(NS, "name"));
+                    if (k != null) kind = k;
+                }
+            }
+        } finally {
+            xml.close();
+        }
+        return null;
+    }
+
+    private static String ofAppCategory(int c) {
+        switch (c) {
+            case ApplicationInfo.CATEGORY_GAME: return "Game;";
+            case ApplicationInfo.CATEGORY_AUDIO: return "AudioVideo;Audio;";
+            case ApplicationInfo.CATEGORY_VIDEO: return "AudioVideo;Video;";
+            case ApplicationInfo.CATEGORY_IMAGE: return "Graphics;";
+            case ApplicationInfo.CATEGORY_SOCIAL: return "Network;";
+            case ApplicationInfo.CATEGORY_NEWS: return "Network;News;";
+            case ApplicationInfo.CATEGORY_MAPS: return "Utility;Maps;";
+            case ApplicationInfo.CATEGORY_PRODUCTIVITY: return "Office;";
+            case ApplicationInfo.CATEGORY_ACCESSIBILITY: return "Utility;Accessibility;";
+            default: return null;
+        }
+    }
+
+    private static String ofIntentCategory(String c) {
+        if (c == null) return null;
+        switch (c) {
+            case Intent.CATEGORY_APP_BROWSER: return "Network;WebBrowser;";
+            case Intent.CATEGORY_APP_CALCULATOR: return "Utility;Calculator;";
+            case Intent.CATEGORY_APP_CALENDAR: return "Office;Calendar;";
+            case Intent.CATEGORY_APP_CONTACTS: return "Office;ContactManagement;";
+            case Intent.CATEGORY_APP_EMAIL: return "Network;Email;";
+            case Intent.CATEGORY_APP_FILES: return "System;FileManager;";
+            case Intent.CATEGORY_APP_GALLERY: return "Graphics;Viewer;";
+            case Intent.CATEGORY_APP_MAPS: return "Utility;Maps;";
+            case Intent.CATEGORY_APP_MARKET: return "System;PackageManager;";
+            case Intent.CATEGORY_APP_MESSAGING: return "Network;InstantMessaging;";
+            case Intent.CATEGORY_APP_MUSIC: return "AudioVideo;Audio;Player;";
+            default: return null;
+        }
     }
 
     private static String label(XmlResourceParser xml, Resources res) {
