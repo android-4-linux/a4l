@@ -7,6 +7,9 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- `ACL_GPU_DUMP` covers the GL picture of a `SurfaceView` (a game, a map): its frame is written to
+  `<file>.plane` beside the window's, and `ACL_GPU_DUMP_ON=<file>` dumps one frame of it once
+  `<file>.plane` exists. Only the window's own surface was dumped, with a hole where the game is.
 - The on-screen keyboard comes where the compositor missed the first request for it, as KWin 6.8
   does after a start: a4l asks once more when the window kept its size. A tap on a field that has
   the focus asks again too, as on Android. It did nothing, and only leaving the field and coming

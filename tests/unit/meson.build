@@ -52,6 +52,7 @@ unit_test_sources = files(
   'timed_release_test.cpp',
   'read_hold_test.cpp',
   'motion_stats_test.cpp',
+  'plane_dump_test.cpp',
   'plane_stats_test.cpp',
   'live_stack_test.cpp',
   'present_clock_test.cpp',

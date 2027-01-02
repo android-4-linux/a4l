@@ -72,8 +72,14 @@ on the GPU present path **against that one compositor**, waits for its first pre
 `readPixels` the just-flushed Skia surface (gpu_dmabuf.cpp). The capture does NOT come from the
 compositor, so it needs no screencopy/screenshot protocol and works on a bare tinywl; the image is
 the app's surface exactly, no desktop chrome, at the size a4l presents. The `<wayland-display>` is
-explicit so one invocation targets one compositor; it does not read the ambient session. To simply
-watch it on your desktop:
+explicit so one invocation targets one compositor; it does not read the ambient session.
+
+The window's surface has a hole where a `SurfaceView` shows GL (a game, a map). That picture is
+written beside it, to `$ACL_GPU_DUMP.plane`. Dumping every frame slows the app: with
+`ACL_GPU_DUMP_ON=<file>` set, one frame of the window is dumped once `<file>` exists, and one of the
+GL picture once `<file>.plane` does. A video's frames are not dumped.
+
+To simply watch it on your desktop:
 
 ```sh
 ACL_ART_HOME=<aosp>/out/host/linux-x86 ACL_PRESENT_GPU=1 \
