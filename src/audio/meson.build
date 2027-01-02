@@ -34,33 +34,6 @@ audio_lib = static_library(
 )
 module_libs += audio_lib
 
-# libsoundpool.so — a4l's replacement for the host-absent libsoundpool.so. android.media.SoundPool
-# .<clinit> does System.loadLibrary("soundpool"); ART loads THIS and calls JNI_OnLoad, which binds
-# a4l's SoundPool natives (FFmpeg decode + polyphonic mix through the audio Sink). FFmpeg is
-# dlopen()'d at runtime (RTLD_LOCAL) — see soundpool.cpp — so its transitive OpenSSL never enters
-# the global scope where it would clash with AOSP conscrypt's BoringSSL.
-if have_ffmpeg
-  # dlopen is in libdl before glibc 2.34.
-  # threads: glibc before 2.34 has pthread_* in libpthread, and the link has no-undefined.
-  sp_deps = [fmt_dep, jni_dep, cxx.find_library('dl', required : false), dependency('threads')] + ff_dep
-  if have_pipewire
-    sp_deps += pw_dep
-  endif
-  shared_library(
-    'soundpool',
-    files('soundpool.cpp'),
-    include_directories : [config_inc, core_inc],
-    link_with : [audio_lib, acl_log],
-    dependencies : sp_deps,
-    name_prefix : 'lib',
-    # Not a library anything links: ART loads it by name. Beside a4l's other private
-    # files and out of the linker's path; a4l opens it from there itself, before ART
-    # asks for it by name (ACL_PKGLIBDIR, runtime/jvm_vm.cpp).
-    install : true,
-    install_dir : get_option('libdir') / 'a4l',
-  )
-endif
-
 # Dev tool: record from the PipeWire input a4l would use and print the level, to check which
 # microphone that is. Not gated by the permission store: it is not an app.
 if have_pipewire

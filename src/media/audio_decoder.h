@@ -43,7 +43,7 @@ class AudioDecoder {
   // not one it accepts.
   static std::unique_ptr<AudioDecoder> configure(const Config& config,
                                                  std::string* error);
-  ~AudioDecoder();
+  virtual ~AudioDecoder() = default;
   AudioDecoder(const AudioDecoder&) = delete;
   AudioDecoder& operator=(const AudioDecoder&) = delete;
 
@@ -51,10 +51,10 @@ class AudioDecoder {
   // when taken, 1 when the decoder must be read from first (receive(), then
   // send again), -1 + *error. A unit the decoder cannot make sense of is
   // dropped and reported as taken: one bad frame does not end a stream.
-  int send_packet(const std::uint8_t* data,
-                  std::size_t size,
-                  std::int64_t pts_us,
-                  std::string* error);
+  virtual int send_packet(const std::uint8_t* data,
+                          std::size_t size,
+                          std::int64_t pts_us,
+                          std::string* error) = 0;
 
   enum class Result { Frame, Again, EndOfStream, Error };
   struct Frame {
@@ -65,15 +65,13 @@ class AudioDecoder {
   };
   // Pull decoded audio. Frame: *out is filled. Again: feed more input.
   // EndOfStream: everything sent before the end-of-stream has come out.
-  Result receive(Frame* out, std::string* error);
+  virtual Result receive(Frame* out, std::string* error) = 0;
 
   // Drop what the decoder holds, for a seek. The configuration stays.
-  void flush();
+  virtual void flush() = 0;
 
- private:
-  AudioDecoder();
-  struct Impl;
-  std::unique_ptr<Impl> d_;
+ protected:
+  AudioDecoder() = default;
 };
 
 // Bounds on what one decoded frame may be, so that a stream cannot make the

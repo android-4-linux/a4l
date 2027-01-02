@@ -36,22 +36,20 @@ class AudioFileWriter {
                                                  int fd,
                                                  std::string* error);
   // Closes the file; one that was not finished has no index and does not play.
-  ~AudioFileWriter();
+  virtual ~AudioFileWriter() = default;
   AudioFileWriter(const AudioFileWriter&) = delete;
   AudioFileWriter& operator=(const AudioFileWriter&) = delete;
 
   // Interleaved. False once something could not be encoded or written.
-  bool write(const std::int16_t* pcm, int frames);
+  virtual bool write(const std::int16_t* pcm, int frames) = 0;
   // The rest of the sound and the file's index, and closes the file. False if
   // any of it, or an earlier write(), failed.
-  bool finish();
+  virtual bool finish() = 0;
   // The file so far, or the sound that will be in it.
-  std::int64_t bytes() const noexcept;
+  virtual std::int64_t bytes() const noexcept = 0;
 
- private:
-  AudioFileWriter();
-  struct Impl;
-  std::unique_ptr<Impl> d_;
+ protected:
+  AudioFileWriter() = default;
 };
 
 }  // namespace acl::media

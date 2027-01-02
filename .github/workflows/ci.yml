@@ -231,8 +231,9 @@ jobs:
         if: failure()
         run: grep -a -B 8 -A 6 'FAILED:' build/meson-logs/testlog.txt || true
 
+      # And every FFmpeg a4l knows, so that code for one major does not break the others.
       - name: Configure phone profile
-        run: meson setup build-phone -Dprofile_automotive=false
+        run: meson setup build-phone -Dprofile_automotive=false -Dffmpeg_majors=6,7,8,9
       - name: Compile phone profile
         shell: bash
         run: meson compile -C build-phone 2>&1 | tee compile-phone.log

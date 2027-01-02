@@ -127,6 +127,28 @@ TEST_CASE("a sound file is read whole", "[media][player]") {
   }
 }
 
+TEST_CASE("a sound is read at the rate and channels asked for",
+          "[media][player]") {
+  const ToneFile f(1000);
+  std::string why;
+  const auto r = SoundReader::open(file_source(f.fd, 0, INT64_MAX), &why,
+                                   {.sample_rate = 2 * kRate, .channels = 2});
+  INFO(why);
+  REQUIRE(r);
+  CHECK(r->sample_rate() == 2 * kRate);
+  CHECK(r->channels() == 2);
+  const auto pcm = some(*r, 1 << 20);
+  // Twice the rate, two channels: four times the samples of the file's own.
+  CHECK(pcm.size() > 4 * kRate * 95 / 100);
+  CHECK(pcm.size() < 4 * kRate * 115 / 100);
+  std::vector<std::int16_t> left;
+  for (std::size_t i = 16000; i < 36000; i += 4) {
+    left.push_back(pcm[i]);
+    CHECK(pcm[i] == pcm[i + 1]);
+  }
+  CHECK(std::abs(hertz(left) - 440) < 15);
+}
+
 TEST_CASE("a seek lands where it was asked to", "[media][player]") {
   const ToneFile f(1000);
   const auto r = f.reader();

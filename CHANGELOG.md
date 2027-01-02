@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- One a4l can work with several major versions of FFmpeg: `-Dffmpeg_majors=6,7,8,9` builds for
+  these besides the installed one. Before, a system update to a new major left apps without sound
+  until a4l was built again. `ACL_FFMPEG` picks one by its libavcodec version.
+- `libsoundpool.so` is in `<build>/src/media`, no longer in `<build>/src/audio`.
 - An app the kernel kills for lack of memory no longer takes the other apps with it:
   `a4l-broker.service` has `OOMPolicy=continue`. Add the line to a unit you wrote yourself.
 - A frame that is still being drawn at the screen's tick no longer costs a whole refresh: the next

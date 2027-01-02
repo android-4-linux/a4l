@@ -144,12 +144,43 @@ dmabuf_codec_dep = dependency('dmabuf-codec',
   required : get_option('dmabuf_codec'),
   default_options : ['tests=disabled', 'werror=false'])
 have_dmabuf_codec = dmabuf_codec_dep.found()
-ff_dep = []
+# media/'s FFmpeg parts are compiled once for each major version of FFmpeg, whose structs differ:
+# for the one installed here, and for those -Dffmpeg_majors names, whose headers come from
+# subprojects/ffmpeg-headers-*.wrap. A system update to one of them then needs no new a4l.
+ff_builds = {}
+ff_conf = configuration_data()
 if have_ffmpeg
+  ff_dep = []
   foreach d : ff_full
     ff_dep += d.partial_dependency(compile_args : true, includes : true)
   endforeach
+  ff_here = cxx.get_define('LIBAVCODEC_VERSION_MAJOR',
+                           prefix : '#include <libavcodec/avcodec.h>', dependencies : ff_dep).strip()
+  foreach release, major : {'9' : '63', '8' : '62', '7' : '61', '6' : '60', '5' : '59', '4' : '58'}
+    if major == ff_here
+      ff_builds += {major : ff_dep}
+    elif release in get_option('ffmpeg_majors')
+      ff_builds += {major : [subproject('ffmpeg-headers-' + release).get_variable('headers_dep')]}
+    endif
+  endforeach
+  if ff_builds.keys().length() == 0 or ff_here not in ff_builds
+    error('FFmpeg with libavcodec ' + ff_here + ' is not one a4l knows (58 to 63)')
+  endif
+  message('FFmpeg: built for libavcodec ' + ', '.join(ff_builds.keys()))
 endif
+ff_each = ''
+ff_newest = ''
+foreach major, deps : ff_builds
+  ff_each += 'X(' + major + ', __VA_ARGS__) '
+  ff_conf.set('ACL_FF_HAVE_' + major, 1)
+endforeach
+foreach release, major : {'9' : '63', '8' : '62', '7' : '61', '6' : '60', '5' : '59', '4' : '58'}
+  if major in ff_builds and ff_newest == ''
+    ff_newest = '#define ACL_FF_NEWEST ff' + major
+  endif
+endforeach
+ff_conf.set('each', ff_each.strip())
+ff_conf.set('newest', ff_newest)
 
 # wm/ windowing backend: wayland-cxx-scanner (wcs) CRTP bindings over wayland-client
 # (plan.md Addendum A02). wcs is consumed as a prebuilt artifact: its scanner tool
@@ -536,6 +567,11 @@ conf.set('ACL_JVM_LIBJVM', '"' + baked_libjvm + '"')
 configure_file(
   output : 'acl_config.h',
   configuration : conf,
+)
+configure_file(
+  input : 'src/media/ff_majors.h.in',
+  output : 'ff_majors.h',
+  configuration : ff_conf,
 )
 config_inc = include_directories('.')
 

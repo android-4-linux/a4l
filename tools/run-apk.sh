@@ -395,10 +395,10 @@ RUNNER=(env
 # Where System.loadLibrary finds a4l's supplemental native libs (libsoundpool.so etc.). ART's
 # boot-classloader loader resolves via both java.library.path (ACL_ART_LIBPATH) and the dynamic
 # linker path, so set both.
-# From the build ACL_BIN is in (<build>/src/shell/a4l, so <build>/src/audio), not from
+# From the build ACL_BIN is in (<build>/src/shell/a4l, so <build>/src/media), not from
 # <repo>/build whatever is run: that paired a new a4l with an old library when the build under
 # test was elsewhere. An installed a4l has none there and loads its installed one itself.
-SOUNDPOOL_DIR="$(cd "$(dirname "$ACL_BIN")/.." 2>/dev/null && pwd)/audio"
+SOUNDPOOL_DIR="$(cd "$(dirname "$ACL_BIN")/.." 2>/dev/null && pwd)/media"
 if [ -f "$SOUNDPOOL_DIR/libsoundpool.so" ]; then
   RUNNER+=(ACL_ART_LIBPATH="$SOUNDPOOL_DIR"
            LD_LIBRARY_PATH="$SOUNDPOOL_DIR:${LD_LIBRARY_PATH:-}")
