@@ -15,6 +15,12 @@ Releases are source only. Each is a tag on `main`.
   these besides the installed one. Before, a system update to a new major left apps without sound
   until a4l was built again. `ACL_FFMPEG` picks one by its libavcodec version.
 - `libsoundpool.so` is in `<build>/src/media`, no longer in `<build>/src/audio`.
+- After an update of a4l or its runtime the installed apps are compiled again without being asked.
+  Their code is tied to the runtime and ART ignores it on another, so apps ran from the JIT until
+  someone did this by hand. `a4l refresh`, which the session's broker starts once as it starts,
+  does one app after the other at idle priority, and not while the device runs on its battery. It
+  also writes launcher entries that are missing, have no icon, or name a program that is gone.
+  `ACL_REFRESH=0` leaves it out.
 - An app the kernel kills for lack of memory no longer takes the other apps with it:
   `a4l-broker.service` has `OOMPolicy=continue`. Add the line to a unit you wrote yourself.
 - A frame that is still being drawn at the screen's tick no longer costs a whole refresh: the next

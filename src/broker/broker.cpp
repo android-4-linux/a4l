@@ -32,6 +32,7 @@
 
 #include "broker/account_owners.h"
 #include "broker/launch.h"
+#include "broker/refresh.h"
 #include "broker/sms_keeper.h"
 #include "broker/uid_registry.h"
 #include "log/log.h"
@@ -1636,8 +1637,11 @@ int run(int argc, const char* const* argv) {
   // The session's broker, on the default socket, has the bus name: by it the
   // bus starts one and tells that one runs. A broker on a socket of its own
   // (a test's, a second profile's) is not the session's.
-  if (socket_path == default_socket_path())
+  if (socket_path == default_socket_path()) {
     broker.hold(BusName::take());
+    // What an update left to do for the installed apps (refresh.h).
+    start_refresh(packages_dir, "1");
+  }
   // The SMS that come while the default SMS app does not run are kept for it.
   const SmsKeeper sms(default_sms_keep_dir(), socket_path);
   broker.stay_when([&sms] { return sms.watching(); });

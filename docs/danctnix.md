@@ -263,6 +263,13 @@ the clean sound is due to `rtkit` alone is not known.
   `/etc/fstab` finds `/boot` by ID. Take the card out, or name the partitions in `/etc/fstab` by device:
   `/dev/mmcblk2p1` for `/boot` and `/dev/mmcblk2p2` for `/` on a PinePhone Pro.
 
+## 11. After an update of a4l
+
+There is nothing to do by hand. At the next login the broker compiles the installed apps for the new
+a4l in the background, while the phone is on its charger, and repairs launcher entries. Apps work
+before that is done; they start slower. `journalctl --user -u a4l-broker | grep acl.refresh` shows how
+far it is.
+
 ## Not tried yet
 
 On this system: calls, texts and the camera's pictures in an Android app.

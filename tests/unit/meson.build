@@ -81,6 +81,7 @@ unit_test_sources = files(
   'camera_picture_test.cpp',
   'h264_color_test.cpp',
   'ff_open_test.cpp',
+  'refresh_test.cpp',
 )
 # The location sources, which -Dlocation=disabled leaves out of the build.
 if have_location

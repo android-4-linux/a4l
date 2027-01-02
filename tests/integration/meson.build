@@ -2110,6 +2110,18 @@ if py3.found() and have_gl and have_ffmpeg
   endif
 endif
 
+# a4l refresh: what an update leaves to do for the installed apps (src/broker/refresh.h), with a
+# script for the compiler, and the charger's message sent in a network namespace.
+if py3.found()
+  test(
+    'refresh',
+    py3,
+    args : [files('run_refresh_test.py'), acl_exe],
+    depends : [acl_exe],
+    timeout : 120,
+  )
+endif
+
 # media::AudioDecoder on each codec a4l names a decoder for (AAC, MP3, Opus, Vorbis, FLAC): a
 # tone encoded by the ffmpeg CLI is cut into access units as an Android player would receive
 # them, decoded, and measured. Needs the ffmpeg CLI and libraries; a codec either lacks is

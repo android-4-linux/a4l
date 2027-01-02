@@ -12,6 +12,7 @@ broker_lib = static_library(
     'bus_name.cpp',
     'installed.cpp',
     'launch.cpp',
+    'refresh.cpp',
     'sms_keeper.cpp',
     'uid_registry.cpp',
   ),

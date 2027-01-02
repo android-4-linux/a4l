@@ -555,10 +555,11 @@ def main():
         # not wait for, which leaves nothing else there.
         oat3 = os.path.join(third, TARGET, "7", "oat", isa, "base.odex")
         for _ in range(300):
-            if os.path.isfile(oat3):
+            # The note of the runtime it was compiled for comes last.
+            if os.path.isfile(oat3[:-4] + "key"):
                 break
             time.sleep(0.2)
-        if sorted(os.listdir(os.path.dirname(oat3))) != ["base.odex", "base.vdex"]:
+        if sorted(os.listdir(os.path.dirname(oat3))) != ["base.key", "base.odex", "base.vdex"]:
             sys.stderr.write(f"FAIL: beside the compiled code: "
                              f"{os.listdir(os.path.dirname(oat3))}\n")
             return 1
