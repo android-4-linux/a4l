@@ -8,7 +8,8 @@
 # answered. A documents provider refuses to start unless that permission reaches it. The
 # Activity then asks the Files app to open that provider, and a4l's Files screen must list
 # the root's folder, a file and a folder in it. The first provider must also find itself with
-# PackageManager.resolveContentProvider and read the XML its <meta-data> names.
+# PackageManager.resolveContentProvider and read the XML its <meta-data> names. It is the first
+# in the manifest, and the documents provider, which has an android:initOrder, starts before it.
 #
 # The fixture is built with aapt2, since it has a resource table; the other fixtures are a
 # manifest and a dex.
@@ -109,7 +110,9 @@ def main():
         story = "\n".join(ln for ln in out.splitlines()
                           if "AUTHORITY: " in ln or "PATHS: " in ln or "ContentProvider" in ln or "files: " in ln
                           or "PROVIDERS: " in ln)
-        if WANT not in out or PATHS not in out or LISTED not in out or OWN not in out \
+        # To the end of the line: what is wrong is said after it.
+        paths = any(ln.rstrip().endswith(PATHS) for ln in out.splitlines())
+        if WANT not in out or not paths or LISTED not in out or OWN not in out \
                 or p.returncode != 0:
             sys.stderr.write(f"FAIL: exit {p.returncode}; wanted '{WANT}', '{PATHS}' "
                              f"and '{LISTED}' and '{OWN}'\n"

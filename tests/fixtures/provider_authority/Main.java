@@ -6,6 +6,7 @@
 // the provider only if it was installed under that name and not under the reference to it.
 // While it is attached the provider finds itself by that authority and reads the XML its
 // <meta-data> names, as a FileProvider does. Its context is the app's Application, as on Android.
+// The manifest has it first, and the documents provider, which has an initOrder, starts before it.
 // The Activity then lists the roots of a documents provider, which starts only if the
 // manifest's android:permission reached it, and asks the Files app to open that provider, as an app
 // whose files are kept behind one does from its launcher. a4l's own Files screen lists the
@@ -64,6 +65,7 @@ public class Main extends Activity {
                 if (pm.resolveContentProvider("com.acl.authres.none", 0) != null) {
                     paths += ", an undeclared one found";
                 }
+                if (!Docs.started) paths += ", started before the one with an initOrder";
                 if (!(getContext() instanceof android.app.Application)) {
                     paths += ", its context is a " + getContext().getClass().getName();
                 }
@@ -83,7 +85,12 @@ public class Main extends Activity {
     }
 
     public static class Docs extends DocumentsProvider {
-        @Override public boolean onCreate() { return true; }
+        static boolean started;
+
+        @Override public boolean onCreate() {
+            started = true;
+            return true;
+        }
         @Override public Cursor queryRoots(String[] projection) {
             final MatrixCursor c = new MatrixCursor(new String[] {
                     DocumentsContract.Root.COLUMN_ROOT_ID, DocumentsContract.Root.COLUMN_TITLE,

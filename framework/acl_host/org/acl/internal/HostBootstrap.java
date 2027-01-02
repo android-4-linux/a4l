@@ -6906,7 +6906,7 @@ public final class HostBootstrap {
 
     static void installContentProviders(android.content.Context base, String pkg) {
         // {className, authorities, exported, grantUriPermissions, readPermission,
-        // writePermission}. exported and grantUriPermissions decide whether FileProvider
+        // writePermission, initOrder}. exported and grantUriPermissions decide whether FileProvider
         // starts (exported=false + grantUriPermissions=true, else it throws in attachInfo);
         // a DocumentsProvider throws in attachInfo unless both permissions are
         // MANAGE_DOCUMENTS.
@@ -6968,7 +6968,9 @@ public final class HostBootstrap {
                             providers.add(new String[]{name, authorities,
                                     Boolean.toString(xml.getAttributeBooleanValue(NS, "exported", false)),
                                     Boolean.toString(xml.getAttributeBooleanValue(NS, "grantUriPermissions", false)),
-                                    read != null ? read : both, write != null ? write : both});
+                                    read != null ? read : both, write != null ? write : both,
+                                    Integer.toString(
+                                            xml.getAttributeIntValue(NS, "initOrder", 0))});
                         }
                     } else if ("service".equals(tag)) {
                         String name = xml.getAttributeValue(NS, "name");
@@ -7071,6 +7073,7 @@ public final class HostBootstrap {
             info.grantUriPermissions = Boolean.parseBoolean(p[3]);
             info.readPermission = p[4];
             info.writePermission = p[5];
+            info.initOrder = Integer.parseInt(p[6]);
             infos.put(p, info);
             if (p[1] == null) continue;
             for (String a : p[1].split(";")) {
@@ -7078,6 +7081,10 @@ public final class HostBootstrap {
             }
         }
         installGservices(base, pkg, here);
+        // The highest initOrder first, those with the same one as the manifest has them, as the
+        // package manager lists them for ActivityThread. One may wait for another: Reddit's
+        // startup provider did, for a minute, and the app ended.
+        providers.sort((a, b) -> Integer.compare(infos.get(b).initOrder, infos.get(a).initOrder));
         for (String[] p : providers) {
             String cls = p[0], auth = p[1];
             final String where = processOf(cls, pkg);

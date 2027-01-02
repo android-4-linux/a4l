@@ -11,6 +11,9 @@ Releases are source only. Each is a tag on `main`.
   does after a start: a4l asks once more when the window kept its size. A tap on a field that has
   the focus asks again too, as on Android. It did nothing, and only leaving the field and coming
   back helped.
+- An app's content providers start in the order of their android:initOrder, as on Android, and not
+  in the manifest's. Reddit's first one waited a minute for one that had not started, and the app
+  ended.
 - Native code can draw into a SurfaceTexture through its own EGL, as a video player does for a
   TextureView (TikTok's). Its window had the size 0x0 and each frame was refused. The frames go to
   the texture as they are, without a copy.

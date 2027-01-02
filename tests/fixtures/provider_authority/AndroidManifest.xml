@@ -22,9 +22,10 @@
             <meta-data android:name="com.acl.PATHS" android:resource="@xml/paths" />
         </provider>
         <!-- A documents provider, which starts only when the manifest protects it with
-             MANAGE_DOCUMENTS. -->
+             MANAGE_DOCUMENTS. Its initOrder has it start before the one above. -->
         <provider
             android:name=".Main$Docs"
+            android:initOrder="100"
             android:authorities="com.acl.authres.docs"
             android:permission="android.permission.MANAGE_DOCUMENTS"
             android:exported="true"
