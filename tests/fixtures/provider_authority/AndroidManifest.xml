@@ -13,6 +13,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Listed with GET_ACTIVITIES only where disabled ones are asked for too. -->
+        <activity android:name=".Off" android:enabled="false" android:exported="false" />
         <!-- The authority is a string resource, as an app that builds it from its
              application id has it. -->
         <provider

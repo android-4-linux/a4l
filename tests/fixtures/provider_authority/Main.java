@@ -136,8 +136,26 @@ public class Main extends Activity {
         }
     }
 
+    private static String activities(PackageManager pm, String pkg, int flags) {
+        try {
+            final java.util.TreeSet<String> names = new java.util.TreeSet<>();
+            final android.content.pm.ActivityInfo[] all = pm.getPackageInfo(pkg, flags).activities;
+            if (all == null) return "none";
+            for (android.content.pm.ActivityInfo a : all)
+                names.add(a.name.substring(pkg.length()) + (a.exported ? " exported" : ""));
+            return names.toString();
+        } catch (Exception e) {
+            return e.toString();
+        }
+    }
+
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        final PackageManager pm = getPackageManager();
+        Log.i("acl", "ACTIVITIES: " + activities(pm, getPackageName(), 0) + " "
+                + activities(pm, getPackageName(), PackageManager.GET_ACTIVITIES) + " "
+                + activities(pm, getPackageName(), PackageManager.GET_ACTIVITIES
+                        | PackageManager.MATCH_DISABLED_COMPONENTS));
         Log.i("acl", "PROVIDERS: " + listed(getPackageManager(), getPackageName()));
         final String authority = getString(R.string.authority);
         final String type = getContentResolver().getType(

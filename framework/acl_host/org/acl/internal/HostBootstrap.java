@@ -5180,10 +5180,11 @@ public final class HostBootstrap {
                 android.content.pm.PackageManager.ComponentInfoFlags flags) {
             return queryContentProviders(process, uid, 0);
         }
-        // GET_SERVICES, GET_RECEIVERS and GET_PROVIDERS: the ones the manifest declares and that
+        // GET_ACTIVITIES, GET_SERVICES, GET_RECEIVERS and GET_PROVIDERS: the ones the manifest declares and that
         // are enabled (all with MATCH_DISABLED_COMPONENTS), or null for none. Firefox counts the
         // services its tabs can run in from this list. Amazon's sign-in library looks for a
-        // provider of its own among the app's, and has no device ID without it.
+        // provider of its own among the app's, and has no device ID without it. Unity's
+        // notifications look for the game's Activity, and fail the call without the list.
         private android.content.pm.PackageInfo withComponents(
                 android.content.pm.PackageInfo info, int flags) {
             final boolean services =
@@ -5195,9 +5196,21 @@ public final class HostBootstrap {
                 if (!p.isEmpty())
                     info.providers = p.toArray(new android.content.pm.ProviderInfo[0]);
             }
-            if (!services && !receivers) return info;
             final boolean all =
                     (flags & android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS) != 0;
+            if ((flags & android.content.pm.PackageManager.GET_ACTIVITIES) != 0) {
+                final java.util.List<DeclaredActivity> declared;
+                synchronized (sActivities) {
+                    declared = new java.util.ArrayList<>(sActivities.values());
+                }
+                final java.util.List<android.content.pm.ActivityInfo> a =
+                        new java.util.ArrayList<>();
+                for (DeclaredActivity d : declared)
+                    if (all || d.enabled()) a.add(ownActivityInfo(d.name, d));
+                if (!a.isEmpty())
+                    info.activities = a.toArray(new android.content.pm.ActivityInfo[0]);
+            }
+            if (!services && !receivers) return info;
             final java.util.ArrayList<android.content.pm.ServiceInfo> s =
                     new java.util.ArrayList<>();
             final java.util.ArrayList<android.content.pm.ActivityInfo> r =

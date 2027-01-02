@@ -33,6 +33,7 @@ WANT = ("AUTHORITY: com.acl.authres.files type=text/x-fixture documents root=fix
         " files app=true title=Fixture title")
 PATHS = "PATHS: Files exported=false shared"
 OWN = "PROVIDERS: [com.acl.authres.docs, com.acl.authres.files] same=true unasked=true"
+SCREENS = "ACTIVITIES: none [.Main exported] [.Main exported, .Off]"
 LISTED = "files: com.acl.authres.docs, depth 1: 2 entries"
 
 
@@ -109,13 +110,13 @@ def main():
             return skip("run-apk.sh (vendored framework not built)", out[-2000:])
         story = "\n".join(ln for ln in out.splitlines()
                           if "AUTHORITY: " in ln or "PATHS: " in ln or "ContentProvider" in ln or "files: " in ln
-                          or "PROVIDERS: " in ln)
+                          or "PROVIDERS: " in ln or "ACTIVITIES: " in ln)
         # To the end of the line: what is wrong is said after it.
         paths = any(ln.rstrip().endswith(PATHS) for ln in out.splitlines())
-        if WANT not in out or not paths or LISTED not in out or OWN not in out \
+        if WANT not in out or not paths or LISTED not in out or OWN not in out or SCREENS not in out \
                 or p.returncode != 0:
             sys.stderr.write(f"FAIL: exit {p.returncode}; wanted '{WANT}', '{PATHS}' "
-                             f"and '{LISTED}' and '{OWN}'\n"
+                             f"and '{LISTED}', '{OWN}' and '{SCREENS}'\n"
                              f"{story}\n")
             return 1
     except subprocess.CalledProcessError as e:

@@ -11,6 +11,8 @@ Releases are source only. Each is a tag on `main`.
   does after a start: a4l asks once more when the window kept its size. A tap on a field that has
   the focus asks again too, as on Android. It did nothing, and only leaving the field and coming
   back helped.
+- `PackageManager.getPackageInfo` gives an app its own Activities for `GET_ACTIVITIES`. The list
+  was missing, and Unity's notifications failed in a game's setup (Woodoku).
 - `Activity.recreate()` makes the Activity again, with its saved state and the objects it keeps.
   It did nothing, and Messenger, whose splash screen calls it to be replaced by the real one,
   stayed on its splash screen.
