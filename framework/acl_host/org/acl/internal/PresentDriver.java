@@ -148,6 +148,8 @@ public final class PresentDriver {
     private static native void nPlaneSurfaceGone(long handle);
     /** The view whose Surface held {@code handle} has none now: who draws into it is told. */
     public static void planeSurfaceGone(long handle) { nPlaneSurfaceGone(handle); }
+    private static native int nFrameDoneFd(long s);   // readable when a late frame is drawn (-1: none)
+    private static native boolean nFrameDone(long s);  // ... whether its tick's traversal is owed
     private static native int nVideoWakeFd(long s);   // decode-thread -> present-loop wake eventfd (-1 if none)
     private static native boolean nPumpVideo(long s);  // drain the wake fd + commit the pending video frame; false once closed
     private static native void nSetVideoPunchHole(long s, long renderNode, boolean on);  // clear SurfaceView rect
@@ -533,9 +535,11 @@ public final class PresentDriver {
         final Handler handler = Handler.createAsync(looper);
         final Runnable[] vsyncRetry = new Runnable[1];
         final Runnable[] traversal = new Runnable[1];
+        final long[] frameMs = new long[1];  // the time of the last tick's frame
         traversal[0] = new Runnable() {
             @Override public void run() {
                 if (sSession != s) return;  // the window is closed
+                frameMs[0] = android.view.animation.AnimationUtils.currentAnimationTimeMillis();
                 // Back a lazily-created video SurfaceView (media3 PlayerView) with a real Surface so
                 // ExoPlayer stops rendering to a PlaceholderSurface (which skips every frame) — before
                 // the traversal, so the surfaceCreated it fires is reflected this frame.
@@ -700,6 +704,32 @@ public final class PresentDriver {
                 });
         }
 
+        // A tick that came while the last frame was still being drawn left its traversal
+        // undone. It runs as soon as that frame is drawn, with the animation clock of its
+        // tick: the animations of the frame ran then. Nothing is signalled for a frame in time.
+        final int doneFd = nFrameDoneFd(s);
+        if (doneFd >= 0) {
+            final FileDescriptor fd0 = makeFd(doneFd);
+            watched.add(fd0);
+            mq.addOnFileDescriptorEventListener(fd0, 0x1 /*EVENT_INPUT*/,
+                new MessageQueue.OnFileDescriptorEventListener() {
+                    @Override public int onFileDescriptorEvents(FileDescriptor fd, int events) {
+                        if (sSession != s) return 0;
+                        if (!nFrameDone(s) || HostBootstrap.keepsLastPicture()) return EVENT_INPUT;
+                        final boolean locked = lockAnimationClock(frameMs[0]);
+                        try {
+                            final View shown = HostBootstrap.currentTopDecorView();
+                            HostBootstrap.prepareWindows(shown != null ? shown : decor);
+                            nTraverse(s);
+                        } finally {
+                            if (locked) unlockAnimationClock();
+                        }
+                        clockVsync(s, handler, vsyncRetry[0]);
+                        return EVENT_INPUT;
+                    }
+                });
+        }
+
         // Kick: schedule frame 0 (which requests a vsync) and deliver the first vsync so
         // doFrame — and thus the first composition + traversal — starts.
         postTraversal(choreo, postCallback, traversal[0]);
@@ -858,6 +888,25 @@ public final class PresentDriver {
         c.postFrameCallback(new Choreographer.FrameCallback() {
             @Override public void doFrame(long frameTimeNanos) { r.run(); }
         });
+    }
+
+    // AnimationUtils' clock, held as the Choreographer holds it for a frame: what a view reads
+    // in its draw (OverScroller, an Animation) is then the frame's time, not the clock's.
+    private static boolean lockAnimationClock(long ms) {
+        try {
+            android.view.animation.AnimationUtils.class
+                    .getMethod("lockAnimationClock", long.class).invoke(null, ms);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void unlockAnimationClock() {
+        try {
+            android.view.animation.AnimationUtils.class
+                    .getMethod("unlockAnimationClock").invoke(null);
+        } catch (Throwable ignored) { /* it was locked, so it is there */ }
     }
 
     private static Method resolvePostCallback() {

@@ -294,6 +294,9 @@ class IPresenter {
   // The vsync-aligned frame time (ns, CLOCK_MONOTONIC whatever clock the
   // compositor presents on; Choreographer.frameTimeNanos) for the next frame.
   virtual std::uint64_t frame_time_ns() const noexcept = 0;
+  // The frame time the next submitted frame was drawn for, for ACL_FRAME_STATS
+  // (motion_stats.h).
+  virtual void set_content_time(std::uint64_t ns) noexcept { (void)ns; }
   // The most recent wp_presentation feedback: the real time the last frame
   // lit up (ns, CLOCK_MONOTONIC, the base for Chromium's base::TimeTicks), its
   // refresh interval (ns), and the WP_PRESENTATION_FEEDBACK_KIND_* flags. For

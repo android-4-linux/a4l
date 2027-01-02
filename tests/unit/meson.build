@@ -51,6 +51,7 @@ unit_test_sources = files(
   'audio_codec_test.cpp',
   'timed_release_test.cpp',
   'read_hold_test.cpp',
+  'motion_stats_test.cpp',
   'plane_stats_test.cpp',
   'live_stack_test.cpp',
   'present_clock_test.cpp',

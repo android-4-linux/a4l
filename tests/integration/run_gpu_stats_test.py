@@ -17,6 +17,8 @@
 #     costs a compile and nothing else;
 #   - ACL_GPU_DUMP alone says that it dumps every frame; with ACL_GPU_DUMP_ON it dumps one
 #     frame when the file it names exists, removes the file, and dumps nothing without it;
+#   - how even what the frames show moves is reported, each step once;
+#   - a frame late now and then does not cost a whole refresh;
 #   - where each frame's end goes is reported for the dma-buf path and, in a run with
 #     ACL_PRESENT_SWAPCHAIN, for the swapchain path with its acquire and present; that run
 #     starts with an empty cache and saves the driver's pipeline cache, as the dma-buf
@@ -48,6 +50,8 @@ BEFORE = (16, 32, 48)
 # Where frames' ends went, on the dma-buf path and on the swapchain path.
 FRAME_END = re.compile(r"gpu-stats: 120 frames: replay [\d.]+ms, flush\+GPU [\d.]+ms, "
                        r"copy\+wait [\d.]+ms avg")
+MOTION = re.compile(r"motion-stats: 120 steps shown, [\d.]+ fps; after 1 refresh (\d+), 2 (\d+), "
+                    r"more (\d+); uneven \d+, standing still \d+;")
 IDLE = "a frame asked for after an idle second and a half was not drawn"
 DROPPED = "a frame asked for after a dropped frame and an idle while was not drawn"
 SWAPCHAIN_END = re.compile(r"gpu-stats: 120 frames \(swapchain\): replay [\d.]+ms, "
@@ -144,6 +148,7 @@ def main() -> int:
             if dump_on is not None:
                 env["ACL_GPU_DUMP_ON"] = dump_on
             env.update(extra or {})
+            env = {k: v for k, v in env.items() if v is not None}
             p = subprocess.run([os.path.join(src_root, "tools/run-apk.sh"), apk,
                                 "--verify=off", "--present"],
                                env=env, capture_output=True, text=True, timeout=180)
@@ -166,8 +171,23 @@ def main() -> int:
             if tag == "first" and "every frame is read back" not in out:
                 failed.append("ACL_GPU_DUMP without ACL_GPU_DUMP_ON did not say that it dumps "
                               "every frame")
+            moved = MOTION.search(out)
+            if tag == "first" and (not moved or sum(map(int, moved.groups())) != 120):
+                failed.append("how even the motion is was not reported")
             if tag == "first" and not FRAME_END.search(out):
                 failed.append("the dma-buf run did not say where its frames' ends went")
+        # A frame that is late now and then, in an app that is fast enough on average, costs
+        # no refresh: the next is drawn when the late one is done, not at the tick after.
+        p, out, _ = launch("late", cache, extra={"ACL_TEST_RENDER_MS": "2,20",
+                                                 "ACL_GPU_DUMP": None})
+        steps = [tuple(int(g) for g in m.groups()) for m in MOTION.finditer(out)]
+        if not steps:
+            failed.append("late frames: no motion-stats")
+        elif max(one for one, _, _ in steps) < 100:
+            failed.append("every second frame takes 20 ms, and refreshes are missed: of 120 "
+                          f"steps shown, after one refresh, two and more: {steps}")
+        else:
+            print(f"late frames: after one refresh, two and more: {steps}")
         run1, dump = runs["first"]
         run2, _ = runs["again"]
         if len(run1) < 2 or len(run2) < 1:
