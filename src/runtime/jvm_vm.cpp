@@ -11,9 +11,11 @@
 #include "runtime/jvm_vm.h"
 #include "input/keysym_text.h"
 
+#include <sys/eventfd.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -2789,6 +2791,9 @@ struct PresentSession {
   // device — so its presentation-time callbacks / pacing get true vsync timing
   // instead of draw-time TimeTicks::Now() + a zero interval. 0 = none yet.
   std::atomic<std::uint64_t> pf_present_ns{0};
+  // A tick came while the last frame was still being drawn, and its traversal
+  // is yet to run (nFrameDone). Present thread.
+  bool traversal_owed = false;
   // The frame time last given to the Choreographer, and the one the frame in
   // each slot was drawn for (ACL_FRAME_STATS). Present thread.
   std::uint64_t vsync_ns = 0;
@@ -2851,9 +2856,22 @@ struct RenderThread {
   bool out_begun = false;  // the GPU took the last frame, drawn or not
   bool has_job = false, in_progress = false, completed_new = false,
        quit = false;
+  // The present thread found a frame still being drawn at its tick and waits
+  // for the end of it: said on `done_fd`, and only then, so that a frame in
+  // time wakes nothing.
+  bool tell_done = false;
+  int done_fd = -1;
 
+  RenderThread() = default;
+  RenderThread(const RenderThread&) = delete;
+  RenderThread& operator=(const RenderThread&) = delete;
+  ~RenderThread() {
+    if (done_fd >= 0)
+      ::close(done_fd);
+  }
   void start(PresentSession* sess) {
     s = sess;
+    done_fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     th = std::thread([this] { loop(); });
   }
   void loop() {
@@ -2914,6 +2932,7 @@ struct RenderThread {
               s->pf_flags.load(std::memory_order_relaxed));
         }
       }
+      test_delay();
       const bool begun = s->gpu_begin != nullptr && s->gpu_begin(W, H) != 0;
       if (begun && s->gpu_end != nullptr)
         ok = s->gpu_end(buf, &f);
@@ -2925,6 +2944,8 @@ struct RenderThread {
         out_begun = begun;
         in_progress = false;
         completed_new = true;
+        if (std::exchange(tell_done, false) && done_fd >= 0)
+          (void)::eventfd_write(done_fd, 1);
       }
       cv_done.notify_one();
     }
@@ -2934,6 +2955,27 @@ struct RenderThread {
     // thread of the next window is refused it.
     eglReleaseThread();
 #endif
+  }
+  // DIAG: ACL_TEST_RENDER_MS="5,20" makes the frames take that much longer,
+  // in turn.
+  static void test_delay() {
+    static const std::vector<int> ms = [] {
+      std::vector<int> v;
+      const char* p = std::getenv("ACL_TEST_RENDER_MS");
+      while (p != nullptr && *p != '\0') {
+        char* end = nullptr;
+        const long n = std::strtol(p, &end, 10);
+        if (end == p)
+          break;
+        v.push_back(static_cast<int>(std::clamp(n, 0L, 1000L)));
+        p = *end == ',' ? end + 1 : end;
+      }
+      return v;
+    }();
+    static std::atomic<std::size_t> next{0};
+    if (!ms.empty())
+      std::this_thread::sleep_for(
+          std::chrono::milliseconds(ms[next.fetch_add(1) % ms.size()]));
   }
   // Post + block until the frame is rendered (used ONCE to bootstrap the vsync
   // loop — keepalive is a no-op until the first real submit, so the first frame
@@ -2958,6 +3000,14 @@ struct RenderThread {
   bool busy() {
     std::lock_guard<std::mutex> lk(mu);
     return has_job || in_progress;
+  }
+  // busy(), and if so the end of the frame is told on `done_fd`.
+  bool busy_tell_done() {
+    std::lock_guard<std::mutex> lk(mu);
+    const bool b = has_job || in_progress;
+    if (b)
+      tell_done = true;
+    return b;
   }
   // Non-blocking: hand back the last completed frame's dma-buf + the slot it
   // was rendered into (once). Returns false if none new.
@@ -4607,6 +4657,21 @@ void JNICALL PresentDriver_nInputFrame(JNIEnv*, jclass, jlong sp) {
            static_cast<std::int64_t>(s->presenter->frame_time_ns())))
     present_deliver_input(s, wm::InputEvent{m.at}, m.time_ns);
 }
+// Readable when a frame is done that was still being drawn at its tick; -1
+// where the present thread draws.
+jint JNICALL PresentDriver_nFrameDoneFd(JNIEnv*, jclass, jlong sp) {
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  return s != nullptr && s->rthread ? s->rthread->done_fd : -1;
+}
+// Such a frame is done: whether the tick's traversal is still to run.
+jboolean JNICALL PresentDriver_nFrameDone(JNIEnv*, jclass, jlong sp) {
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  if (s == nullptr || !s->rthread)
+    return JNI_FALSE;
+  eventfd_t n = 0;
+  (void)::eventfd_read(s->rthread->done_fd, &n);
+  return s->traversal_owed && !s->rthread->busy() ? JNI_TRUE : JNI_FALSE;
+}
 void JNICALL PresentDriver_nDispatchRepeat(JNIEnv*, jclass, jlong sp) {
   auto* s = reinterpret_cast<PresentSession*>(sp);
   if (s != nullptr && s->presenter)
@@ -5342,21 +5407,30 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
       }
     }
   }
+  bool submitted = false;  // a frame went out on this tick
   // Deferred one-frame-behind pipeline: if the RenderThread is still rendering
   // the previous frame, skip this tick WITHOUT blocking — the Looper keeps
   // ticking so the Choreographer drives the WebView renderer's begin-frames
   // while the RT waits on it (the crux of the fix). When the RT is idle,
   // present its just-completed frame, then record + post the next one below.
   if (s->deferred) {
-    if (s->rthread->busy()) {
+    // The traversal is not lost with the tick: it runs as soon as the frame is
+    // done (nFrameDone). Left to the next tick, a frame 1 ms late costs a
+    // whole refresh.
+    if (s->rthread->busy_tell_done()) {
+      s->traversal_owed = true;
       s->presenter->keepalive();
       return;
     }
+    s->traversal_owed = false;
     PresentDmabuf done{};
     int done_slot = -1;
-    if (s->rthread->take_completed(&done, &done_slot) &&
-        !present_submit(s, done, done_slot))
-      s->presenter->keepalive();
+    if (s->rthread->take_completed(&done, &done_slot)) {
+      if (present_submit(s, done, done_slot))
+        submitted = true;
+      else
+        s->presenter->keepalive();
+    }
   }
   // Immediate mode clears + re-arms the GPU canvas on this thread; deferred
   // mode does gpu_begin on the RenderThread (below), so the UI thread touches
@@ -5747,9 +5821,16 @@ void JNICALL PresentDriver_nTraverse(JNIEnv* env, jclass, jlong sp) {
       s->presenter->arm_external();  // before the render thread presents
     s->rthread->post(s->w, s->h, bufidx);
     note_drawn();  // the render thread draws it; presented at a later tick
-    s->presenter->keepalive();  // the RT presents async — keep the vsync loop
-                                // ticking so a later
-    return;  // idle tick picks up the completed frame and submits it
+    // The RT presents async: keep the vsync loop ticking, so that a later tick
+    // picks up the completed frame. The frame submitted above has asked for
+    // the next tick already, unless a driver's swapchain or EGL committed it.
+    bool driver_commits = s->swapchain_asked || s->swapchain_offered;
+#if ACL_HAVE_GL
+    driver_commits = driver_commits || s->egl_blit != nullptr;
+#endif
+    if (!submitted || driver_commits)
+      s->presenter->keepalive();
+    return;
   }
   const auto raster_t0 =
       std::chrono::steady_clock::now();  // record done; GPU raster begins
@@ -6277,6 +6358,10 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nSetVideoBounds)},
       {const_cast<char*>("nSetGlPlane"), const_cast<char*>("(JIIIIZZ)V"),
        reinterpret_cast<void*>(PresentDriver_nSetGlPlane)},
+      {const_cast<char*>("nFrameDoneFd"), const_cast<char*>("(J)I"),
+       reinterpret_cast<void*>(PresentDriver_nFrameDoneFd)},
+      {const_cast<char*>("nFrameDone"), const_cast<char*>("(J)Z"),
+       reinterpret_cast<void*>(PresentDriver_nFrameDone)},
       {const_cast<char*>("nVideoWakeFd"), const_cast<char*>("(J)I"),
        reinterpret_cast<void*>(PresentDriver_nVideoWakeFd)},
       {const_cast<char*>("nPumpVideo"), const_cast<char*>("(J)Z"),

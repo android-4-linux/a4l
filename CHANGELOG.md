@@ -7,6 +7,8 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- A frame that is still being drawn at the screen's tick no longer costs a whole refresh: the next
+  one is drawn as soon as it is done. A frame is committed once, not twice.
 - `ACL_FRAME_STATS=1` also reports how even motion is on the screen: the steps between frames as
   shown, beside the steps of the frame times the app was given.
 - `AccountManager.getAuthToken` by an app signed with another key goes to the authenticator where
