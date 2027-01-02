@@ -688,6 +688,15 @@ if py3.found() and have_gl and have_ffmpeg
         is_parallel : false,
       )
       test(
+        'keyboard-missed',
+        py3,
+        args : [files('run_keyboard_size_test.py'), acl_exe, framework_android_jar,
+                keyboard_compositor, 'miss'],
+        depends : [acl_exe, keyboard_compositor],
+        timeout : 300,
+        is_parallel : false,
+      )
+      test(
         'keyboard-asked',
         py3,
         args : [files('run_keyboard_asked_test.py'), acl_exe, framework_android_jar,

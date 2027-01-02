@@ -19,7 +19,11 @@
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain and a render node. Exits 77 (skip)
 # where any of these is missing.
 #
-# Usage: run_keyboard_size_test.py <a4l> <android.jar> <keyboard_compositor>
+# With "miss" the compositor does nothing about the first request for the keyboard: a4l asks
+# once more by itself, and the keyboard is there all the same. A tap on the field while the
+# keyboard is wanted asks for it too, and does not take down one that is up.
+#
+# Usage: run_keyboard_size_test.py <a4l> <android.jar> <keyboard_compositor> [miss]
 import glob
 import os
 import re
@@ -34,8 +38,10 @@ from run_video_plane_test import skip
 
 
 def main() -> int:
-    if len(sys.argv) != 4:
-        sys.stderr.write("usage: run_keyboard_size_test.py <a4l> <android.jar> <compositor>\n")
+    miss = sys.argv[4:] == ["miss"]
+    if len(sys.argv) != 4 and not miss:
+        sys.stderr.write("usage: run_keyboard_size_test.py <a4l> <android.jar> <compositor> "
+                         "[miss]\n")
         return 2
     acl, android_jar, compositor = sys.argv[1:4]
     src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -87,7 +93,7 @@ def main() -> int:
         os.makedirs(run_dir, mode=0o700)
         comp_log = os.path.join(work, "compositor.log")
         with open(comp_log, "wb") as log:
-            comp = subprocess.Popen([compositor, "a4l-keyboard"], stdout=log, stderr=log,
+            comp = subprocess.Popen([compositor, "a4l-keyboard"] + sys.argv[4:], stdout=log, stderr=log,
                                     env=dict(os.environ, XDG_RUNTIME_DIR=run_dir),
                                     start_new_session=True)
         for _ in range(50):
@@ -133,6 +139,15 @@ def main() -> int:
         if "done" not in views:
             return fail("the fixture did not finish")
         full = views["before"]
+        if miss != ("keyboard request missed" in seen):
+            return fail("the compositor was to miss one request, or none: the test is off")
+        if miss and seen.count("keyboard up") != 3:
+            return fail("the keyboard did not come after a request that was missed")
+        # Three times up and away, and the one a4l takes back after a missed request.
+        if seen.count("keyboard away") != 3 + miss:
+            return fail("the keyboard was taken down in between")
+        if "panel asked for again" not in seen and "panel asked for, version" in seen:
+            return fail("a tap on the field did not ask for the keyboard")
         if int(views["up"]) >= int(full) or seen.count("configure 350") != 3:
             return fail("the window did not get smaller for the keyboard: the test is off")
         # A compositor with version 2 of the protocol has a request for the panel too.

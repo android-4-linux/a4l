@@ -494,6 +494,13 @@ class SplitPresenter final : public IPresenter {
     channel_.send(m);
   }
 
+  void ask_ime_again(bool no_answer) noexcept override {
+    ipc::Message m;
+    m.type = ipc::MsgType::ImeVisible;
+    m.u32 = no_answer ? 3 : 2;
+    channel_.send(m);
+  }
+
   void set_ime_type(std::uint32_t input_type) noexcept override {
     ipc::Message m;
     m.type = ipc::MsgType::ImeType;
@@ -865,7 +872,9 @@ class Broker {
         }
         break;
       case ipc::MsgType::ImeVisible:
-        if (presenter_)
+        if (presenter_ && r.msg.u32 >= 2)
+          presenter_->ask_ime_again(r.msg.u32 == 3);
+        else if (presenter_)
           presenter_->set_ime_visible(r.msg.u32 != 0);
         break;
       case ipc::MsgType::ImeType:

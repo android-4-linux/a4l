@@ -7,6 +7,10 @@ Releases are source only. Each is a tag on `main`.
 
 ## Unreleased
 
+- The on-screen keyboard comes where the compositor missed the first request for it, as KWin 6.8
+  does after a start: a4l asks once more when the window kept its size. A tap on a field that has
+  the focus asks again too, as on Android. It did nothing, and only leaving the field and coming
+  back helped.
 - One a4l can work with several major versions of FFmpeg: `-Dffmpeg_majors=6,7,8,9` builds for
   these besides the installed one. Before, a system update to a new major left apps without sound
   until a4l was built again. `ACL_FFMPEG` picks one by its libavcodec version.

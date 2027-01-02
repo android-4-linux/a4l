@@ -38,6 +38,7 @@ public final class PresentDriver {
     // DIAG: runs the ACL_TEST_TAP taps that are due by the clock (ACL_TEST_MS); the
     // milliseconds to the next, or -1 when there is none.
     private static native long nTestTaps(long s);
+    private static native void nAskImeAgain(long s, boolean noAnswer);
     private static native void nSetImeVisible(long s, boolean visible); // show/hide compositor text-input
     private static native void nSetImeType(long s, int inputType); // what the focused field takes
     private static native void nSetClipboard(long s, String text);       // put UTF-8 text on the host clipboard
@@ -470,12 +471,39 @@ public final class PresentDriver {
         });
     }
 
+    /**
+     * The app asked for the keyboard, as a text field does on every tap. One that is wanted
+     * already is asked for again: the user may have put it away. Main thread.
+     */
+    static void askKeyboard() {
+        final boolean again = sImeWanted && sSession != 0L;
+        setImeVisible(true);
+        if (again) nAskImeAgain(sSession, false);
+    }
+
+    // Long enough for a compositor to have shown its keyboard and sized the window.
+    private static final long IME_ANSWER_MS = 800;
+
+    private static final Runnable sImeNoAnswer = () -> {
+        if (sImeWanted && sSession != 0L) nAskImeAgain(sSession, true);
+    };
+    private static Handler sImeHandler;  // main thread
+
+    // Once for each time the keyboard is shown, and not again: the native side knows
+    // whether anything came of the first request.
+    private static void expectKeyboard(boolean shown) {
+        if (sImeHandler == null) sImeHandler = new Handler(Looper.getMainLooper());
+        sImeHandler.removeCallbacks(sImeNoAnswer);
+        if (shown) sImeHandler.postDelayed(sImeNoAnswer, IME_ANSWER_MS);
+    }
+
     /** Show/hide the compositor's on-screen keyboard for the current window (no-op if none open). */
     public static void setImeVisible(boolean visible) {
         final long s = sSession;
         if (sImeWanted != visible) {
             sImeWanted = visible;
             android.util.Log.i("acl.present", "keyboard: " + (visible ? "show" : "hide"));
+            expectKeyboard(visible);
             // The hide may be held until the window has the size asked for; one the app
             // never draws at must not keep the keyboard up. Asked once more, it goes.
             if (!visible && s != 0L) {

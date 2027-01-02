@@ -920,6 +920,13 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     if (!ime_bound_ || ime_visible_ == visible)
       return;
     ime_visible_ = visible;
+    if (visible) {
+      // The window's height without the keyboard, as far as it is known: one
+      // that is shown again may still have the window small.
+      ime_full_h_ =
+          std::max(asked_h(), asked_w_ == ime_full_w_ ? ime_full_h_ : 0);
+      ime_full_w_ = asked_w_;
+    }
     if (visible && std::exchange(ime_hide_held_, false)) {
       // Hidden and shown again before the hide was sent: it is still up, and
       // what it is for may be another field.
@@ -960,6 +967,31 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
     }
     log::i("acl.wm.dmabuf", "IME {} (text-input-v3)",
            visible ? "show" : "hide");
+  }
+  // See IPresenter. KWin (6.8) did nothing about the first request after it
+  // started. What brought its keyboard was the text input disabled and enabled
+  // again. That takes down a keyboard that is up, so it is done only where the
+  // window did not get smaller, as it does for a phone's keyboard, and once.
+  void ask_ime_again(bool no_answer) noexcept override {
+    if (!ime_bound_ || !ime_visible_ || !ime_entered_ || ime_hide_held_)
+      return;
+    if (no_answer) {
+      // Version 1 has no request for the keyboard that could be missed.
+      if (ti_ver_ < 2 || asked_w_ != ime_full_w_ || asked_h() < ime_full_h_)
+        return;
+      ti_.Deactivate();
+      ti_.Activate();
+    }
+    ti_.ShowPanel();
+    push_ime_state();
+    while (wl_display_flush(display_.Get()) < 0 && errno == EAGAIN) {
+    }
+    log::i("acl.wm.dmabuf", "IME show again ({})",
+           no_answer ? "the window kept its size" : "asked for");
+  }
+  // The window's height in surface units, by the compositor's last word.
+  std::int32_t asked_h() const noexcept {
+    return asked_h_ > 0 ? asked_h_ : surface_h();
   }
   // What the field with the keyboard takes: an Android EditorInfo.inputType.
   void set_ime_type(std::uint32_t input_type) noexcept override {
@@ -3149,6 +3181,7 @@ class Presenter : public IPresenter, public wl::ime::TextInputListener {
   wl::WlPtr<wl::TouchHandler<Presenter>> touch_;  // on wl_seat capabilities
   TouchPointers fingers_;                         // the fingers that are down
   std::uint32_t ime_type_ = 0;  // EditorInfo.inputType of the field
+  std::int32_t ime_full_w_ = 0, ime_full_h_ = 0;
   bool ime_hide_held_ = false;  // hidden by the app, not yet disabled
   bool sizes_taken_ = false;    // the caller takes up the sizes asked for
   std::chrono::steady_clock::time_point ime_held_at_{};

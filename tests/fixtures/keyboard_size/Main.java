@@ -47,6 +47,8 @@ public class Main extends Activity {
             log("before");
             imm.showSoftInput(field, 0);
         }, 1500);
+        // What a tap on the field does.
+        field.postDelayed(() -> imm.showSoftInput(field, 0), 2000);
         field.postDelayed(() -> {
             log("up");
             hide();
