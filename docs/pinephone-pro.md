@@ -11,7 +11,7 @@ PulseAudio. a4l itself changes none of it.
 | [Sound at 48 kHz](#sound-at-48-khz) | Calls: speaker and microphone at once | Yes, for calls |
 | [Broker at login](#the-broker-at-login) | Texts that come while no app runs | Yes, for texts |
 | [Microphone volume](#microphone-volume) | Being heard in calls and voice messages | Recommended |
-| [CPU clock](#scrolling-hitches-at-the-kernels-default-cpu-settings) | Smoother scrolling | Recommended |
+| [CPU clock](#scrolling-hitches-at-the-kernels-default-cpu-settings) | Smoother scrolling, more power at idle | For a test only |
 | [File index](#file-index) | Less work beside the apps | Recommended |
 | [Quiet notifications](quiet-notifications.md) | Listing them without a popup | Preference |
 | [Screen and sleep](#screen-and-sleep) | Battery | Preference |
@@ -59,6 +59,9 @@ The phone's kernel (Manjaro ARM, 6.7.5) runs the `conservative` CPU governor. It
 clock in steps of 5% and only above 80% load. A frame of a scrolling page is over before the
 clock has moved: the two fast cores stayed at 600 of 1500 MHz while Firefox scrolled.
 
+The settings below help with that, and cost power all the time, not only while a page scrolls. Use
+them for a test, not for every day; the measurements are at the end of this section.
+
 These settings go to the full clock in one step at 40% load and hold it for longer:
 
 | Setting | Default | Set to |
@@ -88,8 +91,29 @@ six values were back after a restart. To see what is in force:
 grep . /sys/devices/system/cpu/cpufreq/policy*/conservative/{up_threshold,freq_step,sampling_down_factor}
 ```
 
-With these settings the idle phone was at its lowest clock 93-95% of the time. The battery
-current with and without them has not been compared.
+Measured on DanctNIX (Linux 7.3.9), on battery, with the screen on, no app open and airplane mode
+on, the median of 20 samples in a minute:
+
+| | Set as above | Default |
+|---|---:|---:|
+| Power | 2.36 W | 1.91 W |
+| Processor in use | 1% | 1% |
+
+Over 15 minutes in which the phone was mostly idle, with the settings, the slow cores were at their
+top clock 68% of the time and the fast ones 52%. In the minute with the defaults it was 1% and 0%.
+Under the Manjaro kernel the idle phone had been at its lowest clock 93-95% of the time with them.
+
+To undo them, and go back to the defaults at once:
+
+```sh
+sudo rm /etc/tmpfiles.d/cpu-responsive.conf
+for p in 0 4; do
+  d=/sys/devices/system/cpu/cpufreq/policy$p/conservative
+  echo 80 | sudo tee $d/up_threshold
+  echo 5 | sudo tee $d/freq_step
+  echo 1 | sudo tee $d/sampling_down_factor
+done
+```
 
 Scrolling in Firefox is better with them, judged by hand, and still hitches at times. Some
 frames took about 200 ms at any clock; their cause has not been found.
