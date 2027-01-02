@@ -2246,7 +2246,7 @@ public final class HostBootstrap {
                                     // answer is false, which reads as a refusal.
                                     if (mn.startsWith("showSoftInput")) {
                                         keyboardAsked(true);
-                                        PresentDriver.setImeVisible(true);
+                                        PresentDriver.askKeyboard();
                                         return true;
                                     }
                                     if (mn.startsWith("hideSoftInput")) {

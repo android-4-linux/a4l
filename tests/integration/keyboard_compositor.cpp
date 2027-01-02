@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 
 #include <unistd.h>
@@ -43,6 +44,8 @@ int g_height = 0;  // of the window's last buffer
 bool g_enable = false, g_disable = false;
 #ifdef ZWP_TEXT_INPUT_V3_SHOW_INPUT_PANEL_SINCE_VERSION
 bool g_panel = false;  // the on-screen keyboard was asked for
+bool g_miss = false;  // does nothing about the next request for it, as KWin 6.8
+                      // does with the first after it started
 #endif
 int g_times_up = 0;  // the third time, the window stays small after
 
@@ -347,7 +350,10 @@ void ti_show(wl_client*, wl_resource*) {
 void ti_hide(wl_client*, wl_resource*) {}
 #endif
 void ti_commit(wl_client*, wl_resource*) {
-  if (g_enable) {
+  if (g_enable && g_miss) {
+    g_miss = g_panel = false;
+    say("keyboard request missed, window", g_height);
+  } else if (g_enable) {
 #ifdef ZWP_TEXT_INPUT_V3_SHOW_INPUT_PANEL_SINCE_VERSION
     say(g_panel ? "panel asked for, version" : "panel not asked for, version",
         wl_resource_get_version(g_text_input));
@@ -361,6 +367,9 @@ void ti_commit(wl_client*, wl_resource*) {
     wl_event_source_timer_update(g_shrink_timer, 0);
     if (g_height == kSmall && g_times_up < 3)
       configure(kFull);
+  } else if (g_panel) {
+    g_panel = false;
+    say("panel asked for again, window", g_height);
   }
   g_enable = g_disable = false;
 }
@@ -402,6 +411,7 @@ int on_timeout(void*) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  g_miss = argc > 2 && std::strcmp(argv[2], "miss") == 0;
   wl_list_init(&g_frames);
   g_display = wl_display_create();
   if (g_display == nullptr ||

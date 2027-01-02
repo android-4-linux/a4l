@@ -4315,6 +4315,16 @@ void JNICALL PresentDriver_nSetImeVisible(JNIEnv*,
   if (s != nullptr && s->presenter)
     ask_ime(s, visible == JNI_TRUE);
 }
+// The keyboard once more, while it is wanted (IPresenter::ask_ime_again). Same
+// thread.
+void JNICALL PresentDriver_nAskImeAgain(JNIEnv*,
+                                        jclass,
+                                        jlong sp,
+                                        jboolean no_answer) {
+  auto* s = reinterpret_cast<PresentSession*>(sp);
+  if (s != nullptr && s->presenter && s->ime_asked)
+    s->presenter->ask_ime_again(no_answer == JNI_TRUE);
+}
 // The inputType of the field that takes text. Same thread.
 void JNICALL PresentDriver_nSetImeType(JNIEnv*, jclass, jlong sp, jint type) {
   auto* s = reinterpret_cast<PresentSession*>(sp);
@@ -6316,6 +6326,8 @@ void register_present_driver_natives(JNIEnv* env) {
        reinterpret_cast<void*>(PresentDriver_nHideWindow)},
       {const_cast<char*>("nShowWindow"), const_cast<char*>("(J)Z"),
        reinterpret_cast<void*>(PresentDriver_nShowWindow)},
+      {const_cast<char*>("nAskImeAgain"), const_cast<char*>("(JZ)V"),
+       reinterpret_cast<void*>(PresentDriver_nAskImeAgain)},
       {const_cast<char*>("nSetImeVisible"), const_cast<char*>("(JZ)V"),
        reinterpret_cast<void*>(PresentDriver_nSetImeVisible)},
       {const_cast<char*>("nSetImeType"), const_cast<char*>("(JI)V"),
