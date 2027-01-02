@@ -5994,6 +5994,13 @@ public final class HostBootstrap {
         // a null return (StubPackageManager default) would NPE it before any app code runs.
         @Override public android.content.pm.ProviderInfo getProviderInfo(
                 android.content.ComponentName component, int flags) {
+            // As the manifest declares it, with its authorities, where it does.
+            if (component != null && pkg.equals(component.getPackageName())) {
+                for (android.content.pm.ProviderInfo own : sProviderInfo.values()) {
+                    if (component.getClassName().equals(own.name))
+                        return new android.content.pm.ProviderInfo(own);
+                }
+            }
             android.content.pm.ProviderInfo pi = new android.content.pm.ProviderInfo();
             pi.packageName = component != null ? component.getPackageName() : pkg;
             pi.name = component != null ? component.getClassName() : null;
@@ -6016,6 +6023,53 @@ public final class HostBootstrap {
             return component == null || !pkg.equals(component.getPackageName())
                     ? COMPONENT_ENABLED_STATE_DEFAULT
                     : ComponentStates.get(component.getClassName());
+        }
+        // API 33's forms with typed flags, which PackageManager itself answers with
+        // UnsupportedOperationException. Facebook asks for its services this way.
+        @Override public android.content.pm.ActivityInfo getActivityInfo(
+                android.content.ComponentName p0,
+                android.content.pm.PackageManager.ComponentInfoFlags p1)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getActivityInfo(p0, (int) p1.getValue());
+        }
+        @Override public android.content.pm.ActivityInfo getReceiverInfo(
+                android.content.ComponentName p0,
+                android.content.pm.PackageManager.ComponentInfoFlags p1)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getReceiverInfo(p0, (int) p1.getValue());
+        }
+        @Override public android.content.pm.ServiceInfo getServiceInfo(
+                android.content.ComponentName p0,
+                android.content.pm.PackageManager.ComponentInfoFlags p1)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getServiceInfo(p0, (int) p1.getValue());
+        }
+        @Override public android.content.pm.ProviderInfo getProviderInfo(
+                android.content.ComponentName p0,
+                android.content.pm.PackageManager.ComponentInfoFlags p1)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getProviderInfo(p0, (int) p1.getValue());
+        }
+        @Override public android.content.pm.ProviderInfo resolveContentProvider(
+                String p0, android.content.pm.PackageManager.ComponentInfoFlags p1) {
+            return resolveContentProvider(p0, (int) p1.getValue());
+        }
+        @Override public int getPackageUid(
+                String p0, android.content.pm.PackageManager.PackageInfoFlags p1)
+                throws android.content.pm.PackageManager.NameNotFoundException {
+            return getPackageUid(p0, (int) p1.getValue());
+        }
+        @Override public java.util.List<android.content.pm.ResolveInfo> queryIntentContentProviders(
+            android.content.Intent p0, android.content.pm.PackageManager.ResolveInfoFlags p1) {
+            return queryIntentContentProviders(p0, (int) p1.getValue());
+        }
+        @Override public java.util.List<android.content.pm.PackageInfo> getPackagesHoldingPermissions(
+            String[] p0, android.content.pm.PackageManager.PackageInfoFlags p1) {
+            return getPackagesHoldingPermissions(p0, (int) p1.getValue());
+        }
+        @Override public java.util.List<android.content.pm.SharedLibraryInfo> getSharedLibraries(
+                android.content.pm.PackageManager.PackageInfoFlags p0) {
+            return getSharedLibraries((int) p0.getValue());
         }
         // Firebase's ComponentDiscovery reads getServiceInfo(ComponentDiscoveryService, GET_META_DATA)
         // .metaData to enumerate its ComponentRegistrars (firebase-messaging, installations, ...), and

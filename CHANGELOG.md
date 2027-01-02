@@ -11,6 +11,9 @@ Releases are source only. Each is a tag on `main`.
   does after a start: a4l asks once more when the window kept its size. A tap on a field that has
   the focus asks again too, as on Android. It did nothing, and only leaving the field and coming
   back helped.
+- The package questions of API 33 with typed flags are answered as the older ones:
+  `getServiceInfo`, `getActivityInfo`, `getProviderInfo` and others threw
+  `UnsupportedOperationException` (Facebook).
 - `PackageManager.getPackageInfo` gives an app its own Activities for `GET_ACTIVITIES`. The list
   was missing, and Unity's notifications failed in a game's setup (Woodoku).
 - `Activity.recreate()` makes the Activity again, with its saved state and the objects it keeps.

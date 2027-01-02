@@ -14,6 +14,7 @@
 package com.acl.authres;
 
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
@@ -136,6 +137,24 @@ public class Main extends Activity {
         }
     }
 
+    // API 33's forms with typed flags answer as the older ones do.
+    private static String typed(PackageManager pm, String pkg) {
+        final PackageManager.ComponentInfoFlags f = PackageManager.ComponentInfoFlags.of(0);
+        final StringBuilder sb = new StringBuilder();
+        try {
+            sb.append(pm.getActivityInfo(new ComponentName(pkg, pkg + ".Main"), f).exported);
+            sb.append(' ').append(pm.getProviderInfo(
+                    new ComponentName(pkg, pkg + ".Main$Docs"), f).authority);
+            sb.append(' ').append(pm.resolveContentProvider(pkg + ".docs", f).authority);
+            sb.append(' ').append(pm.getPackageUid(pkg, PackageManager.PackageInfoFlags.of(0))
+                    == pm.getPackageUid(pkg, 0));
+            pm.getServiceInfo(new ComponentName(pkg, pkg + ".None"), f);
+        } catch (Exception e) {
+            sb.append(' ').append(e.getClass().getSimpleName());
+        }
+        return sb.toString();
+    }
+
     private static String activities(PackageManager pm, String pkg, int flags) {
         try {
             final java.util.TreeSet<String> names = new java.util.TreeSet<>();
@@ -152,6 +171,7 @@ public class Main extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         final PackageManager pm = getPackageManager();
+        Log.i("acl", "TYPED: " + typed(pm, getPackageName()));
         Log.i("acl", "ACTIVITIES: " + activities(pm, getPackageName(), 0) + " "
                 + activities(pm, getPackageName(), PackageManager.GET_ACTIVITIES) + " "
                 + activities(pm, getPackageName(), PackageManager.GET_ACTIVITIES
