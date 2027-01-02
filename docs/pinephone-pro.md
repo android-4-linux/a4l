@@ -11,7 +11,7 @@ PulseAudio. a4l itself changes none of it.
 | [Sound at 48 kHz](#sound-at-48-khz) | Calls: speaker and microphone at once | Yes, for calls |
 | [Broker at login](#the-broker-at-login) | Texts that come while no app runs | Yes, for texts |
 | [Microphone volume](#microphone-volume) | Being heard in calls and voice messages | Recommended |
-| [CPU clock](#scrolling-hitches-at-the-kernels-default-cpu-settings) | Smoother scrolling | Recommended |
+| [CPU clock](#scrolling-hitches-at-the-kernels-default-cpu-settings) | Smoother scrolling, more power at idle | For a test only |
 | [File index](#file-index) | Less work beside the apps | Recommended |
 | [Quiet notifications](quiet-notifications.md) | Listing them without a popup | Preference |
 | [Screen and sleep](#screen-and-sleep) | Battery | Preference |
@@ -59,9 +59,8 @@ The phone's kernel (Manjaro ARM, 6.7.5) runs the `conservative` CPU governor. It
 clock in steps of 5% and only above 80% load. A frame of a scrolling page is over before the
 clock has moved: the two fast cores stayed at 600 of 1500 MHz while Firefox scrolled.
 
-The settings below go to the full clock in one step at 40% load and hold it for longer. They cost
-power all the time, not only while a page scrolls, and a warm phone gets warmer. Use them for a
-test, not for every day; the measurements are at the end of this section.
+The settings below help with that, and cost power all the time, not only while a page scrolls. Use
+them for a test, not for every day; the measurements are at the end of this section.
 
 These settings go to the full clock in one step at 40% load and hold it for longer:
 
