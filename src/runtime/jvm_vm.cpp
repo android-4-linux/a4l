@@ -108,6 +108,7 @@
 #include "runtime/media_recorder_jni.h"
 #include "runtime/native_activity_jni.h"
 #include "runtime/ndk_audio.h"
+#include "runtime/plane_dump.h"
 #include "runtime/plane_stats.h"
 #include "runtime/process_proc_jni.h"
 #include "runtime/renderscript_jni.h"  // rs_jni loadLibrary -> a4l's RenderScript  // media_jni loadLibrary -> MediaCodec natives (M5)
@@ -926,8 +927,12 @@ bool gl_plane_swap(void* egl_surface, bool on_donor) {
   using Clock = std::chrono::steady_clock;
   constexpr std::chrono::microseconds kRefresh{16667};
   static const bool frame_stats = std::getenv("ACL_FRAME_STATS") != nullptr;
+  static const acl::runtime::PlaneDump dump(std::getenv("ACL_GPU_DUMP"),
+                                            std::getenv("ACL_GPU_DUMP_ON"));
   Clock::time_point due, begin, swapped;
   bool timed = false;
+  std::vector<std::uint8_t> dumped;  // ACL_GPU_DUMP: the frame, if asked for
+  int dump_w = 0, dump_h = 0;
   {
     std::lock_guard<std::mutex> lk(g_gl_plane.mtx);
     gfx::GlWindow* win = gl_plane_window_of(egl_surface);
@@ -941,19 +946,25 @@ bool gl_plane_swap(void* egl_surface, bool on_donor) {
       gfx::GlWindow* win;
       gfx::DmabufFrame* frame;
       std::string* err;
+      std::vector<std::uint8_t>* dump;  // null: no dump of this frame
       bool ok;
-    } sa{win, &frame, &err, false};
+
+      // The buffer in front is read, not the GL state the app left bound.
+      void run() {
+        ok = win->swap(frame, err);
+        if (ok && dump != nullptr && !win->read_front_rgba(dump, err))
+          dump->clear();
+      }
+    } sa{win, &frame, &err, shown && dump.due() ? &dumped : nullptr, false};
     begin = Clock::now();
     if (on_donor) {
-      sa.ok = win->swap(&frame, &err);
+      sa.run();
     } else {
       acl_gl_run_on_donor(
-          +[](void* p) {
-            auto* a = static_cast<SwapArg*>(p);
-            a->ok = a->win->swap(a->frame, a->err);
-          },
-          &sa);
+          +[](void* p) { static_cast<SwapArg*>(p)->run(); }, &sa);
     }
+    dump_w = win->width();
+    dump_h = win->height();
     swapped = Clock::now();
     timed = frame_stats && shown && sa.ok;
     if (!sa.ok) {
@@ -986,7 +997,18 @@ bool gl_plane_swap(void* egl_surface, bool on_donor) {
       }
 #endif  // ACL_HAVE_VULKAN && ACL_HAVE_WCS
     }
+    if (sa.ok && sa.dump != nullptr && dumped.empty())
+      log::w(kTag, "ACL_GPU_DUMP: the plane's frame was not read: {}", err);
     due = g_gl_plane.last_swap + kRefresh;
+  }
+  if (!dumped.empty()) {
+    static std::atomic<bool> told{false};
+    if (dump.every_frame() && !told.exchange(true))
+      log::i(kTag,
+             "ACL_GPU_DUMP: every frame on the plane is read back and "
+             "written, which slows the app (ACL_GPU_DUMP_ON dumps one)");
+    if (!dump.write(dumped, dump_w, dump_h))
+      log::w(kTag, "ACL_GPU_DUMP: the plane's frame was not written");
   }
   if (due > Clock::now())
     std::this_thread::sleep_until(due);

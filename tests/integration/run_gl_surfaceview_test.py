@@ -24,6 +24,9 @@
 # must not take the two for the same. Such a view's swaps do not wait for the display, and are
 # not timed.
 #
+# In the first two the GL picture is asked for with ACL_GPU_DUMP_ON as well, while the app runs:
+# the plane's own frame, in a file beside the one for the window's surface.
+#
 # Needs: a host ART build (ACL_ART_HOME), the AOSP toolchain, Weston with its kiosk shell and
 # weston-screenshooter, and a render node. Exits 77 (skip) where any of these is missing.
 #
@@ -91,6 +94,40 @@ def shot(display, work):
     return read_png(made[0]) if r.returncode == 0 and made else None
 
 
+def read_ppm(path):
+    """(width, height, RGB bytes) of a P6 file with one value to a header line."""
+    with open(path, "rb") as fh:
+        magic, size, peak, px = fh.read().split(b"\n", 3)
+    w, h = (int(v) for v in size.split())
+    if magic != b"P6" or peak != b"255" or len(px) != w * h * 3:
+        raise ValueError(f"not a whole P6 picture: {magic} {size} {peak} {len(px)}")
+    return w, h, px
+
+
+def plane_dump(file, on):
+    """Ask for one frame of the plane. What is wrong with it, or None."""
+    with open(on + ".plane", "wb"):
+        pass
+    for _ in range(100):
+        if os.path.exists(file + ".plane"):
+            break
+        time.sleep(0.1)
+    else:
+        return "no frame of the plane was dumped in 10 s (ACL_GPU_DUMP_ON)"
+    w, h, px = read_ppm(file + ".plane")
+    wrong = []
+    # The view's own picture: no banner over it.
+    for name, fx, fy in (("left", 0.25, 0.5), ("right", 0.75, 0.5),
+                         ("bottom left", 0.25, 0.97), ("bottom right", 0.75, 0.97)):
+        x, y = int(w * fx), int(h * fy)
+        got, want = tuple(px[(y * w + x) * 3:(y * w + x) * 3 + 3]), WANT[name][1]
+        if any(abs(g - c) > TOLERANCE for g, c in zip(got, want)):
+            wrong.append(f"the dumped plane's {name} at {x},{y} is {got}, not {want}")
+    if os.path.exists(on + ".plane"):
+        wrong.append("the request was not taken away")
+    return "; ".join(wrong) or None
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         sys.stderr.write("usage: run_gl_surfaceview_test.py <a4l> <android.jar>\n")
@@ -153,7 +190,9 @@ def main() -> int:
             env = dict(os.environ, WAYLAND_DISPLAY=display, ACL_RUN_TIMEOUT="90", ACL_BIN=acl,
                        ACL_PRESENT_GPU="1", XDG_CACHE_HOME=os.path.join(work, tag, "cache"),
                        XDG_DATA_HOME=os.path.join(work, tag, "data"), A4L_TEST_LAYER=layer,
-                       A4L_TEST_TEXTURE=texture)
+                       A4L_TEST_TEXTURE=texture,
+                       ACL_GPU_DUMP=os.path.join(work, f"{tag}.ppm"),
+                       ACL_GPU_DUMP_ON=os.path.join(work, f"{tag}.now"))
             app = subprocess.Popen([os.path.join(src_root, "tools/run-apk.sh"), apk,
                                     "--verify=off", "--present"], env=env,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -195,6 +234,11 @@ def main() -> int:
             if wrong:
                 sys.stderr.write(f"FAIL ({what}): " + "; ".join(wrong) + f"\n{out[-4000:]}\n")
                 return 1
+            if texture == "0":
+                bad = plane_dump(env["ACL_GPU_DUMP"], env["ACL_GPU_DUMP_ON"])
+                if bad:
+                    sys.stderr.write(f"FAIL ({what}): {bad}\n{''.join(lines)[-4000:]}\n")
+                    return 1
             elapsed = int(m.group(1))
             # 120 swaps at 60 Hz are two seconds. Far less means nothing held the thread.
             if texture == "0" and elapsed < 1400:
