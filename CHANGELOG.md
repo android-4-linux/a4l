@@ -11,6 +11,12 @@ Releases are source only. Each is a tag on `main`.
   does after a start: a4l asks once more when the window kept its size. A tap on a field that has
   the focus asks again too, as on Android. It did nothing, and only leaving the field and coming
   back helped.
+- An app's thread may ask for the size of a window that is an image reader's or a SurfaceTexture's
+  (`ANativeWindow_getWidth`) on arm64. a4l took a lock there with Android's thread pointer in
+  place, and the app crashed (TikTok, as its player started).
+- On arm64, a library that patches `sigaction` itself no longer crashes the app, as Facebook's
+  crash reporter did at every start: the jump a4l puts there can be copied elsewhere and still
+  works.
 - One a4l can work with several major versions of FFmpeg: `-Dffmpeg_majors=6,7,8,9` builds for
   these besides the installed one. Before, a system update to a new major left apps without sound
   until a4l was built again. `ACL_FFMPEG` picks one by its libavcodec version.
